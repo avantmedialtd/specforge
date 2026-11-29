@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
-    checkSummary, groupedChecks, matchesPanel, nextCandidate, orderedReviewThreads, panelRowKey, progressFilter,
+    reviewShortcut, checkSummary, groupedChecks, matchesPanel, nextCandidate, orderedReviewThreads, panelRowKey, progressFilter,
     fileTabStatus, readWorkspace, restoredOffset, reviewFileList, stablePanelRows, workspaceKey, workspaceScrollPort, writeWorkspace, WORKSPACE_TABS,
 } from "./pullRequestWorkspace"
 import type {
@@ -302,5 +302,24 @@ describe("status and panel triage", () => {
         expect(panelRowKey(row(1, { repoFullName: "ACME/APP" }))).toBe(panelRowKey(updated))
         expect(stablePanelRows([row(1), row(2)], [row(2), row(1, { repoFullName: "ACME/APP" })])
             .map((pr) => pr.id)).toEqual([1, 2])
+    })
+})
+
+describe("the Files view's shortcuts", () => {
+    const plain = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false }
+
+    test("each key names its action", () => {
+        expect(reviewShortcut({ ...plain, key: "j" }, false)).toBe("nextFile")
+        expect(reviewShortcut({ ...plain, key: "k" }, false)).toBe("previousFile")
+        expect(reviewShortcut({ ...plain, key: "v" }, false)).toBe("toggleViewed")
+        expect(reviewShortcut({ ...plain, key: "n" }, false)).toBe("nextThread")
+        expect(reviewShortcut({ ...plain, key: "x" }, false)).toBeNull()
+    })
+
+    test("typing in a field, or a held modifier, leaves the key alone", () => {
+        expect(reviewShortcut({ ...plain, key: "j" }, true)).toBeNull()
+        for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"] as const) {
+            expect(reviewShortcut({ ...plain, key: "v", [modifier]: true }, false)).toBeNull()
+        }
     })
 })

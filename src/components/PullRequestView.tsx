@@ -54,6 +54,7 @@ import {
     popOutAddress,
     progressByPath,
     progressWords,
+    reviewerStates,
     providerPage,
     PROVIDER_NAMES,
     readFor,
@@ -119,7 +120,7 @@ import { useLatest } from "../hooks/useLatest"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import {
     WORKSPACE_TABS, FILE_FILTERS, progressFilter, reviewFileList,
-    fileTabStatus, groupedChecks, checkSummary, nextCandidate, orderedReviewThreads, workspaceScrollPort, type FileFilter, type ReviewJump,
+    fileTabStatus, groupedChecks, checkSummary, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
 } from "../pullRequestWorkspace"
 import { PullRequestActionsContext, usePullRequestActions } from "../hooks/usePullRequestActions"
 import {
@@ -136,8 +137,8 @@ import {
     type LineSlot,
 } from "./DiffView"
 import { IdentityTrailing } from "./DocumentView"
-import { CommentIcon, CompletionMark } from "./icons"
-import { TaskProgress } from "./changeMarks"
+import { CommentIcon, CompletionMark, ExternalLink, Refresh } from "./icons"
+import { copyElement } from "../clipboard"
 import { EmptyState } from "./EmptyState"
 import { prettifyError } from "./errors"
 import { MarkdownView } from "./MarkdownView"
@@ -325,6 +326,7 @@ export function PullRequestView({
     // pane's width and is not worth a render.
     const rootRef = useRef<HTMLDivElement>(null)
     const headerRef = useRef<HTMLDivElement>(null)
+    const barRef = useRef<HTMLDivElement>(null)
     const workspace = usePullRequestWorkspace(reference, pane ? "main" : "detached", rootRef, detail)
     const [threadFilter, setThreadFilter] = useState<ThreadFilter>("all")
     const [jump, setJump] = useState<ReviewJump | null>(null)
@@ -358,18 +360,41 @@ export function PullRequestView({
         }
     }, [chooseTab])
     const hasHeader = headed !== null
+    // Only the tab bar stays pinned: the header sticks at minus the height of
+    // the rows above the bar, so they scroll away with the page and return at
+    // its top, with no change of height that could move what is being read.
+    // `--diff-sticky-top` is what stays pinned (the bar, and on macOS the
+    // titlebar clearance above it), and `data-stuck` marks the pinned state
+    // for the bar's compact title.
     useLayoutEffect(() => {
         const root = rootRef.current
         const header = headerRef.current
         if (!root) { return }
+        const bar = barRef.current
+        const port = workspaceScrollPort(root)
+        let pin = 0
+        const stick = () => {
+            if (!header || !port) { return }
+            const offset = header.getBoundingClientRect().top - port.getBoundingClientRect().top
+            header.toggleAttribute("data-stuck", pin > 0 && offset <= 0.5 - pin)
+        }
         const publish = () => {
-            root.style.setProperty("--diff-sticky-top", `${header?.offsetHeight ?? 0}px`)
+            const clearance = header && bar ? parseFloat(getComputedStyle(header).paddingTop) || 0 : 0
+            const pinned = bar ? bar.offsetHeight + clearance : header?.offsetHeight ?? 0
+            pin = Math.max(0, (header?.offsetHeight ?? 0) - pinned)
+            root.style.setProperty("--diff-sticky-top", `${pinned}px`)
+            root.style.setProperty("--pr-header-pin", `${pin}px`)
+            root.style.setProperty("--pr-header-clearance", `${clearance}px`)
+            stick()
         }
         publish()
-        if (!header || typeof ResizeObserver === "undefined") { return }
-        const observer = new ResizeObserver(publish)
-        observer.observe(header)
-        return () => observer.disconnect()
+        port?.addEventListener("scroll", stick, { passive: true })
+        const observer = header && typeof ResizeObserver !== "undefined" ? new ResizeObserver(publish) : null
+        if (header) { observer?.observe(header) }
+        return () => {
+            port?.removeEventListener("scroll", stick)
+            observer?.disconnect()
+        }
     }, [hasHeader])
 
     const words = notice
@@ -418,14 +443,17 @@ export function PullRequestView({
         : headed.checks
     const unresolvedCount = detail
         ? detail.threads.filter((thread) => !thread.resolved).length : headed.unresolvedThreads
-    const nextThreadControl = detail && (
+    const goNextThread = () => {
+        const thread = detail?.threads.find((item) => item.id === nextThread)
+        if (thread) { jumpThread(thread) }
+    }
+    // Offered only while a thread is unresolved, so a pull request with none
+    // keeps its toolbar to file navigation and layout.
+    const nextThreadControl = detail && unresolvedCount > 0 && (
         <button type="button" className="pull-request-view-action" disabled={!nextThread}
-            title={nextThread ? undefined : "No unresolved threads"}
-            onClick={() => {
-                const thread = detail.threads.find((item) => item.id === nextThread)
-                if (thread) { jumpThread(thread) }
-            }}>Next unresolved thread →</button>
+            title="Next unresolved thread (N)" onClick={goNextThread}>Next unresolved thread →</button>
     )
+    const reviewers = detail ? reviewerStates(detail.conversation, author) : []
 
     const view = (
         <div className="detail-pane pull-request-view" ref={rootRef}>
@@ -448,11 +476,13 @@ export function PullRequestView({
                             }} />}
                         <button
                             type="button"
-                            className="pull-request-view-action"
+                            className="pull-request-view-action pull-request-view-action--icon"
                             onClick={refresh}
                             aria-busy={reading || undefined}
+                            aria-label={reading ? "Refreshing…" : "Refresh"}
+                            title={reading ? "Refreshing…" : "Refresh"}
                         >
-                            {reading ? "Refreshing…" : "Refresh"}
+                            <Refresh width={14} height={14} />
                         </button>
                         {page && (
                             <ProviderControl provider={provider} page={page} reference={reference} />
@@ -473,9 +503,7 @@ export function PullRequestView({
                     <span className="pull-request-view-repo">
                         {headed.repoFullName || `${reference.owner}/${reference.repo}`}
                     </span>
-                    <span className="pull-request-view-branches">
-                        <EscapedText text={head} /> → <EscapedText text={base} />
-                    </span>
+                    <BranchChip head={head} base={base} />
                     {author && <span className="pull-request-view-author">by {author}</span>}
                     <PullRequestMarkers pr={headed} />
                     {!detail && <PullRequestSignalCells pr={headed} />}
@@ -532,6 +560,7 @@ export function PullRequestView({
                         </span>
                     )}
                 </div>
+                <div className="pr-workspace-bar" ref={barRef}>
                 <div className="pr-workspace-tabs" role="tablist" aria-label="Pull request views">
                     {WORKSPACE_TABS.map((tab, index) => (
                         <button
@@ -574,13 +603,21 @@ export function PullRequestView({
                             {tab === "files" && fileTab?.review && (
                                 <span className="pr-workspace-tab-progress" aria-hidden="true">
                                     {fileTab.review.complete ? <CompletionMark /> : (
-                                        <TaskProgress completed={fileTab.review.completed}
-                                            total={fileTab.review.total} label={fileTab.label} />
+                                        <span className="pr-workspace-tab-fraction">
+                                            {fileTab.review.completed}/{fileTab.review.total}
+                                        </span>
                                     )}
                                 </span>
                             )}
                         </button>
                     ))}
+                </div>
+                {/* The title again, shown only while the rows above have
+                    scrolled away; the heading itself names the view. */}
+                <span className="pr-workspace-bar-title" aria-hidden="true">
+                    <span className="pull-request-view-number">#{reference.number}</span>{" "}
+                    <EscapedText text={headed.title} />
+                </span>
                 </div>
             </div>
 
@@ -595,6 +632,7 @@ export function PullRequestView({
                     )}
                     {jumpNotice && <p className="pull-request-view-banner" role="status">{jumpNotice}</p>}
                     <PullRequestLoadingScope visible={workspace.tab === "overview"}>
+                    <div className="pr-overview-frame">
                     <div id="pr-panel-overview" role="tabpanel" aria-labelledby="pr-tab-overview"
                         hidden={workspace.tab !== "overview"} className="pull-request-view-body">
                         <section className="pull-request-view-section">
@@ -605,9 +643,18 @@ export function PullRequestView({
                                 <MarkdownView content={detail.description} pullRequest={reference} />
                             )}
                         </section>
+                        <aside className="pr-overview-side" aria-label="Reviews and checks">
                         <section className="pull-request-view-section" id="pr-reviews" tabIndex={-1}>
                             <h2 className="pull-request-view-heading">Reviews</h2>
-                            <p>{reviewCellTitle(headed.review)}</p>
+                            <p className="pr-review-summary">{reviewCellTitle(headed.review)}</p>
+                            {reviewers.length > 0 && <ul className="pr-reviewers">
+                                {reviewers.map((reviewer) => <li key={reviewer.name}>
+                                    <span className="pr-reviewer-name"><EscapedText text={reviewer.name} /></span>
+                                    <span className={`pull-request-view-review-state pull-request-view-review-state--${reviewer.state}`}>
+                                        {reviewStateLabel(reviewer.state)}
+                                    </span>
+                                </li>)}
+                            </ul>}
                         </section>
                             <section className="pull-request-view-section" id="pr-checks" tabIndex={-1}>
                                 <h2 className="pull-request-view-heading">Checks</h2>
@@ -629,6 +676,7 @@ export function PullRequestView({
                                     </ul>
                                 </details>}
                             </section>
+                        </aside>
                         <PullRequestDiscussion threads={detail.threads} filter={threadFilter}
                             onFilter={setThreadFilter} onJump={jumpThread}>
                         <section className="pull-request-view-section">
@@ -649,6 +697,7 @@ export function PullRequestView({
                         </section>
                         </PullRequestDiscussion>
                     </div>
+                    </div>
                     </PullRequestLoadingScope>
                     <PullRequestLoadingScope visible={workspace.tab === "files"}>
                     <div id="pr-panel-files" role="tabpanel" aria-labelledby="pr-tab-files"
@@ -663,7 +712,8 @@ export function PullRequestView({
                         jump={jump}
                         onJumpFinished={jumpFinished}
                         initialPath={workspace.initialPath}
-                        actions={nextThreadControl}
+                        actions={nextThreadControl || null}
+                        onNextThread={goNextThread}
                     />}
                     </div>
                     </PullRequestLoadingScope>
@@ -880,12 +930,14 @@ function ProviderControl({
     if (isWeb()) {
         return (
             <a
-                className="pull-request-view-action"
+                className="pull-request-view-action pull-request-view-action--icon"
                 href={page.url}
                 target="_blank"
                 rel="noopener noreferrer"
+                aria-label={label}
+                title={label}
             >
-                {label}
+                <ExternalLink width={14} height={14} />
             </a>
         )
     }
@@ -897,9 +949,48 @@ function ProviderControl({
         opening.catch((err: unknown) => console.warn(`failed to open ${page.url}`, err))
     }
     return (
-        <button type="button" className="pull-request-view-action" onClick={open}>
-            {label}
+        <button type="button" className="pull-request-view-action pull-request-view-action--icon"
+            aria-label={label} title={label} onClick={open}>
+            <ExternalLink width={14} height={14} />
         </button>
+    )
+}
+
+/// The two branches as one chip. Activating it copies the head branch's name,
+/// the one a reviewer checks out; a span with the button's semantics, as
+/// `CopyableIdentity` is, since WebKit refuses a selection inside a button and
+/// the copy falls back to one.
+function BranchChip({ head, base }: { head: string; base: string }) {
+    const headRef = useRef<HTMLSpanElement>(null)
+    const [copied, setCopied] = useState<boolean | null>(null)
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    useEffect(() => () => { if (timer.current) { clearTimeout(timer.current) } }, [])
+    const copy = () => {
+        if (!headRef.current) { return }
+        void copyElement(headRef.current).then((ok) => {
+            setCopied(ok)
+            if (timer.current) { clearTimeout(timer.current) }
+            timer.current = setTimeout(() => setCopied(null), 1400)
+        })
+    }
+    return (
+        <span className="pr-branch-chip" role="button" tabIndex={0}
+            data-copied={copied ? "" : undefined}
+            title="Click to copy the branch name"
+            onClick={copy}
+            onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault()
+                    copy()
+                }
+            }}>
+            <span className="pr-branch-head" ref={headRef}><EscapedText text={head} /></span>
+            <span className="pr-branch-arrow" aria-hidden="true">→</span>
+            <span className="pr-branch-base"><EscapedText text={base} /></span>
+            <span className="sr-only" role="status">
+                {copied === null ? "" : copied ? "Branch name copied" : "Copy failed"}
+            </span>
+        </span>
     )
 }
 
@@ -1159,6 +1250,7 @@ export function PullRequestFiles({
     onJumpFinished,
     initialPath = null,
     actions = null,
+    onNextThread,
 }: {
     detail: PullRequestDetail
     reference: PullRequestReference
@@ -1171,6 +1263,8 @@ export function PullRequestFiles({
     initialPath?: string | null
     /// Host actions for the files toolbar's trailing edge.
     actions?: ReactNode
+    /// Goes to the next unresolved thread, for the `n` shortcut.
+    onNextThread?: () => void
 }) {
     const { headCommit: head, baseCommit: base } = detail
     const loading = usePullRequestLoading()
@@ -1360,7 +1454,7 @@ export function PullRequestFiles({
         controls: <nav className="pr-file-navigation" aria-label="Review file navigation" data-copy="skip">
             <button type="button" className="pull-request-view-action"
                 aria-label="Previous unreviewed" disabled={previousFile === null}
-                title={navigationHint ?? "Previous unreviewed file (skips viewed and skipped files)"}
+                title={navigationHint ?? "Previous unreviewed file, skipping viewed and skipped files (K)"}
                 aria-describedby={navigationHint ? fileNavigationHintId : undefined}
                 onClick={() => { if (previousFile !== null) { chooseFile(previousFile) } }}>
                 ← Previous
@@ -1368,7 +1462,7 @@ export function PullRequestFiles({
             <span className="pr-file-position" role="status">File {selectedIndex + 1} of {detail.files.length}</span>
             <button type="button" className="pull-request-view-action"
                 aria-label="Next unreviewed" disabled={nextFile === null}
-                title={navigationHint ?? "Next unreviewed file (skips viewed and skipped files)"}
+                title={navigationHint ?? "Next unreviewed file, skipping viewed and skipped files (J)"}
                 aria-describedby={navigationHint ? fileNavigationHintId : undefined}
                 onClick={() => { if (nextFile !== null) { chooseFile(nextFile) } }}>
                 Next →
@@ -1397,6 +1491,47 @@ export function PullRequestFiles({
     const completed = useCallback((file: DiffFile) => diffRef.current?.collapse(file), [])
     const { pending, hunkPending, includePending, failed, markFile, markHunk, includeFile } =
         useReviewMarks(reference, detail, reloadProgress, completed)
+
+    // Single-key review: `j`/`k` step through unreviewed files, `v` marks the
+    // current file viewed and moves on (or unmarks it and stays), `n` goes to
+    // the next unresolved thread. Only while Files shows, never while the
+    // reader types or a dialog is open, and only for a key pressed within the
+    // pull-request view or with nothing focused. The Viewed box itself still
+    // never moves the selection.
+    const shortcuts = useLatest({
+        step: (direction: 1 | -1) => {
+            const target = direction === 1 ? nextFile : previousFile
+            if (target !== null) { chooseFile(target) }
+        },
+        toggleViewed: () => {
+            const file = detail.files[selectedIndex]
+            const state = currentProgress?.files.find((item) => item.path === selectedPath)?.state
+            if (!file || state === undefined) { return }
+            markFile(file, state !== "viewed")
+            if (state !== "viewed" && nextFile !== null) { chooseFile(nextFile) }
+        },
+        nextThread: () => onNextThread?.(),
+    })
+    useEffect(() => {
+        if (!visible || typeof document === "undefined" || !document.addEventListener) { return }
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (event.defaultPrevented) { return }
+            const target = event.target as Element | null
+            const view = filesRoot.current?.closest(".pull-request-view")
+            const within = !target || target === document.body || view?.contains(target)
+            if (!within || document.querySelector("dialog[open]")) { return }
+            const typing = Boolean(target?.closest?.("input, textarea, select, [contenteditable]"))
+            const action = reviewShortcut(event, typing)
+            if (action === null) { return }
+            event.preventDefault()
+            if (action === "nextFile") { shortcuts.current.step(1) }
+            else if (action === "previousFile") { shortcuts.current.step(-1) }
+            else if (action === "toggleViewed") { shortcuts.current.toggleViewed() }
+            else { shortcuts.current.nextThread() }
+        }
+        document.addEventListener("keydown", onKey)
+        return () => document.removeEventListener("keydown", onKey)
+    }, [visible, shortcuts])
 
     // Each file a progress read shows skipped that the read before it did not
     // collapses, once, before it paints (`review-skip-patterns` design D10):
@@ -2353,7 +2488,7 @@ function ViewedToggle({
                     onInclude={onInclude}
                 />
             )}
-            <label className="pull-request-view-viewed">
+            <label className="pull-request-view-viewed" title="V marks the current file viewed and moves to the next unreviewed file">
                 <input
                     ref={boxRef}
                     type="checkbox"

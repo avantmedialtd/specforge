@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+    nameTruncationParts,
     contentStateLabel,
     fileKey,
     headerPath,
@@ -545,5 +546,24 @@ describe("isLfsPointerFile", () => {
         }
         expect(isLfsPointerFile(pointer([]))).toBe(false)
         expect(isLfsPointerFile(modified("icons/app.png", { kind: "binary" }))).toBe(false)
+    })
+})
+
+describe("a file name truncated in the middle", () => {
+    test("a short name is all head", () => {
+        expect(nameTruncationParts("index.ts")).toEqual({ head: "index.ts", tail: "" })
+        expect(nameTruncationParts("sixteen-chars.ts")).toEqual({ head: "sixteen-chars.ts", tail: "" })
+    })
+
+    test("a long name keeps its last eight characters as the tail", () => {
+        expect(nameTruncationParts("legal-and-conversion-parity.spec.ts"))
+            .toEqual({ head: "legal-and-conversion-parity", tail: ".spec.ts" })
+    })
+
+    test("the parts always rejoin to the name, and never split a pair", () => {
+        const name = "an-emoji-heavy-name-\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}.png"
+        const parts = nameTruncationParts(name)
+        expect(parts.head + parts.tail).toBe(name)
+        expect(Array.from(parts.tail)).toHaveLength(8)
     })
 })

@@ -355,3 +355,14 @@ export function notShownInFullLabel(count: number): string | null {
     if (count <= 0) { return null }
     return `${count} ${count === 1 ? "file" : "files"} not shown in full`
 }
+
+/// A file name in two parts for a row that truncates in the middle: the head
+/// gives way to an ellipsis and the tail, which carries the extension and
+/// what tells sibling files apart, always shows. A short name has no tail.
+/// Split by code point, so no pair is ever cut in half.
+export function nameTruncationParts(name: string): { head: string; tail: string } {
+    const points = Array.from(name)
+    if (points.length <= NAME_TAIL * 2) { return { head: name, tail: "" } }
+    return { head: points.slice(0, -NAME_TAIL).join(""), tail: points.slice(-NAME_TAIL).join("") }
+}
+const NAME_TAIL = 8

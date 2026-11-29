@@ -257,3 +257,20 @@ export function stablePanelRows(previous: readonly PullRequestSummary[], next: r
     }
     return rows.concat([...remaining.values()])
 }
+
+/// The Files view's single-key shortcuts: `j` and `k` step to the next and
+/// previous unreviewed file, `v` marks the current file viewed (moving on) or
+/// unmarks it, and `n` goes to the next unresolved thread. None applies with a
+/// modifier held, or while the reader types in a field.
+export type ReviewShortcut = "nextFile" | "previousFile" | "toggleViewed" | "nextThread"
+export function reviewShortcut(
+    event: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    typing: boolean,
+): ReviewShortcut | null {
+    if (typing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return null }
+    if (event.key === "j") { return "nextFile" }
+    if (event.key === "k") { return "previousFile" }
+    if (event.key === "v") { return "toggleViewed" }
+    if (event.key === "n") { return "nextThread" }
+    return null
+}

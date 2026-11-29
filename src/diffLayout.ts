@@ -529,3 +529,48 @@ function precedes(a: CodePosition, b: CodePosition): boolean {
     if (a.line !== b.line) { return a.line < b.line }
     return a.offset < b.offset
 }
+
+/// The navigator's width beside the sections, which the reader drags: view
+/// state of this surface, like the layout above, and never a setting.
+export const NAVIGATOR_WIDTH_STORAGE_KEY = "specforge.diffNavigatorWidth"
+export const NAVIGATOR_WIDTH = { min: 180, initial: 240, max: 520, step: 16 } as const
+
+/// A width within the navigator's bounds, in whole pixels; the initial width
+/// for a value that is no number.
+export function clampNavigatorWidth(px: number): number {
+    if (!Number.isFinite(px)) { return NAVIGATOR_WIDTH.initial }
+    return Math.round(Math.min(NAVIGATOR_WIDTH.max, Math.max(NAVIGATOR_WIDTH.min, px)))
+}
+
+/// The width the reader last chose on this surface, or null when none is
+/// stored, the value is no number, or the store throws. Never throws.
+export function readStoredNavigatorWidth(store: DiffLayoutStore | null = ambientStore()): number | null {
+    try {
+        const raw = store?.getItem(NAVIGATOR_WIDTH_STORAGE_KEY)
+        if (raw === null || raw === undefined || !/^\d+$/.test(raw)) { return null }
+        return clampNavigatorWidth(Number(raw))
+    } catch {
+        return null
+    }
+}
+
+/// Store the reader's width. Best-effort; never throws.
+export function storeNavigatorWidth(px: number, store: DiffLayoutStore | null = ambientStore()): boolean {
+    if (!store) { return false }
+    try {
+        store.setItem(NAVIGATOR_WIDTH_STORAGE_KEY, String(clampNavigatorWidth(px)))
+        return true
+    } catch {
+        return false
+    }
+}
+
+/// The width a key on the navigator's resize handle asks for, or null for a
+/// key that is not its own.
+export function navigatorWidthForKey(key: string, width: number): number | null {
+    if (key === "ArrowLeft") { return clampNavigatorWidth(width - NAVIGATOR_WIDTH.step) }
+    if (key === "ArrowRight") { return clampNavigatorWidth(width + NAVIGATOR_WIDTH.step) }
+    if (key === "Home") { return NAVIGATOR_WIDTH.min }
+    if (key === "End") { return NAVIGATOR_WIDTH.max }
+    return null
+}

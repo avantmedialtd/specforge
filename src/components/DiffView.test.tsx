@@ -1023,19 +1023,13 @@ describe("optional workspace navigation", () => {
             expect(toolbar.children[1].children[0].getAttribute("aria-hidden")).toBe("true")
             expect(toolbar.children[1].children[0].textContent).toBe("1")
             expect(toolbar.children[1].children[1].textContent).toBe("1 matching file")
-            const next = toolbar.children[2]
-            expect(next.textContent).toBe("Next →")
-            expect(next.getAttribute("aria-label")).toBe("Next unreviewed")
-            expect(reactProps(next).disabled).toBe(false)
+            // The toolbar row holds the filter and the count alone: stepping
+            // to the next unreviewed file is the host's toolbar control.
+            expect(toolbar.children).toHaveLength(2)
+            expect(controls.findAll("button").map((button) => button.textContent)).toEqual(["Clear filters"])
 
             options.navigation = { ...options.navigation!, progressKnown: false }
             await mounted.rerender(files, undefined)
-            expect(reactProps(next).disabled).toBe(true)
-            expect(next.getAttribute("title")).toBe("Review progress unavailable.")
-            const hint = allElements(controls).find((element) =>
-                element.getAttribute("id") === next.getAttribute("aria-describedby"),
-            )!
-            expect(hint.textContent).toBe("Review progress unavailable.")
             expect(byClass(controls, "pull-request-view-note")[0].textContent).toBe("Review progress unavailable.")
 
             options.navigation = { ...options.navigation!, progressKnown: true, candidates: new Set(), remaining: new Set() }
@@ -1044,8 +1038,6 @@ describe("optional workspace navigation", () => {
             expect(controls.children[2].textContent).toBe("Clear filters")
             expect(controls.children.find((element) => element.getAttribute("role") === "status")?.textContent)
                 .toBe("No matching files.")
-            expect(next.getAttribute("title")).toBe("No other matching unreviewed files.")
-            expect(reactProps(next).disabled).toBe(true)
         } finally {
             await mounted.unmount()
         }

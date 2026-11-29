@@ -208,7 +208,7 @@ describe("a listed pull request, before its first read answers", () => {
     test("both carry the provider's page, as an opener-isolated link in the browser skin", () => {
         for (const html of [render(listed(), { pane: PANE }), render(listed())]) {
             expect(html).toContain(
-                `<a class="pull-request-view-action" href="${URL_42}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>`,
+                `<a class="pull-request-view-action pull-request-view-action--icon" href="${URL_42}" target="_blank" rel="noopener noreferrer" aria-label="Open on GitHub" title="Open on GitHub">`,
             )
         }
     })
@@ -927,10 +927,12 @@ describe("review threads render where their line is", () => {
             expect(byClass(search.parentElement!, "sr-only")[0].textContent).toBe("Find file")
             expect(byClass(filter.parentElement!, "sr-only")[0].textContent).toBe("Show files")
             expect(search.getAttribute("placeholder")).toBe("Path or filename…")
-            const next = controls.findAll("button").find((button) =>
-                button.getAttribute("aria-label") === "Next unreviewed",
-            )!
-            expect(next.textContent).toBe("Next →")
+            // Next unreviewed lives in the diff toolbar alone.
+            expect(controls.findAll("button").some((button) =>
+                button.getAttribute("aria-label") === "Next unreviewed")).toBe(false)
+            expect(byClass(mounted.container, "pr-file-navigation")[0].findAll("button")
+                .map((button) => button.getAttribute("aria-label")))
+                .toEqual(["Previous unreviewed", "Next unreviewed"])
             expect(byClass(controls, "pr-file-matches")[0].getAttribute("title")).toBe("2 matching files")
             const change = async (control: FakeElement, value: string) => {
                 await act(async () => {
@@ -973,11 +975,6 @@ describe("review threads render where their line is", () => {
                         ["Has discussion", false], ["Skipped", true],
                     ])
                 expect(controls.textContent).toContain("Review progress unavailable.")
-                const next = controls.findAll("button").find((button) =>
-                    button.getAttribute("aria-label") === "Next unreviewed",
-                )!
-                expect(reactProps(next).disabled).toBe(true)
-                expect(next.getAttribute("title")).toBe("Review progress unavailable.")
                 for (const button of byClass(mounted.container, "pr-file-navigation")[0].findAll("button")) {
                     expect(reactProps(button).disabled).toBe(true)
                     expect(button.getAttribute("title")).toBe("Review progress unavailable.")

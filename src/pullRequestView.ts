@@ -22,6 +22,7 @@ import type { PullRequestAddress } from "./routing/address"
 import type { PullRequestResolution } from "./routing/resolve"
 import type {
     ChecksState,
+    ConversationEntry,
     DiffFile,
     DiffSide,
     FileReadFailure,
@@ -1018,4 +1019,26 @@ export function fileSlotSignature(file: DiffFile, inputs: FileSlotInputs): reado
         inputs.head,
         inputs.base,
     ]
+}
+
+/// The people who reviewed, each with where they stand, from the
+/// conversation's review summaries in submission order: a person's latest
+/// approval, request for changes or dismissal, else "commented". The author's
+/// own reviews and deleted accounts name no reviewer. Reviewers still pending
+/// have submitted nothing, so only the row's count knows of them.
+export interface Reviewer {
+    name: string
+    state: ReviewState
+}
+export function reviewerStates(
+    conversation: readonly ConversationEntry[],
+    author: string | null,
+): Reviewer[] {
+    const states = new Map<string, ReviewState>()
+    for (const entry of conversation) {
+        const name = entry.comment.author
+        if (entry.review === null || name === null || name === author) { continue }
+        if (entry.review !== "commented" || !states.has(name)) { states.set(name, entry.review) }
+    }
+    return [...states].map(([name, state]) => ({ name, state }))
 }

@@ -38,9 +38,11 @@ import {
     shownModes,
     statusLabel,
     statusLetter,
+    nameTruncationParts,
     type NavigatorNode,
     type NavigatorReviewBadge,
 } from "../diffFiles"
+import { REVIEW_LABELS } from "../pullRequestWorkspace"
 import {
     drawTokens,
     hunkTokens,
@@ -67,6 +69,11 @@ import {
     placeKey,
     pruneShown,
     readStoredLayout,
+    readStoredNavigatorWidth,
+    storeNavigatorWidth,
+    navigatorWidthForKey,
+    clampNavigatorWidth,
+    NAVIGATOR_WIDTH,
     splitRowIdentity,
     splitRows,
     storeLayout,
@@ -297,6 +304,15 @@ export function DiffView({
     ref,
 }: DiffViewProps) {
     const [chosen, setChosen] = useState<DiffLayout>(() => readStoredLayout())
+    // The navigator's width, once the reader has dragged it: null leaves the
+    // stylesheet's. Published as the custom property the probe also reads, so
+    // the fold side by side needs follows the dragged width.
+    const [navigatorWidth, setNavigatorWidth] = useState<number | null>(() => readStoredNavigatorWidth())
+    const resizeNavigator = useCallback((width: number, keep: boolean) => {
+        const next = clampNavigatorWidth(width)
+        setNavigatorWidth(next)
+        if (keep) { storeNavigatorWidth(next) }
+    }, [])
     // The layout in effect: null until the sections column has been measured,
     // which happens before the first paint, so no row ever paints in one
     // layout and then flips to the other (*No flash of the wrong layout*).
@@ -920,7 +936,9 @@ export function DiffView({
 
     return (
         <div className="diff-view" ref={rootRef} data-review-navigation={navigation ? "" : undefined}
-            data-navigator-open={navigatorOpen ? "" : undefined}>
+            data-navigator-open={navigatorOpen ? "" : undefined}
+            style={navigatorWidth === null ? undefined
+                : { "--diff-navigator-width": `${navigatorWidth}px` } as CSSProperties}>
             <div className="diff-view-probes" aria-hidden="true" data-copy="skip">
                 <span className="diff-view-probe-ch" ref={chProbeRef} />
                 <span className="diff-view-probe-navigator" ref={navigatorProbeRef} />
@@ -975,6 +993,7 @@ export function DiffView({
                     loads={loads}
                     folds={folds}
                 />
+                <NavigatorResizer width={navigatorWidth ?? NAVIGATOR_WIDTH.initial} onResize={resizeNavigator} />
                 <div className="diff-sections" ref={sectionsRef} onClickCapture={onClickCapture}>
                     {inEffect !== null &&
                         files.map((file, index) => {
@@ -1498,6 +1517,51 @@ interface NavigatorProps {
 /// scrolling moves the mark to the section being read. It holds the mark and
 /// its scroll listener itself, so scrolling renders the navigator alone and
 /// never the sections.
+/// The handle between the navigator and the sections, where they sit side by
+/// side: a drag, the arrow keys, Home and End resize the navigator, and a
+/// double click returns it to its initial width. A separator with a value,
+/// so it is a tab stop that says what it controls.
+function NavigatorResizer({ width, onResize }: { width: number; onResize: (width: number, keep: boolean) => void }) {
+    const drag = useRef<{ x: number; width: number } | null>(null)
+    return (
+        <div
+            className="diff-navigator-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the file list"
+            aria-valuemin={NAVIGATOR_WIDTH.min}
+            aria-valuemax={NAVIGATOR_WIDTH.max}
+            aria-valuenow={width}
+            tabIndex={0}
+            data-copy="skip"
+            title="Drag to resize the file list"
+            onPointerDown={(event) => {
+                if (event.button !== 0) { return }
+                event.preventDefault()
+                event.currentTarget.setPointerCapture?.(event.pointerId)
+                drag.current = { x: event.clientX, width }
+            }}
+            onPointerMove={(event) => {
+                if (drag.current) { onResize(drag.current.width + event.clientX - drag.current.x, false) }
+            }}
+            onPointerUp={(event) => {
+                if (!drag.current) { return }
+                onResize(drag.current.width + event.clientX - drag.current.x, true)
+                drag.current = null
+            }}
+            onPointerCancel={() => { drag.current = null }}
+            onDoubleClick={() => onResize(NAVIGATOR_WIDTH.initial, true)}
+            onKeyDown={(event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey) { return }
+                const next = navigatorWidthForKey(event.key, width)
+                if (next === null) { return }
+                event.preventDefault()
+                onResize(next, true)
+            }}
+        />
+    )
+}
+
 const Navigator = memo(function Navigator({
     visible,
     navigation,
@@ -1528,7 +1592,6 @@ const Navigator = memo(function Navigator({
     }, [fullTree, navigation, marked])
     const treeRef = useRef<HTMLDivElement>(null)
     const currentRef = useRef<string | null>(null)
-    const nextHintId = useId()
     // Set by an activation: the mark stays on the activated file until the
     // port scrolls away from where the activation left it, even where the
     // file is too near the end for its section to reach the port's top.
@@ -1601,19 +1664,6 @@ const Navigator = memo(function Navigator({
         })
     }, [])
 
-    let nextRemaining: string | null = null
-    if (navigation) {
-        const start = files.findIndex((file) => fileKey(file) === marked)
-        for (let step = 1; step <= files.length; step++) {
-            const key = fileKey(files[(start + step) % files.length])
-            if (key !== marked && navigation.remaining.has(key)) {
-                nextRemaining = key
-                break
-            }
-        }
-    }
-    const nextHint = !navigation?.progressKnown ? "Review progress unavailable." :
-        nextRemaining === null ? "No other matching unreviewed files." : null
     const matchLabel = `${navigation?.candidates.size ?? 0} matching ${navigation?.candidates.size === 1 ? "file" : "files"}`
 
     const handleFocus = (e: FocusEvent<HTMLDivElement>) => {
@@ -1705,13 +1755,6 @@ const Navigator = memo(function Navigator({
                         <span aria-hidden="true">{navigation.candidates.size}</span>
                         <span className="sr-only">{matchLabel}</span>
                     </span>
-                    <button type="button" className="pull-request-view-action"
-                        aria-label="Next unreviewed"
-                        disabled={nextHint !== null} title={nextHint ?? undefined}
-                        aria-describedby={nextHint !== null ? nextHintId : undefined}
-                        onClick={() => {
-                            if (nextRemaining) { activate(files.findIndex((file) => fileKey(file) === nextRemaining), nextRemaining) }
-                        }}>Next →</button>
                 </div>
                 {navigation.controls.clear}
                 {!navigation.progressKnown && <p className="pull-request-view-note">Review progress unavailable.</p>}
@@ -1719,7 +1762,6 @@ const Navigator = memo(function Navigator({
                 {marked && !navigation.candidates.has(marked) && <p className="pull-request-view-note">
                     Current file is outside this filter: <EscapedText text={marked} />
                 </p>}
-                {nextHint !== null && <span id={nextHintId} className="sr-only">{nextHint}</span>}
             </div>}
             <div
                 role="tree"
@@ -1731,6 +1773,7 @@ const Navigator = memo(function Navigator({
             >
                 {navigation ? <div className="pr-file-tree-content">{entries}</div> : entries}
             </div>
+            {navigation && <ReviewLegend />}
         </div>
     )
 })
@@ -1760,6 +1803,34 @@ const REVIEW_STATE_ICONS: Record<NonNullable<NavigatorReviewBadge["reviewState"]
     partlyViewed: PartialCircle,
     changedSinceViewed: RotateCcw,
     skipped: Minus,
+}
+
+/// What the rows' marks mean, in words, behind a disclosure at the foot of
+/// the review navigator: the marks tell states apart by shape, and a shape
+/// with no key is a guess.
+function ReviewLegend() {
+    return (
+        <details className="pr-file-legend">
+            <summary>Icon key</summary>
+            <ul>
+                {(Object.keys(REVIEW_STATE_ICONS) as (keyof typeof REVIEW_STATE_ICONS)[]).map((state) => {
+                    const Icon = REVIEW_STATE_ICONS[state]
+                    return <li key={state}>
+                        <span className="pr-file-legend-mark" aria-hidden="true" data-review-state={state}><Icon /></span>
+                        {REVIEW_LABELS[state]}
+                    </li>
+                })}
+                <li>
+                    <span className="pr-file-legend-mark" aria-hidden="true" data-review-state="unknown"><HelpCircle /></span>
+                    Review progress unknown
+                </li>
+                <li>
+                    <span className="pr-file-legend-mark" aria-hidden="true"><CommentIcon /></span>
+                    Has discussion
+                </li>
+            </ul>
+        </details>
+    )
 }
 
 function NavigatorRows({ nodes, level, closed, marked, onToggle, onActivate, badges }: NavigatorRowsProps) {
@@ -1806,6 +1877,9 @@ function NavigatorRows({ nodes, level, closed, marked, onToggle, onActivate, bad
         const badge = badges?.get(node.path)
         const label = badge ? navigatorFileLabel(node.file, badge) : undefined
         const ReviewIcon = badge?.reviewState ? REVIEW_STATE_ICONS[badge.reviewState] : HelpCircle
+        // A review row names itself through `aria-label`, so its visible name
+        // may be cut in two and truncate in the middle.
+        const parts = badge ? nameTruncationParts(node.name) : null
         return (
             <div
                 key={`f:${node.index}`}
@@ -1829,9 +1903,16 @@ function NavigatorRows({ nodes, level, closed, marked, onToggle, onActivate, bad
                 {/* The spaces between the row's flex items draw nothing, and
                     keep its parts apart in its accessible name. */}
                 <span className="sr-only">{statusLabel(node.file.status)}</span>{" "}
-                <span className="diff-nav-name">
-                    <EscapedText text={node.name} />
-                </span>{" "}
+                {parts && parts.tail !== "" ? (
+                    <span className="diff-nav-name diff-nav-name--split">
+                        <span className="diff-nav-name-head"><EscapedText text={parts.head} /></span>
+                        <span className="diff-nav-name-tail"><EscapedText text={parts.tail} /></span>
+                    </span>
+                ) : (
+                    <span className="diff-nav-name">
+                        <EscapedText text={node.name} />
+                    </span>
+                )}{" "}
                 <Counts file={node.file} />
                 {badge && <>
                     {badge.discussionCount > 0 && <span className="pr-file-discussion" aria-hidden="true">

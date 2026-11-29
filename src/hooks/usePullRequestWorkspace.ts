@@ -41,7 +41,7 @@ export function usePullRequestWorkspace(
         scrolls.current[tab] = port.scrollTop
         if (tab === "files" && detail) {
             const sections = root.current?.querySelectorAll<HTMLElement>("[data-file-key]")
-            const inset = root.current?.querySelector<HTMLElement>(".pull-request-view-header")?.offsetHeight ?? 0
+            const inset = pinnedHeight(root.current)
             const top = port.getBoundingClientRect().top + inset
             let current: HTMLElement | undefined
             for (const section of sections ?? []) {
@@ -88,7 +88,7 @@ export function usePullRequestWorkspace(
                 port.scrollTop += section.getBoundingClientRect().top -
                     port.getBoundingClientRect().top +
                     restoredOffset(place, detail.headCommit, detail.baseCommit) -
-                    (root.current?.querySelector<HTMLElement>(".pull-request-view-header")?.offsetHeight ?? 0)
+                    pinnedHeight(root.current)
             }
             resumed.current = section && place.head === detail.headCommit && place.base === detail.baseCommit
                 ? { place, top: port.scrollTop } : null
@@ -116,4 +116,14 @@ export function usePullRequestWorkspace(
     }, [capture, root, hasDetail])
 
     return { tab, choose, filesMounted, initialPath: initial.place?.path ?? null }
+}
+
+/// What stays pinned above the page: the view publishes it as
+/// `--diff-sticky-top`, the tab bar's height once the rows above it have
+/// scrolled away, and the whole header's before it has been measured.
+function pinnedHeight(root: HTMLElement | null): number {
+    const published = parseFloat(root?.style?.getPropertyValue?.("--diff-sticky-top") ?? "")
+    return Number.isFinite(published)
+        ? published
+        : root?.querySelector<HTMLElement>(".pull-request-view-header")?.offsetHeight ?? 0
 }

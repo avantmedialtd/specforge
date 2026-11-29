@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+    reviewerStates,
     announcementCallsForRead,
     answeredRead,
     askedRead,
@@ -47,6 +48,7 @@ import {
 import { sameSignature } from "./slotCache"
 import { shareStructure } from "./structuralShare"
 import type {
+    ConversationEntry,
     ArtifactStatus,
     ChangeData,
     ChangeInstance,
@@ -748,6 +750,26 @@ describe("the conversation's and the checks' words", () => {
         expect(checkStateLabel("failing")).toBe("Failed")
         expect(checkStateLabel("passing")).toBe("Passed")
         expect(checkStateLabel("unknown")).toBe("Unknown")
+    })
+
+    test("each reviewer stands at their latest decision", () => {
+        const entry = (author: string | null, review: ConversationEntry["review"]): ConversationEntry => ({
+            review,
+            comment: {
+                id: `${author}:${review}`, author, body: "", postedAtUnix: 0, url: null,
+                minimizedReason: null, deleted: false,
+            } as ConversationEntry["comment"],
+        })
+        expect(reviewerStates([
+            entry("ada", "changesRequested"), entry("grace", "commented"), entry("me", "approved"),
+            entry(null, "approved"), entry("ada", null), entry("ada", "approved"),
+            entry("ada", "commented"), entry("lin", "approved"), entry("lin", "dismissed"),
+        ], "me")).toEqual([
+            { name: "ada", state: "approved" },
+            { name: "grace", state: "commented" },
+            { name: "lin", state: "dismissed" },
+        ])
+        expect(reviewerStates([], "me")).toEqual([])
     })
 
     test("a review summary's state", () => {

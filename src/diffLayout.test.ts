@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import {
+    NAVIGATOR_WIDTH,
+    NAVIGATOR_WIDTH_STORAGE_KEY,
+    clampNavigatorWidth,
+    navigatorWidthForKey,
+    readStoredNavigatorWidth,
+    storeNavigatorWidth,
     DIFF_LAYOUT_STORAGE_KEY,
     NARROW_FALLBACK_TEXT,
     SPLIT_ENTER_CH,
@@ -782,5 +788,45 @@ describe("modelCopyText across a folded hunk", () => {
         expect(
             modelCopyText(request({ folded, inEffect: "split", namedSide: "new" })),
         ).toBe("one\nTWO\nTHREE\nfour")
+    })
+})
+
+describe("the navigator's width", () => {
+    const storeOf = (value: string | null) => {
+        const held = new Map<string, string>(value === null ? [] : [[NAVIGATOR_WIDTH_STORAGE_KEY, value]])
+        return { getItem: (key: string) => held.get(key) ?? null, setItem: (key: string, next: string) => { held.set(key, next) } }
+    }
+
+    test("a width stays within its bounds", () => {
+        expect(clampNavigatorWidth(10)).toBe(NAVIGATOR_WIDTH.min)
+        expect(clampNavigatorWidth(9999)).toBe(NAVIGATOR_WIDTH.max)
+        expect(clampNavigatorWidth(300.4)).toBe(300)
+        expect(clampNavigatorWidth(Number.NaN)).toBe(NAVIGATOR_WIDTH.initial)
+    })
+
+    test("only a stored whole number is read back, clamped", () => {
+        expect(readStoredNavigatorWidth(storeOf(null))).toBeNull()
+        expect(readStoredNavigatorWidth(storeOf("wide"))).toBeNull()
+        expect(readStoredNavigatorWidth(storeOf("320"))).toBe(320)
+        expect(readStoredNavigatorWidth(storeOf("4000"))).toBe(NAVIGATOR_WIDTH.max)
+        expect(readStoredNavigatorWidth(null)).toBeNull()
+        expect(readStoredNavigatorWidth({ getItem: () => { throw Error("blocked") }, setItem: () => {} })).toBeNull()
+    })
+
+    test("a stored width is read back, and a refused write reports it", () => {
+        const store = storeOf(null)
+        expect(storeNavigatorWidth(333, store)).toBe(true)
+        expect(readStoredNavigatorWidth(store)).toBe(333)
+        expect(storeNavigatorWidth(333, null)).toBe(false)
+        expect(storeNavigatorWidth(333, { getItem: () => null, setItem: () => { throw Error("full") } })).toBe(false)
+    })
+
+    test("the handle's keys step, and jump to either bound", () => {
+        expect(navigatorWidthForKey("ArrowRight", 240)).toBe(240 + NAVIGATOR_WIDTH.step)
+        expect(navigatorWidthForKey("ArrowLeft", 240)).toBe(240 - NAVIGATOR_WIDTH.step)
+        expect(navigatorWidthForKey("ArrowLeft", NAVIGATOR_WIDTH.min)).toBe(NAVIGATOR_WIDTH.min)
+        expect(navigatorWidthForKey("Home", 300)).toBe(NAVIGATOR_WIDTH.min)
+        expect(navigatorWidthForKey("End", 300)).toBe(NAVIGATOR_WIDTH.max)
+        expect(navigatorWidthForKey("a", 300)).toBeNull()
     })
 })
