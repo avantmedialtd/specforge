@@ -5,7 +5,7 @@ import type {
 import { fileKey, type NavigatorReviewBadge } from "./diffFiles"
 import { progressWords, referenceKey, splitThreads } from "./pullRequestView"
 
-export const WORKSPACE_TABS = ["overview", "files", "discussion"] as const
+export const WORKSPACE_TABS = ["overview", "files"] as const
 export type WorkspaceTab = (typeof WORKSPACE_TABS)[number]
 export type WorkspaceSurface = "main" | "detached"
 export interface ReviewJump {
@@ -40,27 +40,35 @@ function storage(): StorageLike | null {
     }
 }
 
-function validPresentation(value: unknown): value is WorkspacePresentation {
-    if (!value || typeof value !== "object") { return false }
-    const item = value as Partial<WorkspacePresentation>
-    if (!WORKSPACE_TABS.some((tab) => tab === item.tab)) { return false }
+/** A stored record as a presentation, or null when it is not one. Discussion
+ * was a tab of its own before Overview absorbed it: a record saved there
+ * reopens at Overview, keeping its file place. */
+function storedPresentation(value: unknown): WorkspacePresentation | null {
+    if (!value || typeof value !== "object") { return null }
+    const item = value as { tab?: unknown; place?: Partial<WorkspacePlace> | null }
+    const tab = item.tab === "discussion" ? "overview" : WORKSPACE_TABS.find((known) => known === item.tab)
+    if (!tab) { return null }
     const place = item.place
-    return place === null || (
-        typeof place === "object" && place !== undefined &&
+    if (place === null) { return { tab, place: null } }
+    return typeof place === "object" && place !== undefined &&
         typeof place.path === "string" && typeof place.head === "string" &&
         typeof place.base === "string" && typeof place.offset === "number" &&
         Number.isFinite(place.offset)
-    )
+        ? { tab, place: { path: place.path, offset: place.offset, head: place.head, base: place.base } }
+        : null
 }
 
 function records(store: StorageLike | null): Map<string, WorkspacePresentation> {
     try {
         const raw: unknown = JSON.parse(store?.getItem(STORAGE_KEY) ?? "null")
         if (!Array.isArray(raw)) { return new Map(memory) }
-        return new Map(raw.filter((entry): entry is [string, WorkspacePresentation] =>
-            Array.isArray(entry) && entry.length === 2 &&
-            typeof entry[0] === "string" && validPresentation(entry[1]),
-        ).slice(-LIMIT))
+        const kept: [string, WorkspacePresentation][] = []
+        for (const entry of raw as unknown[]) {
+            if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string") { continue }
+            const presentation = storedPresentation(entry[1])
+            if (presentation) { kept.push([entry[0], presentation]) }
+        }
+        return new Map(kept.slice(-LIMIT))
     } catch {
         return new Map(memory)
     }

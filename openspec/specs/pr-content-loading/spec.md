@@ -72,7 +72,7 @@ Switching automation off SHALL stop new automatic work of that kind, without dis
 - **THEN** no read starts for that waiting entry
 
 #### Scenario: Leaving Files pauses retained content
-- **WHEN** the reader switches from Files to Discussion while Files remains mounted
+- **WHEN** the reader switches from Files to Overview while Files remains mounted
 - **THEN** its waiting automatic file/image loads do not start
 - **AND** a previously started promise settling does not pump hidden Files work
 

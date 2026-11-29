@@ -16,11 +16,20 @@ export function PullRequestDiscussion({
 }) {
     const shown = threads.filter((thread) => filter === "all" ||
         (filter === "unresolved" && !thread.resolved) || (filter === "outdated" && thread.outdated))
+    const unresolved = threads.filter((thread) => !thread.resolved).length
     return <>
         {children}
         <section className="pull-request-view-section" id="pr-thread-index" tabIndex={-1}>
             <div className="pr-section-toolbar">
-                <h2 className="pull-request-view-heading">Review threads</h2>
+                <h2 className="pull-request-view-heading">
+                    Review threads
+                    {threads.length > 0 && <>
+                        {" "}<span className="pr-section-count">{threads.length}</span>
+                        {unresolved > 0 && <>
+                            {" "}<span className="pr-section-count-note">{unresolved} unresolved</span>
+                        </>}
+                    </>}
+                </h2>
                 <label>Show threads{" "}
                     <select value={filter} onChange={(event) => onFilter(event.currentTarget.value as ThreadFilter)}>
                         <option value="all">All</option>

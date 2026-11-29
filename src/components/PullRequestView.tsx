@@ -331,8 +331,8 @@ export function PullRequestView({
     const [jumpNotice, setJumpNotice] = useState<string | null>(null)
     const [sectionJump, setSectionJump] = useState<string | null>(null)
     const lastThread = useRef<string | null>(null)
-    const goSection = (id: string, tab: "overview" | "discussion") => {
-        workspace.choose(tab)
+    const goSection = (id: string) => {
+        workspace.choose("overview")
         setSectionJump(id)
     }
     useLayoutEffect(() => {
@@ -352,8 +352,9 @@ export function PullRequestView({
     const jumpFinished = useCallback((found: boolean) => {
         setJump(null)
         if (!found) {
-            setJumpNotice("This review item is no longer available. Check the discussion index.")
-            chooseTab("discussion")
+            setJumpNotice("This review item is no longer available. Check the review threads in Overview.")
+            chooseTab("overview")
+            setSectionJump("pr-thread-index")
         }
     }, [chooseTab])
     const hasHeader = headed !== null
@@ -496,17 +497,17 @@ export function PullRequestView({
                     )}
                 </div>
                 <div className="pr-workspace-status">
-                    <button type="button" onClick={() => goSection("pr-checks", "overview")}
+                    <button type="button" onClick={() => goSection("pr-checks")}
                         title={detail ? `Last read ${new Date(detail.readAtUnix * 1000).toLocaleString()}` : undefined}>
                         Checks: {detail ? checkSummary(detail.checks) : headed.checks ? checksLabel(headed.checks) : "Unknown"}
                         {detail && <> <span className="pr-status-caption">last read</span></>}
                     </button>
-                    <button type="button" onClick={() => goSection("pr-reviews", "overview")}>
+                    <button type="button" onClick={() => goSection("pr-reviews")}>
                         {reviewCellTitle(headed.review)}
                     </button>
                     <button type="button" onClick={() => {
                         setThreadFilter("unresolved")
-                        goSection("pr-thread-index", "discussion")
+                        goSection("pr-thread-index")
                     }}>
                         {detail ? detail.threads.filter((thread) => !thread.resolved).length : headed.unresolvedThreads} unresolved threads
                     </button>
@@ -532,10 +533,11 @@ export function PullRequestView({
                             onClick={() => workspace.choose(tab)}
                             onKeyDown={(event) => {
                                 let next: number
-                                if (event.key === "ArrowRight") { next = (index + 1) % 3 }
-                                else if (event.key === "ArrowLeft") { next = (index + 2) % 3 }
+                                const count = WORKSPACE_TABS.length
+                                if (event.key === "ArrowRight") { next = (index + 1) % count }
+                                else if (event.key === "ArrowLeft") { next = (index + count - 1) % count }
                                 else if (event.key === "Home") { next = 0 }
-                                else if (event.key === "End") { next = 2 }
+                                else if (event.key === "End") { next = count - 1 }
                                 else { return }
                                 event.preventDefault()
                                 workspace.choose(WORKSPACE_TABS[next])
@@ -543,11 +545,10 @@ export function PullRequestView({
                                     ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus({ preventScroll: true })
                             }}
                         >
-                            {tab === "overview" ? "Overview" : tab === "files" ? "Files" : "Discussion"}
-                            {detail && tab !== "overview" && (
+                            {tab === "overview" ? "Overview" : "Files"}
+                            {detail && tab === "files" && (
                                 <span className="pr-workspace-tab-count">
-                                    {tab === "files" ? detail.files.length + detail.unlistedFiles :
-                                        detail.conversation.length + detail.threads.length}
+                                    {detail.files.length + detail.unlistedFiles}
                                 </span>
                             )}
                             {tab === "files" && fileTab?.review && (
@@ -608,15 +609,15 @@ export function PullRequestView({
                                     </ul>
                                 </details>}
                             </section>
-                    </div>
-                    </PullRequestLoadingScope>
-                    <PullRequestLoadingScope visible={workspace.tab === "discussion"}>
-                    <div id="pr-panel-discussion" role="tabpanel" aria-labelledby="pr-tab-discussion"
-                        hidden={workspace.tab !== "discussion"} className="pull-request-view-body">
                         <PullRequestDiscussion threads={detail.threads} filter={threadFilter}
                             onFilter={setThreadFilter} onJump={jumpThread}>
                         <section className="pull-request-view-section">
-                            <h2 className="pull-request-view-heading">Conversation</h2>
+                            <h2 className="pull-request-view-heading">
+                                Conversation
+                                {detail.conversation.length > 0 && <>
+                                    {" "}<span className="pr-section-count">{detail.conversation.length}</span>
+                                </>}
+                            </h2>
                             {detail.conversation.length === 0 && <p className="pull-request-view-empty">No conversation yet.</p>}
                             <ol className="pull-request-view-entries">
                                 {detail.conversation.map((entry) => (

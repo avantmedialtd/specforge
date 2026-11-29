@@ -907,8 +907,16 @@ describe("the composer in both native presentations", () => {
             const panels = allElements(container).filter((element) => element.getAttribute("role") === "tabpanel")
             expect(panels.find((panel) => panel.getAttribute("id") === "pr-panel-overview")!.hasAttribute("hidden")).toBe(true)
             expect(panels.find((panel) => panel.getAttribute("id") === "pr-panel-files")!.hasAttribute("hidden")).toBe(false)
-            await fire(tabs[2]!, "onClick", {})
-            expect(tabs[2]!.getAttribute("aria-selected")).toBe("true")
+            // Conversation and the thread index live in Overview: two tabs, one
+            // panel each, and going back reads nothing.
+            expect(tabs.map((tab) => tab.textContent)).toEqual(["Overview", expect.stringContaining("Files")])
+            expect(panels).toHaveLength(2)
+            const overview = panels.find((panel) => panel.getAttribute("id") === "pr-panel-overview")!
+            expect(overview.textContent).toContain("Conversation")
+            expect(overview.textContent).toContain("Review threads")
+            await fire(tabs[0]!, "onClick", {})
+            expect(tabs[0]!.getAttribute("aria-selected")).toBe("true")
+            expect(overview.hasAttribute("hidden")).toBe(false)
             expect(transport.calls.filter((command) => command === "get_pull_request_detail")).toHaveLength(reads)
             for (const write of [
                 "get_review_action_state",

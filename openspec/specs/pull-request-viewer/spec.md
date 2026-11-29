@@ -3,7 +3,9 @@
 ## Purpose
 
 Defines the read-only pull-request viewer. A listed GitHub or BitBucket pull request opens the way a document does: in the center pane at its `/pr/...` address, or in a pull-request window (a browser tab in the browser skin). The view shows the pull request's header signals, description, conversation, checks and review threads. Its changed files render through the `diff-view` renderer. It keeps per-file review progress keyed by what each file's patch was, so a push flags only the files it changed. Detail reads are scoped to pull requests the provider's poller already lists. They share that provider's backoff and an hourly budget, and their results are cached and read on clear triggers rather than on a timer. Pull-request text is untrusted. It renders without raw HTML, scripts or remote fetches, and its links leave only through a checked opener. The window gets a narrow capability, a content-security policy and a sanitised title. The terminal frontend has no pull-request view.
+
 ## Requirements
+
 ### Requirement: Pull-Request View
 
 The **pull-request view** SHALL render one pull request from the detail the application service reads for it (see *Detail Reads Are Scoped to the Snapshot*), and SHALL render its read content the same way in two presentations, in the desktop application and in the browser skin alike:
@@ -15,7 +17,7 @@ The **pull-request view** SHALL render one pull request from the detail the appl
 
 - **a header** naming the pull request by its number, title and repository, with its head and base branch names, and carrying the signals its row shows in its provider's pull-request panel (see the *GitHub Pull-Request Panel* requirement in the `github-pull-requests` capability and the *Pull-Request Panel* requirement in the `bitbucket-pull-requests` capability), expressed as readable actionable summaries under the *Actionable PR Status* requirement in the `pr-review-workspace` capability;
 - **the description**, rendered as untrusted content (see *Pull-Request Content Is Untrusted*), in Overview;
-- **the conversation**, in Discussion: the pull request's own comments and every submitted review summary that has a body, as one list in submission order. A review without a body SHALL add no entry. A comment or review that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason;
+- **the conversation**, in Overview below the checks: the pull request's own comments and every submitted review summary that has a body, as one list in submission order. A review without a body SHALL add no entry. A comment or review that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason;
 - **the checks**, in Overview, each listed by its name and its state, with a link out to its page when its provider gives one. On either host a check SHALL offer a link only for an absolute `http` or `https` URL with a host; a check whose URL is anything else SHALL show no link. The link SHALL open as a link in pull-request content does (see *Desktop Link Opener*): in the desktop application only through `open_pull_request_link`, and in the browser skin in a new opener-isolated tab;
 - **the changed files**, in Files (see *Changed Files in the Pull-Request View*).
 
@@ -45,7 +47,7 @@ The working views, counts and resumption SHALL follow the *PR Working Views and 
 #### Scenario: The conversation follows submission order
 
 - **WHEN** a pull request has a comment posted at 10:00, a review submitted at 10:05 with the body "Looks close", and a comment posted at 10:10
-- **THEN** the conversation in Discussion lists the first comment, the review summary and the second comment, in that order
+- **THEN** the conversation in Overview lists the first comment, the review summary and the second comment, in that order
 
 #### Scenario: A review without a body adds nothing to the conversation
 
@@ -2009,4 +2011,3 @@ The per-file guarantees of *Review Progress* SHALL be unchanged. A mark in fligh
 - **WHEN** a mark is refused because the pull request's head moved
 - **THEN** the refusal shows on the acted-on file only
 - **AND** no other file's section renders again
-
