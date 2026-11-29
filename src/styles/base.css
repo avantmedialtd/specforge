@@ -4608,6 +4608,23 @@ body[data-platform="mac"] .split-pane-far {
     margin-bottom: 0;
 }
 
+/* In the toolbar the layout choice takes the size of the controls beside it,
+   so the row reads as one set. */
+.diff-toolbar .settings-choice {
+    padding: 2px var(--space-2);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+}
+
+/* A host's actions, carried to the trailing edge on the row's one auto
+   margin. */
+.diff-toolbar-trailing {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-left: auto;
+}
+
 .diff-toolbar-note,
 .diff-toolbar-count {
     font-size: var(--text-xs);
@@ -5854,31 +5871,49 @@ body[data-surface="image"] #root {
     align-items: center;
 }
 
+/* The status strip: three signals that each open their Overview section,
+   outlined so they read as controls, then review progress at the trailing
+   edge on the strip's one auto margin. */
 .pr-workspace-status {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2) var(--space-4);
-    padding: 0 var(--space-6) var(--space-3);
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-6) var(--space-3);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
 }
 
-.pr-workspace-status button {
-    padding: var(--space-1) 0;
-    border: 0;
+.pr-status-item {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 2px var(--space-2);
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius);
     background: none;
-    color: var(--text-muted);
+    color: var(--text);
     font: inherit;
-    font-size: var(--text-xs);
+    line-height: 1.4;
+    white-space: nowrap;
     cursor: pointer;
 }
 
-.pr-workspace-status button:hover,
+.pr-status-label {
+    color: var(--text-muted);
+}
+
+.pr-status-item:hover,
 .pr-thread-jump:hover {
     color: var(--text);
     background: var(--surface-2);
 }
 
+.pr-status-item:hover {
+    border-color: var(--border-strong);
+}
+
 .pr-status-caption {
-    margin-left: var(--space-2);
     color: var(--text-faint);
 }
 
@@ -5889,12 +5924,6 @@ body[data-surface="image"] #root {
     flex-wrap: wrap;
     gap: var(--space-2);
     margin-bottom: var(--space-3);
-}
-
-.pr-files-actions {
-    display: flex;
-    justify-content: flex-end;
-    padding: var(--space-3) var(--space-6) 0;
 }
 
 .pr-file-navigation {
@@ -6167,7 +6196,7 @@ body[data-surface="image"] #root {
 @media (pointer: coarse) {
     .pr-workspace-tabs button,
     .pr-workspace-status button,
-    .pr-files-actions button,
+    .diff-toolbar-trailing button,
     .pr-file-navigation button,
     .pr-file-controls button,
     .pr-file-controls input,
@@ -6296,8 +6325,8 @@ body[data-surface="image"] #root {
     box-shadow: var(--shadow-focus);
 }
 
-/* Review progress: the row's one auto margin carries it to the trailing
-   edge, and its digits stay put as the counts change. */
+/* Review progress, in the status strip: the strip's one auto margin carries
+   it to the trailing edge, and its digits stay put as the counts change. */
 .pull-request-view-progress {
     margin-left: auto;
     font-variant-numeric: tabular-nums;
@@ -6869,9 +6898,9 @@ body[data-surface="image"] #root {
 }
 
 /* The changed files take the view's full width, which side by side needs,
-   with commit detail's margin. */
+   on the header rows' horizontal origin. */
 .pull-request-view-files {
-    padding: var(--space-4) var(--space-5) var(--space-5);
+    padding: var(--space-3) var(--space-6) var(--space-5);
 }
 
 /* Review threads, in a file's preamble or after the files. */
@@ -6970,6 +6999,7 @@ body[data-surface="image"] #root {
     position: relative;
     display: inline-flex;
     align-items: center;
+    gap: var(--space-1);
     color: var(--text);
     white-space: nowrap;
     cursor: pointer;

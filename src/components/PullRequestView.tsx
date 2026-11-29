@@ -412,6 +412,21 @@ export function PullRequestView({
     const nextThread = nextCandidate(threadOrder.map((thread) => thread.id),
         new Set(threadOrder.filter((thread) => !thread.resolved).map((thread) => thread.id)), lastThread.current)
 
+    const checkState = detail
+        ? (["failing", "pending", "passing"] as const).find((state) =>
+            detail.checks.some((check) => check.state === state)) ?? null
+        : headed.checks
+    const unresolvedCount = detail
+        ? detail.threads.filter((thread) => !thread.resolved).length : headed.unresolvedThreads
+    const nextThreadControl = detail && (
+        <button type="button" className="pull-request-view-action" disabled={!nextThread}
+            title={nextThread ? undefined : "No unresolved threads"}
+            onClick={() => {
+                const thread = detail.threads.find((item) => item.id === nextThread)
+                if (thread) { jumpThread(thread) }
+            }}>Next unresolved thread →</button>
+    )
+
     const view = (
         <div className="detail-pane pull-request-view" ref={rootRef}>
             {/* The `.detail-identity` the change header is, so in the macOS
@@ -473,6 +488,27 @@ export function PullRequestView({
                         </span>
                     )}
                     {linked && <LinkedChangeName linked={linked} pane={pane} />}
+                </div>
+                <div className="pr-workspace-status">
+                    <button type="button" className="pr-status-item" onClick={() => goSection("pr-checks")}
+                        title={detail ? `Last read ${new Date(detail.readAtUnix * 1000).toLocaleString()}` : undefined}>
+                        <span className={`pull-request-view-check-dot${checkState ? ` pull-request-view-check-dot--${checkState}` : ""}`}
+                            aria-hidden="true" />
+                        <span className="pr-status-label">Checks</span>
+                        <span>{detail ? checkSummary(detail.checks) : headed.checks ? checksLabel(headed.checks) : "Unknown"}</span>
+                        {detail && <span className="pr-status-caption">last read</span>}
+                    </button>
+                    <button type="button" className="pr-status-item" onClick={() => goSection("pr-reviews")}>
+                        <span className="pr-status-label">Reviews</span>
+                        <span>{reviewCellTitle(headed.review)}</span>
+                    </button>
+                    <button type="button" className="pr-status-item" onClick={() => {
+                        setThreadFilter("unresolved")
+                        goSection("pr-thread-index")
+                    }}>
+                        <span className="pr-status-label">Threads</span>
+                        <span>{unresolvedCount} unresolved</span>
+                    </button>
                     {reviewed && (
                         <span className="pull-request-view-progress">
                             {reviewed.viewed}
@@ -495,22 +531,6 @@ export function PullRequestView({
                             )}
                         </span>
                     )}
-                </div>
-                <div className="pr-workspace-status">
-                    <button type="button" onClick={() => goSection("pr-checks")}
-                        title={detail ? `Last read ${new Date(detail.readAtUnix * 1000).toLocaleString()}` : undefined}>
-                        Checks: {detail ? checkSummary(detail.checks) : headed.checks ? checksLabel(headed.checks) : "Unknown"}
-                        {detail && <> <span className="pr-status-caption">last read</span></>}
-                    </button>
-                    <button type="button" onClick={() => goSection("pr-reviews")}>
-                        {reviewCellTitle(headed.review)}
-                    </button>
-                    <button type="button" onClick={() => {
-                        setThreadFilter("unresolved")
-                        goSection("pr-thread-index")
-                    }}>
-                        {detail ? detail.threads.filter((thread) => !thread.resolved).length : headed.unresolvedThreads} unresolved threads
-                    </button>
                 </div>
                 <div className="pr-workspace-tabs" role="tablist" aria-label="Pull request views">
                     {WORKSPACE_TABS.map((tab, index) => (
@@ -633,13 +653,6 @@ export function PullRequestView({
                     <PullRequestLoadingScope visible={workspace.tab === "files"}>
                     <div id="pr-panel-files" role="tabpanel" aria-labelledby="pr-tab-files"
                         hidden={workspace.tab !== "files"}>
-                    <div className="pr-files-actions">
-                        <button type="button" className="pull-request-view-action" disabled={!nextThread}
-                            onClick={() => {
-                                const thread = detail.threads.find((item) => item.id === nextThread)
-                                if (thread) { jumpThread(thread) }
-                            }}>Next unresolved thread →</button>
-                    </div>
                     {workspace.filesMounted && <PullRequestFiles
                         detail={detail}
                         reference={reference}
@@ -650,6 +663,7 @@ export function PullRequestView({
                         jump={jump}
                         onJumpFinished={jumpFinished}
                         initialPath={workspace.initialPath}
+                        actions={nextThreadControl}
                     />}
                     </div>
                     </PullRequestLoadingScope>
@@ -1144,6 +1158,7 @@ export function PullRequestFiles({
     jump = null,
     onJumpFinished,
     initialPath = null,
+    actions = null,
 }: {
     detail: PullRequestDetail
     reference: PullRequestReference
@@ -1154,6 +1169,8 @@ export function PullRequestFiles({
     jump?: ReviewJump | null
     onJumpFinished?: (found: boolean) => void
     initialPath?: string | null
+    /// Host actions for the files toolbar's trailing edge.
+    actions?: ReactNode
 }) {
     const { headCommit: head, baseCommit: base } = detail
     const loading = usePullRequestLoading()
@@ -1358,6 +1375,7 @@ export function PullRequestFiles({
             </button>
             {navigationHint && <span id={fileNavigationHintId} className="sr-only">{navigationHint}</span>}
         </nav>,
+        trailing: actions,
     }
     useLayoutEffect(() => {
         if (!visible || !jump) { return }
@@ -1468,13 +1486,16 @@ export function PullRequestFiles({
 
     return (
         <section className="pull-request-view-files" ref={filesRoot}>
-            <h2 className="pull-request-view-heading">
-                Files changed{" "}
-                <span className="pull-request-view-count">{total}</span>
-            </h2>
+            {/* The Files tab already names the section and its count. */}
+            <h2 className="sr-only">Files changed {total}</h2>
             {unlisted && <p className="pull-request-view-note">{unlisted}</p>}
             {detail.files.length === 0 ? (
-                <p className="pull-request-view-empty">This pull request changes no files.</p>
+                <>
+                    {actions && <div className="diff-toolbar">
+                        <span className="diff-toolbar-trailing">{actions}</span>
+                    </div>}
+                    <p className="pull-request-view-empty">This pull request changes no files.</p>
+                </>
             ) : (
                 <DiffView
                     visible={visible}

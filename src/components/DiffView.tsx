@@ -228,6 +228,8 @@ export interface DiffFileSelection {
     path: string
     onSelect: (path: string) => void
     controls?: ReactNode
+    /// Host actions carried to the toolbar's trailing edge.
+    trailing?: ReactNode
 }
 
 /// A withheld file's read on request, by its key.
@@ -955,6 +957,9 @@ export function DiffView({
                 )}
                 {notShownLabel !== null && (
                     <span className="diff-toolbar-count">{notShownLabel}</span>
+                )}
+                {selection?.trailing && (
+                    <span className="diff-toolbar-trailing">{selection.trailing}</span>
                 )}
             </div>
             <div className="diff-view-body" ref={bodyRef}>
