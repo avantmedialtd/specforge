@@ -286,7 +286,7 @@ pub(crate) fn classify(status: u16, retry_after: Option<&str>) -> Verdict {
 /// Why a refresh left a snapshot unavailable or stale (`bitbucket-pull-requests`:
 /// *Unavailable and Stale Snapshots Carry a Reason*). A closed set, and never
 /// text taken from a reply, an error or a request, so the wire shape does not
-/// depend on a library's wording and the panel owns its sentence. Mirrored in
+/// depend on a library's wording and the frontend owns its sentence. Mirrored in
 /// `src/types.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(

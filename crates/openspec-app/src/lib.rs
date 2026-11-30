@@ -50,8 +50,8 @@ pub use credential_store::{
     OsCredentialStore, BITBUCKET_NAMESPACE, GITHUB_NAMESPACE,
 };
 pub use events::{
-    action_envelope, document_envelope, event_envelope, notice_envelope, PanelMovedPayload,
-    PullRequestProvider, PullRequestProviderChangedPayload, ReviewFileGroupsChangedPayload,
+    action_envelope, document_envelope, event_envelope, notice_envelope, PullRequestProvider,
+    PullRequestProviderChangedPayload, ReviewFileGroupsChangedPayload,
     ReviewSkipPatternsChangedPayload, ServiceNotice, EVENT_APPEARANCE_CHANGED,
     EVENT_DOCUMENT_CHANGED, EVENT_PR_CONTENT_LOADING_CHANGED, EVENT_PULL_REQUEST_PROVIDER_CHANGED,
     EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_FILE_GROUPS_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED,
@@ -66,8 +66,8 @@ pub use pull_request_detail::{
     ReviewState, ReviewThread,
 };
 pub use pull_request_links::{
-    LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRole, PullRequestWorktrees,
-    WorktreePullRequests,
+    LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,
+    PullRequestWorktrees, WorktreePullRequests,
 };
 pub use pull_requests::{ChecksState, PullRequestSummary, PullRequestsStatus, ReviewSummary};
 pub use quota::{ClaudeQuotaState, QuotaHandle, QuotaStatus, QuotaWindow, ScopedQuotaWindow};
@@ -91,7 +91,7 @@ pub use service::{
 };
 pub use settings::{
     AppSettings, Appearance, BitbucketConfig, BitbucketConfigView, ColorScheme, DocumentWidth,
-    GithubConfig, GithubConfigView, PanelPosition, PrContentLoading, PrContentPreference,
+    GithubConfig, GithubConfigView, PrContentLoading, PrContentPreference,
     PullRequestWindowGeometry, ReaderWindowGeometry, SettingsStore, StoredCredentialSource,
     TailscaleConfig, Theme, WebServerConfig, PULL_REQUEST_WINDOW_MIN_HEIGHT,
     PULL_REQUEST_WINDOW_MIN_WIDTH,

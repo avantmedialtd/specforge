@@ -1,5 +1,6 @@
 //! Links between open pull requests and the git worktrees SpecForge tracks
-//! (the `pull-request-worktree-links` capability).
+//! (the `pull-request-worktree-links` capability), and the tracked
+//! repositories each pull request belongs to.
 //!
 //! A local, read-only join: the pull-request snapshots both pollers already
 //! hold, against each tracked repository's worktree branches and upstreams
@@ -9,7 +10,8 @@
 //!
 //! Everything here is pure and tested; `AppService::pull_request_links`
 //! gathers the inputs and calls [`link_pull_requests`]
-//! (`link-pull-requests-to-worktrees` design D1, D6, D7).
+//! (`link-pull-requests-to-worktrees` design D1, D6, D7;
+//! `pull-requests-in-tree` design D1 for the repositories).
 
 use std::path::{Path, PathBuf};
 
@@ -73,14 +75,28 @@ pub struct PullRequestWorktrees {
     pub worktrees: Vec<LinkedWorktree>,
 }
 
+/// A pull request, keyed by its web URL, and the tracked repositories it
+/// belongs to — what the workspace tree needs to list a pull request under a
+/// repository whether or not its branch is checked out there. `repo_ids` is
+/// sorted by path and holds no duplicate, and is empty for a pull request
+/// that belongs to none: the entry is still there, so a reader holding a
+/// newer pull-request list can tell "belongs nowhere" from "not joined yet".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestRepositories {
+    pub url: String,
+    pub repo_ids: Vec<PathBuf>,
+}
+
 /// The links snapshot `get_pull_request_links` serves: the same links seen
 /// from both ends (`pull-request-worktree-links`: *The Pull-Request Links
-/// Snapshot*).
+/// Snapshot*), and each pull request's repositories.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestLinks {
     pub worktrees: Vec<WorktreePullRequests>,
     pub pull_requests: Vec<PullRequestWorktrees>,
+    pub repositories: Vec<PullRequestRepositories>,
 }
 
 // ---- the inputs ----
@@ -125,7 +141,8 @@ const KNOWN_HOSTS: [&str; 4] = [
     "altssh.bitbucket.org",
 ];
 
-/// Whether a remote identity agrees with a pull request's head repository:
+/// Whether a remote identity agrees with a repository a pull request names —
+/// its head repository for a link, either end for membership:
 /// the `owner/name` paths are equal ignoring case, and either the remote's
 /// host is the provider's, or it is an SSH remote on an unrecognised host (an
 /// alias) and the path alone decides. An HTTPS remote on another host — a
@@ -209,13 +226,40 @@ fn is_linked(
             .any(|id| agrees(id, provider, head_repo))
 }
 
+/// Whether pull request `pr` belongs to the repository these remotes are of
+/// (`pull-requests-in-tree` design D1): some remote agrees with the
+/// destination repository — what the reader thinks of as "the repository" —
+/// or with the head repository when the provider reports one, which covers a
+/// clone of one's own fork whose only remote is the fork.
+fn belongs_to(
+    remotes: &[(&str, Option<RemoteIdentity>)],
+    provider: PullRequestProvider,
+    pr: &PullRequestSummary,
+) -> bool {
+    let destination = pr.repo_full_name.as_str();
+    let head = pr.source_repo_full_name.as_str();
+    remotes
+        .iter()
+        .filter_map(|(_, identity)| identity.as_ref())
+        .any(|id| {
+            agrees(id, provider, destination) || (!head.is_empty() && agrees(id, provider, head))
+        })
+}
+
 /// Join the pull requests with the repositories' worktrees
-/// (`pull-request-worktree-links`: *Matching a Pull Request to a Worktree*).
+/// (`pull-request-worktree-links`: *Matching a Pull Request to a Worktree*),
+/// and name the repositories each pull request belongs to ([`belongs_to`]).
 ///
 /// Rows without a web URL or a head repository link nothing, nor do
 /// worktrees without a branch. A pull request's worktrees are ordered main
 /// worktrees first, then by path; a worktree's pull requests keep the input
 /// order; worktrees are listed by path, pull requests in input order.
+///
+/// A row without a web URL belongs to no repository either, the URL being the
+/// key; one without a head repository still belongs by its destination. A
+/// pull request's repositories are sorted by path, each listed once; every
+/// row with a web URL has an entry, an empty one when it belongs to none, and
+/// entries keep the input order.
 pub fn link_pull_requests(
     pull_requests: &[PullRequestInput<'_>],
     repos: &[RepoInput<'_>],
@@ -230,6 +274,9 @@ pub fn link_pull_requests(
         remotes: std::rc::Rc<Vec<(&'a str, Option<RemoteIdentity>)>>,
     }
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
+    // Every repository's parsed remotes, whether or not it has a candidate
+    // worktree: membership asks nothing of the branches.
+    let mut repo_remotes = Vec::new();
     for repo in repos {
         let names: Vec<&str> = repo.remotes.iter().map(|r| r.name.as_str()).collect();
         let remotes = std::rc::Rc::new(
@@ -238,6 +285,7 @@ pub fn link_pull_requests(
                 .map(|r| (r.name.as_str(), parse_remote_url(&r.url)))
                 .collect::<Vec<_>>(),
         );
+        repo_remotes.push((repo.repo_id, remotes.clone()));
         for wt in repo.worktrees {
             let Some(branch) = wt.branch.as_deref() else {
                 continue;
@@ -259,9 +307,24 @@ pub fn link_pull_requests(
 
     let mut by_worktree: Vec<WorktreePullRequests> = Vec::new();
     let mut by_pull_request: Vec<PullRequestWorktrees> = Vec::new();
+    let mut repositories: Vec<PullRequestRepositories> = Vec::new();
     for input in pull_requests {
         let pr = input.row;
-        if pr.url.is_empty() || pr.source_repo_full_name.is_empty() {
+        if pr.url.is_empty() {
+            continue;
+        }
+        let mut repo_ids: Vec<PathBuf> = repo_remotes
+            .iter()
+            .filter(|(_, remotes)| belongs_to(remotes, input.provider, pr))
+            .map(|(repo_id, _)| repo_id.to_path_buf())
+            .collect();
+        repo_ids.sort();
+        repo_ids.dedup();
+        repositories.push(PullRequestRepositories {
+            url: pr.url.clone(),
+            repo_ids,
+        });
+        if pr.source_repo_full_name.is_empty() {
             continue;
         }
         let linked: Vec<&Candidate<'_>> = candidates
@@ -308,6 +371,7 @@ pub fn link_pull_requests(
     PullRequestLinks {
         worktrees: by_worktree,
         pull_requests: by_pull_request,
+        repositories,
     }
 }
 
@@ -847,6 +911,315 @@ mod tests {
         );
     }
 
+    // ------------------------------------------------ repository membership
+
+    const API: &str = "/code/api/.git";
+
+    /// One repository at [`API`] with these remotes and worktrees.
+    fn api_repo<'a>(remotes: &'a [Remote], worktrees: &'a [WorktreeRef]) -> RepoInput<'a> {
+        RepoInput {
+            repo_id: Path::new(API),
+            main_worktree: Path::new("/code/api"),
+            worktrees,
+            remotes,
+        }
+    }
+
+    fn authored(provider: PullRequestProvider, row: &PullRequestSummary) -> PullRequestInput<'_> {
+        PullRequestInput {
+            provider,
+            role: PullRequestRole::Authored,
+            row,
+        }
+    }
+
+    fn membership(url: &str, repo_ids: &[&str]) -> PullRequestRepositories {
+        PullRequestRepositories {
+            url: url.to_string(),
+            repo_ids: repo_ids.iter().map(PathBuf::from).collect(),
+        }
+    }
+
+    /// The repositories of one pull request against one repository at
+    /// [`API`] with no worktree on its branch.
+    fn repositories_for(
+        provider: PullRequestProvider,
+        pr: &PullRequestSummary,
+        remotes: &[Remote],
+    ) -> Vec<PullRequestRepositories> {
+        let worktrees = [wt("/code/api", Some("main"), Some("origin/main"))];
+        let links = link_pull_requests(&[authored(provider, pr)], &[api_repo(remotes, &worktrees)]);
+        assert!(links.pull_requests.is_empty(), "nothing links: {links:?}");
+        links.repositories
+    }
+
+    #[test]
+    fn a_pull_request_belongs_where_a_remote_agrees_with_its_destination() {
+        // From a fork that is not a remote here, into the repository that is:
+        // the destination alone decides, and no branch needs checking out.
+        let from_fork = pr(PR_URL, "acme/api", "ada/api", "fix");
+        assert_eq!(
+            repositories_for(
+                GH,
+                &from_fork,
+                &[remote("origin", "git@github.com:acme/api.git")]
+            ),
+            vec![membership(PR_URL, &[API])]
+        );
+    }
+
+    #[test]
+    fn a_pull_request_belongs_where_a_remote_agrees_with_its_head() {
+        // A clone of one's own fork whose only remote is the fork.
+        let from_fork = pr(PR_URL, "acme/api", "ada/api", "fix");
+        assert_eq!(
+            repositories_for(
+                GH,
+                &from_fork,
+                &[remote("origin", "https://github.com/ada/api.git")]
+            ),
+            vec![membership(PR_URL, &[API])]
+        );
+    }
+
+    #[test]
+    fn a_pull_request_belongs_nowhere_when_no_remote_agrees_with_either_end() {
+        let from_fork = pr(PR_URL, "acme/api", "ada/api", "fix");
+        assert_eq!(
+            repositories_for(
+                GH,
+                &from_fork,
+                &[
+                    remote("origin", "git@github.com:acme/other.git"),
+                    remote("local", "/srv/git/api.git"),
+                ]
+            ),
+            vec![membership(PR_URL, &[])],
+            "an unrelated remote and one with no identity"
+        );
+        assert_eq!(
+            repositories_for(GH, &from_fork, &[]),
+            vec![membership(PR_URL, &[])],
+            "no remote"
+        );
+    }
+
+    #[test]
+    fn a_deleted_head_repository_still_belongs_by_its_destination() {
+        let deleted_fork = pr(PR_URL, "acme/api", "", "fix");
+        let remotes = [remote("origin", "git@github.com:acme/api.git")];
+        // On the branch the pull request names, so only the empty head
+        // repository keeps the worktree from linking.
+        let worktrees = [wt("/code/api", Some("fix"), None)];
+        let links = link_pull_requests(
+            &[authored(GH, &deleted_fork)],
+            &[api_repo(&remotes, &worktrees)],
+        );
+        assert_eq!(links.repositories, vec![membership(PR_URL, &[API])]);
+        assert!(links.pull_requests.is_empty(), "{links:?}");
+        assert!(links.worktrees.is_empty(), "{links:?}");
+        // And an empty head repository adds nothing of its own.
+        assert_eq!(
+            repositories_for(
+                GH,
+                &deleted_fork,
+                &[remote("origin", "git@github.com:ada/api.git")]
+            ),
+            vec![membership(PR_URL, &[])]
+        );
+    }
+
+    #[test]
+    fn a_row_without_a_url_belongs_nowhere() {
+        let no_url = pr("", "acme/api", "acme/api", "feature");
+        assert_eq!(
+            repositories_for(
+                GH,
+                &no_url,
+                &[remote("origin", "git@github.com:acme/api.git")]
+            ),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn membership_needs_the_providers_host_as_a_link_does() {
+        let row = pr(PR_URL, "acme/api", "acme/api", "feature");
+        // Same `owner/name` on the other provider's host, and on an HTTPS
+        // host SpecForge does not recognise: neither agrees.
+        assert_eq!(
+            repositories_for(
+                GH,
+                &row,
+                &[remote("origin", "git@bitbucket.org:acme/api.git")]
+            ),
+            vec![membership(PR_URL, &[])]
+        );
+        assert_eq!(
+            repositories_for(
+                GH,
+                &row,
+                &[remote("origin", "https://gitlab.com/acme/api.git")]
+            ),
+            vec![membership(PR_URL, &[])]
+        );
+        // The provider decides, not the row: the same remote holds the
+        // BitBucket pull request.
+        let bitbucket_url = "https://bitbucket.org/acme/api/pull-requests/7";
+        let bitbucket = pr(bitbucket_url, "acme/api", "acme/api", "feature");
+        assert_eq!(
+            repositories_for(
+                BB,
+                &bitbucket,
+                &[remote("origin", "git@bitbucket.org:acme/api.git")]
+            ),
+            vec![membership(bitbucket_url, &[API])]
+        );
+        // An SSH alias agrees on the path alone, ignoring case.
+        assert_eq!(
+            repositories_for(
+                GH,
+                &row,
+                &[remote("origin", "git@github-work:Acme/API.git")]
+            ),
+            vec![membership(PR_URL, &[API])]
+        );
+    }
+
+    #[test]
+    fn two_clones_are_both_listed_sorted_by_path() {
+        let row = pr(PR_URL, "acme/api", "ada/api", "fix");
+        let upstream = [remote("origin", "git@github.com:acme/api.git")];
+        let fork = [remote("origin", "git@github.com:ada/api.git")];
+        let unrelated = [remote("origin", "git@github.com:acme/web.git")];
+        // Passed out of path order; the second belongs by the head, the
+        // third by the destination, and the first not at all.
+        let repos = [
+            RepoInput {
+                repo_id: Path::new("/code/c/web/.git"),
+                main_worktree: Path::new("/code/c/web"),
+                worktrees: &[],
+                remotes: &unrelated,
+            },
+            RepoInput {
+                repo_id: Path::new("/code/b/api/.git"),
+                main_worktree: Path::new("/code/b/api"),
+                worktrees: &[],
+                remotes: &fork,
+            },
+            RepoInput {
+                repo_id: Path::new("/code/a/api/.git"),
+                main_worktree: Path::new("/code/a/api"),
+                worktrees: &[],
+                remotes: &upstream,
+            },
+        ];
+        let links = link_pull_requests(&[authored(GH, &row)], &repos);
+        assert_eq!(
+            links.repositories,
+            vec![membership(
+                PR_URL,
+                &["/code/a/api/.git", "/code/b/api/.git"]
+            )]
+        );
+    }
+
+    #[test]
+    fn a_repository_is_listed_once_however_many_of_its_remotes_agree() {
+        // The destination and the fork are both remotes of one clone.
+        let from_fork = pr(PR_URL, "acme/api", "ada/api", "fix");
+        let remotes = [
+            remote("origin", "git@github.com:acme/api.git"),
+            remote("ada", "git@github.com:ada/api.git"),
+            remote("mirror", "https://github.com/acme/api.git"),
+        ];
+        assert_eq!(
+            repositories_for(GH, &from_fork, &remotes),
+            vec![membership(PR_URL, &[API])]
+        );
+        // Nor twice when the caller names the repository twice.
+        let links = link_pull_requests(
+            &[authored(GH, &from_fork)],
+            &[api_repo(&remotes, &[]), api_repo(&remotes, &[])],
+        );
+        assert_eq!(links.repositories, vec![membership(PR_URL, &[API])]);
+    }
+
+    #[test]
+    fn a_linked_worktrees_repository_is_among_its_pull_requests_repositories() {
+        // Linked through the upstream rule alone: the only remote is the
+        // fork, and the local branch has another name.
+        let from_fork = pr(PR_URL, "acme/api", "ada/api", "fix");
+        let remotes = [remote("ada", "https://github.com/ada/api.git")];
+        let worktrees = [wt("/code/api-review", Some("ada-fix"), Some("ada/fix"))];
+        let links = link_pull_requests(
+            &[authored(GH, &from_fork)],
+            &[api_repo(&remotes, &worktrees)],
+        );
+        assert_eq!(
+            linked_paths(&links),
+            vec![PathBuf::from("/code/api-review")]
+        );
+        assert_eq!(links.repositories, vec![membership(PR_URL, &[API])]);
+        // And through the branch-name rule, with no upstream at all.
+        let same_repo = pr(PR_URL, "acme/api", "acme/api", "feature");
+        let remotes = [remote("origin", "git@github.com:acme/api.git")];
+        let worktrees = [wt("/code/api", Some("feature"), None)];
+        let links = link_pull_requests(
+            &[authored(GH, &same_repo)],
+            &[api_repo(&remotes, &worktrees)],
+        );
+        assert_eq!(linked_paths(&links), vec![PathBuf::from("/code/api")]);
+        assert_eq!(links.repositories, vec![membership(PR_URL, &[API])]);
+        for linked in &links.pull_requests[0].worktrees {
+            assert!(
+                links.repositories[0].repo_ids.contains(&linked.repo_id),
+                "{links:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repositories_keep_the_input_order_and_list_rows_that_belong_nowhere() {
+        let remotes = [
+            remote("origin", "git@github.com:acme/api.git"),
+            remote("bb", "git@bitbucket.org:acme/api.git"),
+        ];
+        let bitbucket_url = "https://bitbucket.org/acme/api/pull-requests/1";
+        let bitbucket = pr(bitbucket_url, "acme/api", "acme/api", "zeta");
+        let elsewhere = pr(
+            "https://github.com/acme/web/pull/9",
+            "acme/web",
+            "acme/web",
+            "alpha",
+        );
+        let theirs_url = "https://github.com/acme/api/pull/3";
+        let theirs = pr(theirs_url, "acme/api", "ada/api", "alpha");
+        let links = link_pull_requests(
+            &[
+                authored(BB, &bitbucket),
+                authored(GH, &elsewhere),
+                PullRequestInput {
+                    provider: GH,
+                    role: PullRequestRole::ReviewRequested,
+                    row: &theirs,
+                },
+            ],
+            &[api_repo(&remotes, &[])],
+        );
+        assert_eq!(
+            links.repositories,
+            vec![
+                membership(bitbucket_url, &[API]),
+                // Listed, with no repository: a reader can tell it from a
+                // pull request this join has not seen.
+                membership("https://github.com/acme/web/pull/9", &[]),
+                membership(theirs_url, &[API]),
+            ]
+        );
+        assert!(links.pull_requests.is_empty(), "{links:?}");
+    }
+
     #[test]
     fn the_links_are_camel_case_on_the_wire() {
         let links = links_for(
@@ -863,6 +1236,10 @@ mod tests {
             "github"
         );
         assert!(wire["pullRequests"][0]["worktrees"][0]["repoId"].is_string());
+        assert_eq!(
+            wire["repositories"],
+            serde_json::json!([{ "url": PR_URL, "repoIds": ["/code/api/.git"] }])
+        );
         assert_eq!(
             serde_json::to_value(PullRequestRole::ReviewRequested).unwrap(),
             "reviewRequested"

@@ -263,7 +263,7 @@ pub struct TreeRow {
 }
 
 /// The detail pane's line for a header row without OpenSpec. The terminal has
-/// no file browser or pull-request panel, so it says where those live.
+/// no file browser and lists no pull requests, so it says where those live.
 pub const NO_OPENSPEC_DETAIL: &str = "This repository has no OpenSpec folder. Its files and \
      pull requests are browsable in the desktop and web apps.";
 

@@ -1,9 +1,9 @@
 // Address -> WorkspaceTree node path: a pure function built from the exact
-// compositional id helpers `WorkspaceTree.tsx` itself renders (`repoId`,
-// `flatWorkspaceId`, `logicalChangeId`, `changeRowId`) — imported, not
-// reimplemented, so a reveal can never target an id the tree wouldn't
-// recognise (design.md's *Tree reveal is the fiddliest part of the
-// implementation* risk).
+// compositional id helpers `WorkspaceTree.tsx` itself renders with
+// (`src/treeNodeIds.ts`: `repoId`, `flatWorkspaceId`, `logicalChangeId`,
+// `changeRowId`) — imported, not reimplemented, so a reveal can never target
+// an id the tree wouldn't recognise (design.md's *Tree reveal is the fiddliest
+// part of the implementation* risk).
 //
 // Resolution (not re-derivation) does the address -> view lookup: this module
 // calls `resolveAddress` and then classifies the resolved target's
@@ -11,10 +11,16 @@
 // already has to, via the same exported helpers.
 //
 // The path is at most TWO elements, because the tree is two levels: the
-// container row (a repo group or a flat workspace) and the change row beneath
-// it. Which ARTIFACT and which INSTANCE the address names is shown by the
-// change header, not by the tree (`view-routing`: *Navigation Reveal Is
-// Transient*), so no segment below the change row exists to return.
+// container row (a repo group, a flat workspace or an unregistered repository)
+// and the change or pull-request row beneath it. Which ARTIFACT and which
+// INSTANCE the address names is shown by the change header, not by the tree
+// (`view-routing`: *Navigation Reveal Is Transient*), so no segment below the
+// second-level row exists to return.
+//
+// A pull-request address is the one kind that does not resolve against
+// `views`: its row is wherever the tree's pull-request placement lists it
+// (`pullRequestNodePath` in `src/pullRequestTree.ts`), so the caller passes
+// that placement.
 //
 // The path is still built by CONSTRUCTION from each compositional call's own
 // intermediate result, never by splitting the leaf id string on "/" (A2:
@@ -23,12 +29,8 @@
 // directory prefix of another — this very repo's own `.claude/worktrees/<name>`
 // layout is exactly that shape).
 
-import {
-    changeRowId,
-    flatWorkspaceId,
-    logicalChangeId,
-    repoId,
-} from "../components/WorkspaceTree"
+import { pullRequestNodePath, type PullRequestPlacement } from "../pullRequestTree"
+import { changeRowId, flatWorkspaceId, logicalChangeId, repoId } from "../treeNodeIds"
 import type { WorkspaceView } from "../types"
 import type { Address } from "./address"
 import { findViewByRoot, findWorkspaceMatch, resolveAddress } from "./resolve"
@@ -40,7 +42,18 @@ import { findViewByRoot, findWorkspaceMatch, resolveAddress } from "./resolve"
 /// passed to `resolveAddress` here) — the caller
 /// (`App.tsx`) treats `null` as "clear any transient reveal," and the last
 /// element as the node to select/highlight.
-export function addressToNodePath(address: Address, views: WorkspaceView[]): string[] | null {
+///
+/// `pullRequests` is where the tree lists each pull request. A pull-request
+/// address names the row of its first placement there, and nothing when no
+/// placement is passed or none lists it.
+export function addressToNodePath(
+    address: Address,
+    views: WorkspaceView[],
+    pullRequests: PullRequestPlacement | null = null,
+): string[] | null {
+    if (address.kind === "pullRequest") {
+        return pullRequests ? pullRequestNodePath(address, pullRequests) : null
+    }
     const result = resolveAddress(address, views)
     if (result.status !== "resolved" || result.view.kind !== "target") { return null }
     const target = result.view.target

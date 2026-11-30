@@ -1,0 +1,468 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { renderToStaticMarkup } from "react-dom/server"
+import type { PullRequestSnapshot } from "../pullRequestSnapshot"
+import type {
+    ChangeInstance,
+    LogicalChange,
+    PullRequestLinks,
+    PullRequestSummary,
+    WorkspaceView,
+} from "../types"
+import { WorkspaceTree } from "./WorkspaceTree"
+
+// `spec-browser`: *Branch Groups in a Repo Group*, *Pull-Request Rows in the
+// Workspace Tree*, *Other Repositories Section*, *Provider Notices Beneath the
+// Tree*. What the tree decides is `pullRequestTree.ts`'s and is tested there;
+// these render the markup those decisions become, through `react-dom/server`:
+// the groups and their names, which elements are rows and which are not, and
+// what a pull-request row carries. With no `window`, the bundle takes itself
+// for the browser skin, so a title is a link unless a test says otherwise.
+
+const API = "/code/api/.git"
+const API_MAIN = "/code/api"
+const API_WT = "/code/api-wt"
+
+function summary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
+    const id = overrides.id ?? 42
+    const repoFullName = overrides.repoFullName ?? "acme/api"
+    return {
+        id,
+        title: `Pull request ${id}`,
+        repoFullName,
+        sourceRepoFullName: repoFullName,
+        sourceBranch: "feature",
+        destinationBranch: "main",
+        url: `https://github.com/${repoFullName}/pull/${id}`,
+        draft: false,
+        updatedAtUnix: 0,
+        review: { approvals: 2, changesRequested: 0, pending: 1 },
+        openTasks: 0,
+        author: null,
+        checks: null,
+        conflicting: false,
+        unresolvedThreads: 0,
+        ...overrides,
+    }
+}
+
+function github(
+    authored: PullRequestSummary[],
+    reviewRequested: PullRequestSummary[] = [],
+    overrides: Partial<Extract<PullRequestSnapshot, { provider: "github" }>["snapshot"]> = {},
+): PullRequestSnapshot {
+    return {
+        provider: "github",
+        snapshot: {
+            status: "ok",
+            stale: false,
+            fetchedAtUnix: 1,
+            authored,
+            reviewRequested,
+            withheld: 0,
+            ...overrides,
+        },
+    }
+}
+
+function instance(worktreePath: string, branch: string | null, isMainWorktree = false): ChangeInstance {
+    return {
+        worktreePath,
+        branch,
+        isMainWorktree,
+        isDefaultBranch: false,
+        isArchivedHere: false,
+        change: {
+            changeId: "c",
+            title: null,
+            sections: [],
+            totalTasks: 0,
+            completedTasks: 0,
+            artifacts: { proposal: true, design: false, tasks: false, specs: [] },
+            workspace: { uri: worktreePath, name: "c" },
+        },
+        modifiedAt: 0,
+        divergence: null,
+        specCommitState: "committed",
+    }
+}
+
+function repoView(active: LogicalChange[]): WorkspaceView {
+    return {
+        kind: "repo",
+        repoId: API,
+        mainWorktree: API_MAIN,
+        name: "api",
+        defaultBranch: "main",
+        active,
+        displayName: null,
+        color: null,
+        dirty: false,
+        dirtyWorktrees: [],
+        hasUncommittedSpecs: false,
+        worktrees: [API_MAIN, API_WT],
+        hasOpenSpec: true,
+    }
+}
+
+const ON_MAIN: LogicalChange = { name: "fix-cache", instances: [instance(API_MAIN, "main", true)] }
+const ON_FEATURE: LogicalChange = { name: "add-rate-limits", instances: [instance(API_WT, "feature")] }
+
+/// The links as the service answers them: every listed pull request named,
+/// `repositories` under the one registered repository, `elsewhere` under none.
+function links(
+    repositories: PullRequestSummary[],
+    linked: PullRequestSummary[] = [],
+    elsewhere: PullRequestSummary[] = [],
+): PullRequestLinks {
+    return {
+        worktrees: [],
+        pullRequests: linked.map((pr) => ({
+            url: pr.url,
+            worktrees: [{ repoId: API, worktreePath: API_WT, branch: "feature" }],
+        })),
+        repositories: [
+            ...repositories.map((pr) => ({ url: pr.url, repoIds: [API] })),
+            ...elsewhere.map((pr) => ({ url: pr.url, repoIds: [] })),
+        ],
+    }
+}
+
+/// Every pull request the given snapshots list.
+function listedBy(props: {
+    github?: PullRequestSnapshot | null
+    bitbucket?: PullRequestSnapshot | null
+}): PullRequestSummary[] {
+    const rows: PullRequestSummary[] = []
+    if (props.bitbucket?.provider === "bitbucket") { rows.push(...props.bitbucket.snapshot.pullRequests) }
+    if (props.github?.provider === "github") {
+        rows.push(...props.github.snapshot.authored, ...props.github.snapshot.reviewRequested)
+    }
+    return rows
+}
+
+function render(props: {
+    views: WorkspaceView[]
+    github?: PullRequestSnapshot | null
+    bitbucket?: PullRequestSnapshot | null
+    links?: PullRequestLinks | null
+}): string {
+    return renderToStaticMarkup(
+        <WorkspaceTree
+            views={props.views}
+            selectedNodeId={null}
+            onSelect={() => {}}
+            bitbucket={props.bitbucket ?? null}
+            github={props.github ?? null}
+            links={props.links === undefined ? links([], [], listedBy(props)) : props.links}
+            onOpenPullRequest={() => {}}
+            onOpenSettings={() => {}}
+        />,
+    )
+}
+
+/// Every element's opening tag that carries `fragment`, in document order.
+function tags(html: string, fragment: string): string[] {
+    return [...html.matchAll(/<[a-z][^>]*>/g)].map((m) => m[0]).filter((tag) => tag.includes(fragment))
+}
+
+const g = globalThis as unknown as { window?: unknown }
+afterEach(() => {
+    delete g.window
+})
+
+describe("branch groups", () => {
+    const linked = summary({ id: 42, title: "Add rate limits" })
+    const spike = summary({ id: 51, title: "Fix login", sourceBranch: "fix/login" })
+    const html = render({
+        views: [repoView([ON_MAIN, ON_FEATURE])],
+        github: github([linked, spike]),
+        links: links([linked, spike], [linked]),
+    })
+
+    test("each branch is a named group, and its heading is hidden from assistive technology", () => {        expect(tags(html, 'role="group"')).toEqual([
+            '<div class="tree-branch" role="group" aria-label="main">',
+            '<div class="tree-branch" role="group" aria-label="feature">',
+            '<div class="tree-branch" role="group" aria-label="fix/login, not checked out">',
+        ])
+        const headings = tags(html, "tree-branch-heading")
+        expect(headings).toHaveLength(3)
+        for (const heading of headings) {
+            expect(heading).toContain('aria-hidden="true"')
+            expect(heading).not.toContain("role=")
+            expect(heading).not.toContain("tabindex")
+        }
+        expect(html).toContain('<span class="tree-branch-note">not checked out</span>')
+        expect(html.match(/tree-branch-note/g)).toHaveLength(1)
+    })
+
+    test("the tree stays two levels: every row is level 1 or 2, and a heading is not a row", () => {
+        const rows = tags(html, 'role="treeitem"')
+        expect(rows.map((row) => /aria-level="(\d)"/.exec(row)?.[1])).toEqual(["1", "2", "2", "2", "2"])
+        expect(rows.every((row) => !row.includes("tree-branch-heading"))).toBe(true)
+    })
+
+    test("a change and its pull request share a group, the change first", () => {
+        const order = [...html.matchAll(/data-node-id="([^"]+)"/g)].map((m) => m[1])
+        expect(order).toEqual([
+            `repo:${API}`,
+            `repo:${API}/lc:fix-cache`,
+            `repo:${API}/lc:add-rate-limits`,
+            `repo:${API}/pr:github:acme/api#42`,
+            `repo:${API}/pr:github:acme/api#51`,
+        ])
+        const feature = html.slice(html.indexOf('aria-label="feature"'), html.indexOf('aria-label="fix/login'))
+        expect(feature).toContain("lc:add-rate-limits")
+        expect(feature).toContain("pr:github:acme/api#42")
+    })
+
+    test("a single-instance change row names no branch on its line", () => {
+        expect(html).not.toContain("row-worktree")
+    })
+
+    test("the top-level row counts its changes and, beside them, its pull requests", () => {
+        expect(html).toContain('<span class="row-count">2</span>')
+        expect(html).toContain('title="2 pull requests"')
+        expect(html).toContain('<span class="sr-only">2 pull requests</span>')
+    })
+
+    test("a lone default-branch group renders no heading and is still a named group", () => {
+        const lone = render({ views: [repoView([ON_MAIN])], github: github([]) })
+        expect(lone).not.toContain("tree-branch-heading")
+        expect(tags(lone, 'role="group"')).toEqual(['<div class="tree-branch" role="group" aria-label="main">'])
+        expect(lone).not.toContain("pull request")
+    })
+
+    test("a repository with pull requests and no change is an open disclosure row", () => {
+        const only = render({
+            views: [repoView([])],
+            github: github([spike]),
+            links: links([spike]),
+        })
+        const [top] = tags(only, 'role="treeitem"')
+        expect(top).toContain('aria-expanded="true"')
+        expect(only).toContain('<span class="row-count">0</span>')
+        expect(only).toContain('<span class="sr-only">1 pull request</span>')
+        expect(only).toContain("pr:github:acme/api#51")
+        // A repository with neither is a leaf, as before.
+        expect(tags(render({ views: [repoView([])] }), 'role="treeitem"')[0]).not.toContain("aria-expanded")
+    })
+})
+
+describe("pull-request rows", () => {
+    const mine = summary({ id: 42, title: "Add rate limits", checks: "failing", draft: true })
+    const theirs = summary({ id: 43, title: "Review me", author: "ada", destinationBranch: "release/2" })
+    const html = render({
+        views: [repoView([])],
+        github: github([mine], [theirs]),
+        links: links([mine, theirs]),
+    })
+    /// One pull-request row's markup: from its opening tag to the next row's.
+    const rowOf = (source: string, id: number) => {
+        const start = source.lastIndexOf('<div class="tree-row', source.indexOf(`acme/api#${id}"`))
+        const next = source.indexOf('<div class="tree-row', start + 1)
+        return source.slice(start, next === -1 ? undefined : next)
+    }
+
+    test("are level-2 rows that resting focus does not open, with no favorite toggle", () => {
+        const rows = tags(html, "/pr:github")
+        expect(rows).toHaveLength(2)
+        for (const row of rows) {
+            expect(row).toContain('role="treeitem"')
+            expect(row).toContain('aria-level="2"')
+            expect(row).toContain('data-follow-focus="false"')
+            expect(row).toContain("tree-row--two-line")
+            expect(row).toContain("tree-row--glyph")
+            expect(row).not.toContain("aria-disabled")
+            expect(row).not.toContain("aria-expanded")
+        }
+        expect(html).not.toContain("row-favorite")
+        // A change row follows focus: it carries no opt-out.
+        expect(tags(render({ views: [repoView([ON_MAIN])] }), "/lc:")[0]).not.toContain("data-follow-focus")
+    })
+
+    test("line 1 is the glyph and the title; line 2 the number, target, markers, signals and time", () => {
+        const row = rowOf(html, 42)
+        expect(row).toMatch(/<span class="row-glyph" aria-hidden="true"><svg/)
+        expect(row).toContain('<span class="row-pr-number">#42</span>')
+        // Into the repository's default branch, which its top-level row names:
+        // line 2 leaves the target out, and the tooltip still says it.
+        expect(row).not.toContain("row-pr-target")
+        expect(rowOf(html, 43)).toContain(
+            '<span class="row-pr-target" title="Into release/2">→ release/2</span>',
+        )
+        // The signal cells wrap as one unit.
+        expect(row).toMatch(/<span class="row-pr-cells"><span class="pull-request-review/)
+        expect(row).toContain('<span class="pull-request-draft">Draft</span>')
+        expect(row).toContain("✓2 ✗0 ○1")
+        expect(row).toContain('aria-label="Checks failing"')
+        expect(row).toContain('<span class="row-mtime">—</span>')
+        // In that order.
+        const order = ["row-glyph", "row-label", "row-pr-number", "pull-request-draft", "pull-request-review", "pull-request-checks", "row-mtime"]
+        const at = order.map((name) => row.indexOf(name))
+        expect(at.every((index) => index >= 0)).toBe(true)
+        expect([...at].sort((a, b) => a - b)).toEqual(at)
+        // The target, where a row names it, follows the number.
+        const other = rowOf(html, 43)
+        const targetAt = ["row-pr-number", "row-pr-target", "row-pr-review-tag", "pull-request-review"].map((name) => other.indexOf(name))
+        expect(targetAt.every((index) => index >= 0)).toBe(true)
+        expect([...targetAt].sort((a, b) => a - b)).toEqual(targetAt)
+        // Neither its head branch nor its repository is repeated on its lines.
+        expect(row).not.toContain(">feature<")
+        expect(row).not.toContain(">acme/api")
+    })
+
+    test("its tooltip names the provider and owner/repo#number, never the provider's URL", () => {
+        const [row] = tags(html, "acme/api#42")
+        expect(row).toContain('title="Add rate limits\nGitHub pull request acme/api#42\nInto main"')
+        expect(html).not.toContain("https://github.com")
+    })
+
+    test("only a row awaiting review carries the Review tag and its author", () => {
+        expect(rowOf(html, 43)).toContain('<span class="row-pr-review-tag" title="Awaiting your review">Review</span>')
+        expect(rowOf(html, 43)).toContain(">@ada</span>")
+        expect(rowOf(html, 42)).not.toContain("row-pr-review-tag")
+        expect(rowOf(html, 42)).not.toContain("row-pr-author")
+    })
+
+    test("in the browser skin the title links to SpecForge's address, outside the Tab order", () => {
+        expect(html).toContain('<a class="row-link" href="/pr/github/acme/api/42" tabindex="-1">Add rate limits</a>')
+        expect(html.match(/<a /g)).toHaveLength(2)
+    })
+
+    test("on the desktop the row carries no link", () => {
+        g.window = { __TAURI__: {} }
+        const desktop = render({ views: [repoView([])], github: github([mine]), links: links([mine]) })
+        expect(desktop).not.toContain("<a ")
+        expect(desktop).toContain('<span class="row-label">Add rate limits</span>')
+    })
+
+    test("a stale snapshot's rows are de-emphasised, and still rows", () => {
+        const stale = render({
+            views: [repoView([])],
+            github: github([mine], [], { stale: true }),
+            links: links([mine]),
+        })
+        const [row] = tags(stale, "/pr:github")
+        expect(row).toContain("tree-row--stale")
+        expect(row).not.toContain("aria-disabled")
+        expect(tags(html, "/pr:github")[0]).not.toContain("tree-row--stale")
+    })
+
+    test("before the links are read no pull request is listed", () => {
+        const unread = render({ views: [repoView([ON_MAIN])], github: github([mine]), links: null })
+        expect(unread).not.toContain("/pr:")
+        expect(unread).not.toContain("Other repositories")
+        expect(unread).not.toContain("pull request")
+    })
+})
+
+describe("other repositories", () => {
+    const docs = summary({ id: 3, repoFullName: "acme/docs", sourceBranch: "spike", title: "Docs" })
+    const urlLess = summary({ id: 9, title: "No address", url: "" })
+
+    test("an unregistered repository's pull requests sit in a labelled section after the workspaces", () => {
+        const html = render({ views: [repoView([ON_MAIN])], github: github([docs]) })
+        expect(html).toContain('<div class="tree-section" role="group" aria-label="Other repositories">')
+        expect(html).toContain('<div class="tree-section-label" aria-hidden="true">Other repositories</div>')
+        expect(html.indexOf("tree-section")).toBeGreaterThan(html.indexOf("lc:fix-cache"))
+        const [row] = tags(html, 'data-node-id="other:github:acme/docs"')
+        expect(row).toContain('aria-level="1"')
+        expect(row).toContain('aria-expanded="true"')
+        expect(row).toContain('data-grouping="true"')
+        expect(row).toContain("acme/docs on GitHub")
+        expect(html).toContain('<span class="row-provider">GitHub</span>')
+        // No swatch, no change count: only the provider and the pull requests.
+        const other = html.slice(html.indexOf("tree-section"))
+        expect(other).not.toContain("row-swatch")
+        expect(other).not.toContain('<span class="row-count">')
+        expect(other).toContain('<span class="sr-only">1 pull request</span>')
+        // Inside the tree, so the keyboard walks its rows.
+        expect(html.indexOf("tree-section")).toBeLessThan(html.lastIndexOf('role="treeitem"'))
+    })
+
+    test("headings there are always rendered, without the words", () => {
+        const html = render({ views: [repoView([ON_MAIN])], github: github([docs]) })
+        const other = html.slice(html.indexOf("tree-section"))
+        expect(tags(other, "tree-branch")[0]).toBe('<div class="tree-branch" role="group" aria-label="spike">')
+        expect(other).toContain('<span class="tree-branch-name" title="spike">spike</span>')
+        expect(other).not.toContain("not checked out")
+    })
+
+    test("a row without a web URL is listed there, inert, and says so", () => {
+        // Its repository is registered, and it still belongs nowhere.
+        const html = render({ views: [repoView([ON_MAIN])], github: github([urlLess]), links: links([urlLess]) })
+        const [row] = tags(html, "/pr:github:acme/api#9")
+        expect(row).toContain('data-node-id="other:github:acme/api/pr:github:acme/api#9"')
+        expect(row).toContain('aria-disabled="true"')
+        expect(row).toContain("tree-row--inert")
+        expect(row).toContain("It cannot be opened")
+        expect(html).not.toContain("<a ")
+    })
+
+    test("with no workspace registered the empty state is shown and the section follows it", () => {
+        const html = render({ views: [], github: github([docs]) })
+        expect(html).toContain("No workspaces registered")
+        expect(html.indexOf("No workspaces registered")).toBeLessThan(html.indexOf('role="tree"'))
+        expect(html).toContain('data-node-id="other:github:acme/docs"')
+    })
+
+    test("with nothing to list there is no section, and no empty tree", () => {
+        const html = render({ views: [], github: github([]) })
+        expect(html).toContain("No workspaces registered")
+        expect(html).not.toContain('role="tree"')
+        expect(html).not.toContain("Other repositories")
+        expect(render({ views: [repoView([ON_MAIN])], github: github([]) })).not.toContain("tree-section")
+    })
+})
+
+describe("provider notices", () => {
+    test("are a list beneath the tree, outside it, one line per condition", () => {
+        const html = render({
+            views: [repoView([ON_MAIN])],
+            github: github([], [], { withheld: 3 }),
+            bitbucket: {
+                provider: "bitbucket",
+                snapshot: {
+                    status: "unauthenticated",
+                    stale: false,
+                    fetchedAtUnix: null,
+                    pullRequests: [],
+                    skippedWorkspaces: [],
+                    reason: null,
+                },
+            },
+        })
+        const tree = html.slice(html.indexOf('role="tree"'), html.indexOf("<ul"))
+        expect(html.indexOf("<ul")).toBeGreaterThan(html.lastIndexOf('role="treeitem"'))
+        expect(tree).not.toContain("tree-notice")
+        const notices = html.slice(html.indexOf("<ul"))
+        expect(notices).not.toContain("role=")
+        expect(tags(notices, "<li")).toHaveLength(2)
+        // BitBucket's line first, with the way to Settings: an ordinary button.
+        expect(notices.indexOf("BitBucket")).toBeLessThan(notices.indexOf("GitHub"))
+        expect(notices).toContain('<button type="button" class="tree-notice-action">Open Settings</button>')
+        expect(notices.match(/<button/g)).toHaveLength(1)
+        expect(notices).toContain("3 results withheld by GitHub")
+        expect(tags(notices, "tree-notice--withheld")[0]).toContain("single sign-on")
+    })
+
+    test("with nothing to say the list is not rendered at all", () => {
+        for (const html of [
+            render({ views: [repoView([ON_MAIN])] }),
+            render({ views: [repoView([ON_MAIN])], github: github([summary()]), links: links([summary()]) }),
+            render({ views: [], github: github([]) }),
+        ]) {
+            expect(html).not.toContain("tree-notice")
+            expect(html).not.toContain("<ul")
+        }
+    })
+
+    test("a provider's notice shows before the links are read", () => {
+        const html = render({
+            views: [repoView([ON_MAIN])],
+            github: github([], [], { withheld: 1 }),
+            links: null,
+        })
+        expect(html).toContain("1 result withheld by GitHub")
+    })
+})

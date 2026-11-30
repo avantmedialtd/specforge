@@ -127,17 +127,15 @@ pub struct AppSettings {
     /// not: the rail's visibility stays per-surface view state in the frontend.
     #[serde(default = "default_commit_history_enabled")]
     pub commit_history_enabled: bool,
-    /// The opt-in BitBucket pull-request panel: its switch, the write-only
-    /// credential pair, the refresh interval and the side-pane slot it renders
-    /// in. `#[serde(default)]` makes an absent block — every file written
-    /// before the feature existed — load with the feature off. See
-    /// `crate::bitbucket`.
+    /// The opt-in BitBucket pull-request list: its switch, the write-only
+    /// credential pair and the refresh interval. `#[serde(default)]` makes an
+    /// absent block — every file written before the feature existed — load
+    /// with the feature off. See `crate::bitbucket`.
     #[serde(default)]
     pub bitbucket: BitbucketConfig,
-    /// The opt-in GitHub pull-request panel: its switch, the write-only token,
-    /// the refresh interval and its own side-pane slot — a twin of
-    /// [`Self::bitbucket`], independent of it. An absent block loads with the
-    /// feature off. See `crate::github`.
+    /// The opt-in GitHub pull-request list: its switch, the write-only token
+    /// and the refresh interval — a twin of [`Self::bitbucket`], independent
+    /// of it. An absent block loads with the feature off. See `crate::github`.
     #[serde(default)]
     pub github: GithubConfig,
     /// The review skip patterns: the files of a pull request the reader does
@@ -392,38 +390,6 @@ impl<'de> Deserialize<'de> for Appearance {
     }
 }
 
-/// Where a pull-request panel sits: the top or the bottom of either side pane
-/// (`bitbucket-pull-requests`: *Panel Position Is a Persisted Setting*;
-/// `github-pull-requests`: *GitHub Panel Position Is a Persisted Setting*).
-/// Each provider's panel holds its own value. One enum of four values rather
-/// than a `{ side, edge }` pair, so it mirrors into `src/types.ts` as one union
-/// and into Settings as one choice.
-///
-/// Kebab-case on the wire, and every variant is two words — so a dropped
-/// `rename_all` would silently break the union; `wire_shape.rs` pins the four
-/// strings.
-///
-/// [`Deserialize`] is hand-written for exactly the reason [`DocumentWidth`]'s
-/// is: [`SettingsStore::load`] moves a file that fails to parse aside and starts
-/// from the complete defaults, so a strict enum meeting a value from a newer
-/// version (or a hand edit) would take every other preference out of use along
-/// with it. An unrecognised value — or one that is not a string at all — lands
-/// on the default slot instead. As there, the tolerance is read-side only: the next
-/// write replaces an unknown value with the default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PanelPosition {
-    /// Above the workspace tree, in the tree-navigation pane.
-    LeftTop,
-    /// Between the workspace tree and the sidebar footer entrypoints.
-    #[default]
-    LeftBottom,
-    /// Above the commit graph, in the commit-graph rail.
-    RightTop,
-    /// Below the commit graph, in the commit-graph rail.
-    RightBottom,
-}
-
 /// The independently clearable credential persisted by SpecForge. An
 /// environment override can therefore be active while this still reports a
 /// secure or legacy value underneath it.
@@ -468,21 +434,7 @@ enum GithubCredentialTransaction {
     Cleaning { retired: Vec<String> },
 }
 
-impl<'de> Deserialize<'de> for PanelPosition {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Any JSON value is accepted and anything unrecognised becomes the
-        // default slot; see `DocumentWidth` for why this cannot be an error.
-        let value = serde_json::Value::deserialize(deserializer)?;
-        Ok(match value.as_str() {
-            Some("left-top") => Self::LeftTop,
-            Some("right-top") => Self::RightTop,
-            Some("right-bottom") => Self::RightBottom,
-            _ => Self::LeftBottom,
-        })
-    }
-}
-
-/// The opt-in BitBucket pull-request panel's persisted configuration.
+/// The opt-in BitBucket pull-request list's persisted configuration.
 ///
 /// The credential pair lives here, in the user-only settings file beside every
 /// other preference (design D2), and is **write-only** as far as any frontend
@@ -516,9 +468,6 @@ pub struct BitbucketConfig {
     /// floored by the poller so a tiny value can't hammer the API.
     #[serde(default = "default_bitbucket_refresh_secs")]
     pub refresh_secs: u64,
-    /// Which of the four side-pane slots the panel renders in.
-    #[serde(default)]
-    pub panel_position: PanelPosition,
 }
 
 impl Default for BitbucketConfig {
@@ -530,7 +479,6 @@ impl Default for BitbucketConfig {
             active_secure_entries: None,
             credential_transaction: None,
             refresh_secs: default_bitbucket_refresh_secs(),
-            panel_position: PanelPosition::default(),
         }
     }
 }
@@ -545,7 +493,6 @@ impl std::fmt::Debug for BitbucketConfig {
             .field("secure_pair_set", &self.active_secure_entries.is_some())
             .field("credential_transaction", &self.credential_transaction)
             .field("refresh_secs", &self.refresh_secs)
-            .field("panel_position", &self.panel_position)
             .finish()
     }
 }
@@ -561,10 +508,9 @@ pub struct BitbucketConfigView {
     pub active_source: CredentialSource,
     pub stored_source: StoredCredentialSource,
     pub refresh_secs: u64,
-    pub panel_position: PanelPosition,
 }
 
-/// The opt-in GitHub pull-request panel's persisted configuration — the twin
+/// The opt-in GitHub pull-request list's persisted configuration — the twin
 /// of [`BitbucketConfig`], with a single token in place of a username/token
 /// pair (`github-pull-requests-panel` design D6).
 ///
@@ -593,10 +539,6 @@ pub struct GithubConfig {
     /// block missing the key at 0; floored by the poller either way.
     #[serde(default = "default_github_refresh_secs")]
     pub refresh_secs: u64,
-    /// Which of the four side-pane slots the GitHub panel renders in,
-    /// independent of the BitBucket panel's.
-    #[serde(default)]
-    pub panel_position: PanelPosition,
 }
 
 impl Default for GithubConfig {
@@ -607,7 +549,6 @@ impl Default for GithubConfig {
             active_secure_entry: None,
             credential_transaction: None,
             refresh_secs: default_github_refresh_secs(),
-            panel_position: PanelPosition::default(),
         }
     }
 }
@@ -621,7 +562,6 @@ impl std::fmt::Debug for GithubConfig {
             .field("secure_token_set", &self.active_secure_entry.is_some())
             .field("credential_transaction", &self.credential_transaction)
             .field("refresh_secs", &self.refresh_secs)
-            .field("panel_position", &self.panel_position)
             .finish()
     }
 }
@@ -637,7 +577,6 @@ pub struct GithubConfigView {
     pub active_source: CredentialSource,
     pub stored_source: StoredCredentialSource,
     pub refresh_secs: u64,
-    pub panel_position: PanelPosition,
 }
 
 /// The shared reader-window size. Position is deliberately absent: a new reader
@@ -1204,7 +1143,7 @@ impl SettingsStore {
         self.settings.lock().unwrap().chatgpt_quota_refresh_secs
     }
 
-    /// Whether the opt-in BitBucket pull-request panel is enabled (off by
+    /// Whether the opt-in BitBucket pull-request list is enabled (off by
     /// default). Read by the pull-request poller every tick so a toggle takes
     /// effect promptly without restarting it.
     pub fn bitbucket_enabled(&self) -> bool {
@@ -1221,19 +1160,6 @@ impl SettingsStore {
     /// very small value can't hammer the API. Not exposed in Settings.
     pub fn bitbucket_refresh_secs(&self) -> u64 {
         self.settings.lock().unwrap().bitbucket.refresh_secs
-    }
-
-    /// The side-pane slot the pull-request panel renders in.
-    pub fn bitbucket_panel_position(&self) -> PanelPosition {
-        self.settings.lock().unwrap().bitbucket.panel_position
-    }
-
-    /// Record the panel's slot. Announcing the move to windows already open
-    /// (`pull-request-panel-moved`) is the caller's job, on its own transport.
-    pub fn set_bitbucket_panel_position(&self, value: PanelPosition) -> io::Result<()> {
-        self.update(|settings| {
-            settings.bitbucket.panel_position = value;
-        })
     }
 
     /// Replace the BitBucket pair through a recoverable secure-store/settings
@@ -1318,11 +1244,10 @@ impl SettingsStore {
             active_source,
             stored_source,
             refresh_secs: config.refresh_secs,
-            panel_position: config.panel_position,
         }
     }
 
-    /// Whether the opt-in GitHub pull-request panel is enabled (off by
+    /// Whether the opt-in GitHub pull-request list is enabled (off by
     /// default). Read by the GitHub poller every tick so a toggle takes effect
     /// promptly without restarting it.
     pub fn github_enabled(&self) -> bool {
@@ -1339,20 +1264,6 @@ impl SettingsStore {
     /// in Settings.
     pub fn github_refresh_secs(&self) -> u64 {
         self.settings.lock().unwrap().github.refresh_secs
-    }
-
-    /// The side-pane slot the GitHub panel renders in.
-    pub fn github_panel_position(&self) -> PanelPosition {
-        self.settings.lock().unwrap().github.panel_position
-    }
-
-    /// Record the GitHub panel's slot. Announcing the move to windows already
-    /// open (`pull-request-panel-moved`, provider `github`) is the caller's
-    /// job, on its own transport.
-    pub fn set_github_panel_position(&self, value: PanelPosition) -> io::Result<()> {
-        self.update(|settings| {
-            settings.github.panel_position = value;
-        })
     }
 
     /// Replace the GitHub token through a recoverable secure-store/settings
@@ -1419,7 +1330,6 @@ impl SettingsStore {
             active_source,
             stored_source,
             refresh_secs: config.refresh_secs,
-            panel_position: config.panel_position,
         }
     }
 
@@ -2917,15 +2827,9 @@ mod tests {
             .unwrap();
         store.set_bitbucket_enabled(true).unwrap();
         store
-            .set_bitbucket_panel_position(PanelPosition::RightTop)
-            .unwrap();
-        store
             .set_bitbucket_credentials(" ada ".to_string(), " tok ".to_string())
             .unwrap();
         store.set_github_enabled(true).unwrap();
-        store
-            .set_github_panel_position(PanelPosition::RightBottom)
-            .unwrap();
         store.set_github_token(" ghp_tok ".to_string()).unwrap();
         // Off, because on is the default: only the non-default value proves
         // the setter wrote and the getter read.
@@ -2954,7 +2858,6 @@ mod tests {
         assert!(!reloaded.commit_history_enabled());
         assert!(reloaded.bitbucket_enabled());
         assert_eq!(reloaded.bitbucket_refresh_secs(), 120);
-        assert_eq!(reloaded.bitbucket_panel_position(), PanelPosition::RightTop);
         assert_eq!(
             stored_bitbucket_pair(&reloaded),
             Some(("ada".to_string(), "tok".to_string())),
@@ -2962,11 +2865,6 @@ mod tests {
         );
         assert!(reloaded.github_enabled());
         assert_eq!(reloaded.github_refresh_secs(), 120);
-        assert_eq!(
-            reloaded.github_panel_position(),
-            PanelPosition::RightBottom,
-            "independent of the BitBucket slot"
-        );
         assert_eq!(
             stored_github_token(&reloaded).as_deref(),
             Some("ghp_tok"),
@@ -2978,26 +2876,24 @@ mod tests {
         assert_eq!(view.active_source, CredentialSource::Secure);
         assert_eq!(view.stored_source, StoredCredentialSource::Secure);
         assert_eq!(view.refresh_secs, 120);
-        assert_eq!(view.panel_position, PanelPosition::RightBottom);
     }
 
     /// A settings file written before the GitHub feature existed — including
-    /// one that already carries a `bitbucket` block — loads with GitHub off, at
-    /// the default slot, polling every two minutes, with no token.
+    /// one that already carries a `bitbucket` block — loads with GitHub off,
+    /// polling every two minutes, with no token.
     #[test]
-    fn an_absent_github_block_loads_disabled_at_left_bottom() {
+    fn an_absent_github_block_loads_disabled() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         fs::write(
             &path,
-            r#"{"bitbucket": {"enabled": true, "panelPosition": "right-top"}}"#,
+            r#"{"bitbucket": {"enabled": true, "refreshSecs": 300}}"#,
         )
         .unwrap();
 
         let store = SettingsStore::load(path);
 
         assert!(!store.github_enabled());
-        assert_eq!(store.github_panel_position(), PanelPosition::LeftBottom);
         assert_eq!(store.github_refresh_secs(), 120);
         assert_eq!(stored_github_token(&store), None);
         let view = store.github_config_view_with(|_| None);
@@ -3007,7 +2903,7 @@ mod tests {
         assert_eq!(view.stored_source, StoredCredentialSource::None);
         // The neighbouring block is untouched by the new default.
         assert!(store.bitbucket_enabled());
-        assert_eq!(store.bitbucket_panel_position(), PanelPosition::RightTop);
+        assert_eq!(store.bitbucket_refresh_secs(), 300);
     }
 
     /// A `github` block missing `refreshSecs` loads at 120, not at a derived
@@ -3022,39 +2918,6 @@ mod tests {
 
         assert!(store.github_enabled());
         assert_eq!(store.github_refresh_secs(), 120);
-    }
-
-    /// An unknown GitHub slot degrades to the default without disturbing the
-    /// BitBucket block beside it or anything else in the file.
-    #[test]
-    fn unrecognised_github_panel_position_loads_as_left_bottom_and_keeps_its_neighbours() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        fs::write(
-            &path,
-            r#"{
-                "github": { "enabled": true, "refreshSecs": 300, "panelPosition": "floating" },
-                "bitbucket": { "enabled": true, "panelPosition": "right-top" },
-                "identity": { "displayName": "Ada" }
-            }"#,
-        )
-        .unwrap();
-
-        let store = SettingsStore::load(path);
-
-        assert_eq!(store.github_panel_position(), PanelPosition::LeftBottom);
-        assert!(store.github_enabled(), "the switch kept");
-        assert_eq!(store.github_refresh_secs(), 300, "the interval kept");
-        assert_eq!(
-            store.bitbucket_panel_position(),
-            PanelPosition::RightTop,
-            "the BitBucket block kept"
-        );
-        assert_eq!(
-            store.snapshot().identity.display_name.as_deref(),
-            Some("Ada"),
-            "identity kept"
-        );
     }
 
     /// Submitting an empty (or blank) GitHub token clears the stored one.
@@ -3101,8 +2964,7 @@ mod tests {
                 "credentialAvailable": true,
                 "activeSource": "secure",
                 "storedSource": "secure",
-                "refreshSecs": 120,
-                "panelPosition": "left-bottom"
+                "refreshSecs": 120
             })
         );
         assert!(!view.to_string().contains("ghp_s3cret"));
@@ -3112,10 +2974,9 @@ mod tests {
     }
 
     /// A settings file written before the feature existed has no `bitbucket`
-    /// block at all: the feature loads off, at the default slot, with no
-    /// credential stored.
+    /// block at all: the feature loads off, with no credential stored.
     #[test]
-    fn an_absent_bitbucket_block_loads_disabled_at_left_bottom() {
+    fn an_absent_bitbucket_block_loads_disabled() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         fs::write(&path, r#"{"notificationsEnabled": true}"#).unwrap();
@@ -3123,7 +2984,6 @@ mod tests {
         let store = SettingsStore::load(path);
 
         assert!(!store.bitbucket_enabled());
-        assert_eq!(store.bitbucket_panel_position(), PanelPosition::LeftBottom);
         assert_eq!(store.bitbucket_refresh_secs(), 120);
         assert_eq!(stored_bitbucket_pair(&store), None);
         let view = store.bitbucket_config_view_with(|_| None);
@@ -3131,26 +2991,30 @@ mod tests {
         assert!(!view.credential_available);
         assert_eq!(view.active_source, CredentialSource::None);
         assert_eq!(view.stored_source, StoredCredentialSource::None);
-        assert_eq!(view.panel_position, PanelPosition::LeftBottom);
     }
 
-    /// The load-bearing case for `PanelPosition`'s hand-written `Deserialize`,
-    /// asserted on the neighbours for the reason
-    /// `unrecognised_document_width_loads_as_default_and_keeps_its_neighbours`
-    /// gives: a strict enum would not report an unknown slot, it would fail the
-    /// whole parse, move the file aside and take every other preference in it
-    /// out of use.
+    /// The panel position is retired (`pull-requests-in-tree` design D10), and
+    /// no struct here denies unknown fields: a settings file that still
+    /// carries the key in both provider blocks loads with every other field
+    /// intact, whatever the stored value was, and the key is gone from the
+    /// file after the next write.
     #[test]
-    fn unrecognised_panel_position_loads_as_left_bottom_and_keeps_its_neighbours() {
+    fn a_stored_panel_slot_is_ignored_on_load_and_dropped_on_the_next_write() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         fs::write(
             &path,
             r#"{
+                "notificationsEnabled": false,
                 "bitbucket": {
                     "enabled": true,
                     "username": "ada",
                     "refreshSecs": 300,
+                    "panelPosition": "right-top"
+                },
+                "github": {
+                    "enabled": true,
+                    "refreshSecs": 240,
                     "panelPosition": "center-stage"
                 },
                 "favoriteChangeIds": ["repo:/r/main/lc:add-dark-mode"],
@@ -3158,20 +3022,27 @@ mod tests {
             }"#,
         )
         .unwrap();
+        let stored_key = "panelPosition";
 
-        let store = SettingsStore::load(path);
-        let settings = store.snapshot();
+        let store = SettingsStore::load(path.clone());
 
-        assert_eq!(store.bitbucket_panel_position(), PanelPosition::LeftBottom);
-        // The rest of the block survives beside the unknown slot…
-        assert!(store.bitbucket_enabled(), "the switch kept");
-        assert_eq!(store.bitbucket_refresh_secs(), 300, "the interval kept");
         assert_eq!(
-            store.snapshot().bitbucket.username.as_deref(),
+            store.load_outcome(),
+            &SettingsLoad::Loaded,
+            "the file parses; nothing is moved aside"
+        );
+        assert_eq!(dir_entries(dir.path()), ["settings.json"]);
+        let settings = store.snapshot();
+        assert!(store.bitbucket_enabled(), "the BitBucket switch kept");
+        assert_eq!(store.bitbucket_refresh_secs(), 300, "its interval kept");
+        assert_eq!(
+            settings.bitbucket.username.as_deref(),
             Some("ada"),
             "the legacy username kept internally"
         );
-        // …and so does everything outside it.
+        assert!(store.github_enabled(), "the GitHub switch kept");
+        assert_eq!(store.github_refresh_secs(), 240, "its interval kept");
+        assert!(!settings.notifications_enabled, "notifications kept");
         assert_eq!(
             settings.favorite_change_ids,
             vec!["repo:/r/main/lc:add-dark-mode".to_string()],
@@ -3182,6 +3053,23 @@ mod tests {
             Some("Ada"),
             "identity kept"
         );
+        assert!(
+            fs::read_to_string(&path).unwrap().contains(stored_key),
+            "loading alone rewrites nothing"
+        );
+
+        store.set_notifications_enabled(true).unwrap();
+
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains(stored_key), "the key is gone: {raw}");
+        let written: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(written["bitbucket"]["enabled"], true);
+        assert_eq!(written["bitbucket"]["refreshSecs"], 300);
+        assert_eq!(written["bitbucket"]["username"], "ada");
+        assert_eq!(written["github"]["enabled"], true);
+        assert_eq!(written["github"]["refreshSecs"], 240);
+        assert_eq!(written["notificationsEnabled"], true);
+        assert_eq!(written["identity"]["displayName"], "Ada");
     }
 
     /// Submitting an empty token clears the complete stored pair in memory, in
@@ -3261,7 +3149,6 @@ mod tests {
         assert_eq!(json["storedSource"], "secure");
         assert!(json.get("username").is_none(), "no username key: {json}");
         assert_eq!(json["refreshSecs"], 120);
-        assert_eq!(json["panelPosition"], "left-bottom");
         assert_eq!(json["enabled"], false);
     }
 
@@ -3291,7 +3178,7 @@ mod tests {
             &path,
             r#"{
                 "notificationsEnabled": true,
-                "github": { "token": "legacy-token", "panelPosition": "left-bottom" }
+                "github": { "token": "legacy-token" }
             }"#,
         )
         .unwrap();
@@ -3300,9 +3187,7 @@ mod tests {
         let stale = load_with_credentials(path.clone(), &credentials);
 
         first.set_github_token("secure-token".into()).unwrap();
-        stale
-            .set_github_panel_position(PanelPosition::RightTop)
-            .unwrap();
+        stale.set_wsl_poll_interval_secs(42).unwrap();
         first.set_notifications_enabled(false).unwrap();
 
         let durable = load_with_credentials(path.clone(), &credentials);
@@ -3310,7 +3195,7 @@ mod tests {
             stored_github_token(&durable).as_deref(),
             Some("secure-token")
         );
-        assert_eq!(durable.github_panel_position(), PanelPosition::RightTop);
+        assert_eq!(durable.wsl_poll_interval_secs(), 42);
         assert!(!durable.snapshot().notifications_enabled);
         assert_eq!(
             durable.github_config_view_with(|_| None).stored_source,
@@ -3927,32 +3812,6 @@ mod tests {
         assert_eq!(read_settings(&path).github.credential_transaction, None);
     }
 
-    /// Every slot must survive the round trip under the name the frontend
-    /// sends; the tolerant `Deserialize` would otherwise land a misspelt known
-    /// slot on the default without complaint.
-    #[test]
-    fn every_panel_position_round_trips_under_its_wire_name() {
-        for (slot, wire) in [
-            (PanelPosition::LeftTop, "left-top"),
-            (PanelPosition::LeftBottom, "left-bottom"),
-            (PanelPosition::RightTop, "right-top"),
-            (PanelPosition::RightBottom, "right-bottom"),
-        ] {
-            let json = serde_json::to_string(&slot).unwrap();
-            assert_eq!(json, format!("\"{wire}\""), "{slot:?} serializes to {wire}");
-            assert_eq!(
-                serde_json::from_str::<PanelPosition>(&json).unwrap(),
-                slot,
-                "{wire} deserializes back to {slot:?}"
-            );
-        }
-        // A value that is not a string at all is the default slot too.
-        assert_eq!(
-            serde_json::from_str::<PanelPosition>("42").unwrap(),
-            PanelPosition::LeftBottom
-        );
-    }
-
     /// Empty-string normalisation: the clearing setters store `None`, and the
     /// tailscale name/logins trim their input.
     #[test]
@@ -4488,7 +4347,7 @@ mod tests {
             r#"{
                 "notificationsEnabled": false,
                 "documentWidth": "ultrawide",
-                "github": { "enabled": true, "panelPosition": "floating" }
+                "github": { "enabled": true }
             }"#,
         )
         .unwrap();
@@ -4497,7 +4356,6 @@ mod tests {
         let settings = store.snapshot();
         assert!(!settings.notifications_enabled);
         assert!(settings.github.enabled);
-        assert_eq!(settings.github.panel_position, PanelPosition::default());
         assert_eq!(settings.document_width, DocumentWidth::default());
         assert_eq!(dir_entries(dir.path()), ["settings.json"]);
     }

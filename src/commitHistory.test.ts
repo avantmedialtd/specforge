@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import {
     COMMIT_HISTORY_STORAGE_KEY,
-    railHasOccupant,
     readMirroredCommitHistory,
     writeMirroredCommitHistory,
     type CommitHistoryStore,
-    type PanelPlacement,
 } from "./commitHistory"
 
 function fakeStore(initial?: string): CommitHistoryStore & { data: Map<string, string> } {
@@ -64,55 +62,5 @@ describe("the first-paint mirror", () => {
     test("no store at all reads as on and ignores writes", () => {
         expect(readMirroredCommitHistory(null)).toBe(true)
         expect(() => writeMirroredCommitHistory(false, null)).not.toThrow()
-    })
-})
-
-describe("railHasOccupant", () => {
-    const panel = (position: PanelPlacement["position"], present: boolean): PanelPlacement => ({
-        position,
-        present,
-    })
-
-    test("the commit graph alone occupies the rail", () => {
-        expect(railHasOccupant(true, [])).toBe(true)
-    })
-
-    test("history off with nothing else leaves no rail", () => {
-        expect(railHasOccupant(false, [])).toBe(false)
-    })
-
-    test("a present panel in either rail slot occupies it", () => {
-        expect(railHasOccupant(false, [panel("right-top", true)])).toBe(true)
-        expect(railHasOccupant(false, [panel("right-bottom", true)])).toBe(true)
-    })
-
-    test("a panel parked in a rail slot with its feature off does not", () => {
-        expect(railHasOccupant(false, [panel("right-top", false), panel("right-bottom", false)])).toBe(
-            false,
-        )
-    })
-
-    test("a present panel in the sidebar does not", () => {
-        expect(railHasOccupant(false, [panel("left-top", true), panel("left-bottom", true)])).toBe(
-            false,
-        )
-    })
-
-    test("a panel whose position is not yet read does not", () => {
-        expect(railHasOccupant(false, [panel(null, true)])).toBe(false)
-    })
-
-    test("one present rail panel is enough, whatever the other does", () => {
-        expect(railHasOccupant(false, [panel("left-bottom", true), panel("right-bottom", true)])).toBe(
-            true,
-        )
-        expect(railHasOccupant(false, [panel("right-top", false), panel("right-bottom", true)])).toBe(
-            true,
-        )
-    })
-
-    test("with history on the panels do not matter", () => {
-        expect(railHasOccupant(true, [panel("right-top", false)])).toBe(true)
-        expect(railHasOccupant(true, [panel("left-top", true)])).toBe(true)
     })
 })

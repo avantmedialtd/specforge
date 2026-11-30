@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
     getPullRequestLinks,
     onBitbucketPullRequestsUpdated,
@@ -27,16 +27,28 @@ import { useCoalescedRefetch } from "./useCoalescedRefetch"
 /// most one more after a read in flight), the newest reply wins, and a reply
 /// equal to the held snapshot keeps it, so nothing derived from the links
 /// renders again. A failed read leaves the last snapshot in place; before the
-/// first read nothing is linked.
+/// first read nothing is linked, and the hook holds the `EMPTY_LINKS`
+/// placeholder. The first reply always replaces that placeholder, even one
+/// that links nothing, so `linksRead` can say whether the service has answered
+/// (the workspace tree lists no pull request until it has).
 export function usePullRequestLinks(onViewsRead: Subscribe): PullRequestLinks {
     const [links, setLinks] = useState<PullRequestLinks>(EMPTY_LINKS)
     const [sequence] = useState(createRequestSequence)
+    // The snapshot held, beside the state: replies are applied one at a time,
+    // newest wins, so comparing here decides whether to set the state at all.
+    // An equal reply then sets nothing, where a state update that returned its
+    // previous value could still cost the owner one render.
+    const held = useRef(links)
 
     const read = useCallback(
         () =>
-            readLatest(sequence, getPullRequestLinks, (next) =>
-                setLinks((prev) => shareStructure(prev, next)),
-            ),
+            readLatest(sequence, getPullRequestLinks, (reply) => {
+                const next =
+                    held.current === EMPTY_LINKS ? reply : shareStructure(held.current, reply)
+                if (next === held.current) { return }
+                held.current = next
+                setLinks(next)
+            }),
         [sequence],
     )
     const schedule = useCoalescedRefetch(read)

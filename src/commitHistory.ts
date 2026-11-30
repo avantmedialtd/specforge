@@ -1,16 +1,16 @@
-/// The Commit history switch's first-paint mirror, and the rule for whether the
-/// main window has a rail at all (`commit-graph`: *Commit History Can Be Turned
-/// Off*; `spec-browser`: *Rail Exists Only While Occupied*).
+/// The Commit history switch's first-paint mirror (`commit-graph`: *Commit
+/// History Can Be Turned Off*). The switch is also the whole rule for whether
+/// the main window has a rail: the commit graph is the rail's one occupant, so
+/// the rail exists exactly while the switch is on (`spec-browser`: *Rail Exists
+/// Only While Commit History Is On*), and `App` reads the switch for that
+/// directly.
 ///
 /// Kept out of the components for the reason `docWidth.ts` gives in its own
 /// header: this repository has no component-test infrastructure, and a
 /// `src/`-only diff short-circuits the mutation gate, so this module and its
-/// tests are the decision's only automated coverage. Every export is a total
+/// tests are the mirror's only automated coverage. Every export is a total
 /// function of its arguments; the only ambient thing touched is `localStorage`,
 /// and only through the two mirror helpers, which take an injectable store.
-
-import { paneOf } from "./components/PullRequestPanel"
-import type { PanelPosition } from "./types"
 
 /// Where the first-paint mirror lives — beside the rail's own view state
 /// (`specforge.railHidden`, `specforge.railWidth`), though unlike those it
@@ -62,26 +62,4 @@ export function writeMirroredCommitHistory(
     } catch {
         // Deliberately swallowed; see above.
     }
-}
-
-/// One pull-request panel as the rail decision sees it: the slot its setting
-/// names (`null` until read), and whether it renders anything (`panelPresent`).
-export interface PanelPlacement {
-    position: PanelPosition | null
-    present: boolean
-}
-
-/// Whether the main window has a rail at all.
-///
-/// The rail's occupants are the commit graph while the switch is on, and every
-/// pull-request panel that is both positioned in a rail slot AND present —
-/// never one merely positioned there, so a panel parked in a rail slot with its
-/// feature off cannot hold an empty column open. With no occupant the rail is
-/// absent rather than hidden: no pane, no divider, no restore chevron, and its
-/// toggles change nothing.
-export function railHasOccupant(
-    historyOn: boolean,
-    panels: readonly PanelPlacement[],
-): boolean {
-    return historyOn || panels.some((panel) => panel.present && paneOf(panel.position) === "rail")
 }

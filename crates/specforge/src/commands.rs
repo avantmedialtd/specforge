@@ -7,21 +7,20 @@
 
 use crate::events::{
     EVENT_COMMIT_HISTORY_ENABLED_CHANGED, EVENT_DOCUMENT_WIDTH_CHANGED,
-    EVENT_PULL_REQUEST_PANEL_MOVED, EVENT_REVIEW_FILE_GROUPS_CHANGED,
-    EVENT_REVIEW_SKIP_PATTERNS_CHANGED, EVENT_WORKSPACE_PRESENTATION_UPDATED,
+    EVENT_REVIEW_FILE_GROUPS_CHANGED, EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
+    EVENT_WORKSPACE_PRESENTATION_UPDATED,
 };
 use crate::review_confirmation::{self, ReviewConfirmationOutcome};
-use openspec_app::events::{PanelMovedPayload, PullRequestProvider};
 use openspec_app::review_actions::{
     DraftItemInput, DraftMutationRefusal, ReviewActionState, ReviewDecision, ReviewDraft,
 };
 use openspec_app::{
     AppService, Appearance, ArtifactRead, BitbucketConfigView, BitbucketPullRequestsState,
     ChatGptQuotaState, ClaudeQuotaState, DocumentWidth, GithubConfigView, GithubPullRequestsState,
-    IdentityInfo, ImageVersions, LinkResolution, PanelPosition, PrContentLoading,
-    PrContentPreference, PullRequestContentImageOutcome, PullRequestDetailOutcome,
-    PullRequestFileOutcome, PullRequestImageOutcome, PullRequestLinks, PullRequestReference,
-    ReviewProgress, ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
+    IdentityInfo, ImageVersions, LinkResolution, PrContentLoading, PrContentPreference,
+    PullRequestContentImageOutcome, PullRequestDetailOutcome, PullRequestFileOutcome,
+    PullRequestImageOutcome, PullRequestLinks, PullRequestReference, ReviewProgress,
+    ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
 };
 use openspec_app::{FileGroupsOutcome, ReviewFileGroup, ReviewFileGroups};
 use openspec_core::{
@@ -636,7 +635,7 @@ pub fn get_bitbucket_config(
     Ok(settings.bitbucket_config_view())
 }
 
-/// Toggle the opt-in pull-request panel. The background poller re-reads this
+/// Toggle the opt-in BitBucket pull-request tracking. The background poller re-reads this
 /// flag on its next tick (within a couple of seconds), so no explicit restart
 /// is needed.
 ///
@@ -666,28 +665,6 @@ pub fn set_bitbucket_credentials(
         .map_err(|e| e.to_string())
 }
 
-/// Persist the pull-request panel's slot and tell every window about it, so an
-/// open window re-seats the panel without being reopened. Direct-emit rather
-/// than a `CacheEvent`, following [`set_document_width`].
-#[tauri::command]
-pub fn set_bitbucket_panel_position(
-    position: PanelPosition,
-    settings: State<'_, SharedSettings>,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
-    settings
-        .set_bitbucket_panel_position(position)
-        .map_err(|e| e.to_string())?;
-    let _ = app.emit(
-        EVENT_PULL_REQUEST_PANEL_MOVED,
-        PanelMovedPayload {
-            provider: PullRequestProvider::Bitbucket,
-            position,
-        },
-    );
-    Ok(())
-}
-
 /// The latest BitBucket pull-request snapshot; `Disabled` while the feature is
 /// off. The frontend re-reads this on each `bitbucket-pull-requests-updated`
 /// event.
@@ -704,7 +681,7 @@ pub fn get_github_config(settings: State<'_, SharedSettings>) -> Result<GithubCo
     Ok(settings.github_config_view())
 }
 
-/// Toggle the opt-in GitHub panel. The poller re-reads the flag on its next
+/// Toggle the opt-in GitHub pull-request tracking. The poller re-reads the flag on its next
 /// tick, so no explicit restart is needed. Through the service, as
 /// [`set_bitbucket_enabled`] is, for the same reasons.
 #[tauri::command]
@@ -718,27 +695,6 @@ pub fn set_github_enabled(enabled: bool, svc: State<'_, AppService>) -> Result<(
 #[tauri::command]
 pub fn set_github_token(token: String, svc: State<'_, AppService>) -> Result<(), String> {
     svc.set_github_token(token).map_err(|e| e.to_string())
-}
-
-/// Persist the GitHub panel's slot and tell every window, as
-/// [`set_bitbucket_panel_position`] does for its twin.
-#[tauri::command]
-pub fn set_github_panel_position(
-    position: PanelPosition,
-    settings: State<'_, SharedSettings>,
-    app: tauri::AppHandle,
-) -> Result<(), String> {
-    settings
-        .set_github_panel_position(position)
-        .map_err(|e| e.to_string())?;
-    let _ = app.emit(
-        EVENT_PULL_REQUEST_PANEL_MOVED,
-        PanelMovedPayload {
-            provider: PullRequestProvider::Github,
-            position,
-        },
-    );
-    Ok(())
 }
 
 /// The latest GitHub pull-request snapshot; `Disabled` while the feature is

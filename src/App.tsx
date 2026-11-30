@@ -16,13 +16,6 @@ import { DashboardView } from "./components/DashboardView"
 import { DisabledAddressNotice } from "./components/DisabledAddressNotice"
 import { QuotaPill } from "./components/QuotaPill"
 import { ChatGptQuotaPill } from "./components/ChatGptQuotaPill"
-import {
-    PullRequestPanel,
-    paneOf,
-    paneTakesReserve,
-    panelPresent,
-    routePanelMove,
-} from "./components/PullRequestPanel"
 import { EmptyState } from "./components/EmptyState"
 import { LoadFailureBoundary, surfaceResetKey } from "./components/LoadFailureBoundary"
 import type { PaneNavigation } from "./components/PullRequestView"
@@ -32,10 +25,7 @@ import {
     Settings as SettingsIcon,
 } from "./components/icons"
 import {
-    getBitbucketConfig,
-    getGithubConfig,
     isTauri,
-    onPullRequestPanelMoved,
     onOpenSettings,
     onToggleCommitRail,
     onToggleSidebar,
@@ -43,13 +33,14 @@ import {
 } from "./api"
 import { useWorkspaces } from "./hooks/useWorkspaces"
 import { usePullRequestLinks } from "./hooks/usePullRequestLinks"
-import { worktreeDestination } from "./pullRequestLinks"
+import { linksRead, worktreeDestination } from "./pullRequestLinks"
+import { placePullRequests, treePullRequests } from "./pullRequestTree"
 import { useCommitGraph } from "./hooks/useCommitGraph"
 import { useCommitHistoryEnabled } from "./hooks/useCommitHistoryEnabled"
 import { usePullRequestSnapshot } from "./hooks/usePullRequestSnapshot"
 import { usePullRequestProviderFlags } from "./hooks/usePullRequestProviderFlags"
-import { railHasOccupant } from "./commitHistory"
 import { loadMath } from "./mathEngine"
+import { shareStructure } from "./structuralShare"
 import { useAddress } from "./hooks/useAddress"
 import { useAppearanceSync } from "./hooks/useAppearance"
 import { useDocumentWidth } from "./hooks/useDocumentWidth"
@@ -84,7 +75,6 @@ import type {
     FileScope,
     LaidOutCommit,
     PaletteColor,
-    PanelPosition,
     RenderTarget,
     ShipEntry,
     TreeContainer,
@@ -490,80 +480,38 @@ function App() {
     // reads the appearance subscribes to it itself.
     useAppearanceSync()
 
-    // Which of the four side-pane slots each provider's pull-request panel
-    // sits in — one application setting per provider, not view state
-    // (`bitbucket-pull-requests`: *Panel Position Is a Persisted Setting*;
-    // `github-pull-requests`: *GitHub Panel Position Is a Persisted Setting*).
-    // `null` until the setting has been read, so a panel's first frame is
-    // already in its chosen slot rather than flashing through the default
-    // one. A move made anywhere — this window's Settings, another window, a
-    // connected browser skin — arrives as `pull-request-panel-moved` naming
-    // its provider, and re-seats only that panel here.
-    const [bitbucketPosition, setBitbucketPosition] = useState<PanelPosition | null>(null)
-    const [githubPosition, setGithubPosition] = useState<PanelPosition | null>(null)
-    useEffect(() => {
-        let mounted = true
-        getBitbucketConfig()
-            .then((config) => {
-                if (mounted) { setBitbucketPosition(config.panelPosition) }
-            })
-            .catch(() => {
-                if (mounted) { setBitbucketPosition("left-bottom") }
-            })
-        getGithubConfig()
-            .then((config) => {
-                if (mounted) { setGithubPosition(config.panelPosition) }
-            })
-            .catch(() => {
-                if (mounted) { setGithubPosition("left-bottom") }
-            })
-        const unlisten = onPullRequestPanelMoved((payload) => {
-            // Re-seat only the panel the move names; an unparseable SSE
-            // frame routes nowhere rather than throwing in the listener.
-            const move = routePanelMove(payload)
-            if (move?.provider === "github") { setGithubPosition(move.position) }
-            else if (move?.provider === "bitbucket") { setBitbucketPosition(move.position) }
-        })
-        return () => {
-            mounted = false
-            void unlisten.then((u) => u())
-        }
-    }, [])
-
-    // Each provider's pull-request snapshot, read here rather than inside the
-    // panel so whether a panel is present — rendering anything at all, its
-    // feature enabled — is known without mounting it. Presence decides the
-    // height reserve and whether the rail exists (`spec-browser`: *Rail Exists
-    // Only While Occupied*; optional-commit-graph design D3). Positions alone
-    // cannot decide either: a default install has both features off at
-    // `left-bottom` and must lay out exactly as it did without the panels.
-    const bitbucketPanel = usePullRequestSnapshot("bitbucket")
-    const githubPanel = usePullRequestSnapshot("github")
+    // Each provider's pull-request snapshot, read here once for everything
+    // that needs it: the workspace tree lists its rows and says beneath itself
+    // what the provider could not list, and a pull-request address resolves
+    // against it (`spec-browser`: *Pull-Request Rows in the Workspace Tree*,
+    // *Provider Notices Beneath the Tree*).
+    const bitbucketSnapshot = usePullRequestSnapshot("bitbucket")
+    const githubSnapshot = usePullRequestSnapshot("github")
     // Each provider's enabled flag, beside its snapshot: the two inputs a
     // pull-request address resolves against. Read on mount and kept current
     // from the `pull-request-provider-changed` notice, so switching a provider
     // off anywhere re-resolves the address shown here with no reload
     // (`pull-request-viewer`: *Provider Enabled Flags Stay Current*).
     const pullRequestFlags = usePullRequestProviderFlags()
-    const panelStates = [
-        { position: bitbucketPosition, present: panelPresent(bitbucketPanel) },
-        { position: githubPosition, present: panelPresent(githubPanel) },
-    ]
+    // The links as the tree takes them: `null` until the views and the links
+    // have both been read. The links say which repository a pull request
+    // belongs to, so listing any before then would put every one under "Other
+    // repositories" (or under no workspace at all) for a moment.
+    const treeLinks = loading || !linksRead(pullRequestLinks) ? null : pullRequestLinks
 
     // The Commit history switch — one application setting for every surface,
     // unlike the rail's visibility below (`commit-graph`: *Commit History Can
     // Be Turned Off*). It starts from the first-paint mirror, so a window
     // opened with history off never paints the rail and then drops it.
+    //
+    // It is also whether the main window has a rail at all: the commit graph
+    // is the rail's one occupant (`spec-browser`: *Rail Exists Only While
+    // Commit History Is On*). With history off the rail is absent, not hidden —
+    // `far={null}`, so no pane, divider or restore chevron — and its toggles
+    // change nothing. The ref feeds the mount-once toggle handlers below.
     const [commitHistoryEnabled, chooseCommitHistory] = useCommitHistoryEnabled()
-
-    // Whether the main window has a rail at all: the graph while history is
-    // on, else only a present pull-request panel in a rail slot. With no
-    // occupant the rail is absent rather than hidden — `far={null}`, so no
-    // pane, divider or restore chevron — and its toggles change nothing. The
-    // ref feeds the mount-once toggle handlers below.
-    const railOccupied = railHasOccupant(commitHistoryEnabled, panelStates)
-    const railOccupiedRef = useRef(railOccupied)
-    railOccupiedRef.current = railOccupied
+    const railPresentRef = useRef(commitHistoryEnabled)
+    railPresentRef.current = commitHistoryEnabled
 
     // Commit selection is deliberately unaddressed (design.md: commit
     // permalinks are a non-goal — `CommitRenderTarget` keeps its preloaded
@@ -599,9 +547,9 @@ function App() {
         // An absent rail is not hidden — there is nothing to restore — so its
         // toggle changes nothing, not even the remembered visibility; flipping
         // it unseen would bring the rail back hidden for no visible reason
-        // once something occupied it again (design D6).
+        // once commit history was turned on again (design D6).
         const toggleRail = () => {
-            if (railOccupiedRef.current) { setRailHidden((h) => !h) }
+            if (railPresentRef.current) { setRailHidden((h) => !h) }
         }
         if (isTauri() && document.body.dataset.platform === "mac") {
             const unlistens = [
@@ -850,12 +798,12 @@ function App() {
                 ? {
                       address,
                       resolution: resolvePullRequestAddress(address, pullRequestFlags, {
-                          github: githubPanel,
-                          bitbucket: bitbucketPanel,
+                          github: githubSnapshot,
+                          bitbucket: bitbucketSnapshot,
                       }),
                   }
                 : null,
-        [address, pullRequestFlags, githubPanel, bitbucketPanel],
+        [address, pullRequestFlags, githubSnapshot, bitbucketSnapshot],
     )
 
     const centerTarget: RenderTarget | null =
@@ -879,10 +827,41 @@ function App() {
     // Transient*). `null` (home/settings/archive/an unresolved address)
     // clears any prior reveal, returning ancestors to their persisted
     // collapse state. `nodePath` is root-to-leaf inclusive.
-    const nodePath = useMemo(
-        () => (address.kind === "unresolvable" ? null : addressToNodePath(address, views)),
+    //
+    // A pull-request address names the row of its first placement in the tree
+    // (`pullRequestNodePath`), built from the same snapshots and links the
+    // tree lists from. Those are re-read on every provider poll, and a path
+    // that came back equal must stay the very same array: `reveal` focuses its
+    // leaf, so a new array per poll would pull focus out of the pull request
+    // being read and into the tree, on every poll.
+    //
+    // Two memos on purpose. Every other address resolves from the views alone,
+    // and its path must not be rebuilt when a provider is polled: one memo over
+    // both sets of inputs handed an artifact's path a new array on every poll,
+    // and the reveal that followed pulled focus out of the document and reopened
+    // a row the reader had closed.
+    const pullRequestPathRef = useRef<string[] | null>(null)
+    const viewsPath = useMemo(
+        () =>
+            address.kind === "unresolvable" || address.kind === "pullRequest"
+                ? null
+                : addressToNodePath(address, views),
         [address, views],
     )
+    const pullRequestPath = useMemo(() => {
+        if (address.kind !== "pullRequest") { return null }
+        const placement = placePullRequests(
+            views,
+            treePullRequests(bitbucketSnapshot, githubSnapshot),
+            treeLinks,
+        )
+        pullRequestPathRef.current = shareStructure(
+            pullRequestPathRef.current,
+            addressToNodePath(address, views, placement),
+        )
+        return pullRequestPathRef.current
+    }, [address, views, bitbucketSnapshot, githubSnapshot, treeLinks])
+    const nodePath = address.kind === "pullRequest" ? pullRequestPath : viewsPath
     const treeRef = useRef<WorkspaceTreeHandle>(null)
     useEffect(() => {
         treeRef.current?.reveal(nodePath)
@@ -1140,13 +1119,12 @@ function App() {
         })
     }
 
-    // A pull-request row's worktree marker: open the change that worktree
+    // The pull-request view's linked change: open the change that worktree
     // hosts (the most recently modified, when it hosts several), or the
     // repository's file browser when it hosts none. Minted through the same
     // `renderTargetToAddress` as every other navigation, so the instance token
     // and the file-browser scope come out exactly as a tree click's would
-    // (`pull-request-worktree-links`: *Pull-Request Rows Lead to Their
-    // Worktree*).
+    // (`pull-request-viewer`: *Linked Change in the Pull-Request View*).
     const openWorktree = (repoId: string, worktreePath: string) => {
         const target = worktreeDestination(views, repoId, worktreePath)
         if (!target) { return }
@@ -1155,14 +1133,14 @@ function App() {
         // Reset the tree's view state as `handleSelect` does: going to the
         // address already shown fires no address change, so a stale
         // "nothing selected" (a change with no artifact, clicked in the
-        // tree) would otherwise stay up and the marker would seem inert.
+        // tree) would otherwise stay up and the control would seem inert.
         setEmptyChange(false)
         setClickedNodeId(null)
         go(next)
     }
 
-    // A pull-request row's or header chip's click, Enter or Space: show the
-    // pull request in the center pane, at the address built from its row
+    // A pull-request tree row's or header chip's click, Enter or Space: show
+    // the pull request in the center pane, at the address built from its row
     // (`pull-request-viewer`: *Opening a Pull Request Like a Document*). Not
     // `api.ts`'s `openPullRequest`, which opens the provider's page. The
     // tree's view state is reset first, as `openWorktree` resets it, since
@@ -1178,18 +1156,24 @@ function App() {
     }
 
     // What the center pane's pull-request view may do that its window may not:
-    // lead to its linked change, as the worktree marker does, and to Settings ›
-    // Integrations. Only these leave the pull request, each through `go` with
-    // one history entry, so Back returns to it; nothing within it navigates
-    // (`view-routing`: *Pull-Request Addresses*).
+    // lead to its linked change, and to Settings › Integrations (where a
+    // credentials notice beneath the tree leads too). Only these leave the
+    // pull request, each through `go` with one history entry, so Back returns
+    // to it; nothing within it navigates (`view-routing`: *Pull-Request
+    // Addresses*).
+    const openIntegrationSettings = () => go({ kind: "settings", group: "integrations" })
     const pullRequestPane: PaneNavigation = {
         openWorktree,
-        openSettings: () => go({ kind: "settings", group: "integrations" }),
+        openSettings: openIntegrationSettings,
     }
 
     const selectedSha = selectedCommit?.commit.id ?? null
 
-    const graphRail = (
+    // The far pane (`spec-browser`: *Rail Exists Only While Commit History Is
+    // On*): the commit graph while history is on, and `null` while it is off, which
+    // `SplitPane` already renders as no pane, no divider and no restore
+    // chevron.
+    const rail = commitHistoryEnabled ? (
         <GraphRail
             repoId={graphRepoId}
             graph={graph}
@@ -1199,66 +1183,7 @@ function App() {
             onSelectCommit={handleSelectCommit}
             onLoadMore={() => setGraphLimit((l) => l + GRAPH_PAGE)}
         />
-    )
-    // In a rail slot a panel shares the far pane with the graph: a flex column
-    // in which each panel takes its bounded height at one edge and the graph's
-    // box absorbs the rest (`spec-browser`: *Side Panes Host the Pull-Request
-    // Panel*). With no panel positioned in the rail it renders exactly as
-    // before, with no wrapper.
-    const panelInRail = paneOf(bitbucketPosition) === "rail" || paneOf(githubPosition) === "rail"
-    // The height reserve for the tree and the graph applies only while a panel
-    // that is actually rendering sits in their pane (design D9).
-    const sidebarReserve = paneTakesReserve("sidebar", panelStates)
-    const railReserve = paneTakesReserve("rail", panelStates)
-    // Each slot renders BitBucket's panel then GitHub's, so two panels sharing
-    // a slot always stack in that order.
-    const panelsAt = (slot: PanelPosition) => (
-        <>
-            {bitbucketPosition === slot && (
-                <PullRequestPanel
-                    provider="bitbucket"
-                    active={address.kind === "pullRequest" ? address : null}
-                    panel={bitbucketPanel}
-                    onOpenPullRequest={openPullRequest}
-                    links={pullRequestLinks}
-                    onOpenWorktree={openWorktree}
-                />
-            )}
-            {githubPosition === slot && (
-                <PullRequestPanel
-                    provider="github"
-                    active={address.kind === "pullRequest" ? address : null}
-                    panel={githubPanel}
-                    onOpenPullRequest={openPullRequest}
-                    links={pullRequestLinks}
-                    onOpenWorktree={openWorktree}
-                />
-            )}
-        </>
-    )
-    // The far pane (`spec-browser`: *Rail Exists Only While Occupied*). With no
-    // occupant it is `null`, which `SplitPane` already renders as no pane, no
-    // divider and no restore chevron. With history off only panels occupy it:
-    // they stack in slot order with no graph between the slots and may use the
-    // rail's full height (`.rail-column--no-graph`; design D8).
-    const rail = !railOccupied ? null : !commitHistoryEnabled ? (
-        <div className="rail-column rail-column--no-graph">
-            {panelsAt("right-top")}
-            {panelsAt("right-bottom")}
-        </div>
-    ) : panelInRail ? (
-        <div className="rail-column">
-            {panelsAt("right-top")}
-            <div
-                className={`rail-column-graph${railReserve ? " rail-column-graph--reserve" : ""}`}
-            >
-                {graphRail}
-            </div>
-            {panelsAt("right-bottom")}
-        </div>
-    ) : (
-        graphRail
-    )
+    ) : null
 
     // Turning history on from Settings also shows the rail on THIS surface:
     // the reader just asked for it, and a remembered hidden state would leave
@@ -1302,18 +1227,22 @@ function App() {
                             <DashboardIcon width={18} height={18} />
                             <span>Dashboard</span>
                         </button>
-                        {panelsAt("left-top")}
-                        <div
-                            className={`sidebar-tree${sidebarReserve ? " sidebar-tree--reserve" : ""}`}
-                        >
+                        {/* The sidebar's scroll area: the tree, with each
+                            repository's pull requests among its rows, and the
+                            provider notices beneath it. */}
+                        <div className="sidebar-tree">
                             <WorkspaceTree
                                 ref={treeRef}
                                 views={views}
                                 selectedNodeId={selectedNodeId}
                                 onSelect={handleSelect}
+                                bitbucket={bitbucketSnapshot}
+                                github={githubSnapshot}
+                                links={treeLinks}
+                                onOpenPullRequest={openPullRequest}
+                                onOpenSettings={openIntegrationSettings}
                             />
                         </div>
-                        {panelsAt("left-bottom")}
                         <button
                             className={`sidebar-footer-button${showArchive ? " active" : ""}`}
                             onClick={() =>

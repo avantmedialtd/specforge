@@ -244,7 +244,7 @@ const surfacesForText = ["--bg", "--surface", "--surface-2", "--surface-3"]
 const rowSurfaces: Array<[string, string]> = [
     ["--selection-fill", "the selected row"],
     ["--selection-fill-hover", "a hovered selected row"],
-    ["--accent-tint", "a hovered panel row"],
+    ["--accent-tint", "a hovered sidebar entry"],
     ["--ok-tint", "a completed row"],
 ]
 

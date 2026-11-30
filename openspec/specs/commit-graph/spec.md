@@ -3,12 +3,14 @@
 ## Purpose
 
 Defines the commit-graph rail: the third, resizable right-hand pane of the main window that renders a faithful `git log --all` graph — lanes, branch/merge topology, ref decorations, and local-calendar day separators — for the repository owning the current tree selection, together with the commit-detail view (metadata, git trailers, changed-file list, diff) that a selected commit renders in the centre pane. It owns the `get_commit_graph` / `get_commit_detail` / `get_commit_diff` command surface and its guarantees across every frontend: reads confined to registered repositories, commit references passed as injection-safe non-option arguments, refresh within the watcher's debounce window, no git work while the rail is hidden, and strictly read-only operation with no OpenSpec semantics in the graph. The Dashboard's today-scoped, author-coloured per-workspace graphs are the separate `commit-garden` capability.
+
 ## Requirements
+
 ### Requirement: Commit-Graph Rail Pane
 
-While commit history is on (see the *Commit History Can Be Turned Off* requirement), the main window SHALL present the commit graph in a rail: a third, resizable pane positioned to the far right of the tree and detail panes. The rail SHALL render the commit graph of the repository that owns the current tree selection. The rail SHALL be hideable and restorable by the user (see the *Side-Pane Visibility Toggles* requirement in the `spec-browser` capability); while visible it behaves as specified here. While commit history is off, the commit graph is neither rendered nor one of the rail's occupants, and the rail exists only while a pull-request panel occupies it (see the *Rail Exists Only While Occupied* requirement in the `spec-browser` capability).
+While commit history is on (see the *Commit History Can Be Turned Off* requirement), the main window SHALL present the commit graph in a rail: a third, resizable pane positioned to the far right of the tree and detail panes. The rail SHALL render the commit graph of the repository that owns the current tree selection. The rail SHALL be hideable and restorable by the user (see the *Side-Pane Visibility Toggles* requirement in the `spec-browser` capability); while visible it behaves as specified here. While commit history is off, the commit graph is not rendered and the rail is absent (see the *Rail Exists Only While Commit History Is On* requirement in the `spec-browser` capability).
 
-When the current tree selection belongs to a git repository, the rail SHALL render that repository's graph. When the selection is a non-git (flat) workspace, or when no node is selected, the rail SHALL render an empty placeholder state and SHALL NOT error. As the tree selection moves between nodes belonging to different repositories, the rail SHALL re-target to the newly selected repository.
+When the current tree selection belongs to a git repository, the rail SHALL render that repository's graph. When the selection is a non-git (flat) workspace, or when no node is selected, the rail SHALL render an empty placeholder state and SHALL NOT error. As the tree selection moves between nodes belonging to different repositories, the rail SHALL re-target to the newly selected repository. A pull-request row shown selected because the address names its pull request (see the *Pull-Request Rows in the Workspace Tree* requirement in the `spec-browser` capability) is not a tree selection in this sense: while the detail pane shows a pull request the rail SHALL render the empty placeholder, whichever repository's group holds that row.
 
 While the rail is hidden, the application SHALL NOT perform commit-graph reads (git subprocess work) on the rail's behalf: hiding the rail suspends graph fetching, and re-targeting the rail's repository while hidden SHALL cost nothing. Restoring the rail SHALL fetch and render the graph for the repository that owns the current tree selection at that moment.
 
@@ -50,6 +52,12 @@ The divider between the detail pane and the rail SHALL be draggable to resize th
 - **WHEN** commit history is on and the rail is hidden while the tree selection belongs to repository A
 - **AND** the user moves the selection to repository B and then restores the rail
 - **THEN** the rail fetches and renders repository B's graph
+
+#### Scenario: A pull request leaves the rail on its placeholder
+
+- **WHEN** commit history is on and the user opens a pull request whose row sits in a git repository's group
+- **THEN** that row is shown selected in the tree
+- **AND** the rail renders the empty placeholder state, not that repository's graph
 
 ### Requirement: Faithful Commit Graph Rendering
 
@@ -416,9 +424,9 @@ The application SHALL offer a single, application-wide *Commit history* switch t
 
 The switch SHALL be presented in Settings in both the desktop application and the served web UI. It is not a desktop-only setting within the meaning of the *Desktop-Only Settings Are Hidden in the Web UI* requirement in the `web-ui` capability. Changing it SHALL take effect in main windows that are already open, without reopening or reloading them. The change SHALL be announced as a dedicated event rather than as a variant of the cache-event stream, so that no existing consumer of that stream in any frontend gains a case it must ignore. The event SHALL be delivered on both the desktop and the browser event transports.
 
-While the switch is off, the commit graph SHALL NOT be rendered, and the application SHALL NOT perform commit-graph reads (git subprocess work) on its behalf, whatever the tree selection. This is the guarantee the *Commit-Graph Rail Pane* requirement gives a hidden rail. The commit graph is then not an occupant of the rail (see the *Rail Exists Only While Occupied* requirement in the `spec-browser` capability). Turning the switch on SHALL fetch and render the graph of the repository that owns the current tree selection at that moment.
+While the switch is off, the commit graph SHALL NOT be rendered, and the application SHALL NOT perform commit-graph reads (git subprocess work) on its behalf, whatever the tree selection. This is the guarantee the *Commit-Graph Rail Pane* requirement gives a hidden rail. The rail is then absent, since the commit graph is its one occupant (see the *Rail Exists Only While Commit History Is On* requirement in the `spec-browser` capability). Turning the switch on SHALL fetch and render the graph of the repository that owns the current tree selection at that moment.
 
-A main window SHALL reflect the switch from its first frame. It SHALL NOT render the commit graph, or a rail that the graph alone would occupy, and then remove it once the stored value has been retrieved. The application settings SHALL remain the authoritative store. Because retrieving them is asynchronous, the switch SHALL additionally be mirrored in a store the frontend can read synchronously at startup, written on every change. The mirror SHALL be treated as a first-paint hint and never as the source of truth: once the authoritative value is available it SHALL be reconciled against the mirror, so a value changed by another instance of the application corrects itself rather than persisting. When no mirror is available (a first run, or a cleared store) a main window SHALL start with the switch on.
+A main window SHALL reflect the switch from its first frame. It SHALL NOT render the commit graph, or the rail, and then remove it once the stored value has been retrieved. The application settings SHALL remain the authoritative store. Because retrieving them is asynchronous, the switch SHALL additionally be mirrored in a store the frontend can read synchronously at startup, written on every change. The mirror SHALL be treated as a first-paint hint and never as the source of truth: once the authoritative value is available it SHALL be reconciled against the mirror, so a value changed by another instance of the application corrects itself rather than persisting. When no mirror is available (a first run, or a cleared store) a main window SHALL start with the switch on.
 
 Turning the switch on from Settings SHALL show the rail on the surface where it was turned on, even if the rail had been hidden there (see the *Side-Pane Visibility Toggles* requirement in the `spec-browser` capability). Every other surface SHALL keep its own rail visibility.
 
@@ -450,7 +458,7 @@ The terminal frontend SHALL NOT consult the switch. Its commit graph is a screen
 
 #### Scenario: A window opened with history off never paints the graph
 
-- **WHEN** the switch is off and no pull-request panel occupies the rail
+- **WHEN** the switch is off
 - **AND** a main window is opened on a surface that last saw the switch off
 - **THEN** no frame of that window renders the commit graph or the rail
 
@@ -505,4 +513,3 @@ A refresh SHALL NOT present the rail's loading state while a graph is on screen.
 - **WHEN** a graph is on screen and a ref change triggers a refresh
 - **THEN** the rail keeps showing the current graph until the refreshed one replaces it
 - **AND** the loading state is not shown
-

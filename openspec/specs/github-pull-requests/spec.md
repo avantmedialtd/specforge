@@ -2,42 +2,44 @@
 
 ## Purpose
 
-Defines the opt-in GitHub pull-request panel for SpecForge, the structural twin of the BitBucket one (see the `bitbucket-pull-requests` capability): a background poller in the headless app layer that sends one read-only GraphQL query, fixed at build time, to `https://api.github.com/graphql` on each refresh and lists the viewer's open authored pull requests and those awaiting their review; a single write-only token stored in the application settings and overridable from `GH_TOKEN` then `GITHUB_TOKEN`; the row signals the query carries (review summary, checks, conflicts, unresolved conversations, author); the GitHub-shaped failure classification (rate limits signalled by headers, bodies and 200 errors, a missing scope, withheld results) with its capped backoff; the snapshot's own cache event; the two-section panel rendered in one of four persisted side-pane slots, independent of the BitBucket panel's; how a row is opened on each transport; the privacy posture; and the terminal frontend's deliberate toggle-only stance.
+Defines opt-in GitHub pull-request tracking for SpecForge, the structural twin of BitBucket's (see the `bitbucket-pull-requests` capability): a background poller in the headless app layer that sends one read-only GraphQL query, fixed at build time, to `https://api.github.com/graphql` on each refresh and lists the viewer's open authored pull requests and those awaiting their review; a single write-only token stored in the application settings and overridable from `GH_TOKEN` then `GITHUB_TOKEN`; the row signals the query carries (review summary, checks, conflicts, unresolved conversations, author); the GitHub-shaped failure classification (rate limits signalled by headers, bodies and 200 errors, a missing scope, withheld results) with its capped backoff; the snapshot's own cache event; the rows and notices the workspace tree renders from it, a row awaiting the viewer's review marked as such; how a row is opened on each transport; the privacy posture; and the terminal frontend's deliberate toggle-only stance.
+
 ## Requirements
+
 ### Requirement: Opt-in GitHub Pull-Request Tracking
 
-The system SHALL provide a "GitHub pull requests" feature that is disabled by default and controlled by a persisted `github.enabled` setting, independent of the BitBucket pull-request feature (see the *Opt-in Pull-Request Tracking* requirement in the `bitbucket-pull-requests` capability): either, both or neither MAY be enabled. Token resolution, polling and the GitHub pull-request panel SHALL be active only while the setting is enabled. Disabling the setting SHALL stop polling and remove the GitHub panel from every frontend that renders it, without a restart, and SHALL leave the BitBucket panel as it was.
+The system SHALL provide a "GitHub pull requests" feature that is disabled by default and controlled by a persisted `github.enabled` setting, independent of the BitBucket pull-request feature (see the *Opt-in Pull-Request Tracking* requirement in the `bitbucket-pull-requests` capability): either, both or neither MAY be enabled. Token resolution, polling and GitHub's rows and notices in the workspace tree (see *GitHub Pull Requests in the Workspace Tree*) SHALL be active only while the setting is enabled. Disabling the setting SHALL stop polling and remove those rows and notices from every frontend that renders them, without a restart, and SHALL leave BitBucket's rows and notices as they were.
 
 #### Scenario: Disabled by default on first run
 
 - **WHEN** a user opens SpecForge with no prior `github` settings block
-- **THEN** the feature is off, no GitHub panel is rendered, no token is read, and no request is made to GitHub
+- **THEN** the feature is off, no GitHub pull-request row or notice is rendered, no token is read, and no request is made to GitHub
 
 #### Scenario: Enabling starts tracking
 
 - **WHEN** the user enables the setting
-- **THEN** the system begins polling and renders the GitHub panel once a snapshot is available
+- **THEN** the system begins polling and lists the snapshot's pull requests in the workspace tree once a snapshot is available
 
 #### Scenario: Disabling stops tracking
 
 - **WHEN** the user disables the setting
-- **THEN** the system stops polling, collapses the GitHub snapshot to the disabled state, and the GitHub panel disappears from the desktop and the browser skin
+- **THEN** the system stops polling, collapses the GitHub snapshot to the disabled state, and GitHub's rows and notices disappear from the desktop and the browser skin
 
 #### Scenario: The two providers are independent
 
 - **WHEN** the BitBucket feature is enabled and the GitHub feature is disabled
-- **THEN** the BitBucket panel renders and no request is made to GitHub
-- **AND** enabling GitHub afterwards adds the GitHub panel without changing the BitBucket one
+- **THEN** the workspace tree lists BitBucket's pull requests and no request is made to GitHub
+- **AND** enabling GitHub afterwards adds GitHub's rows without changing BitBucket's
 
 ### Requirement: The GitHub Token Is Stored Write-Only
 
 The native desktop Settings view SHALL accept a single GitHub token and SHALL save a newly submitted non-empty token in the operating system credential store under SpecForge's GitHub namespace. The secure write and atomic settings update SHALL form one reported rollback-safe transaction: only the versioned secure entry identified as active by committed non-secret settings metadata is eligible, and a newly staged entry SHALL NOT become eligible until settings activates it and removes the plaintext token field. Setting an empty token SHALL clear both the active secure entry and any legacy plaintext value through the same rollback-safe boundary. Any failed save, replacement or clear SHALL leave the previously resolved and stored credential state and write authority unchanged, and no operation SHALL report success while only half applied. Interrupted staging and cleanup SHALL recover as specified by *The Settings File Is Saved Atomically and in Order*. The browser transport SHALL expose no token setter or clearer.
 
-Legacy settings containing a plaintext token SHALL remain readable for list, detail, file and image reads, but that source SHALL NOT authorise a pull-request review write (see the *Current State Authorises Every Draft and Submission Boundary* requirement in the `pull-request-actions` capability). No command on any transport SHALL return a token. The configuration getter SHALL report only whether a credential is available, its active source (`environment`, `secure`, `legacy` or `none`) and its independently clearable stored source (`secure`, `legacy` or `none`), together with the enabled flag, refresh interval and panel position. Thus an environment override MAY be active while native Settings still reports an underlying stored entry that its clear action can remove.
+Legacy settings containing a plaintext token SHALL remain readable for list, detail, file and image reads, but that source SHALL NOT authorise a pull-request review write (see the *Current State Authorises Every Draft and Submission Boundary* requirement in the `pull-request-actions` capability). No command on any transport SHALL return a token. The configuration getter SHALL report only whether a credential is available, its active source (`environment`, `secure`, `legacy` or `none`) and its independently clearable stored source (`secure`, `legacy` or `none`), together with the enabled flag and refresh interval. Thus an environment override MAY be active while native Settings still reports an underlying stored entry that its clear action can remove.
 
 Credential resolution SHALL preserve this order, skipping an absent or empty source: `GH_TOKEN`, then `GITHUB_TOKEN`, then the active operating-system credential-store entry named by settings, then the legacy plaintext setting. When none yields a token the snapshot SHALL be unauthenticated. A durable resolution for a review-action boundary SHALL recover any credential transaction and read current settings under the settings inter-process lock rather than trust this process's older in-memory secure-source metadata. Review actions SHALL accept an environment or secure-store credential only after the action capability's fingerprint, actor, snapshot, commit and decision checks succeed.
 
-The Settings copy SHALL state that a classic token needs the `repo` scope to see private repositories and that this scope permits the bounded review writes SpecForge performs after confirmation; that a fine-grained token needs read access required by the pull-request viewer and read/write pull-request access to submit reviews; that a read-only token can still power the panel and viewer but not review actions; that a token must be authorised for each organisation enforcing single sign-on; that `gh auth token` prints a token the GitHub CLI already holds; and where a GitHub token is created.
+The Settings copy SHALL state that a classic token needs the `repo` scope to see private repositories and that this scope permits the bounded review writes SpecForge performs after confirmation; that a fine-grained token needs read access required by the pull-request viewer and read/write pull-request access to submit reviews; that a read-only token can still power the pull-request list and viewer but not review actions; that a token must be authorised for each organisation enforcing single sign-on; that `gh auth token` prints a token the GitHub CLI already holds; and where a GitHub token is created.
 
 #### Scenario: The token is never read back
 
@@ -138,7 +140,7 @@ $$\text{requests per refresh} = 1$$
 #### Scenario: Missing viewer identity leaves reads available
 
 - **WHEN** the poll response can be parsed into rows but carries no stable viewer id
-- **THEN** those rows remain available to the panel and pull-request viewer
+- **THEN** those rows remain available to the workspace tree and the pull-request viewer
 - **AND** every review-action capability on them is unavailable
 
 #### Scenario: A team review request is listed
@@ -241,12 +243,12 @@ A successful reply that carries usable `data` together with errors SHALL still b
 #### Scenario: A plain 403 is a credential problem
 
 - **WHEN** a reply is HTTP 403 with no `Retry-After` header, a non-zero or absent `x-ratelimit-remaining`, and a body reporting no rate limit
-- **THEN** the snapshot is unauthenticated and the panel points to Settings
+- **THEN** the snapshot is unauthenticated and GitHub's notice beneath the workspace tree points to Settings
 
 #### Scenario: A missing scope is a credential problem
 
 - **WHEN** a reply is HTTP 200 with no `data` and an error of type `INSUFFICIENT_SCOPES`
-- **THEN** the snapshot is unauthenticated and the panel points to Settings
+- **THEN** the snapshot is unauthenticated and GitHub's notice beneath the workspace tree points to Settings
 
 #### Scenario: Withheld entries are counted, not fatal
 
@@ -272,11 +274,11 @@ The deferral a rate-limited reply causes SHALL be a **deadline** that belongs to
 - the **GraphQL deadline**, set by a rate-limited reply to the poller's query or to a detail read's GraphQL query;
 - the **REST deadline**, set by a rate-limited reply to a detail read's files request that does not report a secondary rate limit, whether or not it names its resource (`x-ratelimit-resource: core`).
 
-A rate-limited reply that reports a secondary rate limit, to any of these requests, SHALL set both deadlines. The poller SHALL send nothing before the GraphQL deadline, whichever request set it. It SHALL NOT wait on the REST deadline, on the viewer's hourly detail budget or on the viewer's reads in flight, so a REST quota spent by other tools on the same token, or a spent detail budget, never stalls the panel. A detail read's reply SHALL NOT change the snapshot: a rate-limited one only sets deadlines, and its other outcomes belong to the read (see the *GitHub Detail Reads* requirement in the `pull-request-viewer` capability).
+A rate-limited reply that reports a secondary rate limit, to any of these requests, SHALL set both deadlines. The poller SHALL send nothing before the GraphQL deadline, whichever request set it. It SHALL NOT wait on the REST deadline, on the viewer's hourly detail budget or on the viewer's reads in flight, so a REST quota spent by other tools on the same token, or a spent detail budget, never stalls the lists the workspace tree shows. A detail read's reply SHALL NOT change the snapshot: a rate-limited one only sets deadlines, and its other outcomes belong to the read (see the *GitHub Detail Reads* requirement in the `pull-request-viewer` capability).
 
 $$\text{send}_{\text{poller}}(t) \implies \text{enabled} \;\wedge\; t \ge \text{deadline}_{\text{GraphQL}}$$
 
-Both deadlines SHALL survive disabling and re-enabling the feature and saving a token: neither event SHALL reset them. Re-enabling the feature while the GraphQL deadline holds SHALL publish and announce an unavailable snapshot at once, as a rate-limited refresh with no previous rows does, and the first refresh SHALL then wait out the deadline. The panel and any pull-request address therefore say that GitHub is unavailable rather than loading.
+Both deadlines SHALL survive disabling and re-enabling the feature and saving a token: neither event SHALL reset them. Re-enabling the feature while the GraphQL deadline holds SHALL publish and announce an unavailable snapshot at once, as a rate-limited refresh with no previous rows does, and the first refresh SHALL then wait out the deadline. GitHub's notice beneath the workspace tree and any pull-request address therefore say that GitHub is unavailable rather than loading.
 
 #### Scenario: Periodic refresh
 
@@ -286,7 +288,7 @@ Both deadlines SHALL survive disabling and re-enabling the feature and saving a 
 #### Scenario: Offline keeps the last snapshot
 
 - **WHEN** a refresh fails with a transport error and a previous snapshot with rows exists
-- **THEN** the panel continues to show the previous rows of both sections, de-emphasised as stale
+- **THEN** the workspace tree continues to show the previous rows of both lists, de-emphasised as stale
 
 #### Scenario: A tiny interval is floored
 
@@ -324,7 +326,7 @@ Both deadlines SHALL survive disabling and re-enabling the feature and saving a 
 #### Scenario: A deadline survives switching the feature off and on
 
 - **WHEN** the GraphQL deadline is 600 seconds ahead and the user disables the feature and then enables it again
-- **THEN** an unavailable snapshot is published and announced at once, and the panel shows its unavailable line
+- **THEN** an unavailable snapshot is published and announced at once, and GitHub's notice beneath the workspace tree says that it is unavailable
 - **AND** the poller sends no request until the deadline passes
 
 #### Scenario: Saving a token keeps the deadline
@@ -334,7 +336,7 @@ Both deadlines SHALL survive disabling and re-enabling the feature and saving a 
 
 ### Requirement: The GitHub Snapshot Is Announced on the Cache Stream
 
-A changed GitHub snapshot SHALL be announced by a `github-pull-requests-updated` event carrying no payload, derived from its own cache-event variant so it reaches the desktop forwarder and the browser skin's event stream through the one shared envelope mapping. Frontends SHALL re-read the snapshot through `get_github_pull_requests` on receipt. An unchanged snapshot SHALL NOT be announced; a new fetch time alone is not a change. A GitHub refresh SHALL NOT cause the BitBucket panel to re-read its snapshot.
+A changed GitHub snapshot SHALL be announced by a `github-pull-requests-updated` event carrying no payload, derived from its own cache-event variant so it reaches the desktop forwarder and the browser skin's event stream through the one shared envelope mapping. Frontends SHALL re-read the snapshot through `get_github_pull_requests` on receipt. An unchanged snapshot SHALL NOT be announced; a new fetch time alone is not a change. A GitHub refresh SHALL NOT cause a frontend to re-read the BitBucket snapshot.
 
 #### Scenario: A refresh that changes nothing is silent
 
@@ -345,80 +347,11 @@ A changed GitHub snapshot SHALL be announced by a `github-pull-requests-updated`
 
 - **WHEN** the GitHub snapshot changes while the browser skin is connected
 - **THEN** the browser skin receives `github-pull-requests-updated` over its event stream and re-reads the GitHub snapshot
-- **AND** the BitBucket panel does not re-read its own
-
-### Requirement: GitHub Pull-Request Panel
-
-When the feature is enabled, the desktop application and the browser skin SHALL render a GitHub pull-request panel: a collapsible section whose header names GitHub, shows the number of authored rows and the number of review-requested rows, and carries a disclosure control. Its body SHALL list the authored rows under a "Yours" heading and the review-requested rows under a "To review" heading, each in snapshot order; a section with no rows SHALL NOT be rendered.
-
-Each row SHALL show the repository, the title, the head and base branch, the review cell (approvals, changes requested, pending, in that order, with an "unknown" treatment when the summary is absent), a checks indicator when the row has a checks state — distinguishing passing, failing and pending, with the state in words in its tooltip and accessible label — a conflict marker when the row is conflicting, the number of unresolved conversations when non-zero, a draft marker when the pull request is a draft, and the updated time relative to now. Rows in the "To review" section SHALL also show the author's login.
-
-A stale snapshot SHALL be rendered de-emphasised. When the snapshot is unauthenticated or unavailable, the body SHALL show one quiet line stating which, and the unauthenticated line SHALL point to Settings. When both lists are empty the body SHALL show one quiet line stating there is nothing open and nothing to review. When the snapshot's withheld count is non-zero, the header's tooltip SHALL say how many results GitHub withheld, that an organisation may require the token to be authorised for single sign-on, and that a fine-grained token sees only the one account or organisation it was created for; it SHALL NOT be rendered as an error. The panel's accessible name SHALL name GitHub, so it is distinguishable from the BitBucket panel's. When the feature is disabled the panel SHALL NOT be rendered at all.
-
-The collapsed-or-expanded state SHALL be per-viewer frontend view state kept separately from the BitBucket panel's, persisted like pane visibility and never stored in application settings; a collapsed panel SHALL keep its one-line header so both counts stay visible. The body SHALL be bounded in height and scroll internally (see the *Side Panes Host the Pull-Request Panel* requirement in the `spec-browser` capability).
-
-#### Scenario: Two sections with their own rows
-
-- **WHEN** the snapshot holds two authored rows and one review-requested row
-- **THEN** the header shows the counts two and one
-- **AND** the body shows a "Yours" section with two rows and a "To review" section with one row showing its author
-
-#### Scenario: An empty section is omitted
-
-- **WHEN** the snapshot holds authored rows and no review-requested rows
-- **THEN** only the "Yours" section is rendered
-
-#### Scenario: Rows render the GitHub signals
-
-- **WHEN** a row has failing checks, is conflicting, and has two unresolved conversations
-- **THEN** it shows a failing checks indicator whose tooltip says the checks are failing, a conflict marker, and the count two for conversations
-
-#### Scenario: No checks renders no indicator
-
-- **WHEN** a row has no checks state
-- **THEN** no checks indicator is rendered for it
-
-#### Scenario: Nothing open and nothing to review
-
-- **WHEN** the snapshot is ok and both lists are empty
-- **THEN** the header shows zero for both counts and the body shows a single quiet line
-
-#### Scenario: Withheld results are explained on request
-
-- **WHEN** the snapshot's withheld count is three
-- **THEN** the header's tooltip states that three results were withheld and mentions single-sign-on authorisation
-- **AND** no error treatment is rendered
-
-#### Scenario: Collapsing is independent of the BitBucket panel
-
-- **WHEN** both panels are rendered and the user collapses the GitHub panel and reloads
-- **THEN** the GitHub panel is still collapsed with both counts visible
-- **AND** the BitBucket panel's collapsed state is unchanged
-
-### Requirement: GitHub Panel Position Is a Persisted Setting
-
-The GitHub panel's position SHALL be a persisted `github.panelPosition` setting drawn from the same four values as the BitBucket panel's — `left-top`, `left-bottom`, `right-top`, `right-bottom` — with the default `left-bottom`, independent of the BitBucket panel's position. It SHALL be chosen in Settings in both the desktop application and the browser skin, SHALL survive a restart, and SHALL NOT be stored per window. A change SHALL be announced by the `pull-request-panel-moved` event carrying `{ provider: "github", position }` on both event transports, so windows already open re-seat the GitHub panel without reopening and leave the BitBucket panel where it is. A stored value the running version does not recognise SHALL load as the default and SHALL NOT fail the load of the settings as a whole.
-
-#### Scenario: A chosen position survives a restart
-
-- **WHEN** the user selects `right-bottom` for GitHub and restarts the application
-- **THEN** the GitHub panel renders below the commit rail from the first frame
-
-#### Scenario: A move re-seats only the GitHub panel
-
-- **WHEN** the GitHub position is changed while another window or a connected browser skin is open
-- **THEN** that window re-seats the GitHub panel without being reopened
-- **AND** the BitBucket panel stays in its own slot
-
-#### Scenario: An unknown position degrades to the default
-
-- **WHEN** the settings file carries a GitHub panel position the running version does not recognise
-- **THEN** the GitHub panel renders at `left-bottom`
-- **AND** every other setting in the file loads intact
+- **AND** it does not re-read the BitBucket snapshot
 
 ### Requirement: Opening a GitHub Pull Request
 
-Activating a GitHub row, in either list, SHALL open the pull request in SpecForge by the same rule as a BitBucket row (see the *Opening a Pull Request* requirement in the `bitbucket-pull-requests` capability):
+Activating a GitHub row of the workspace tree (see *GitHub Pull Requests in the Workspace Tree*), authored or review-requested, SHALL open the pull request in SpecForge by the same rule as a BitBucket row (see the *Opening a Pull Request* requirement in the `bitbucket-pull-requests` capability):
 
 - **A click, Enter or Space** SHALL show the pull request in the main window's center pane at its pull-request address, `/pr/github/<owner>/<repo>/<number>`, adding a history entry (see the *Pull-Request Addresses* requirement in the `view-routing` capability).
 - **A click held with the platform's new-window modifier** — Cmd on macOS, Ctrl elsewhere — SHALL open the pull request in its own window: a desktop window in the desktop application, a browser tab in the browser skin. A window or tab already open for that pull request SHALL be brought to the front and focused rather than a second opened, and the gesture SHALL leave the launching view unchanged. The modifier SHALL be selected by platform: on macOS a Ctrl-click is the secondary click, and SHALL open nothing.
@@ -429,7 +362,7 @@ The pull request's web page SHALL open from the "Open on GitHub" control in the 
 
 #### Scenario: A review-requested row opens on the desktop
 
-- **WHEN** the user clicks a row in the "To review" section in the desktop application
+- **WHEN** the user clicks a row carrying the "Review" tag in the desktop application
 - **THEN** the center pane shows that pull request at its address `/pr/github/<owner>/<repo>/<number>`
 - **AND** the view's header offers "Open on GitHub", which opens the pull request's web page in the system browser without navigating the window
 
@@ -442,7 +375,7 @@ The pull request's web page SHALL open from the "Open on GitHub" control in the 
 
 #### Scenario: A modifier click opens a pull-request window on the desktop
 
-- **WHEN** an artifact is displayed and the user clicks a row in the "Yours" section of the desktop application holding Cmd on macOS or Ctrl elsewhere
+- **WHEN** an artifact is displayed and the user clicks the row of one of their own pull requests in the desktop application holding Cmd on macOS or Ctrl elsewhere
 - **THEN** the pull request opens in its own window
 - **AND** the center pane still shows the artifact, and the navigation history is unchanged
 
@@ -558,7 +491,7 @@ Embedded description/comment images SHALL be a separate, credentialless content 
 
 ### Requirement: The Terminal Frontend Does Not Render the GitHub Panel
 
-The terminal frontend SHALL expose the GitHub enabled toggle on its Settings screen (see the *Terminal Settings Screen* requirement in the `terminal-ui` capability) but SHALL NOT start the GitHub poller and SHALL NOT render a pull-request list. The terminal frontend SHALL load a settings file carrying a `github` block without error.
+The terminal frontend SHALL expose the GitHub enabled toggle on its Settings screen (see the *Terminal Settings Screen* requirement in the `terminal-ui` capability) but SHALL NOT start the GitHub poller and SHALL NOT render pull requests: its tree holds no pull-request row, no "Other repositories" section and no provider notice. The terminal frontend SHALL load a settings file carrying a `github` block without error.
 
 #### Scenario: The terminal loads the settings block
 
@@ -569,7 +502,7 @@ The terminal frontend SHALL expose the GitHub enabled toggle on its Settings scr
 
 - **WHEN** the user flips the GitHub pull-requests toggle on the terminal's Settings screen
 - **THEN** `github.enabled` is written to the shared application settings
-- **AND** the terminal itself still renders no pull-request list
+- **AND** the terminal itself still renders no pull-request row
 
 ### Requirement: GitHub Connection Reuse
 
@@ -613,3 +546,97 @@ Reuse SHALL NOT relax any part of the *GitHub Privacy and Safety* requirement:
 - **WHEN** the poller sends its query 60 seconds after the previous GitHub request
 - **THEN** the query opens a new connection rather than reusing the idle one
 
+### Requirement: GitHub Pull Requests in the Workspace Tree
+
+When the feature is enabled, the desktop application and the browser skin SHALL list every row of both lists of the GitHub snapshot, the authored rows and the review-requested rows, as pull-request rows of the workspace tree. Where a row sits, how rows are grouped and ordered, how one is opened and which one is selected are specified by the `spec-browser` capability (see its *Pull-Request Rows in the Workspace Tree*, *Branch Groups in a Repo Group* and *Other Repositories Section* requirements). The tree SHALL be the only place these rows are listed: there SHALL be no GitHub panel, no header carrying counts of them, and no position to choose for one. Neither the `set_github_panel_position` command nor the `pull-request-panel-moved` event SHALL be served on any transport, and a `github.panelPosition` that an earlier version stored SHALL have no effect (see the *A Damaged Settings File Is Never Overwritten by Defaults* requirement in the `settings-view` capability).
+
+The two lists SHALL NOT be rendered as sections. An authored row and a review-requested row of one repository sit in the same Repo group, placed by their branches, and are told apart by the "Review" tag. A URL listed as authored is never repeated as review-requested (see *One Constant Read-Only Query*), so a pull request has at most one GitHub row under each repository it sits under.
+
+**The row.** A GitHub row SHALL show the pull request's title on its first line and, on its second line:
+
+- `#` followed by the pull request's number;
+- the base branch, when it is not the default branch of the repository the row is listed under (see *Pull-Request Rows in the Workspace Tree* in the `spec-browser` capability);
+- a draft marker when the pull request is a draft;
+- a conflict marker when the row is conflicting;
+- on a review-requested row, a "Review" tag, and the author's login when GitHub reports one;
+- the review cell: approvals, changes requested and pending, in that order, with an "unknown" treatment when the review summary is absent;
+- a checks indicator when the row has a checks state, distinguishing passing, failing and pending, with the state in words in its tooltip and its accessible label;
+- the number of unresolved conversations when it is non-zero;
+- the updated time relative to now.
+
+An authored row SHALL show neither the "Review" tag nor its author. The row's tooltip SHALL name GitHub and the pull request as `owner/repo#number`. The repository and the head branch are named by the tree around the row, on its top-level row and its branch heading, and SHALL NOT be repeated on the row's lines.
+
+**Stale.** While the snapshot is stale the rows of both lists SHALL remain listed and operable, and SHALL be rendered de-emphasised.
+
+**Notices.** What the snapshot has to say besides its rows SHALL be shown as provider notices beneath the tree, each naming GitHub (see the *Provider Notices Beneath the Tree* requirement in the `spec-browser` capability):
+
+- an **unauthenticated** snapshot SHALL show one line saying that the token needs attention, with a control that opens the Integrations group of the Settings view;
+- an **unavailable** snapshot SHALL show one line saying that GitHub is unavailable;
+- a **stale** snapshot SHALL show one line saying that the pull requests shown are the last lists read, because GitHub could not be reached;
+- a non-zero **withheld** count SHALL show one line stating how many results GitHub withheld. Its tooltip SHALL say that an organisation may require the token to be authorised for single sign-on, and that a fine-grained token sees only the one account or organisation it was created for. That line SHALL NOT be rendered as an error.
+
+An ok snapshot whose lists are both empty and whose withheld count is zero SHALL render nothing: no row, no notice, and no line saying that there is nothing open and nothing to review. While the feature is disabled, and before its first snapshot has been read, the tree SHALL hold no GitHub row and no GitHub notice SHALL be shown.
+
+#### Scenario: Authored and review-requested rows are both listed
+
+- **WHEN** the snapshot holds two authored rows and one review-requested row, all into a registered repository
+- **THEN** that repository's Repo group holds three GitHub pull-request rows
+- **AND** no "Yours" or "To review" section is rendered
+
+#### Scenario: A review-requested row carries the tag and its author
+
+- **WHEN** a review-requested row's author is `ada`
+- **THEN** its second line shows a "Review" tag and `ada`
+- **AND** an authored row shows neither
+
+#### Scenario: Rows render the GitHub signals
+
+- **WHEN** a row has failing checks, is conflicting, and has two unresolved conversations
+- **THEN** it shows a failing checks indicator whose tooltip says the checks are failing, a conflict marker, and the count two for conversations
+
+#### Scenario: No checks renders no indicator
+
+- **WHEN** a row has no checks state
+- **THEN** no checks indicator is rendered for it
+
+#### Scenario: A pull request listed as authored has one row
+
+- **WHEN** a team the account belongs to is requested on the account's own pull request
+- **THEN** the pull request has one row under its repository, without the "Review" tag
+
+#### Scenario: Nothing open and nothing to review renders nothing
+
+- **WHEN** the snapshot is ok, both lists are empty and nothing was withheld
+- **THEN** the tree holds no GitHub row and no GitHub notice is shown
+- **AND** no line states that there is nothing open and nothing to review
+
+#### Scenario: Withheld results are a notice whose tooltip explains them
+
+- **WHEN** the snapshot's withheld count is three
+- **THEN** one notice beneath the tree states that GitHub withheld three results
+- **AND** its tooltip mentions single-sign-on authorisation and what a fine-grained token sees
+- **AND** no error treatment is rendered
+
+#### Scenario: A stale snapshot is de-emphasised
+
+- **WHEN** the snapshot is marked stale
+- **THEN** the rows of both lists remain in the tree, rendered in their de-emphasised treatment
+- **AND** one notice beneath the tree says that the GitHub pull requests shown are the last lists read
+
+#### Scenario: The unauthenticated state points to Settings
+
+- **WHEN** the snapshot is unauthenticated
+- **THEN** the tree holds no GitHub row
+- **AND** one notice beneath the tree says that GitHub's token needs attention, with a control that opens Settings at the Integrations group
+
+#### Scenario: A disabled feature renders nothing
+
+- **WHEN** the feature is disabled
+- **THEN** the tree holds no GitHub row and no GitHub notice is shown
+- **AND** BitBucket's rows and notices, if any, are unchanged
+
+#### Scenario: The position command is retired
+
+- **WHEN** `set_github_panel_position` is sent to the web transport's dispatch surface
+- **THEN** it is reported as an unknown command
+- **AND** no `pull-request-panel-moved` event is emitted on either transport

@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use crate::pull_request_detail::PullRequestReference;
 use crate::review_actions::ActionInvalidation;
-use crate::settings::{Appearance, PanelPosition, PrContentLoading};
+use crate::settings::{Appearance, PrContentLoading};
 
 /// Emitted whenever a debounced batch of filesystem events caused the cache for
 /// a workspace to be refreshed.
@@ -58,7 +58,7 @@ pub const EVENT_QUOTA_UPDATED: &str = "quota-updated";
 /// (`crate::bitbucket`) raises; a background thread has no transport in hand,
 /// so it announces through the cache stream exactly as the quota pollers do,
 /// and both transports pick it up through [`event_envelope`]. The name carries
-/// the provider so it is never taken for the GitHub panel's announcement
+/// the provider so it is never taken for GitHub's announcement
 /// (`bitbucket-pull-requests`: *The Snapshot Is Announced on the Cache Stream*).
 pub const EVENT_BITBUCKET_PULL_REQUESTS_UPDATED: &str = "bitbucket-pull-requests-updated";
 /// Emitted when the opt-in GitHub pull-request snapshot changed. Carries no
@@ -103,17 +103,6 @@ pub const EVENT_OPEN_SETTINGS: &str = "open-settings";
 /// above, this one travels BOTH transports — the browser skin renders the same
 /// documents and honours the same preference.
 pub const EVENT_DOCUMENT_WIDTH_CHANGED: &str = "document-width-changed";
-/// Emitted after a successful `set_bitbucket_panel_position` or
-/// `set_github_panel_position` so every open window — and every connected
-/// browser skin — re-seats that provider's pull-request panel without being
-/// reopened. Carries [`PanelMovedPayload`], so a listener moves the named panel
-/// directly rather than reading back what it was just told.
-///
-/// Not derived from a [`CacheEvent`], for the reason
-/// [`EVENT_DOCUMENT_WIDTH_CHANGED`] gives: it is raised by a command, which has
-/// the transport in hand, so the command (or web dispatch) emits it directly —
-/// on both transports, since the browser skin renders the same panel.
-pub const EVENT_PULL_REQUEST_PANEL_MOVED: &str = "pull-request-panel-moved";
 /// Emitted after a successful `set_commit_history_enabled` so every open main
 /// window — and every connected browser skin — adopts the Commit history switch
 /// without being reopened (`commit-graph`: *Commit History Can Be Turned Off*).
@@ -190,9 +179,9 @@ pub const EVENT_APPEARANCE_CHANGED: &str = "appearance-changed";
 /// Service-owned so desktop and served clients hear the same update.
 pub const EVENT_PR_CONTENT_LOADING_CHANGED: &str = "pr-content-loading-changed";
 
-/// Which pull-request provider a panel — or a panel event — belongs to. The
-/// two panels are independent twins (`github-pull-requests`: *Opt-in GitHub
-/// Pull-Request Tracking*), so one event carries the name of the panel it moves.
+/// Which pull-request provider a row, a snapshot or a notice belongs to. The
+/// two providers are independent twins (`github-pull-requests`: *Opt-in GitHub
+/// Pull-Request Tracking*), so whatever speaks of one names it.
 /// Deserialized too, as part of the pull-request reference the frontend sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -243,15 +232,6 @@ pub struct ReviewSkipPatternsChangedPayload {
 pub struct ReviewFileGroupsChangedPayload {
     pub repository: String,
     pub groups: Vec<crate::review_groups::ReviewFileGroup>,
-}
-
-/// The payload of [`EVENT_PULL_REQUEST_PANEL_MOVED`]: which panel moved, and
-/// its new slot.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PanelMovedPayload {
-    pub provider: PullRequestProvider,
-    pub position: PanelPosition,
 }
 
 /// Identifies the document that changed: the browse root the reading surface
@@ -506,10 +486,6 @@ mod tests {
     fn the_document_event_name_is_distinct_from_every_cache_event_name() {
         let cache_names = CACHE_EVENT_NAMES;
         assert!(!cache_names.contains(&EVENT_DOCUMENT_CHANGED));
-        // The panel-move event is a command's direct emit, like the reading
-        // width: a consumer that took it for the snapshot announcement would
-        // re-fetch the list on every move.
-        assert!(!cache_names.contains(&EVENT_PULL_REQUEST_PANEL_MOVED));
         // Same contract for the reading-width event, and it must not collide
         // with the document event it sits beside either — one re-reads a file,
         // the other re-stamps an attribute, and a consumer that confused them
@@ -684,9 +660,8 @@ mod tests {
     }
 
     /// Each notice is its own name: not a cache event's, which every consumer
-    /// of the cache stream would act on, not the document event's or the
-    /// panel-moved event's, and not the other notice's. `src/types.ts` mirrors
-    /// both literals by hand.
+    /// of the cache stream would act on, not the document event's, and not the
+    /// other notice's. `src/types.ts` mirrors both literals by hand.
     #[test]
     fn the_notice_names_are_distinct_from_every_cache_and_document_event_name() {
         assert_eq!(EVENT_REVIEW_PROGRESS_CHANGED, "review-progress-changed");
@@ -700,7 +675,6 @@ mod tests {
         ] {
             assert!(!CACHE_EVENT_NAMES.contains(&notice), "{notice}");
             assert_ne!(notice, EVENT_DOCUMENT_CHANGED);
-            assert_ne!(notice, EVENT_PULL_REQUEST_PANEL_MOVED);
         }
         assert_ne!(
             EVENT_REVIEW_PROGRESS_CHANGED,
@@ -803,7 +777,6 @@ mod tests {
             EVENT_PULL_REQUEST_PROVIDER_CHANGED,
             EVENT_COMMIT_HISTORY_ENABLED_CHANGED,
             EVENT_DOCUMENT_CHANGED,
-            EVENT_PULL_REQUEST_PANEL_MOVED,
         ] {
             assert_ne!(EVENT_REVIEW_SKIP_PATTERNS_CHANGED, other);
         }
@@ -824,28 +797,5 @@ mod tests {
             patterns: Vec::new(),
         });
         assert_eq!(emptied, serde_json::json!({ "patterns": [] }));
-    }
-
-    /// The wire contract `src/types.ts` re-declares by hand: the event name, a
-    /// camelCase `provider`, and a `position` key carrying the kebab-case slot.
-    #[test]
-    fn panel_moved_carries_the_provider_and_the_kebab_case_position() {
-        assert_eq!(EVENT_PULL_REQUEST_PANEL_MOVED, "pull-request-panel-moved");
-        let payload = to_value(PanelMovedPayload {
-            provider: PullRequestProvider::Bitbucket,
-            position: PanelPosition::RightTop,
-        });
-        assert_eq!(
-            payload,
-            serde_json::json!({ "provider": "bitbucket", "position": "right-top" })
-        );
-        let payload = to_value(PanelMovedPayload {
-            provider: PullRequestProvider::Github,
-            position: PanelPosition::LeftBottom,
-        });
-        assert_eq!(
-            payload,
-            serde_json::json!({ "provider": "github", "position": "left-bottom" })
-        );
     }
 }

@@ -19,8 +19,8 @@
 //!   frontend *sends*. That is the direction the `ArchiveScope` bug actually
 //!   failed in (`missing field repo_id`).
 //! - `openspec-app/src/events.rs`'s `tests` covers a few event payload keys by
-//!   hand. All twelve payloads are now roots here too
-//!   (`event_payloads_are_camel_case`), so a thirteenth cannot be added unchecked;
+//!   hand. All eleven payloads are now roots here too
+//!   (`event_payloads_are_camel_case`), so a twelfth cannot be added unchecked;
 //!   that module's assertions stay as the more specific statement of intent.
 //!
 //! The trap that exploited that gap twice: `rename_all` on an **enum** renames
@@ -85,9 +85,8 @@ use openspec_app::chatgpt_quota::{ChatGptQuotaState, ChatGptQuotaWindow};
 use openspec_app::credential_store::CredentialSource;
 use openspec_app::events::{
     CacheUpdatedPayload, ChangeAddedPayload, ChangeArchivedPayload, DocumentChangedPayload,
-    GraphChangedPayload, InstancePayload, LogicalChangePayload, PanelMovedPayload,
-    PullRequestProvider, PullRequestProviderChangedPayload, ReviewSkipPatternsChangedPayload,
-    WorkspaceRemovedPayload,
+    GraphChangedPayload, InstancePayload, LogicalChangePayload, PullRequestProvider,
+    PullRequestProviderChangedPayload, ReviewSkipPatternsChangedPayload, WorkspaceRemovedPayload,
 };
 use openspec_app::github::GithubPullRequestsState;
 use openspec_app::pull_request_detail::{
@@ -97,8 +96,8 @@ use openspec_app::pull_request_detail::{
     ReviewThread,
 };
 use openspec_app::pull_request_links::{
-    LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRole, PullRequestWorktrees,
-    WorktreePullRequests,
+    LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,
+    PullRequestWorktrees, WorktreePullRequests,
 };
 use openspec_app::pull_requests::{
     ChecksState, PullRequestSummary, PullRequestsStatus, ReviewSummary,
@@ -117,7 +116,7 @@ use openspec_app::review_progress::{FileReviewProgress, FileReviewState, ReviewP
 use openspec_app::review_skip::{PatternError, ReviewSkipPatterns, SkipPatternsOutcome};
 use openspec_app::service::{ArtifactRead, IdentityInfo};
 use openspec_app::settings::{
-    Appearance, BitbucketConfigView, ColorScheme, DocumentWidth, GithubConfigView, PanelPosition,
+    Appearance, BitbucketConfigView, ColorScheme, DocumentWidth, GithubConfigView,
     PrContentLoading, PrContentPreference, StoredCredentialSource, TailscaleConfig, Theme,
     WebServerConfig,
 };
@@ -749,12 +748,11 @@ fn app_command_payloads_are_camel_case() {
 /// `event_envelope` and `notice_envelope` serialize these onto both transports
 /// (the Tauri `emit` in `specforge/src/events.rs` and the SSE bridge in
 /// `specforge-web/src/sse.rs`), and `src/types.ts` mirrors them by hand, so
-/// they are as much an IPC contract as any command return. Every one but
-/// `PanelMovedPayload`, the two notices' payloads and
-/// `ReviewSkipPatternsChangedPayload` carries a multi-word field. `events.rs`'s
-/// own `#[cfg(test)]` module asserts a few of these keys; this covers all
-/// twelve mechanically, so adding a thirteenth payload cannot quietly go
-/// unchecked. `ReviewSkipPatternsChangedPayload` is emitted directly by
+/// they are as much an IPC contract as any command return. Every one but the
+/// two notices' payloads and `ReviewSkipPatternsChangedPayload` carries a
+/// multi-word field. `events.rs`'s own `#[cfg(test)]` module asserts a few of
+/// these keys; this covers all eleven mechanically, so adding a twelfth
+/// payload cannot quietly go unchecked. `ReviewSkipPatternsChangedPayload` is emitted directly by
 /// `set_review_skip_patterns`, through neither envelope.
 #[test]
 fn event_payloads_are_camel_case() {
@@ -807,13 +805,6 @@ fn event_payloads_are_camel_case() {
         },
     );
     assert_camel_case("GraphChangedPayload", GraphChangedPayload { repo_id });
-    assert_camel_case(
-        "PanelMovedPayload",
-        PanelMovedPayload {
-            provider: PullRequestProvider::Github,
-            position: PanelPosition::RightBottom,
-        },
-    );
     // The two service notices' payloads: `review-progress-changed` carries the
     // reference itself.
     assert_camel_case("PullRequestReference", pull_request_reference());
@@ -1024,7 +1015,7 @@ fn pull_request_row(id: u64, url: &str) -> PullRequestSummary {
     }
 }
 
-/// The two pull-request panels' command returns: each provider's snapshot
+/// The two pull-request lists' command returns: each provider's snapshot
 /// (`get_bitbucket_pull_requests`, `get_github_pull_requests`) and each
 /// write-only configuration view (`get_bitbucket_config`,
 /// `get_github_config`). Every `Option` is `Some` and every collection
@@ -1071,7 +1062,6 @@ fn pull_request_payloads_are_camel_case() {
             active_source: CredentialSource::Environment,
             stored_source: StoredCredentialSource::Secure,
             refresh_secs: 120,
-            panel_position: PanelPosition::LeftTop,
         },
     );
     assert_camel_case(
@@ -1082,7 +1072,6 @@ fn pull_request_payloads_are_camel_case() {
             active_source: CredentialSource::Secure,
             stored_source: StoredCredentialSource::Legacy,
             refresh_secs: 120,
-            panel_position: PanelPosition::RightBottom,
         },
     );
 }
@@ -1121,6 +1110,10 @@ fn pull_request_links_are_camel_case() {
                 branch: Some("feature".to_string()),
             }],
         }],
+        repositories: vec![PullRequestRepositories {
+            url: "https://github.com/acme/api/pull/42".to_string(),
+            repo_ids: vec![PathBuf::from("/code/api/.git")],
+        }],
     };
     assert_camel_case("PullRequestLinks", links.clone());
     let wire = serde_json::to_value(&links).unwrap();
@@ -1148,6 +1141,15 @@ fn pull_request_links_are_camel_case() {
     for key in ["repoId", "worktreePath", "branch"] {
         assert!(worktree.get(key).is_some(), "linked worktree key {key}");
     }
+    // The third list, by identity: the tree places a pull request under each
+    // repository `repoIds` names, looked up by `url`.
+    assert_eq!(
+        wire["repositories"],
+        serde_json::json!([{
+            "url": "https://github.com/acme/api/pull/42",
+            "repoIds": ["/code/api/.git"],
+        }])
+    );
 }
 
 /// A comment with every `Option` populated.
@@ -2446,12 +2448,6 @@ fn github_row_and_snapshot_keys_match_the_declared_mirror() {
     ] {
         assert!(snapshot.get(key).is_some(), "snapshot key {key}");
     }
-    let payload = serde_json::to_value(PanelMovedPayload {
-        provider: PullRequestProvider::Bitbucket,
-        position: PanelPosition::LeftTop,
-    })
-    .unwrap();
-    assert_eq!(payload["provider"], "bitbucket");
 }
 
 /// The diff model's keys by identity, as `src/types.ts` reads them on
@@ -2696,18 +2692,6 @@ fn quota_status_matches_the_declared_union() {
     );
     assert_wire_value("Unavailable", QuotaStatus::Unavailable, "unavailable");
     assert_wire_value("Ok", QuotaStatus::Ok, "ok");
-}
-
-/// `PanelPosition` — **kebab-case**, and every variant is two words, so this is
-/// the one string enum where a dropped `rename_all` cannot go unnoticed by the
-/// union — and exactly the case the underscore walker cannot see. `src/types.ts`:
-/// `"left-top" | "left-bottom" | "right-top" | "right-bottom"`.
-#[test]
-fn panel_position_matches_the_declared_union() {
-    assert_wire_value("LeftTop", PanelPosition::LeftTop, "left-top");
-    assert_wire_value("LeftBottom", PanelPosition::LeftBottom, "left-bottom");
-    assert_wire_value("RightTop", PanelPosition::RightTop, "right-top");
-    assert_wire_value("RightBottom", PanelPosition::RightBottom, "right-bottom");
 }
 
 /// `ChecksState` — `src/types.ts`: `"passing" | "failing" | "pending"`.

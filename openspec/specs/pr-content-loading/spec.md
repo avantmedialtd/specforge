@@ -227,12 +227,12 @@ The service SHALL keep no embedded-image bytes on disk or in a cross-read cache.
 #### Scenario: Exhaustion sends nothing and does not stall the poller
 - **WHEN** 120 embedded-image GETs remain inside the rolling hour
 - **THEN** a further read is deferred without network access
-- **AND** provider panels and authenticated reads retain their own unchanged budget rules
+- **AND** provider pollers and authenticated reads retain their own unchanged budget rules
 
 #### Scenario: An image-host cooldown is local to that origin
 - **WHEN** an image host returns 429
 - **THEN** that origin is held for its bounded cooldown
-- **AND** another permitted host and provider panel polling are not held by that origin's deadline
+- **AND** another permitted host and the providers' polling are not held by that origin's deadline
 
 #### Scenario: Toggling preferences does not reset admission limits
 - **WHEN** the public-image budget or an origin cooldown is spent and a client toggles a preference/provider or saves a credential

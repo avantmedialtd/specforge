@@ -399,6 +399,10 @@ body[data-platform="mac"] .titlebar-drag-region {
     flex: 1;
     min-height: 0;
     overflow: auto;
+    /* A container, so the tree's rows can answer the sidebar's own width (the
+       reader drags it) rather than the viewport's. */
+    container-type: inline-size;
+    container-name: sidebar-tree;
 }
 
 .sidebar-footer-button {
@@ -834,14 +838,14 @@ body[data-platform="mac"] .pane-restore-far {
     stroke-linejoin: round;
 }
 
-/* Two-line "sole change row" — a git logical-change row (whatever its
-   instance count) or a flat-workspace change row, which are the tree's only
-   two change-row kinds (see spec-browser → Two-Line Sole-Change-Row Layout).
-   The
-   chevron/swatch stay in the leading gutter (vertically centred on the block);
-   the content area becomes a vertical stack so line 1 (the change label) sits
-   above line 2 (worktree identity + status). Both lines live inside one
-   .tree-row, so selection, hover, and the click target span both for free. */
+/* Two-line row — a change row (a git logical-change row, whatever its
+   instance count, or a flat-workspace change row; see spec-browser → Two-Line
+   Change-Row Layout) or a pull-request row (spec-browser → Pull-Request Rows
+   in the Workspace Tree). The chevron/swatch stay in the leading gutter
+   (vertically centred on the block); the content area becomes a vertical stack
+   so line 1 (the label) sits above line 2 (identity + status). Both lines live
+   inside one .tree-row, so selection, hover, and the click target span both
+   for free. */
 .row-stack {
     display: flex;
     flex-direction: column;
@@ -996,298 +1000,307 @@ body[data-platform="mac"] .pane-restore-far {
 }
 
 /* =====================================================================
-   Pull-request panels — one component per provider (BitBucket, GitHub),
-   each seated in one of four side-pane slots by its own position setting;
-   two panels in one slot stack BitBucket first (`bitbucket-pull-requests`
-   / `github-pull-requests`: *Pull-Request Panel*; `spec-browser`: *Side
-   Panes Host the Pull-Request Panel*).
+   Tree — branch groups, pull-request rows, other repositories, notices
+   (spec-browser → Branch Groups in a Repo Group, Pull-Request Rows in the
+   Workspace Tree, Other Repositories Section, Provider Notices Beneath the
+   Tree).
 
-   Two things keep the sidebar footer (Archive, Settings, the quota strips)
-   on screen at every height it is reachable at without the panels: each
-   panel's body is bounded and scrolls internally, and the section itself
-   may shrink past its content (`min-height: 0` + `overflow: hidden`) — so
-   when a pane is short, the panels give up height before any footer
-   entrypoint does. While a panel is present in a pane, the tree (or the
-   commit graph) keeps a reserve of a fifth of the viewport that the panels
-   yield first — see `.sidebar-tree--reserve` below. Muted and stale states
-   reuse the quota strip's tokens.
+   Pull requests are rows of the tree. A pull-request row is the two-line
+   `.tree-row` a change row is, so it takes that row's padding, type tiers
+   and line gap from the rules above; what is here is only what the rows
+   around it do not already say. Everything reads existing tokens.
    ===================================================================== */
-.pull-request-panel {
-    display: flex;
-    flex-direction: column;
-    /* A shrink factor far above the tree's (1, under the reserve below), so a
-       short pane takes its shortfall from the panels first. Without a reserve
-       nothing else in the pane can shrink — the tree's basis is 0 and the
-       footer entrypoints never go below their content — so the weight changes
-       nothing there. */
-    flex: 0 1000 auto;
-    min-height: 0;
-    overflow: hidden;
-    border-top: var(--border-width) solid var(--border);
-    font-size: var(--text-2xs);
-    color: var(--text-muted);
-}
 
-/* At the top of a pane the hairline goes below the panel instead: the
-   Dashboard button above the left-top slot already draws one, and the
-   right-top slot has nothing above it. */
-.sidebar-header-button + .pull-request-panel,
-.rail-column > .pull-request-panel:first-child {
-    border-top: none;
-    border-bottom: var(--border-width) solid var(--border);
-}
-
-/* Two panels stacked in one slot draw one hairline between them. In a top
-   slot the first panel already draws it below itself, so the second takes
-   none above; in a bottom slot each keeps its own top border, which is the
-   single line between them. */
-.sidebar-header-button + .pull-request-panel + .pull-request-panel,
-.rail-column > .pull-request-panel:first-child + .pull-request-panel {
-    border-top: none;
-    border-bottom: var(--border-width) solid var(--border);
-}
-
-/* The height reserve (`spec-browser`: *Side Panes Host the Pull-Request
-   Panel*; design D9). Applied by `App` only while a panel is present in the
-   pane. Flexbox takes a shortfall from each shrinkable item in proportion to
-   shrink factor × basis and freezes an item at its minimum. With the tree at
-   factor 1 and basis 20vh against the panels' factor 1000, the tree's share is
-   a fraction of a pixel while any panel can still shrink; once every panel is
-   frozen at zero the tree is the only shrinkable item left and absorbs the
-   rest, down to zero — so the footer still wins at the shortest heights.
-   The tree's factor must stay ≥ 1: when the factors of the items still able to
-   shrink sum to less than 1, flexbox distributes only that fraction of the
-   shortfall and the rest overflows the pane (a factor of 1e-5 here pushed the
-   footer off screen). Doubled class selectors: `.rail-column-graph`'s own rule
-   comes later in this file and would otherwise win. */
-.sidebar-tree.sidebar-tree--reserve,
-.rail-column-graph.rail-column-graph--reserve {
-    flex: 1 1 20vh;
-    min-height: 0;
-}
-
-/* Rows kept from an earlier refresh after a failure: visible, de-emphasised
-   — the quota strip's stale treatment. */
-.pull-request-panel--stale {
-    opacity: 0.6;
-}
-
-.pull-request-panel-heading {
-    display: flex;
-    flex-shrink: 0;
-}
-
-.pull-request-panel-header {
+/* Branch heading — a quiet label above a branch's rows, never a row: the
+   branch in the identifier face at the dense tier, muted, then a hairline
+   that fills the remaining width. Room above it sets one branch's rows apart
+   from the last; next to none below, so the heading belongs to the rows it
+   heads. Its leading edge is a second-level row's text origin: that row's
+   16px indent, its 2px rail slot and its 14px chevron gutter. */
+.tree-branch-heading {
     display: flex;
     align-items: center;
-    gap: var(--space-1);
-    flex: 1;
-    min-width: 0;
-    padding: var(--space-2) var(--space-3);
-    border: none;
-    background: transparent;
-    color: var(--text-muted);
-    font-family: inherit;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-2) 2px calc(16px + 2px + 14px);
     font-size: var(--text-2xs);
-    font-weight: 600;
-    letter-spacing: var(--label-tracking-tight);
-    text-align: left;
-    cursor: pointer;
-}
-
-.pull-request-panel-filter-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    min-width: 28px;
-    padding: var(--space-2);
-    border: none;
-    background: transparent;
     color: var(--text-muted);
-    cursor: pointer;
+    white-space: nowrap;
+    cursor: default;
 }
 
-.pull-request-panel-filter-toggle[aria-expanded="true"] {
-    color: var(--accent);
+/* Directly beneath its top-level row the heading needs less room: that row
+   already separates it from what came before. */
+.tree-row--top-level + .tree-branch > .tree-branch-heading {
+    padding-top: var(--space-2);
 }
 
-.pull-request-panel-header:hover,
-.pull-request-panel-filter-toggle:hover {
-    background: var(--accent-tint);
-    color: var(--text);
-}
-
-.pull-request-panel-header:focus-visible,
-.pull-request-panel-filter-toggle:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-}
-
-.pull-request-panel-title {
-    flex: 1;
+/* A long branch name gives up width before the note and the rule do:
+   `min-width: 0` is what lets it shrink below its content and ellipsize. */
+.tree-branch-name {
+    flex: 0 1 auto;
     min-width: 0;
-    /* "GitHub pull requests" ellipsises rather than wrapping the header
-       onto several lines in a narrow pane (design D8). */
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    font-family: var(--font-mono);
 }
 
-.pull-request-panel-count {
+/* "not checked out", after the branch and a separating dot. It never shrinks:
+   a long branch name ellipsizes instead, because the note is what tells this
+   group from a worktree's. Only the narrowest sidebar drops it (the container
+   query below), where the tooltip and the group's name still say it. */
+.tree-branch-note {
+    flex: none;
+    color: var(--text-faint);
+}
+
+.tree-branch-note::before {
+    content: "·";
+    margin-right: var(--space-2);
+}
+
+.tree-branch-heading::after {
+    content: "";
+    flex: 1 1 var(--space-4);
+    min-width: var(--space-3);
+    border-top: var(--border-width) solid var(--border);
+}
+
+/* The glyph that leads line 1 of a pull-request row. Line 2 is indented by
+   the glyph's box, so both lines share the title's leading edge and the glyph
+   hangs beside them. */
+.row-glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 14px;
+    margin-right: var(--space-1);
+    color: var(--text-muted);
+}
+
+.tree-row--glyph .row-line--detail {
+    padding-left: calc(14px + var(--space-1));
+}
+
+/* A pull-request row's title in the browser skin: a link for the browser's
+   own gestures (middle-click, Open in New Tab, Copy Link) that looks like the
+   label it is. The second selector outranks `.tree-row.selected a`. */
+.tree-row .row-link,
+.tree-row.selected .row-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+/* Line 2 of a pull-request row, leading edge: number, target branch, markers
+   and signal cells. The updated time (`.row-meta`) keeps the trailing edge of
+   the first line. Cells that do not fit wrap beneath the number rather than
+   being clipped, so a row with several markers grows a line and every other
+   row stays two lines; the target branch and the author are the only cells
+   that ellipsize, each within its own cap. */
+.tree-row--glyph .row-line--detail {
+    align-items: baseline;
+}
+
+.row-pr-signals {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.row-pr-signals > * {
+    flex: none;
+}
+
+/* The review cell, the checks dot and the count wrap as one unit, so a count
+   never sits on a line of its own. */
+.row-pr-cells {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.row-pr-number {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
 }
 
-/* The quiet one-liner (unauthenticated / unavailable / empty, and a failed
-   open) — the quota strip's muted treatment. */
-.pull-request-panel-message {
-    margin: 0;
-    padding: 0 var(--space-3) var(--space-2);
-    font-style: italic;
+.row-pr-signals > .row-pr-target {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 18ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
 }
 
-/* Bounded: a long list scrolls here rather than pushing the footer
-   entrypoints and the quota strips off a short viewport. The whole body is
-   this one scroll container — GitHub's section headings included — so a
-   squeezed panel scrolls rather than clipping rows, and its sections never
-   add up to more than one cap. */
-.pull-request-list {
-    list-style: none;
-    margin: 0;
-    padding: 0 0 var(--space-1);
-    max-height: 40vh;
-    min-height: 0;
-    overflow-y: auto;
+/* The author of a pull request awaiting the viewer's review — often a bot
+   with a long login. */
+.row-pr-signals > .row-pr-author {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 16ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
-/* A section's rows: no cap of their own — the body above scrolls. */
-.pull-request-section-rows {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-/* GitHub's "Yours" / "To review" headings — the panel header's small-caps
-   weight, one step quieter. */
-.pull-request-section-title {
-    margin: 0;
-    padding: var(--space-1) var(--space-3) 0;
-    font-size: var(--text-2xs);
-    font-weight: 600;
-    letter-spacing: var(--label-tracking);
-    text-transform: var(--label-transform);
-    color: var(--text-muted);
-    opacity: 0.8;
-}
-
-.pull-request-row {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    width: 100%;
-    padding: var(--space-1) var(--space-3);
-    border: none;
-    background: transparent;
+/* "Review": this row awaits the viewer's review. The Draft marker's shape, in
+   the primary ink so it reads as the row's own state rather than a caveat. */
+.row-pr-review-tag {
+    padding: 0 var(--chip-pad-x);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-sm);
     color: var(--text);
-    font: inherit;
-    text-align: left;
-    text-decoration: none;
-    cursor: pointer;
+    text-transform: var(--label-transform);
+    letter-spacing: var(--label-tracking);
 }
 
-.pull-request-row:hover {
-    background: var(--accent-tint);
+/* A row listed from a snapshot kept after a failed refresh: visible and
+   operable, de-emphasised — the quota strip's stale treatment. Applied to the
+   content, so the row's selection and hover washes keep their strength. */
+.tree-row--stale .row-stack {
+    opacity: 0.6;
 }
 
-.pull-request-row:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-}
-
-/* A row whose response carried no https link — nothing to open. */
-.pull-request-row--static {
+/* A row with nothing to open: a pull request no address can name. */
+.tree-row--inert {
     cursor: default;
 }
 
-.pull-request-row--static:hover {
-    background: transparent;
+/* A top-level row in a narrow sidebar: the default-branch chip steps aside,
+   so the name and the counts keep the row. The chip never shrinks (a branch
+   cut to one letter says nothing), and without this the name alone absorbed
+   the squeeze and vanished once the pull-request count joined the row. */
+@container sidebar-tree (max-width: 250px) {
+    .tree-row--top-level > .row-meta > .row-branch {
+        display: none;
+    }
+
+    /* A heading keeps its branch and drops "not checked out", which its
+       tooltip and its group's accessible name still say. */
+    .tree-branch-note {
+        display: none;
+    }
 }
 
-/* A row linked to a worktree becomes a two-column grid: the unchanged row
-   control, and beside it the worktree marker — a SIBLING control, since
-   nothing interactive can nest inside the row's button or link
-   (`pull-request-worktree-links`: *Pull-Request Rows Lead to Their Worktree*).
-   An unlinked row carries no class and renders exactly as before. */
-.pull-request-item--linked {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+/* A top-level row's pull-request count, beside its change count: the count
+   badge's box, with the glyph leading the figure. */
+.row-count--pull-requests {
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
 }
 
-.pull-request-worktree {
+.row-count-figure {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    min-width: 0;
-    max-width: 10em;
-    margin-right: var(--space-2);
-    padding: 0 var(--space-1);
-    border: var(--border-width) solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-muted);
-    font-family: var(--font-mono);
+}
+
+/* The provider named on an unregistered repository's row. */
+.row-provider {
     font-size: var(--text-2xs);
-    line-height: 1.5;
+    color: var(--text-faint);
+}
+
+/* "Other repositories" — pull requests of repositories that are not
+   registered. A section of the tree: a hairline and a label, then top-level
+   rows. The label is a section label, not a row: the label tokens, the
+   sidebar's own inline padding, no hover and no pointer. */
+.tree-section {
+    margin-top: var(--space-3);
+    border-top: var(--border-width) solid var(--border);
+}
+
+.tree-section-label {
+    padding: var(--space-3) var(--space-3) var(--space-1);
+    overflow: hidden;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    letter-spacing: var(--label-tracking-wider);
+    text-transform: var(--label-transform);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+    cursor: default;
+}
+
+/* The label already separates the section's first row from what is above. */
+.tree-section-label + div > .tree-row--top-level {
+    border-top: 0;
+}
+
+/* Provider notices — what a provider reports about itself, beneath the tree
+   and inside the sidebar's scroll area: quiet lines that wrap, never boxes.
+   The list is not rendered at all while it has no line. */
+.tree-notices {
+    display: grid;
+    gap: var(--space-1);
+    margin: var(--space-2) 0 0;
+    padding: var(--space-2) var(--space-3) var(--space-3);
+    border-top: var(--border-width) solid var(--border);
+    list-style: none;
+    font-size: var(--text-2xs);
+    color: var(--text-muted);
+}
+
+.tree-notice {
+    overflow-wrap: anywhere;
+}
+
+/* The way to Settings › Integrations on a credentials line: a link-styled
+   button in the line's own type, an ordinary Tab stop. */
+.tree-notice-action {
+    margin-left: var(--space-1);
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
     cursor: pointer;
 }
 
-.pull-request-worktree:hover {
-    background: var(--accent-tint);
-    color: var(--text);
+.tree-notice-action:hover {
+    color: var(--accent-hover);
 }
 
-.pull-request-worktree:focus-visible {
+.tree-notice-action:focus-visible {
     outline: none;
+    border-radius: var(--radius-sm);
     box-shadow: var(--shadow-focus);
 }
 
-.pull-request-worktree-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+/* Under a finger the control's target grows, not its paint, and the lines
+   take a little more room so two controls' targets do not meet. */
+@media (pointer: coarse) {
+    .tree-notices {
+        gap: var(--space-3);
+    }
+
+    .tree-notice-action {
+        position: relative;
+    }
+
+    .tree-notice-action::after {
+        content: "";
+        position: absolute;
+        inset: -12px -8px;
+    }
 }
 
-.pull-request-row-top,
-.pull-request-row-meta {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    min-width: 0;
-    color: var(--text-muted);
-}
-
-.pull-request-repo,
-.pull-request-branches,
-.pull-request-title {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.pull-request-repo,
-.pull-request-branches {
-    flex: 1;
-}
-
-.pull-request-title {
-    font-size: var(--text-xs);
-    color: var(--text);
-}
-
+/* =====================================================================
+   Pull-request markers and signal cells — the draft and conflict markers,
+   the review cell, the checks dot and the task / conversation counts
+   (`PullRequestSignals.tsx`). One treatment wherever a pull request shows
+   them: its row in the tree, its chip in a change header, and the
+   pull-request view's header. They take their type size from where they sit.
+   ===================================================================== */
 .pull-request-draft {
     flex-shrink: 0;
     padding: 0 var(--chip-pad-x);
@@ -1297,7 +1310,6 @@ body[data-platform="mac"] .pane-restore-far {
     letter-spacing: var(--label-tracking);
 }
 
-.pull-request-updated,
 .pull-request-review,
 .pull-request-tasks {
     flex-shrink: 0;
@@ -1309,15 +1321,6 @@ body[data-platform="mac"] .pane-restore-far {
 /* No participants in the response: unknown, which must not read as zero. */
 .pull-request-review--unknown {
     font-style: italic;
-}
-
-/* The author of a pull request awaiting the viewer's review — often a bot. */
-.pull-request-author {
-    flex-shrink: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 /* GitHub reports a merge conflict: the Draft chip's shape, in the warn ink
@@ -1982,7 +1985,7 @@ body[data-platform="mac"] .split-pane-right > .detail-pane > .detail-identity {
 /* The change header's pull-request chips (`spec-browser`: *Pull-Request Chip
    in the Change Header*): the NEUTRAL `.ident-chip` — never a workspace tint,
    so a chip is not mistaken for the branch chip — made a control. It carries
-   the panel's own draft, checks-dot and conflict treatments. */
+   the tree row's own draft, checks-dot and conflict treatments. */
 .pull-request-chip {
     flex: 0 0 auto;
     display: inline-flex;
@@ -3455,8 +3458,8 @@ label.settings-row-title {
 }
 
 /* ---- Settings: integration cards ------------------------------------
-   settings-view: Opt-In Integrations Collapse While Off. Off, a card is one
-   row; on, it opens to show its credentials, instructions and panel slot. */
+   settings-view: Opt-In Integration Cards Collapse While Off. Off, a card is
+   one row; on, it opens to show its credentials and instructions. */
 .integration-card {
     border: var(--border-width) solid var(--border);
     border-radius: var(--radius);
@@ -3487,16 +3490,6 @@ label.settings-row-title {
 .integration-card-body {
     border-top: var(--border-width) solid var(--border);
     padding: var(--space-3) 0 var(--space-4) 0;
-}
-
-.integration-card-slot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-3);
-    font-size: var(--text-base);
-    color: var(--text-muted);
-    margin-top: var(--space-3);
 }
 
 .credential-form {
@@ -3559,29 +3552,6 @@ label.settings-row-title {
 
 .settings-disclosure[open] > summary {
     margin-bottom: var(--space-2);
-}
-
-/* A quiet in-text action that moves to another group — "Change in Layout". */
-.settings-link-button {
-    font: inherit;
-    font-size: var(--text-base);
-    color: var(--accent);
-    background: none;
-    border: none;
-    padding: 0;
-    cursor: pointer;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
-
-.settings-link-button:hover {
-    color: var(--accent-hover);
-}
-
-.settings-link-button:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-    border-radius: var(--radius-sm);
 }
 
 .settings-help {
@@ -4293,60 +4263,6 @@ body[data-platform="mac"] .split-pane-far {
     height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
-}
-
-/* The far pane's column when the pull-request panel sits in a rail slot: the
-   panel takes its bounded height at one edge and the graph's box absorbs the
-   rest. Rendered only for the two rail slots — otherwise the rail is exactly
-   the bare `.graph-rail` above. */
-.rail-column {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-}
-
-.rail-column-graph {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-}
-
-/* Fill the box by flex rather than by `height: 100%`, so the graph keeps its
-   own scrolling within whatever height the panel leaves it. */
-.rail-column-graph > .graph-rail {
-    flex: 1;
-    min-height: 0;
-    height: auto;
-}
-
-/* A rail without the commit graph: history is off and only pull-request
-   panels occupy it, stacked in slot order (`spec-browser`: *Side Panes Host
-   the Pull-Request Panel*; optional-commit-graph design D8). A panel sizes to
-   its content and never shrinks — a collapsed header or a one-line message
-   keeps its line — while a panel listing rows takes an equal share of what is
-   left and scrolls within it. Its list is freed from the 40vh bound, which
-   exists only to leave the graph (or the sidebar footer) its share. */
-.rail-column--no-graph > .pull-request-panel {
-    flex: 0 0 auto;
-}
-
-.rail-column--no-graph > .pull-request-panel:has(> .pull-request-list) {
-    flex: 1 1 0;
-}
-
-.rail-column--no-graph .pull-request-list {
-    flex: 1 1 auto;
-    max-height: none;
-}
-
-/* The last panel reaches the rail's bottom edge, where a hairline would read
-   as a frame line along the window. Doubled class: the stacking rule for a
-   second panel (`… :first-child + .pull-request-panel`) is more specific than
-   a single-class selector here. */
-.rail-column.rail-column--no-graph > .pull-request-panel:last-child {
-    border-bottom: none;
 }
 
 .graph-rail-body {
@@ -6360,8 +6276,7 @@ body[data-surface="image"] #root {
     min-width: 100%;
 }
 
-.pr-file-controls,
-.pr-panel-controls {
+.pr-file-controls {
     display: grid;
     gap: var(--space-2);
     padding: var(--space-3);
@@ -6419,7 +6334,6 @@ body[data-surface="image"] #root {
 
 .pr-file-controls input,
 .pr-file-controls select,
-.pr-panel-controls select,
 .pr-section-toolbar select {
     box-sizing: border-box;
     width: 100%;
@@ -6664,11 +6578,6 @@ body[data-surface="image"] #root {
     scroll-margin-top: calc(var(--diff-sticky-top, 0px) + var(--space-3));
 }
 
-.pull-request-row[aria-current="page"] {
-    background: var(--surface-2);
-    box-shadow: inset 2px 0 var(--accent);
-}
-
 .diff-view[data-review-navigation]:not([data-navigator-open]) .diff-navigator {
     display: none;
 }
@@ -6695,13 +6604,8 @@ body[data-surface="image"] #root {
     .pr-file-controls button,
     .pr-file-controls input,
     .pr-file-controls select,
-    .pull-request-panel-filter-toggle,
     .pr-review-sheet button {
         min-height: 44px;
-    }
-
-    .pull-request-panel-filter-toggle {
-        min-width: 44px;
     }
 
     /* The toolbar's controls keep one height under a finger too. */
@@ -7551,8 +7455,8 @@ body[data-surface="image"] #root {
     color: var(--text-muted);
 }
 
-/* The panel's checks dot, for every state a check can report: filled for a
-   verdict, an outline otherwise. */
+/* The tree row's checks dot, for every state a check can report: filled for
+   a verdict, an outline otherwise. */
 .pull-request-view-check-dot {
     flex: none;
     width: 7px;

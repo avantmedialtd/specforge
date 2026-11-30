@@ -77,14 +77,6 @@ export function ChevronDown(props: IconProps) {
     )
 }
 
-export function Filter(props: IconProps) {
-    return (
-        <Svg {...props}>
-            <path d="M4 4h16l-6 7v7l-4 2v-9z" />
-        </Svg>
-    )
-}
-
 /// Gear (Lucide `settings`). Paired with a text label in the sidebar
 /// footer so the 8-tooth silhouette has room to read at 18px+.
 export function Settings(props: IconProps) {
@@ -367,9 +359,23 @@ export function Square(props: IconProps) {
     )
 }
 
+/// A pull request (Lucide `git-pull-request`): a branch arriving at another.
+/// Leads a pull-request row in the workspace tree, and a top-level row's
+/// pull-request count.
+export function PullRequest(props: IconProps) {
+    return (
+        <Svg {...props}>
+            <circle cx="18" cy="18" r="3" />
+            <circle cx="6" cy="6" r="3" />
+            <path d="M13 6h3a2 2 0 0 1 2 2v7" />
+            <line x1="6" x2="6" y1="9" y2="21" />
+        </Svg>
+    )
+}
+
 /// A speech bubble: an unresolved review conversation on a GitHub pull-request
-/// row (`github-pull-requests`: *GitHub Pull-Request Panel*). Sits where the
-/// BitBucket row's task count does, so it is drawn at the same weight.
+/// row. Sits where the BitBucket row's task count does, so it is drawn at the
+/// same weight.
 export function CommentIcon(props: IconProps) {
     return (
         <Svg {...props}>

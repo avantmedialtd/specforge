@@ -267,6 +267,7 @@ describe("the linked change", () => {
         pullRequests: [
             { url: URL_42, worktrees: [{ repoId: REPO, worktreePath: WT, branch: "rate-limits" }] },
         ],
+        repositories: [{ url: URL_42, repoIds: [REPO] }],
     }
 
     // *The center pane leads to the linked change*.

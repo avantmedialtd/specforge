@@ -33,8 +33,6 @@ import type {
     InstancePayload,
     LogicalChangePayload,
     PaletteColor,
-    PanelMovedPayload,
-    PanelPosition,
     PrContentLoading,
     PrContentPreference,
     PullRequestContentImageOutcome,
@@ -81,7 +79,6 @@ import {
     EVENT_LOGICAL_CHANGE_ADDED,
     EVENT_LOGICAL_CHANGE_ARCHIVED,
     EVENT_OPEN_SETTINGS,
-    EVENT_PULL_REQUEST_PANEL_MOVED,
     EVENT_PULL_REQUEST_PROVIDER_CHANGED,
     EVENT_QUOTA_UPDATED,
     EVENT_REVIEW_ACTION_CHANGED,
@@ -552,14 +549,6 @@ export async function setBitbucketCredentials(
     )
 }
 
-/// Persist the BitBucket panel's slot. The backend emits
-/// `pull-request-panel-moved` with `provider: "bitbucket"`, so windows already
-/// open — and connected browser skins — re-seat the panel; the caller does not
-/// have to tell them.
-export async function setBitbucketPanelPosition(position: PanelPosition): Promise<void> {
-    return invokeLogged<void>("set_bitbucket_panel_position", { position })
-}
-
 /// The latest BitBucket pull-request snapshot (`status: "disabled"` when off).
 export async function getBitbucketPullRequests(): Promise<BitbucketPullRequestsState> {
     return invokeLogged<BitbucketPullRequestsState>("get_bitbucket_pull_requests")
@@ -588,20 +577,14 @@ export async function setGithubToken(token: string): Promise<void> {
     )
 }
 
-/// Persist the GitHub panel's slot. The backend emits
-/// `pull-request-panel-moved` with `provider: "github"`, so windows already
-/// open re-seat the GitHub panel and leave the BitBucket one where it is.
-export async function setGithubPanelPosition(position: PanelPosition): Promise<void> {
-    return invokeLogged<void>("set_github_panel_position", { position })
-}
-
 /// The latest GitHub pull-request snapshot (`status: "disabled"` when off).
 export async function getGithubPullRequests(): Promise<GithubPullRequestsState> {
     return invokeLogged<GithubPullRequestsState>("get_github_pull_requests")
 }
 
-/// Which pull requests are linked to which tracked worktrees, joined locally
-/// from both providers' snapshots and the repositories' remotes and branches
+/// Which pull requests are linked to which tracked worktrees, and which
+/// registered repositories each belongs to, joined locally from both
+/// providers' snapshots and the repositories' remotes and branches
 /// (`pull-request-worktree-links`). No network, no host effect, so it is served
 /// on both transports. There is no event of its own: re-read it whenever the
 /// workspace views or either pull-request snapshot change.
@@ -1383,15 +1366,6 @@ export function onBitbucketPullRequestsUpdated(handler: () => void): Promise<Unl
 /// re-read via `getGithubPullRequests`.
 export function onGithubPullRequestsUpdated(handler: () => void): Promise<UnlistenFn> {
     return listenLogged<unknown>(EVENT_GITHUB_PULL_REQUESTS_UPDATED, () => handler())
-}
-
-/// A pull-request panel's position changed anywhere — including in another
-/// window or a connected browser skin. Carries which panel and its new slot,
-/// so a listener re-seats that panel without a round trip.
-export function onPullRequestPanelMoved(
-    handler: (payload: PanelMovedPayload) => void,
-): Promise<UnlistenFn> {
-    return listenLogged<PanelMovedPayload>(EVENT_PULL_REQUEST_PANEL_MOVED, handler)
 }
 
 /// A provider's enabled flag was set anywhere: this window's Settings, another

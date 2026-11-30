@@ -4,7 +4,7 @@
 // `openspec_app::pull_request_links`), where every tracked worktree's branch
 // and every repository's remotes are known. What is left for the frontend —
 // looking a worktree or a pull request up in the snapshot, choosing where a
-// worktree marker lands, and wording the markers — lives here as pure
+// linked worktree leads, and wording the markers — lives here as pure
 // functions, for the reason `changeNavigation.ts` gives: JSX is not exercised
 // by `bun test` and a frontend-only diff short-circuits the mutation gate, so
 // these tests are the only coverage this logic gets.
@@ -19,9 +19,20 @@ import type {
     WorkspaceView,
 } from "./types"
 
-/// The snapshot before the first read, and whenever a read fails: nothing is
-/// linked, so every surface renders exactly as it does without links.
-export const EMPTY_LINKS: PullRequestLinks = { worktrees: [], pullRequests: [] }
+/// The snapshot before the first read: nothing is linked, so every surface
+/// renders exactly as it does without links. A placeholder, never an answer:
+/// `usePullRequestLinks` replaces it with the first reply even when that reply
+/// links nothing, which is what lets `linksRead` tell the two apart.
+export const EMPTY_LINKS: PullRequestLinks = { worktrees: [], pullRequests: [], repositories: [] }
+
+/// Whether `links` is a snapshot the service answered rather than the
+/// placeholder held before the first read. The workspace tree lists no pull
+/// request until it is: before then nothing says which repository a pull
+/// request belongs to, and every one would be listed under "Other
+/// repositories" for a moment.
+export function linksRead(links: PullRequestLinks): boolean {
+    return links !== EMPTY_LINKS
+}
 
 /// The pull requests linked to the worktree at `worktreePath`, in the order
 /// the snapshot gives them (BitBucket, then GitHub authored, then GitHub
@@ -45,8 +56,9 @@ export function worktreesForPullRequest(
     return links.pullRequests.find((entry) => entry.url === url)?.worktrees ?? []
 }
 
-/// Where a pull-request row's worktree marker lands (`pull-request-worktree-
-/// links`: *Pull-Request Rows Lead to Their Worktree*, design D9):
+/// Where a pull request's linked worktree leads, from the pull-request view's
+/// linked-change control (`pull-request-viewer`: *Linked Change in the
+/// Pull-Request View*):
 ///
 /// - the default artifact of the one active change the worktree hosts, read
 ///   from that worktree;
@@ -55,7 +67,7 @@ export function worktreesForPullRequest(
 /// - when it hosts none that has an artifact to open, the repository's file
 ///   browser — there is no worktree-level address to land on instead;
 /// - `null` when the repository is not among the views (a disabled or removed
-///   repository), which leaves the marker inert.
+///   repository), which leaves the control inert.
 ///
 /// Returned as a render target so `App` mints the address through the one
 /// `renderTargetToAddress` every other navigation uses (it adds the instance
@@ -93,30 +105,6 @@ export function worktreeDestination(
 /// the branch is not known.
 export function worktreeName(worktree: LinkedWorktree): string {
     return worktree.branch ?? worktreeBasename(worktree.worktreePath)
-}
-
-/// The worktree marker beside a linked pull-request row: its visible text
-/// names the FIRST linked worktree (the one it navigates to), and its label —
-/// used for both the tooltip and the accessible name — lists every linked
-/// worktree. `null` when the pull request is linked to none, so the row renders
-/// exactly as it does without links.
-///
-/// The label names the linked worktrees and says nothing of opening: the row
-/// itself opens the pull request in SpecForge, so a marker that said it opens
-/// in SpecForge would no longer tell the two controls apart
-/// (`pull-request-worktree-links`: *Pull-Request Rows Lead to Their Worktree*).
-export function worktreeMarker(
-    worktrees: LinkedWorktree[],
-): { text: string; label: string } | null {
-    const first = worktrees[0]
-    if (!first) { return null }
-    const listed = worktrees
-        .map((w) => `${worktreeName(w)} (${w.worktreePath})`)
-        .join(", ")
-    return {
-        text: worktreeName(first),
-        label: `${worktrees.length === 1 ? "Linked worktree" : "Linked worktrees"}: ${listed}`,
-    }
 }
 
 /// The instance switcher's passive marker for an instance's linked pull

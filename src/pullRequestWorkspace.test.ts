@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import {
-    reviewShortcut, checkSummary, groupedChecks, matchesPanel, nextCandidate, orderedReviewThreads, panelRowKey, progressFilter,
-    fileTabStatus, readWorkspace, restoredOffset, reviewFileList, stablePanelRows, workspaceKey, workspaceScrollPort, writeWorkspace, WORKSPACE_TABS,
+    reviewShortcut, checkSummary, groupedChecks, nextCandidate, orderedReviewThreads, progressFilter,
+    fileTabStatus, readWorkspace, restoredOffset, reviewFileList, workspaceKey, workspaceScrollPort, writeWorkspace, WORKSPACE_TABS,
 } from "./pullRequestWorkspace"
 import type {
-    DiffFile, PullRequestCheck, PullRequestReference, PullRequestSummary, ReviewProgress, ReviewThread,
+    DiffFile, PullRequestCheck, PullRequestReference, ReviewProgress, ReviewThread,
 } from "./types"
 
 const reference: PullRequestReference = { provider: "github", owner: "ACME", repo: "App", number: 7 }
@@ -26,14 +26,6 @@ const thread: ReviewThread = {
     id: "t1", path: "src/b.ts", side: "new", line: 1, startSide: null, startLine: null,
     originalLine: null, originalStartLine: null, resolved: false, outdated: false,
     replyable: true, comments: [],
-}
-function row(id: number, overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
-    return {
-        id, title: "Find a workspace", repoFullName: "acme/app", sourceRepoFullName: "acme/app",
-        sourceBranch: "feature/find", destinationBranch: "main", url: `https://github.com/acme/app/pull/${id}`,
-        draft: false, updatedAtUnix: 0, review: null, openTasks: 0, author: null, checks: null,
-        conflicting: false, unresolvedThreads: 0, ...overrides,
-    }
 }
 function store() {
     const values = new Map<string, string>()
@@ -284,7 +276,7 @@ describe("review-aware file candidates", () => {
     })
 })
 
-describe("status and panel triage", () => {
+describe("check triage", () => {
     test("sorts check groups stably and preserves non-passing provider states", () => {
         const checks: PullRequestCheck[] = [
             { name: "success", state: "passing", url: null },
@@ -298,34 +290,6 @@ describe("status and panel triage", () => {
         expect(groupedChecks(checks).passing.map((check) => check.name)).toEqual(["success"])
         expect(checkSummary(checks)).toBe("2 failed · 1 pending · 1 passed · 2 other")
         expect(checkSummary([])).toBe("No checks reported")
-    })
-    test("All includes every row without a text query", () => {
-        expect(matchesPanel(row(7), "all", false)).toBe(true)
-        expect(matchesPanel(row(8, {
-            title: "Unrelated", repoFullName: "other/repo",
-            sourceBranch: "different", destinationBranch: "release",
-        }), "all", true)).toBe(true)
-    })
-    test("status filters retain their existing signals", () => {
-        for (const checks of [null, "passing", "pending"] as const) {
-            expect(matchesPanel(row(7, { checks }), "failing", false)).toBe(false)
-        }
-        expect(matchesPanel(row(7, { checks: "failing" }), "failing", false)).toBe(true)
-        expect(matchesPanel(row(7, { draft: true }), "drafts", false)).toBe(true)
-        expect(matchesPanel(row(7, { draft: false }), "drafts", false)).toBe(false)
-        expect(matchesPanel(row(7, { conflicting: true }), "conflicts", false)).toBe(true)
-        expect(matchesPanel(row(7, { conflicting: false }), "conflicts", false)).toBe(false)
-        expect(matchesPanel(row(7), "requested", false)).toBe(false)
-        expect(matchesPanel(row(7), "requested", true)).toBe(true)
-    })
-    test("refresh retains surviving positions and appends newcomers", () => {
-        const updated = row(1, { checks: "failing" })
-        const next = stablePanelRows([row(1), row(2), row(3)], [row(4), row(3), updated])
-        expect(next.map((pr) => pr.id)).toEqual([1, 3, 4])
-        expect(next[0]).toBe(updated)
-        expect(panelRowKey(row(1, { repoFullName: "ACME/APP" }))).toBe(panelRowKey(updated))
-        expect(stablePanelRows([row(1), row(2)], [row(2), row(1, { repoFullName: "ACME/APP" })])
-            .map((pr) => pr.id)).toEqual([1, 2])
     })
 })
 

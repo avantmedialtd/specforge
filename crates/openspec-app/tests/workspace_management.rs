@@ -391,7 +391,7 @@ async fn bootstrap_keeps_commit_history_on_for_an_older_settings_file() {
         r#"{
             "notificationsEnabled": false,
             "documentWidth": "wide",
-            "bitbucket": { "enabled": false, "panelPosition": "right-top" }
+            "bitbucket": { "enabled": false, "refreshSecs": 300 }
         }"#,
     )
     .unwrap();

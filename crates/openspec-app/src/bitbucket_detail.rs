@@ -1,6 +1,6 @@
 //! The pull-request viewer's BitBucket detail read (`pull-request-viewer`:
 //! *BitBucket Detail Reads*; `bitbucket-pull-requests`: *Privacy and Safety*;
-//! design D7), ported from artifex's client as the panel's recipe was.
+//! design D7), ported from artifex's client as the list's recipe was.
 //!
 //! A read sends only GETs, each to `api.bitbucket.org`, none following a
 //! redirect, each carrying the credential only in its `Authorization` header:

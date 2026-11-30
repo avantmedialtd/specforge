@@ -1,9 +1,10 @@
-//! The row types both pull-request panels render, and the one ordering rule
-//! they share.
+//! The pull-request row types both providers list — rendered as rows of the
+//! workspace tree, under their repository — and the one ordering rule they
+//! share.
 //!
 //! `crate::bitbucket` and `crate::github` are structural twins — each owns its
 //! recipe, its snapshot, its handle and its poll loop — but a row is a row: the
-//! panel component, the review cell and the desktop's `open_pull_request` check
+//! tree's row, the review cell and the desktop's `open_pull_request` check
 //! treat a BitBucket row and a GitHub row identically. Keeping the row here
 //! means neither provider module owns the other's wire shape
 //! (`github-pull-requests-panel` design D1, D5).
@@ -13,12 +14,12 @@
 
 use serde::Serialize;
 
-/// Status of a provider's latest refresh — drives whether (and how) its panel
-/// renders.
+/// Status of a provider's latest refresh — drives whether (and how) its rows
+/// are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PullRequestsStatus {
-    /// The feature is disabled — the panel is not rendered at all.
+    /// The feature is disabled — none of its rows is listed.
     Disabled,
     /// Enabled, but no credential is configured or the provider rejected it.
     Unauthenticated,
@@ -44,7 +45,7 @@ pub struct ReviewSummary {
 }
 
 /// The rollup of a pull request's latest-commit checks, reduced to the three
-/// states the panel distinguishes. GitHub only; a BitBucket row carries none,
+/// states a row distinguishes. GitHub only; a BitBucket row carries none,
 /// because its build statuses cost extra requests per pull request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,7 +55,7 @@ pub enum ChecksState {
     Pending,
 }
 
-/// One row of a pull-request panel.
+/// One pull-request row, as a provider lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestSummary {

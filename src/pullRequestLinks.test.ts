@@ -3,11 +3,11 @@ import {
     EMPTY_LINKS,
     headerChips,
     linksForWorktree,
+    linksRead,
     MAX_HEADER_CHIPS,
     switcherMarkerSpokenText,
     switcherMarkerText,
     worktreeDestination,
-    worktreeMarker,
     worktreeName,
     worktreesForPullRequest,
 } from "./pullRequestLinks"
@@ -108,6 +108,7 @@ describe("linksForWorktree", () => {
     const links: PullRequestLinks = {
         worktrees: [{ worktreePath: WT, pullRequests: [linked(7), linked(9)] }],
         pullRequests: [],
+        repositories: [],
     }
 
     test("returns the worktree's pull requests in snapshot order", () => {
@@ -127,6 +128,7 @@ describe("worktreesForPullRequest", () => {
     const links: PullRequestLinks = {
         worktrees: [],
         pullRequests: [{ url, worktrees: [worktree("/code/api", "main"), worktree(WT)] }],
+        repositories: [],
     }
 
     test("returns the pull request's worktrees in snapshot order", () => {
@@ -140,13 +142,27 @@ describe("worktreesForPullRequest", () => {
         expect(worktreesForPullRequest(links, "https://github.com/acme/api/pull/8")).toEqual([])
         expect(worktreesForPullRequest(links, "")).toEqual([])
         expect(
-            worktreesForPullRequest({ worktrees: [], pullRequests: [{ url: "", worktrees: [worktree(WT)] }] }, ""),
+            worktreesForPullRequest(
+                { worktrees: [], pullRequests: [{ url: "", worktrees: [worktree(WT)] }], repositories: [] },
+                "",
+            ),
         ).toEqual([])
         expect(worktreesForPullRequest(null, url)).toEqual([])
     })
 })
 
-// ---- where the marker lands --------------------------------------------
+describe("linksRead", () => {
+    test("the placeholder held before the first read is not an answer", () => {
+        expect(linksRead(EMPTY_LINKS)).toBe(false)
+    })
+
+    test("a reply is one, even when it links nothing", () => {
+        expect(linksRead({ worktrees: [], pullRequests: [], repositories: [] })).toBe(true)
+        expect(linksRead({ ...EMPTY_LINKS })).toBe(true)
+    })
+})
+
+// ---- where a linked worktree leads --------------------------------------
 
 describe("worktreeDestination", () => {
     test("one active change in the worktree opens its default artifact there", () => {
@@ -234,42 +250,13 @@ describe("worktreeDestination", () => {
 
 // ---- wording -------------------------------------------------------------
 
-describe("worktreeMarker", () => {
-    test("names the first worktree by branch and lists every one", () => {
-        expect(worktreeMarker([worktree("/code/api", "main"), worktree(WT, "feature")])).toEqual({
-            text: "main",
-            label: "Linked worktrees: main (/code/api), feature (/code/api-wt)",
-        })
-        expect(worktreeMarker([worktree(WT, "feature")])).toEqual({
-            text: "feature",
-            label: "Linked worktree: feature (/code/api-wt)",
-        })
-    })
-
-    // The label is the marker's tooltip and its accessible name both, and the
-    // row beside it now opens the pull request in SpecForge
-    // (`pull-request-worktree-links`: *The marker's label leaves opening in
-    // SpecForge to the row*).
-    test("the marker's label leaves opening in SpecForge to the row", () => {
-        for (const worktrees of [
-            [worktree(WT, "feature")],
-            [worktree("/code/api", "main"), worktree(WT, null)],
-        ]) {
-            const label = worktreeMarker(worktrees)!.label
-            expect(label).not.toContain("Open in SpecForge")
-            for (const w of worktrees) {
-                expect(label).toContain(`${worktreeName(w)} (${w.worktreePath})`)
-            }
-        }
+describe("worktreeName", () => {
+    test("a worktree is named by its branch", () => {
+        expect(worktreeName(worktree(WT, "feature"))).toBe("feature")
     })
 
     test("a branchless worktree is named by its folder", () => {
         expect(worktreeName(worktree("/code/api-wt/", null))).toBe("api-wt")
-        expect(worktreeMarker([worktree(WT, null)])?.text).toBe("api-wt")
-    })
-
-    test("no worktree, no marker", () => {
-        expect(worktreeMarker([])).toBeNull()
     })
 })
 

@@ -5048,7 +5048,7 @@ impl AppService {
     /// credential generation, so a read in flight sends nothing more and is
     /// neither cached nor returned. Enabling while the GraphQL deadline holds
     /// publishes and announces an `unavailable` snapshot before returning, so
-    /// the panel and any pull-request address say GitHub is unavailable rather
+    /// the tree and any pull-request address say GitHub is unavailable rather
     /// than loading; the first refresh then waits the deadline out. Neither
     /// touches the deadlines or the spent budget. Every write raises
     /// `pull-request-provider-changed` on the notice broadcast.
@@ -9929,6 +9929,20 @@ mod tests {
             links.worktrees[0].pull_requests[0].role,
             PullRequestRole::Authored
         );
+        // The pull request belongs to the registered repository, the one its
+        // linked worktree is of.
+        assert_eq!(links.repositories.len(), 1, "{links:?}");
+        assert_eq!(links.repositories[0].url, url);
+        assert_eq!(links.repositories[0].repo_ids, vec![linked.repo_id.clone()]);
+
+        // Off its branch the link goes and the membership stays: the remote
+        // still agrees with the pull request's repository.
+        git(&["checkout", "-b", "elsewhere"], &main);
+        svc.watcher.aggregate_and_emit();
+        let unlinked = svc.pull_request_links().await;
+        assert!(unlinked.pull_requests.is_empty(), "{unlinked:?}");
+        assert!(unlinked.worktrees.is_empty(), "{unlinked:?}");
+        assert_eq!(unlinked.repositories, links.repositories);
 
         // Disabling GitHub collapses its snapshot, and its links go with it.
         svc.github.set(GithubPullRequestsState::disabled());
@@ -10029,6 +10043,11 @@ mod tests {
         let mark = invocation_log::mark();
         let links = svc.pull_request_links().await;
         assert!(links.pull_requests.is_empty(), "{links:?}");
+        assert_eq!(links.repositories.len(), 1, "{links:?}");
+        assert!(
+            links.repositories[0].repo_ids.is_empty(),
+            "nor is a disabled repository one a pull request belongs to: {links:?}"
+        );
         assert_eq!(
             remote_reads(mark),
             0,
@@ -10041,6 +10060,7 @@ mod tests {
         let mark = invocation_log::mark();
         let links = svc.pull_request_links().await;
         assert_eq!(links.pull_requests.len(), 1, "{links:?}");
+        assert_eq!(links.repositories.len(), 1, "{links:?}");
         assert_eq!(remote_reads(mark), 1, "re-enabled: read once");
     }
 
@@ -10130,7 +10150,7 @@ mod tests {
         );
 
         // Disabling stops tracking: the snapshot collapses to Disabled and the
-        // collapse is announced, so the panel disappears (`github-pull-requests`:
+        // collapse is announced, so the rows disappear (`github-pull-requests`:
         // *Opt-in GitHub Pull-Request Tracking*, "Disabling stops tracking").
         svc.settings.set_github_enabled(false).unwrap();
         let collapsed = tokio::time::timeout(Duration::from_secs(10), async {
@@ -10152,7 +10172,7 @@ mod tests {
 
     /// The spawned poller is real: with the feature on and no credential it
     /// reports the unauthenticated state within a tick and announces it on
-    /// the cache stream, which is what the panel's first paint relies on. No
+    /// the cache stream, which is what the tree's first paint relies on. No
     /// network is involved on this path — there is nothing to authenticate
     /// with — so the test is hermetic as long as the artifex environment
     /// variables are not set, and it steps aside rather than reach BitBucket

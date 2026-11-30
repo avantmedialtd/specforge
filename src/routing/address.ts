@@ -120,7 +120,9 @@ export function sameReference(a: PullRequestReference, b: PullRequestReference):
     )
 }
 
-function asciiLower(text: string): string {
+/// `text` with its ASCII letters lowered and nothing else: the fold
+/// `sameReference` compares under, for anything keyed the same way.
+export function asciiLower(text: string): string {
     return text.replace(/[A-Z]+/g, (run) => run.toLowerCase())
 }
 

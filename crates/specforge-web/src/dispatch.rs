@@ -32,12 +32,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use openspec_app::events::{
-    PanelMovedPayload, PullRequestProvider, EVENT_COMMIT_HISTORY_ENABLED_CHANGED,
-    EVENT_DOCUMENT_WIDTH_CHANGED, EVENT_PULL_REQUEST_PANEL_MOVED, EVENT_REVIEW_FILE_GROUPS_CHANGED,
-    EVENT_REVIEW_SKIP_PATTERNS_CHANGED, EVENT_WORKSPACE_PRESENTATION_UPDATED,
+    EVENT_COMMIT_HISTORY_ENABLED_CHANGED, EVENT_DOCUMENT_WIDTH_CHANGED,
+    EVENT_REVIEW_FILE_GROUPS_CHANGED, EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
+    EVENT_WORKSPACE_PRESENTATION_UPDATED,
 };
 use openspec_app::{
-    AppService, Appearance, DocumentWidth, FileGroupsOutcome, PanelPosition, PullRequestReference,
+    AppService, Appearance, DocumentWidth, FileGroupsOutcome, PullRequestReference,
     ReviewFileGroup, SkipPatternsOutcome,
 };
 use openspec_core::{ArchiveScope, Author, FileScope, PaletteColor};
@@ -286,7 +286,7 @@ pub async fn dispatch(
                 .map_err(|e| e.to_string())?;
             Value::Null
         }
-        // ---- Settings: BitBucket pull-request panel ----------------------
+        // ---- Settings: BitBucket pull requests ---------------------------
         // The getter serves `BitbucketConfigView`, which never carries the
         // token: on a Tailscale or non-loopback bind this is reachable by
         // anyone who can reach the page.
@@ -305,30 +305,12 @@ pub async fn dispatch(
                 .map_err(|e| e.to_string())?;
             Value::Null
         }
-        "set_bitbucket_panel_position" => {
-            let a: PanelPositionArg = parse(args)?;
-            svc.settings
-                .set_bitbucket_panel_position(a.position)
-                .map_err(|e| e.to_string())?;
-            // Not a CacheEvent — emit on the app-event channel so the SSE
-            // stream delivers `pull-request-panel-moved` to every connected
-            // surface, as `set_document_width` does for the reading width.
-            let payload = PanelMovedPayload {
-                provider: PullRequestProvider::Bitbucket,
-                position: a.position,
-            };
-            let _ = extra_tx.send((
-                EVENT_PULL_REQUEST_PANEL_MOVED.to_string(),
-                serde_json::to_value(payload).map_err(|e| e.to_string())?,
-            ));
-            Value::Null
-        }
         // Renamed from the provider-less `get_my_pull_requests`, which now
         // answers `unknown command` (`bitbucket-pull-requests`: *The
         // Snapshot Is Announced on the Cache Stream*).
         "get_bitbucket_pull_requests" => to_val(svc.bitbucket_pull_requests())?,
 
-        // ---- Settings: GitHub pull-request panel -------------------------
+        // ---- Settings: GitHub pull requests ------------------------------
         // The getter serves `GithubConfigView`, which never carries the
         // token, for the same reason as the BitBucket getter above.
         "get_github_config" => to_val(svc.settings.github_config_view())?,
@@ -337,21 +319,6 @@ pub async fn dispatch(
             let a: EnabledArg = parse(args)?;
             svc.set_github_enabled(a.enabled)
                 .map_err(|e| e.to_string())?;
-            Value::Null
-        }
-        "set_github_panel_position" => {
-            let a: PanelPositionArg = parse(args)?;
-            svc.settings
-                .set_github_panel_position(a.position)
-                .map_err(|e| e.to_string())?;
-            let payload = PanelMovedPayload {
-                provider: PullRequestProvider::Github,
-                position: a.position,
-            };
-            let _ = extra_tx.send((
-                EVENT_PULL_REQUEST_PANEL_MOVED.to_string(),
-                serde_json::to_value(payload).map_err(|e| e.to_string())?,
-            ));
             Value::Null
         }
         "get_github_pull_requests" => to_val(svc.github_pull_requests())?,
@@ -730,12 +697,6 @@ struct ContentImageArg {
     reference: PullRequestReference,
     body_digest: String,
     source: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PanelPositionArg {
-    position: PanelPosition,
 }
 
 /// The pull request a viewer command names: `{ provider, owner, repo, number }`,
@@ -1275,74 +1236,6 @@ mod tests {
         }
     }
 
-    /// `set_bitbucket_panel_position` must announce itself on the app-event
-    /// channel, with the new slot — the twin of
-    /// `set_document_width_emits_the_change_event`, and for the same reason:
-    /// nothing else observes the producer, so the emit could be deleted with
-    /// every other test still green.
-    #[tokio::test]
-    async fn set_bitbucket_panel_position_emits_the_move_event() {
-        let cfg = tempfile::tempdir().unwrap();
-        let svc = AppService::bootstrap(cfg.path().to_path_buf());
-        let (tx, mut rx) = broadcast::channel(8);
-
-        dispatch(
-            &svc,
-            &tx,
-            "set_bitbucket_panel_position",
-            json!({ "position": "right-top" }),
-        )
-        .await
-        .expect("set_bitbucket_panel_position should succeed");
-
-        let (name, payload) = rx.try_recv().expect("an event must have been emitted");
-        assert_eq!(name, EVENT_PULL_REQUEST_PANEL_MOVED);
-        assert_eq!(
-            payload,
-            json!({ "provider": "bitbucket", "position": "right-top" }),
-            "the payload carries the new slot, so a listener re-seats without a round trip"
-        );
-        assert_eq!(
-            svc.settings.bitbucket_panel_position(),
-            PanelPosition::RightTop,
-            "and the slot was persisted before it was announced"
-        );
-    }
-
-    /// The GitHub twin: the move names its provider, so a listener re-seats
-    /// the GitHub panel and leaves the BitBucket one where it is.
-    #[tokio::test]
-    async fn set_github_panel_position_emits_the_move_event_with_its_provider() {
-        let cfg = tempfile::tempdir().unwrap();
-        let svc = AppService::bootstrap(cfg.path().to_path_buf());
-        let (tx, mut rx) = broadcast::channel(8);
-
-        dispatch(
-            &svc,
-            &tx,
-            "set_github_panel_position",
-            json!({ "position": "right-bottom" }),
-        )
-        .await
-        .expect("set_github_panel_position should succeed");
-
-        let (name, payload) = rx.try_recv().expect("an event must have been emitted");
-        assert_eq!(name, EVENT_PULL_REQUEST_PANEL_MOVED);
-        assert_eq!(
-            payload,
-            json!({ "provider": "github", "position": "right-bottom" })
-        );
-        assert_eq!(
-            svc.settings.github_panel_position(),
-            PanelPosition::RightBottom
-        );
-        assert_eq!(
-            svc.settings.bitbucket_panel_position(),
-            PanelPosition::LeftBottom,
-            "the BitBucket slot is untouched"
-        );
-    }
-
     /// The provider-less getter is retired: a script still calling it gets
     /// the exact unknown-command error rather than silently BitBucket data
     /// (`bitbucket-pull-requests`: *The Snapshot Is Announced on the Cache
@@ -1394,7 +1287,6 @@ mod tests {
                     "activeSource",
                     "credentialAvailable",
                     "enabled",
-                    "panelPosition",
                     "refreshSecs",
                     "storedSource",
                 ],
@@ -1419,9 +1311,9 @@ mod tests {
         assert!(snapshot["reviewRequested"].is_array());
     }
 
-    /// The links snapshot is served over the web transport and has the
-    /// two-sided shape the frontend mirrors; with nothing enabled it is
-    /// empty and announces nothing.
+    /// The links snapshot is served over the web transport and has the shape
+    /// the frontend mirrors: the links from both ends, and each pull request's
+    /// repositories. With nothing enabled it is empty and announces nothing.
     #[tokio::test]
     async fn get_pull_request_links_returns_the_snapshot_shape() {
         let cfg = tempfile::tempdir().unwrap();
@@ -1432,7 +1324,10 @@ mod tests {
             .await
             .expect("get_pull_request_links should succeed");
 
-        assert_eq!(links, json!({ "worktrees": [], "pullRequests": [] }));
+        assert_eq!(
+            links,
+            json!({ "worktrees": [], "pullRequests": [], "repositories": [] })
+        );
         assert!(rx.try_recv().is_err(), "a read is not a change");
     }
 

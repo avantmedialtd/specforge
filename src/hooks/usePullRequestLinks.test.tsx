@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { act } from "react"
 import { installFakeDom, type FakeDocument } from "../testing/fakeDom"
 import { FakeEventSource, installFakeTransport, settle } from "../testing/fakeTransport"
+import { EMPTY_LINKS, linksRead } from "../pullRequestLinks"
 import type { PullRequestLinks, WorkspaceView } from "../types"
 import { usePullRequestLinks } from "./usePullRequestLinks"
 import { useWorkspaces } from "./useWorkspaces"
@@ -28,7 +29,7 @@ function views(): WorkspaceView[] {
     ]
 }
 
-let linksReply: () => PullRequestLinks = () => ({ worktrees: [], pullRequests: [] })
+let linksReply: () => PullRequestLinks = () => ({ worktrees: [], pullRequests: [], repositories: [] })
 
 let dom: { document: FakeDocument; uninstall: () => void }
 let transport: ReturnType<typeof installFakeTransport>
@@ -70,18 +71,35 @@ describe("the links re-read, through the real hooks", () => {
             await settle()
             const count = (command: string) => transport.calls.filter((c) => c === command).length
             expect(count("get_workspace_views")).toBe(1)
-            const linkReadsAfterMount = count("get_pull_request_links")
-            expect(linkReadsAfterMount).toBeGreaterThanOrEqual(1)
+            expect(count("get_pull_request_links")).toBeGreaterThanOrEqual(1)
             const viewsHeld = seenViews[seenViews.length - 1]
             const linksHeld = seenLinks[seenLinks.length - 1]
+            // The first reply replaced the placeholder, though it links
+            // nothing, so the tree can tell "nothing linked" from "not read".
+            expect(linksRead(seenLinks[0]!)).toBe(false)
+            expect(linksRead(linksHeld!)).toBe(true)
+            expect(linksHeld).toEqual(EMPTY_LINKS)
+
+            // One equal round before the one measured. The first links reply
+            // was a real update, and React runs a component once more for the
+            // first state update after one, even an update that changes
+            // nothing (here `useWorkspaces`' own, for the equal views). That
+            // render re-renders nothing below it; this round takes it, so the
+            // next is the steady state.
+            await act(async () => FakeEventSource.current?.emit("cache-updated"))
+            await settle()
+            expect(count("get_workspace_views")).toBe(2)
+            expect(seenViews[seenViews.length - 1]).toBe(viewsHeld)
+            expect(seenLinks[seenLinks.length - 1]).toBe(linksHeld)
+            const linkReadsBefore = count("get_pull_request_links")
             const renders = seenViews.length
 
             // A cache notification: a views read that returns equal views.
             await act(async () => FakeEventSource.current?.emit("cache-updated"))
             await settle()
-            expect(count("get_workspace_views")).toBe(2)
+            expect(count("get_workspace_views")).toBe(3)
             // The links were re-read after it, though the views were equal…
-            expect(count("get_pull_request_links")).toBe(linkReadsAfterMount + 1)
+            expect(count("get_pull_request_links")).toBe(linkReadsBefore + 1)
             // …and neither equal reply rendered anything.
             expect(seenViews.length).toBe(renders)
             expect(seenViews[seenViews.length - 1]).toBe(viewsHeld)
@@ -91,6 +109,7 @@ describe("the links re-read, through the real hooks", () => {
             linksReply = () => ({
                 worktrees: [],
                 pullRequests: [{ provider: "github", id: 7 } as unknown as PullRequestLinks["pullRequests"][number]],
+                repositories: [],
             })
             await act(async () => FakeEventSource.current?.emit("cache-updated"))
             await settle()

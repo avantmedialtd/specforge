@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test"
-import {
-    changeRowId,
-    flatWorkspaceId,
-    logicalChangeId,
-    repoId,
-} from "../components/WorkspaceTree"
-import type { ArtifactStatus, ChangeData, ChangeInstance, WorkspaceView } from "../types"
+import { pullRequestRowId, type TreePullRequest } from "../pullRequestTree"
+import { changeRowId, flatWorkspaceId, logicalChangeId, repoId } from "../treeNodeIds"
+import type {
+    ArtifactStatus,
+    ChangeData,
+    ChangeInstance,
+    PullRequestSummary,
+    WorkspaceView,
+} from "../types"
 import { addressToNodePath } from "./nodeId"
 import { instanceToken } from "./slug"
 
@@ -171,21 +173,49 @@ describe("addressToNodePath", () => {
         }
     })
 
-    // A pull request is not in the tree, so its address selects no node, even
-    // when a registered workspace and change happen to share its names.
-    test("a pull-request address reveals nothing", () => {
+    // A pull request's row is wherever the tree's placement lists it, never
+    // a workspace or change that happens to share its names.
+    describe("a pull-request address", () => {
         const views: WorkspaceView[] = [
             flatView("/acme", "acme", [change("api")]),
             repoView("/api/.git", "api", "/api", [{ name: "api", instances: [instance("/api", "api")] }]),
         ]
-        for (const provider of ["github", "bitbucket"] as const) {
+        const listed: TreePullRequest = {
+            provider: "github",
+            role: "authored",
+            stale: false,
+            row: { id: 7, repoFullName: "acme/api", url: "https://github.com/acme/api/pull/7" } as PullRequestSummary,
+        }
+
+        test("reveals nothing without a placement, or when none lists it", () => {
+            const empty = { repositories: [{ repoId: "/api/.git", pullRequests: [] }], other: [] }
+            for (const provider of ["github", "bitbucket"] as const) {
+                const address = { kind: "pullRequest" as const, provider, owner: "acme", repo: "api", number: 7 }
+                expect(addressToNodePath(address, views)).toBeNull()
+                expect(addressToNodePath(address, views, null)).toBeNull()
+                expect(addressToNodePath(address, views, empty)).toBeNull()
+            }
+        })
+
+        test("reveals [repository, pull-request row] where the placement lists it", () => {
+            const placement = { repositories: [{ repoId: "/api/.git", pullRequests: [listed] }], other: [] }
+            const container = repoId("/api/.git")
             expect(
                 addressToNodePath(
-                    { kind: "pullRequest", provider, owner: "acme", repo: "api", number: 7 },
+                    { kind: "pullRequest", provider: "github", owner: "Acme", repo: "API", number: 7 },
                     views,
+                    placement,
+                ),
+            ).toEqual([container, pullRequestRowId(container, listed)])
+            // Another provider's pull request of the same name is another one.
+            expect(
+                addressToNodePath(
+                    { kind: "pullRequest", provider: "bitbucket", owner: "acme", repo: "api", number: 7 },
+                    views,
+                    placement,
                 ),
             ).toBeNull()
-        }
+        })
     })
 
     test("a stale/unresolvable address reveals nothing", () => {

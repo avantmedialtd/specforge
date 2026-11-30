@@ -40,7 +40,8 @@ interface SettingsViewProps {
 
 /// The Settings view (`settings-view`): six groups, one shown at a time in the
 /// center pane, where the tree and the rail stay beside it — so a renamed or
-/// tinted workspace, or a panel moved between slots, updates in plain view.
+/// tinted workspace, or the rail leaving with commit history, updates in plain
+/// view.
 export function SettingsView({
     group,
     onSelectGroup,
@@ -102,10 +103,7 @@ export function SettingsView({
                             />
                         )}
                         {shown === "integrations" && (
-                            <IntegrationsGroup
-                                onSelectGroup={onSelectGroup}
-                                desktop={host.desktop}
-                            />
+                            <IntegrationsGroup desktop={host.desktop} />
                         )}
                         {shown === "identity" && <IdentityGroup />}
                         {shown === "desktop" && <DesktopGroup />}

@@ -143,7 +143,8 @@ import { EmptyState } from "./EmptyState"
 import { prettifyError } from "./errors"
 import { MarkdownView } from "./MarkdownView"
 import { OpenReaderControl } from "./OpenReaderControl"
-import { PullRequestMarkers, PullRequestSignalCells, reviewCellTitle, checksLabel } from "./PullRequestPanel"
+import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals"
+import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
 import { PullRequestDiscussion, type ThreadFilter } from "./PullRequestDiscussion"
 import { PullRequestReviewSheet } from "./PullRequestReviewSheet"
 import { RelativeTime } from "./RelativeTime"
@@ -159,8 +160,8 @@ import {
 /// *Pull-Request View*, *Linked Change in the Pull-Request View*,
 /// *Pull-Request Window*).
 export interface PaneNavigation {
-    /// App's `openWorktree`, which lands where the panel's worktree marker
-    /// does, through `go`.
+    /// App's `openWorktree`, which lands where `worktreeDestination` says,
+    /// through `go`.
     openWorktree: (repoId: string, worktreePath: string) => void
     /// Settings › Integrations, through `go`.
     openSettings: () => void
@@ -997,7 +998,7 @@ function BranchChip({ head, base }: { head: string; base: string }) {
     )
 }
 
-/// The change the panel's worktree marker would land on, or the worktree's
+/// The change the pull request's linked worktree hosts, or the worktree's
 /// branch when it hosts none. In the center pane the change's name navigates
 /// there, adding a history entry, so Back returns to the pull request; in the
 /// window it is passive text that navigates nothing and opens no reader

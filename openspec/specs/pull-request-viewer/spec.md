@@ -15,7 +15,7 @@ The **pull-request view** SHALL render one pull request from the detail the appl
 
 **Content.** The view SHALL show:
 
-- **a header** naming the pull request by its number, title and repository, with its head and base branch names, and carrying the signals its row shows in its provider's pull-request panel (see the *GitHub Pull-Request Panel* requirement in the `github-pull-requests` capability and the *Pull-Request Panel* requirement in the `bitbucket-pull-requests` capability), expressed as readable actionable summaries under the *Actionable PR Status* requirement in the `pr-review-workspace` capability;
+- **a header** naming the pull request by its number, title and repository, with its head and base branch names, and carrying the signals its row shows in the workspace tree (see the *GitHub Pull Requests in the Workspace Tree* requirement in the `github-pull-requests` capability and the *BitBucket Pull Requests in the Workspace Tree* requirement in the `bitbucket-pull-requests` capability), expressed as readable actionable summaries under the *Actionable PR Status* requirement in the `pr-review-workspace` capability;
 - **the description**, rendered as untrusted content (see *Pull-Request Content Is Untrusted*), in Overview;
 - **the conversation**, in Overview below the checks: the pull request's own comments and every submitted review summary that has a body, as one list in submission order. A review without a body SHALL add no entry. A comment or review that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason;
 - **the checks**, in Overview, each listed by its name and its state, with a link out to its page when its provider gives one. On either host a check SHALL offer a link only for an absolute `http` or `https` URL with a host; a check whose URL is anything else SHALL show no link. The link SHALL open as a link in pull-request content does (see *Desktop Link Opener*): in the desktop application only through `open_pull_request_link`, and in the browser skin in a new opener-isolated tab;
@@ -41,7 +41,7 @@ The working views, counts and resumption SHALL follow the *PR Working Views and 
 
 #### Scenario: The header carries the row's signals
 
-- **WHEN** a GitHub pull request's panel row shows failing checks and a conflict marker
+- **WHEN** a GitHub pull request's row in the workspace tree shows failing checks and a conflict marker
 - **THEN** the view's header conveys the same failing-check and conflict signals with readable actionable status
 
 #### Scenario: The conversation follows submission order
@@ -381,9 +381,9 @@ The view SHALL apply hunk states only to the detail whose head and base commits 
 
 ### Requirement: Linked Change in the Pull-Request View
 
-When the pull request is linked to one or more worktrees (see the *Matching a Pull Request to a Worktree* requirement in the `pull-request-worktree-links` capability), the view's header SHALL name the OpenSpec change the panel's worktree marker would land on (see the *Pull-Request Rows Lead to Their Worktree* requirement in the `pull-request-worktree-links` capability): the first linked worktree's one active change, else its most recently modified active change. When that worktree hosts no active change, the header SHALL name its branch only. A pull request linked to no worktree SHALL name no change.
+When the pull request is linked to one or more worktrees (see the *Matching a Pull Request to a Worktree* requirement in the `pull-request-worktree-links` capability), the view's header SHALL name the OpenSpec change that the pull request's work is in. That is a change of the first linked worktree, in the order that requirement gives a pull request's linked worktrees: its one active change when it hosts exactly one, else its most recently modified active change. When that worktree hosts no active change, the header SHALL name its branch only. A pull request linked to no worktree SHALL name no change.
 
-- **In the center pane**, activating the change's name SHALL navigate the main window to that change exactly as the worktree marker does, adding a history entry, so a back gesture returns to the pull request.
+- **In the center pane**, activating the change's name SHALL navigate the main window to that change's default artifact in that worktree's instance, adding a history entry, so a back gesture returns to the pull request. It SHALL NOT navigate the browser skin's page away from SpecForge and SHALL NOT act on the serving host.
 - **In the pull-request window**, the name SHALL be passive text. Activating it SHALL navigate nothing and SHALL NOT open a reader window, since the window cannot navigate the main window and a reader window opens only from the places the `reader-window` capability defines.
 
 #### Scenario: The center pane leads to the linked change
@@ -410,7 +410,7 @@ When the pull request is linked to one or more worktrees (see the *Matching a Pu
 
 ### Requirement: Opening a Pull Request Like a Document
 
-A pull request SHALL open the way a document opens, from its row in either provider's pull-request panel and from its chip in the change header (see the *Pull-Request Chip in the Change Header* requirement in the `spec-browser` capability):
+A pull request SHALL open the way a document opens, from its row in the workspace tree (see the *Pull-Request Rows in the Workspace Tree* requirement in the `spec-browser` capability) and from its chip in the change header (see the *Pull-Request Chip in the Change Header* requirement in the `spec-browser` capability):
 
 - **A click.** A plain click, Enter or Space on a row or a chip SHALL first clear the tree's unaddressed state, which is the empty-change pane and the clicked tree row, and SHALL then navigate the center pane to the pull request's address, adding a history entry (see the *History Entry Discipline* requirement in the `view-routing` capability). The clearing comes first because navigating to the address already shown changes nothing.
 - **The new-window gesture.** A click held with the platform's new-window modifier, Cmd on macOS and Ctrl elsewhere, SHALL open the pull-request window for that pull request (see *Pull-Request Window*). The modifier SHALL be chosen by platform rather than accepting either: on macOS a Ctrl-click is the secondary click, and it SHALL open nothing. The window SHALL be opened synchronously inside the click, so no popup blocker intervenes, and before any change to the selection, the center pane or the history. The gesture SHALL change nothing else.
@@ -418,8 +418,8 @@ A pull request SHALL open the way a document opens, from its row in either provi
 
 **Elements.**
 
-- In the desktop application, rows and chips SHALL remain buttons rather than links, so the webview's own link items cannot reload the main window at a pull-request path and lose its in-memory history.
-- In the browser skin, rows and chips SHALL be links whose target is the pull request's SpecForge address path, never the provider's URL. Their click and their new-window gesture SHALL be handled as above, and Space SHALL activate them as a click does, since a link activates on Enter only. The browser's own middle-click, "Open Link in New Tab" and Copy Link therefore give a full SpecForge tab, or a shareable deep link, at that address.
+- In the desktop application, neither a row nor a chip SHALL be or carry a link: a chip SHALL remain a button and a row SHALL remain a tree row, so the webview's own link items cannot reload the main window at a pull-request path and lose its in-memory history.
+- In the browser skin, a chip SHALL be a link, and a row's title SHALL be a link, whose target is the pull request's SpecForge address path, never the provider's URL. A row's link SHALL NOT be a Tab stop, the row being reached through the tree's roving focus. A click and the new-window gesture on a row or a chip SHALL be handled as above, and Space SHALL activate a row or a chip as a click does, since a link activates on Enter only. The browser's own middle-click, "Open Link in New Tab" and Copy Link therefore give a full SpecForge tab, or a shareable deep link, at that address.
 - A row SHALL NOT carry the provider's URL as its tooltip.
 
 #### Scenario: A click shows the pull request in the center pane
@@ -464,11 +464,12 @@ A pull request SHALL open the way a document opens, from its row in either provi
 #### Scenario: Desktop rows and chips are buttons
 
 - **WHEN** the desktop application renders a pull-request row or chip
-- **THEN** it is a button rather than a link
+- **THEN** the chip is a button rather than a link
+- **AND** the row is a tree row that carries no link
 
 #### Scenario: Browser-skin rows link to SpecForge addresses
 
-- **WHEN** the user middle-clicks a pull-request row in the browser skin
+- **WHEN** the user middle-clicks a pull-request row's title in the browser skin
 - **THEN** a new tab opens on the full SpecForge application at that pull request's address
 - **AND** no tab opens on the provider's page
 
@@ -485,7 +486,7 @@ A pull request SHALL open the way a document opens, from its row in either provi
 
 ### Requirement: Pull-Request Window
 
-A **pull-request window** SHALL present the pull-request view of one pull request apart from the main window: a native window in the desktop application, and a browser tab in the browser skin. It SHALL render that view, or one of its address's resolution notices, and SHALL NOT render the workspace tree, the commit rail, the pull-request panels or any other surface of the main window.
+A **pull-request window** SHALL present the pull-request view of one pull request apart from the main window: a native window in the desktop application, and a browser tab in the browser skin. It SHALL render that view, or one of its address's resolution notices, and SHALL NOT render the workspace tree with its pull-request rows and provider notices, the commit rail or any other surface of the main window.
 
 **Identity.** A pull-request window SHALL be identified by its pull request's encoded address. The presentation SHALL ride outside the address's path, so the same path names the same pull request in both presentations and presentation never becomes part of the address:
 
@@ -508,7 +509,7 @@ where `<hash>` is derived from the encoded address. Requesting the window of a p
 
 - **WHEN** a pull-request window opens for a listed pull request
 - **THEN** it renders that pull request's view
-- **AND** it renders no workspace tree, commit rail or pull-request panel
+- **AND** it renders no workspace tree, no provider notice and no commit rail
 
 #### Scenario: Reopening focuses the existing window
 
@@ -1126,13 +1127,13 @@ A rate-limited reply, to a poller or to a detail request, SHALL set its provider
 - **GitHub** SHALL keep two deadlines. The GraphQL deadline SHALL be set by a rate-limited reply to the poller's query or to a detail query. The REST deadline SHALL be set by a rate-limited reply to a files GET that reports no secondary limit, whether or not it signals its primary limit by `x-ratelimit-resource: core`. A secondary rate limit SHALL set both.
 - **BitBucket** SHALL keep one deadline, shared by its poller and its detail reads.
 
-Each provider SHALL also have an hourly budget of detail requests. Deadlines and budgets belong to the provider: they SHALL survive disabling and re-enabling it and saving a credential for it, and neither event SHALL reset them. Re-enabling a provider while its poller's deadline holds SHALL publish and announce an `unavailable` snapshot at once, as a rate-limited refresh with no previous rows does, and its first refresh SHALL then wait out the deadline, so its panel and any of its pull-request addresses say it is unavailable rather than loading.
+Each provider SHALL also have an hourly budget of detail requests. Deadlines and budgets belong to the provider: they SHALL survive disabling and re-enabling it and saving a credential for it, and neither event SHALL reset them. Re-enabling a provider while its poller's deadline holds SHALL publish and announce an `unavailable` snapshot at once, as a rate-limited refresh with no previous rows does, and its first refresh SHALL then wait out the deadline, so its notice beneath the workspace tree and any of its pull-request addresses say it is unavailable rather than loading.
 
 A detail read $$r$$ of a pull request from provider $$p$$ SHALL be sent only when
 
 $$\text{send}(r) \iff \text{enabled}(p) \;\wedge\; \text{now} \ge \max_{d \in D(r)} \text{deadline}(d) \;\wedge\; \text{inflight}(p) < 2 \;\wedge\; \text{spent}_{\text{hour}}(p) < \text{budget}(p)$$
 
-where $$D(r)$$ is both GitHub deadlines for a GitHub read and BitBucket's deadline for a BitBucket read, $$\text{inflight}(p)$$ counts the provider's detail reads in flight, and $$\text{spent}_{\text{hour}}(p)$$ counts its detail requests within the hour. The rule SHALL govern detail reads only. A poller SHALL check only its own provider's deadline, which on GitHub is the GraphQL deadline, and never the detail budget or the in-flight count; a spent budget SHALL set no deadline, so it never stalls a panel. BitBucket's budget $$B$$ SHALL be a documented constant for which
+where $$D(r)$$ is both GitHub deadlines for a GitHub read and BitBucket's deadline for a BitBucket read, $$\text{inflight}(p)$$ counts the provider's detail reads in flight, and $$\text{spent}_{\text{hour}}(p)$$ counts its detail requests within the hour. The rule SHALL govern detail reads only. A poller SHALL check only its own provider's deadline, which on GitHub is the GraphQL deadline, and never the detail budget or the in-flight count; a spent budget SHALL set no deadline, so it never stalls a poller, or the list the workspace tree shows. BitBucket's budget $$B$$ SHALL be a documented constant for which
 
 $$B + (2 \times 23 - 1) + 60\,(2 + W) \le 1000$$
 
@@ -1811,7 +1812,7 @@ $$\text{accepted}(P) \iff |P| \le 64 \;\wedge\; \forall p \in P:\ 1 \le |\text{t
 - `set_review_skip_patterns(patterns)` SHALL store a list, the empty one included.
 - Both SHALL be served on both transports, since the patterns are local state of the person using SpecForge.
 
-**Notifying.** Each stored list SHALL raise `review-skip-patterns-changed` carrying the list now stored. It SHALL be emitted directly by the setting command on both transports, as `pull-request-panel-moved` and `commit-history-enabled-changed` are. The desktop application SHALL send it to every window and the web transport's event stream to every tab. Every pull-request view SHALL read its review progress again on it, and an open Settings view SHALL show the new list without being reopened.
+**Notifying.** Each stored list SHALL raise `review-skip-patterns-changed` carrying the list now stored. It SHALL be emitted directly by the setting command on both transports, as `commit-history-enabled-changed` is. The desktop application SHALL send it to every window and the web transport's event stream to every tab. Every pull-request view SHALL read its review progress again on it, and an open Settings view SHALL show the new list without being reopened.
 
 **In Settings.** The Integrations group SHALL present the patterns as one settings row, "Skip in review", after the pull-request cards. The row SHALL be shown while at least one pull-request integration is on, and nothing SHALL stand in for it while both are off. Its description SHALL say that files whose path matches are collapsed in a pull request and left out of its viewed count, that a pattern without `/` matches the file's name, and that `/…/` is a regular expression. The row's controls:
 - **One field per pattern**, single-line, each with a control that removes that pattern.

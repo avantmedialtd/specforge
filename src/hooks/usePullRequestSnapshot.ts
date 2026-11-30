@@ -1,27 +1,25 @@
 import { useEffect, useState } from "react"
-import { PANEL_SOURCES, type PanelSnapshot } from "../components/PullRequestPanel"
+import { SNAPSHOT_SOURCES, type PullRequestSnapshot } from "../pullRequestSnapshot"
 import type { PullRequestProvider } from "../types"
 
 /// One provider's pull-request snapshot — read on mount and re-read on each of
-/// that provider's `*-pull-requests-updated` events (`PANEL_SOURCES` pins which
-/// getter and which event). `null` until the first read lands.
+/// that provider's `*-pull-requests-updated` events (`SNAPSHOT_SOURCES` pins
+/// which getter and which event). `null` until the first read lands.
 ///
-/// Read here, in `App`, rather than inside `PullRequestPanel`: whether a panel
-/// is present decides whether the rail exists at all (`spec-browser`: *Rail
-/// Exists Only While Occupied*), and a panel that only learned its snapshot
-/// once mounted could never make an absent rail appear, nor retire a hidden
-/// rail's restore chevron once disabled (design D3).
-export function usePullRequestSnapshot(provider: PullRequestProvider): PanelSnapshot | null {
-    const [panel, setPanel] = useState<PanelSnapshot | null>(null)
+/// Read by the root that resolves pull-request addresses (`App`, and the
+/// pull-request window's), which also hands both snapshots to the workspace
+/// tree: one read feeds the address, the tree's rows and its notices.
+export function usePullRequestSnapshot(provider: PullRequestProvider): PullRequestSnapshot | null {
+    const [snapshot, setSnapshot] = useState<PullRequestSnapshot | null>(null)
 
     useEffect(() => {
         let mounted = true
-        const source = PANEL_SOURCES[provider]
+        const source = SNAPSHOT_SOURCES[provider]
         const refresh = () =>
             source
                 .fetch()
                 .then((next) => {
-                    if (mounted) { setPanel(next) }
+                    if (mounted) { setSnapshot(next) }
                 })
                 .catch(() => {})
         void refresh()
@@ -38,5 +36,5 @@ export function usePullRequestSnapshot(provider: PullRequestProvider): PanelSnap
         }
     }, [provider])
 
-    return panel
+    return snapshot
 }

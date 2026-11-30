@@ -3,7 +3,9 @@
 ## Purpose
 
 Defines addressable view routing: a serializable, identifier-only Address naming what the centre pane is showing, a pure Address-to-URL codec, registry-slug identity that never embeds a host filesystem path, the shortest-unambiguous-address rule and its disambiguation behaviour, two host-detected history adapters (the browser's session history when served over HTTP, an in-memory stack in the desktop shell), cold-load resolution, transient tree reveal that never writes the persisted collapse overrides, and the discipline governing which navigations create history entries.
+
 ## Requirements
+
 ### Requirement: Addressable Viewing State
 
 The application SHALL represent what the center pane is currently showing as an **Address**: a serializable value composed only of stable identifiers.
@@ -51,7 +53,7 @@ An Address names *what* is shown, never *where* or *how* it is shown. Whether a 
 
 #### Scenario: A pull request has an address
 
-- **WHEN** the user opens GitHub pull request 42 of `acme/api` from its panel row
+- **WHEN** the user opens GitHub pull request 42 of `acme/api` from its row in the workspace tree
 - **THEN** an Address naming the provider GitHub, the owner `acme`, the repository `api` and the number 42 is formed
 - **AND** it contains no web URL, no title and no detail of the pull request
 
@@ -265,7 +267,9 @@ The disabled outcome SHALL be determined only when the address's workspace token
 
 When an address resolves to an artifact of a change, the application SHALL reveal that change in the workspace tree: the change's top-level row (repository group or flat workspace) SHALL be shown open and the change's row SHALL be shown selected. Which artifact and which instance the address names is shown by the change header in the detail pane (see *Artifact Tab Strip in the Change Header* and *Instance Switcher in the Change Header* in the `spec-browser` capability), not by the tree, which stops at the change row.
 
-The reveal SHALL be a pure function of the resolved address, never independently tracked state. A top-level row opened by a reveal SHALL return to the disclosure state it had once the user navigates to an address that does not reveal a change beneath it. The tree persists no disclosure state across sessions (see *Workspace Tree Hierarchy* in the `spec-browser` capability), so a reveal has nothing it could write and SHALL perform no settings write.
+When an address resolves to a pull request that has a row in the workspace tree, the application SHALL reveal that row in the same way: its top-level row, a repository group or an other-repository row, SHALL be shown open, and the pull request's row SHALL be shown selected (see the *Pull-Request Rows in the Workspace Tree* requirement in the `spec-browser` capability). The row SHALL be found by comparing references, ignoring ASCII case in the owner and the repository (see *Pull-Request Addresses*). A pull request with several rows SHALL reveal the first of them in the tree's order, and one with no row SHALL reveal nothing.
+
+The reveal SHALL be a pure function of the resolved address, never independently tracked state. A top-level row opened by a reveal SHALL return to the disclosure state it had once the user navigates to an address that reveals no row beneath it. The tree persists no disclosure state across sessions (see *Workspace Tree Hierarchy* in the `spec-browser` capability), so a reveal has nothing it could write and SHALL perform no settings write.
 
 #### Scenario: An artifact address reveals its change
 
@@ -283,6 +287,19 @@ The reveal SHALL be a pure function of the resolved address, never independently
 
 - **WHEN** a top-level row was opened by a reveal and the user then navigates to an address that reveals nothing beneath it
 - **THEN** that row renders in the disclosure state it had before the reveal
+
+#### Scenario: A pull-request address reveals its row
+
+- **WHEN** an address names a listed pull request whose row sits beneath a top-level row that is currently closed
+- **THEN** that top-level row is shown open so the pull request's row is visible
+- **AND** the pull request's row is shown as selected
+- **AND** no settings write is performed as a result of the reveal
+
+#### Scenario: A pull request without a row reveals nothing
+
+- **WHEN** an address names a pull request the center pane shows from its cached detail after it left its provider's list
+- **THEN** no tree row is shown as selected
+- **AND** no top-level row is opened by the navigation
 
 ### Requirement: History Entry Discipline
 
@@ -477,9 +494,9 @@ A provider's snapshot reads `disabled` from startup until its first poll complet
 
 A row whose web URL is empty, such as a GitHub row whose link is foreign (see the *GitHub Row Signals* requirement in the `github-pull-requests` capability), SHALL never resolve an Address, so a pull request that cannot be opened from its row cannot be opened through a hand-made address either. Resolution itself SHALL build no URL from an Address and SHALL send no request to either provider, so a pull request that no list holds is never fetched; only a listed pull request's detail is ever requested from its provider (see the *Detail Reads Are Scoped to the Snapshot* requirement in the `pull-request-viewer` capability). Resolution SHALL never be ambiguous: a pull-request Address never presents candidates to choose between (see the *Shortest Unambiguous Address* requirement).
 
-**Canonical spelling.** When the owner or the repository of a pull-request Address differs from the matched row's only in ASCII case, the Address SHALL be replaced in place with the row's spelling, replacing the current history entry rather than adding one (see the *History Entry Discipline* requirement). Every launch of a listed pull request — a click on a panel row or a header chip, a click with the platform's new-window modifier (Cmd on macOS, Ctrl elsewhere), and the view's "Open in its own window" control — SHALL encode its Address with the matched row's spelling, so one pull request has one address, and one pull-request window, however a link spelled it. For a pull request the view shows from its cached detail after it left its provider's list, the view's "Open in its own window" control SHALL encode its Address with the spelling of the row that detail was read through (see the *Pull-Request Window* requirement in the `pull-request-viewer` capability).
+**Canonical spelling.** When the owner or the repository of a pull-request Address differs from the matched row's only in ASCII case, the Address SHALL be replaced in place with the row's spelling, replacing the current history entry rather than adding one (see the *History Entry Discipline* requirement). Every launch of a listed pull request — a click on its row in the workspace tree or on a header chip, a click with the platform's new-window modifier (Cmd on macOS, Ctrl elsewhere), and the view's "Open in its own window" control — SHALL encode its Address with the matched row's spelling, so one pull request has one address, and one pull-request window, however a link spelled it. For a pull request the view shows from its cached detail after it left its provider's list, the view's "Open in its own window" control SHALL encode its Address with the spelling of the row that detail was read through (see the *Pull-Request Window* requirement in the `pull-request-viewer` capability).
 
-**History.** Opening a pull request in the center pane, from a panel row, a header chip or a link, SHALL add a history entry, as opening an artifact does. Opening one in its own window SHALL add no history entry and SHALL leave the launching view as it was. Nothing that only changes what the pull-request view shows SHALL add a history entry: not switching between its files, not switching the diff layout, not marking files viewed, and not refreshing. A control in the center-pane view that leaves the pull request, such as its linked change's name (see the *Linked Change in the Pull-Request View* requirement in the `pull-request-viewer` capability) or a pointer to the settings view, SHALL navigate as any navigation does and add a history entry, so a back gesture returns to the pull request. Back and Forward SHALL resolve a pull-request Address again against the flags and snapshots as they then are, and a reload SHALL resolve it cold (see the *Cold-Load Address Resolution* requirement).
+**History.** Opening a pull request in the center pane, from its row in the workspace tree, a header chip or a link, SHALL add a history entry, as opening an artifact does. Opening one in its own window SHALL add no history entry and SHALL leave the launching view as it was. Nothing that only changes what the pull-request view shows SHALL add a history entry: not switching between its files, not switching the diff layout, not marking files viewed, and not refreshing. A control in the center-pane view that leaves the pull request, such as its linked change's name (see the *Linked Change in the Pull-Request View* requirement in the `pull-request-viewer` capability) or a pointer to the settings view, SHALL navigate as any navigation does and add a history entry, so a back gesture returns to the pull request. Back and Forward SHALL resolve a pull-request Address again against the flags and snapshots as they then are, and a reload SHALL resolve it cold (see the *Cold-Load Address Resolution* requirement).
 
 #### Scenario: A pull-request address round-trips
 
@@ -587,4 +604,3 @@ A row whose web URL is empty, such as a GitHub row whose link is foreign (see th
 - **WHEN** the served web UI shows a pull request and the page is reloaded
 - **THEN** the browser's location keeps the pull request's address
 - **AND** the address is resolved again from pending, showing "Loading…" rather than the home surface until its outcome is reached
-

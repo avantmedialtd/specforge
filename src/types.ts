@@ -668,10 +668,6 @@ export const EVENT_BITBUCKET_PULL_REQUESTS_UPDATED = "bitbucket-pull-requests-up
 /// The GitHub pull-request snapshot changed; re-read it with
 /// `get_github_pull_requests`. Payload-less, like `quota-updated`.
 export const EVENT_GITHUB_PULL_REQUESTS_UPDATED = "github-pull-requests-updated"
-/// A pull-request panel's position setting changed; carries
-/// `PanelMovedPayload` — which panel, and its new slot — so a listener
-/// re-seats that panel directly and leaves the other where it is.
-export const EVENT_PULL_REQUEST_PANEL_MOVED = "pull-request-panel-moved"
 /// The Commit history switch changed; carries the new value as a bare
 /// boolean, so a listener applies it directly. A direct emit on both
 /// transports, like `document-width-changed` — never a cache event.
@@ -712,14 +708,9 @@ export const EVENT_REVIEW_FILE_GROUPS_CHANGED = "review-file-groups-changed"
 /// event itself never carries draft prose or provider content.
 export const EVENT_REVIEW_ACTION_CHANGED = "review-action-changed"
 
-/// Which provider a pull-request panel, or a panel-moved event, is about.
+/// Which provider a pull request, its snapshot or its notice belongs to.
 /// Mirrors `PullRequestProvider` in `crates/openspec-app/src/events.rs`.
 export type PullRequestProvider = "bitbucket" | "github"
-
-export interface PanelMovedPayload {
-    provider: PullRequestProvider
-    position: PanelPosition
-}
 
 /// A pull request as every pull-request command and address names it, and
 /// never by its URL. Mirrors `PullRequestReference` in
@@ -860,17 +851,12 @@ export interface PrContentLoading {
 /// A transaction changes one preference without replacing its neighbour.
 export type PrContentPreference = "autoShowImages" | "autoLoadLargeDiffs"
 
-// Opt-in BitBucket and GitHub pull-request panels (mirrors
-// `openspec_app::settings`'s `PanelPosition` / `BitbucketConfigView` /
-// `GithubConfigView`, `openspec_app::pull_requests`'s shared row types, and
-// the per-provider snapshots in `openspec_app::bitbucket` / `::github`).
-// No codegen: the kebab-case slot names, the camelCase keys and the status
-// strings below are kept matched with the Rust side by hand, and pinned there
-// by `crates/openspec-app/tests/wire_shape.rs`.
-
-/// Which of the four side-pane slots a pull-request panel renders in. A
-/// persisted application setting per provider, not per-window view state.
-export type PanelPosition = "left-top" | "left-bottom" | "right-top" | "right-bottom"
+// Opt-in BitBucket and GitHub pull requests (mirrors
+// `openspec_app::settings`'s `BitbucketConfigView` / `GithubConfigView`,
+// `openspec_app::pull_requests`'s shared row types, and the per-provider
+// snapshots in `openspec_app::bitbucket` / `::github`). No codegen: the
+// camelCase keys and the status strings below are kept matched with the Rust
+// side by hand, and pinned there by `crates/openspec-app/tests/wire_shape.rs`.
 
 /** Non-secret source of the credential currently selected by precedence. */
 export type CredentialSource = "environment" | "secure" | "legacy" | "none"
@@ -887,7 +873,6 @@ export interface BitbucketConfigView {
     storedSource: StoredCredentialSource
     /** The poll cadence in seconds (not exposed in Settings). */
     refreshSecs: number
-    panelPosition: PanelPosition
 }
 
 /// The GitHub configuration as the frontend may see it. The token is
@@ -899,10 +884,9 @@ export interface GithubConfigView {
     storedSource: StoredCredentialSource
     /** The poll cadence in seconds (not exposed in Settings). */
     refreshSecs: number
-    panelPosition: PanelPosition
 }
 
-/** Status of the latest pull-request refresh. `disabled` renders no panel. */
+/** Status of the latest pull-request refresh. `disabled` lists nothing. */
 export type PullRequestsStatus = "disabled" | "unauthenticated" | "unavailable" | "ok"
 
 /** A pull request's review state. Absent (`null` on a row) when the response
@@ -974,7 +958,7 @@ export type UnavailableReason =
     | { kind: "unexpectedResponse" }
     | { kind: "rateLimited" }
 
-/** The BitBucket snapshot its panel renders (`get_bitbucket_pull_requests`). */
+/** The BitBucket snapshot (`get_bitbucket_pull_requests`). */
 export interface BitbucketPullRequestsState {
     status: PullRequestsStatus
     /** Rows kept from an earlier refresh after a transient failure. */
@@ -991,7 +975,7 @@ export interface BitbucketPullRequestsState {
     reason: UnavailableReason | null
 }
 
-/** The GitHub snapshot its panel renders (`get_github_pull_requests`). */
+/** The GitHub snapshot (`get_github_pull_requests`). */
 export interface GithubPullRequestsState {
     status: PullRequestsStatus
     /** Rows kept from an earlier refresh after a transient failure. */
@@ -1053,10 +1037,25 @@ export interface PullRequestWorktrees {
     worktrees: LinkedWorktree[]
 }
 
-/** The links snapshot (`get_pull_request_links`). */
+/** One pull request (by web URL) and the registered repositories it belongs
+ *  to: those with a remote that agrees with its destination repository, or
+ *  with its head repository. `repoIds` are `RepoView.repoId`s, sorted by path
+ *  and never repeated. Every listed pull request with a web URL has an entry,
+ *  an empty one when it belongs to none, so a pull request with no entry is
+ *  one the links have not been joined for yet (`placePullRequests` holds it). */
+export interface PullRequestRepositories {
+    url: string
+    repoIds: string[]
+}
+
+/** The links snapshot (`get_pull_request_links`): the links seen from both
+ *  ends, and each pull request's repositories, which is what lists a pull
+ *  request under its repository in the tree whether or not its branch is
+ *  checked out. */
 export interface PullRequestLinks {
     worktrees: WorktreePullRequests[]
     pullRequests: PullRequestWorktrees[]
+    repositories: PullRequestRepositories[]
 }
 
 // Pull-request detail (mirrors `openspec_app::pull_request_detail`;

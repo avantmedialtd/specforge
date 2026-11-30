@@ -1,12 +1,9 @@
 import { useState, type CSSProperties } from "react"
-import { setBitbucketPanelPosition, setGithubPanelPosition } from "../../api"
 import { DOC_WIDTHS, DOC_WIDTH_LABELS, DOC_WIDTH_ORDER } from "../../docWidth"
-import type { DocumentWidth, PanelPosition } from "../../types"
+import type { DocumentWidth } from "../../types"
 import { prettifyError } from "../errors"
-import { PANEL_POSITIONS } from "./panelPositions"
 import { SettingsRow } from "./SettingsRow"
 import { Switch } from "./Switch"
-import { useBitbucketConfig, useGithubConfig, type ProviderConfigState } from "./useProviderConfig"
 
 interface LayoutGroupProps {
     /// The reading width and the Commit history switch are owned by `App`, so
@@ -19,12 +16,10 @@ interface LayoutGroupProps {
     onCommitHistoryEnabledChange: (enabled: boolean) => Promise<void>
 }
 
-/// Settings → Layout (`settings-view`: *The Layout Group Gathers the Side
-/// Panes' Occupants*): how documents read, and what sits beside them. The
-/// Commit history switch and the slots of the pull-request panels that are on
-/// sit together, because together they decide whether the rail exists — which
-/// the reader can see rather than be told. An integration that is off has no
-/// panel, so it has no row here either.
+/// Settings → Layout (`settings-view`: *The Layout Group Holds the Reading
+/// Width and Commit History*): how documents read, and what sits beside them.
+/// The Commit history switch alone decides whether the rail exists — which the
+/// reader can see rather than be told.
 export function LayoutGroup({
     documentWidth,
     onDocumentWidthChange,
@@ -60,7 +55,7 @@ export function LayoutGroup({
                 <h3 className="settings-subheading">Side panes</h3>
                 <p className="settings-help">
                     What sits beside your documents. The rail on the right appears while commit
-                    history is on, or while a pull-request panel is placed in it.
+                    history is on.
                 </p>
                 <SettingsRow
                     title="Commit history"
@@ -75,8 +70,6 @@ export function LayoutGroup({
                         />
                     }
                 />
-                <BitbucketPanelRow />
-                <GithubPanelRow />
             </section>
         </>
     )
@@ -155,99 +148,6 @@ function ReadingWidthRow({
                         </pre>
                     </div>
                 </>
-            }
-        />
-    )
-}
-
-function BitbucketPanelRow() {
-    const state = useBitbucketConfig()
-    return (
-        <PanelPositionRow
-            id="settings-bitbucket-panel"
-            name="BitBucket pull requests"
-            state={state}
-            persist={setBitbucketPanelPosition}
-        />
-    )
-}
-
-function GithubPanelRow() {
-    const state = useGithubConfig()
-    return (
-        <PanelPositionRow
-            id="settings-github-panel"
-            name="GitHub pull requests"
-            state={state}
-            persist={setGithubPanelPosition}
-        />
-    )
-}
-
-interface PanelPositionRowProps<C> {
-    id: string
-    name: string
-    state: ProviderConfigState<C>
-    persist: (position: PanelPosition) => Promise<void>
-}
-
-/// One provider's panel slot, presented only while that provider is on. Off,
-/// there is no panel to place, so nothing stands in for the row — no note, no
-/// link, and no loading or error placeholder while the configuration is read
-/// (the Integrations card reports a configuration it cannot load). The way to
-/// the slot is the enabled card's "Change in Layout" link. A slot chosen while
-/// on stays persisted while off, so the panel lands there again when turned
-/// back on. A move made elsewhere arrives through the provider hook's
-/// `pull-request-panel-moved` listener.
-function PanelPositionRow<C extends { enabled: boolean; panelPosition: PanelPosition }>({
-    id,
-    name,
-    state,
-    persist,
-}: PanelPositionRowProps<C>) {
-    const { config, setConfig } = state
-    const [error, setError] = useState<string | null>(null)
-
-    if (!config || !config.enabled) { return null }
-
-    const choose = async (position: PanelPosition) => {
-        const previous = config.panelPosition
-        if (position === previous) { return }
-        setError(null)
-        setConfig((c) => (c ? { ...c, panelPosition: position } : c))
-        try {
-            // The backend announces the move; every window (this one
-            // included) re-seats the panel from that event.
-            await persist(position)
-        } catch (err) {
-            setConfig((c) => (c ? { ...c, panelPosition: previous } : c))
-            setError(`Couldn't move the panel — ${prettifyError(err)}`)
-        }
-    }
-
-    const titleId = `${id}-title`
-    return (
-        <SettingsRow
-            layout="stacked"
-            title={`${name} panel`}
-            titleId={titleId}
-            description="Which slot the panel occupies."
-            error={error}
-            control={
-                <div className="settings-choice-row" role="radiogroup" aria-labelledby={titleId}>
-                    {PANEL_POSITIONS.map(({ value, label }) => (
-                        <button
-                            key={value}
-                            type="button"
-                            role="radio"
-                            aria-checked={value === config.panelPosition}
-                            className="settings-choice"
-                            onClick={() => void choose(value)}
-                        >
-                            {label}
-                        </button>
-                    ))}
-                </div>
             }
         />
     )

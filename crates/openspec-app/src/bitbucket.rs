@@ -125,7 +125,7 @@ const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
 // ---- the snapshot ----
 
 /// The snapshot every frontend renders. `stale` marks rows kept from an earlier
-/// refresh after a transient failure, so the panel can de-emphasise them.
+/// refresh after a transient failure, so the tree can de-emphasise them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BitbucketPullRequestsState {
@@ -467,7 +467,7 @@ fn parse_pull_request(pr: &Value) -> Option<PullRequestSummary> {
             .and_then(Value::as_u64)
             .map_or(0, saturating_u32),
         // GitHub-only signals: BitBucket's build statuses and conflicts cost
-        // extra requests per pull request and are not fetched, and the panel
+        // extra requests per pull request and are not fetched, and the row
         // shows only the requester's author on GitHub's "To review" rows.
         author: None,
         checks: None,
@@ -865,7 +865,7 @@ impl Default for BitbucketLimits {
 /// (`bitbucket-pull-requests`: *Polling With Caching and Backoff*): while the
 /// deadline holds, a snapshot still reading `disabled` is published as
 /// `unavailable`, rate limited, and announced at once, as a 429 with no
-/// previous rows reads, so the panel and any pull-request address say
+/// previous rows reads, so the tree and any pull-request address say
 /// BitBucket is unavailable rather than loading until the deadline passes. The
 /// caller has checked that BitBucket is enabled. Returns whether it published.
 pub(crate) fn publish_held_unavailable(
@@ -1028,7 +1028,7 @@ fn run_poller(
 
     loop {
         if !settings.bitbucket_enabled() {
-            // Idle: collapse to Disabled once (announcing, so the panel goes),
+            // Idle: collapse to Disabled once (announcing, so the rows go),
             // then keep sleeping without touching a credential or the network.
             // The deadline stays: it is the provider's, and switching it off
             // and on must not reset it (design D8). The failure log does

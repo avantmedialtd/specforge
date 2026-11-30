@@ -21,8 +21,8 @@ import { PullRequestAtAddress } from "./PullRequestView"
 // stabilize-frontend-rendering design D7).
 
 /// The pull-request window: one pull request apart from the main window, and
-/// nothing else of it — no workspace tree, no commit rail, no pull-request
-/// panel (`pull-request-viewer`: *Pull-Request Window*). A native window on the
+/// nothing else of it — no workspace tree and no commit rail
+/// (`pull-request-viewer`: *Pull-Request Window*). A native window on the
 /// desktop and a browser tab in the browser skin.
 ///
 /// It takes its address as a reader does, from `at` on the desktop and from

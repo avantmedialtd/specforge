@@ -237,7 +237,7 @@
    tokens). */
 [data-theme="blueprint"]
     :is(
-        .pull-request-section-title,
+        .tree-section-label,
         .identity-switcher-label,
         .settings-subheading,
         .pull-request-view-linked-label,

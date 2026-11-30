@@ -2,8 +2,10 @@
 
 ## Purpose
 
-Defines how SpecForge joins the pull requests its BitBucket and GitHub panels list with the worktrees it tracks: reading each warm repository's remotes lazily and re-reading them only when its git configuration changes, recording each worktree's upstream from the status it already reads, carrying each row's head repository, the matching rule shaped against a fork's same-named branch and the shared branch a worktree was created from, the links snapshot both transports serve and when a frontend re-reads it, and the worktree marker that leads a panel row back to its change.
+Defines how SpecForge joins the pull requests its BitBucket and GitHub pollers list with the repositories and worktrees it tracks: reading each warm repository's remotes lazily and re-reading them only when its git configuration changes, recording each worktree's upstream from the status it already reads, carrying each row's head repository, the matching rule shaped against a fork's same-named branch and the shared branch a worktree was created from, which tracked repositories a pull request belongs to whether or not its branch is checked out, and the links snapshot both transports serve and when a frontend re-reads it.
+
 ## Requirements
+
 ### Requirement: Repository Remote Identities
 
 For each tracked git repository that is not disabled, the system SHALL read the repository's remotes and their fetch URLs as git resolves them — including `url.<base>.insteadOf` rewrites — with a single git invocation the first time pull-request links are computed for that repository, and SHALL remember the result until the repository's git configuration file changes. A disabled repository SHALL cause no such invocation at any time, whether or not its git configuration changes (see the *Cold Aggregation of Disabled Rows* requirement in the `workspace-registry` capability); a flat (non-git) workspace has no remotes. A change to the repository's remote-tracking refs alone — a fetch, pull or push — SHALL NOT cause the remotes to be re-read.
@@ -144,7 +146,7 @@ Links SHALL be many-to-many. A pull request's linked worktrees SHALL be ordered 
 
 ### Requirement: The Pull-Request Links Snapshot
 
-The system SHALL serve a `get_pull_request_links` command on both the desktop and the browser transports returning, for every linked worktree, its path and its linked pull requests — each with provider, number, title, web URL, destination repository, draft flag, checks state, conflicting flag, review summary, and whether it is the viewer's own or awaiting their review — and, for every linked pull request, its web URL and its linked worktrees as repository id, worktree path and branch. The snapshot SHALL be computed in the headless application layer from the current pull-request snapshots, the current repository data and the remembered remotes, SHALL make no network request, and SHALL read no credential.
+The system SHALL serve a `get_pull_request_links` command on both the desktop and the browser transports returning, for every linked worktree, its path and its linked pull requests — each with provider, number, title, web URL, destination repository, draft flag, checks state, conflicting flag, review summary, and whether it is the viewer's own or awaiting their review — and, for every linked pull request, its web URL and its linked worktrees as repository id, worktree path and branch. It SHALL also return, for every listed pull request that has a web URL, that URL and the ids of the tracked repositories it belongs to (see *Pull Requests Belong to Tracked Repositories*), so that a pull request whose branch is checked out nowhere is still known to be a tracked repository's. That list SHALL hold one entry per such pull request, in the order the pull requests appear in their snapshots: BitBucket, then GitHub authored, then GitHub review-requested. An entry's repository ids SHALL be ordered by path and SHALL hold no duplicate, and a pull request that belongs to no tracked repository SHALL have an entry with no repository id. Every pull request the snapshot was computed from is therefore named: a frontend holding a newer pull-request list can tell a pull request that belongs nowhere from one this snapshot has not been computed for yet. A row without a web URL SHALL have no entry. The snapshot SHALL be computed in the headless application layer from the current pull-request snapshots, the current repository data and the remembered remotes, SHALL make no network request, and SHALL read no credential.
 
 A frontend SHALL re-read the snapshot whenever it re-reads the workspace views and whenever either pull-request snapshot is announced as updated, so a link appears or disappears no later than the next of those announcements.
 
@@ -164,52 +166,30 @@ A frontend SHALL re-read the snapshot whenever it re-reads the workspace views a
 - **WHEN** the GitHub feature is disabled
 - **THEN** once its snapshot is announced as disabled, the links snapshot contains no GitHub pull request
 
-### Requirement: Pull-Request Rows Lead to Their Worktree
+#### Scenario: A pull request names its repository without a checked-out branch
 
-In the BitBucket panel and the GitHub panel, a row linked to at least one worktree SHALL show a **worktree marker** beside the row, naming the first linked worktree by its branch (or folder basename when the branch is unknown) and listing every linked worktree in its tooltip and accessible name. The marker SHALL be its own control, separate from the row's control that opens the pull request, and SHALL be reachable by keyboard.
+- **WHEN** a listed pull request belongs to a tracked repository and its head branch is checked out in no tracked worktree
+- **THEN** the links snapshot holds an entry with that pull request's web URL and that repository's id
+- **AND** the pull request appears among no worktree's linked pull requests
 
-Activating the row SHALL open the pull request in SpecForge, a click showing it in the center pane at its pull-request address (see the *Opening a Pull Request* requirement in the `bitbucket-pull-requests` capability and the *Opening a GitHub Pull Request* requirement in the `github-pull-requests` capability). Because the row opens in SpecForge as well, the marker's tooltip and accessible name SHALL NOT describe the marker as opening in SpecForge; they SHALL name the worktrees it leads to.
+#### Scenario: A pull request of no tracked repository has an empty entry
 
-Activating the marker SHALL navigate SpecForge, on both transports, to the first linked worktree:
+- **WHEN** a listed pull request with a web URL belongs to no tracked repository
+- **THEN** the snapshot's list of repositories holds an entry for its web URL with no repository id
 
-- when that worktree hosts exactly one active change, to that change's default artifact in that worktree's instance;
-- when it hosts several, to the default artifact of the one most recently modified, in that instance;
-- when it hosts none, to the repository's file browser.
+#### Scenario: A row without a web URL has no entry
 
-Activating the marker SHALL NOT open the pull request, SHALL NOT navigate the browser skin's page away from SpecForge, and SHALL NOT act on the serving host. A row with no linked worktree SHALL show no marker and SHALL render as it does without this capability.
+- **WHEN** a listed pull request carries no web URL
+- **THEN** the snapshot's list of repositories holds no entry for it
 
-#### Scenario: The marker opens the change in its worktree
+#### Scenario: Two clones are listed once each, by path
 
-- **WHEN** a linked row's worktree hosts the single active change `add-rate-limits` and the user activates the marker
-- **THEN** the detail pane shows `add-rate-limits`'s default artifact read from that worktree
-- **AND** the address names that instance when the change has several
-
-#### Scenario: A worktree without a change opens the file browser
-
-- **WHEN** the linked worktree hosts no active change and the user activates the marker
-- **THEN** the repository's file browser opens
-
-#### Scenario: The marker and the row do different things
-
-- **WHEN** the user activates the row itself rather than the marker
-- **THEN** the center pane shows the pull request at its pull-request address
-- **AND** it does not show the worktree's change that the marker leads to
-
-#### Scenario: Several linked worktrees are all named
-
-- **WHEN** a pull request is linked to two worktrees
-- **THEN** the marker names the first and its tooltip lists both
-- **AND** activating it navigates to the first
-
-#### Scenario: The marker's label leaves opening in SpecForge to the row
-
-- **WHEN** a linked row's worktree marker is rendered
-- **THEN** its tooltip and accessible name list the linked worktrees
-- **AND** neither of them reads "Open in SpecForge"
+- **WHEN** a pull request belongs to the tracked clones at `/code/b/api` and `/code/a/api`
+- **THEN** its entry names `/code/a/api` then `/code/b/api`, each once
 
 ### Requirement: An Unchanged Links Snapshot Is Not Re-applied
 
-A frontend SHALL re-read the links snapshot at every point *The Pull-Request Links Snapshot* requirement names: each time it re-reads the workspace views, and each time either pull-request snapshot is announced as updated. A re-read of the workspace views SHALL trigger a links re-read even when the views it returned equal those held, because a remote can change while the views stay equal. When a links read returns a snapshot equal to the one held, the frontend SHALL keep the one it holds. No row, chip, panel or window title derived from the links SHALL render again. When the snapshot differs, only the parts showing the changed links SHALL render again.
+A frontend SHALL re-read the links snapshot at every point *The Pull-Request Links Snapshot* requirement names: each time it re-reads the workspace views, and each time either pull-request snapshot is announced as updated. A re-read of the workspace views SHALL trigger a links re-read even when the views it returned equal those held, because a remote can change while the views stay equal. When a links read returns a snapshot equal to the one held, the frontend SHALL keep the one it holds. No tree row, chip or window title derived from the links SHALL render again. When the snapshot differs, only the parts showing the changed links SHALL render again.
 
 A later links read SHALL supersede an earlier one still in flight, so an older reply never replaces a newer snapshot. A failed read SHALL leave the held snapshot in place.
 
@@ -217,11 +197,66 @@ A later links read SHALL supersede an earlier one still in flight, so an older r
 
 - **WHEN** a cache notification causes a views read and the links re-read after it returns a snapshot equal to the held one
 - **THEN** the links re-read was made
-- **AND** no pull-request panel row, change-header chip or instance-switcher marker renders again
+- **AND** no pull-request row of the workspace tree, change-header chip or instance-switcher marker renders again
 
 #### Scenario: A remote change with equal views still updates the links
 
 - **WHEN** a repository's remote is changed so that a listed pull request now matches one of its worktrees, and the views read that follows returns views equal to those held
 - **THEN** the links re-read still happens
-- **AND** the pull-request row leads to that worktree after it
+- **AND** the pull request's row sits in that worktree's branch group after it
 
+### Requirement: Pull Requests Belong to Tracked Repositories
+
+A pull request SHALL **belong to** a tracked git repository exactly when some remote identity of that repository agrees with the pull request's destination repository, or with its head repository when the provider reports one. Agreement SHALL be the identity agreement that the *Matching a Pull Request to a Worktree* requirement defines for a head repository, applied in the same way to the destination repository. With $$R$$ the repository's remote identities, $$B_p$$ the pull request's destination repository, $$H_p$$ its head repository and $$\simeq$$ that agreement:
+
+$$\text{belongs}(p, R) \iff \exists\, r \in R : \big(r \simeq B_p \;\vee\; (H_p \ne \varnothing \,\wedge\, r \simeq H_p)\big)$$
+
+The destination is the repository a reader thinks of as the pull request's own. The head repository covers a clone of the reader's own fork whose only remote is the fork: matching the destination alone would leave that clone's pull requests belonging nowhere.
+
+- The repositories considered SHALL be the tracked git repositories that are not disabled, the same ones whose remotes are read (see *Repository Remote Identities*). No pull request SHALL belong to a disabled repository or to a flat (non-git) workspace.
+- A row without a web URL SHALL belong to no repository, because the web URL is the key by which the links snapshot names a pull request.
+- Belonging SHALL be many-to-many: a pull request belongs to every tracked clone one of whose remotes agrees, and a repository has every listed pull request that one of its remotes agrees with.
+- Belonging SHALL NOT depend on a branch being checked out. The repository of every worktree linked to a pull request SHALL be among the repositories that pull request belongs to, since both link rules require a remote that agrees with the head repository.
+- Deciding it SHALL send no network request, SHALL read no credential, and SHALL spawn no git invocation beyond the one that reads a repository's remotes.
+
+#### Scenario: A remote that agrees with the destination
+
+- **WHEN** a tracked repository's `origin` points at `github.com/acme/api` and GitHub lists a pull request into `acme/api` whose head branch is checked out in no tracked worktree
+- **THEN** the pull request belongs to that repository
+- **AND** it is linked to no worktree
+
+#### Scenario: A fork clone matches on the head repository
+
+- **WHEN** a tracked repository's only remote points at `github.com/ada/api`, and GitHub lists a pull request into `acme/api` whose head repository is `ada/api`
+- **THEN** the pull request belongs to that repository, although no remote of it agrees with `acme/api`
+
+#### Scenario: No remote agrees
+
+- **WHEN** GitHub lists a pull request into `acme/docs` from `acme/docs`, and no tracked repository has a remote that agrees with `acme/docs`
+- **THEN** the pull request belongs to no tracked repository
+
+#### Scenario: A row without a web URL belongs nowhere
+
+- **WHEN** a listed row's web URL is empty and its destination repository agrees with a tracked repository's remote
+- **THEN** the row belongs to no tracked repository
+
+#### Scenario: Two clones both have the pull request
+
+- **WHEN** two tracked clones, at `/code/b/api` and `/code/a/api`, each have a remote pointing at `github.com/acme/api`, and GitHub lists a pull request into `acme/api`
+- **THEN** the pull request belongs to both, `/code/a/api` listed first
+
+#### Scenario: A linked worktree's repository is always among them
+
+- **WHEN** a pull request is linked to a worktree by either link rule
+- **THEN** the pull request belongs to that worktree's repository
+
+#### Scenario: A disabled repository has no pull request
+
+- **WHEN** a registered repository is disabled and one of its remotes would agree with a listed pull request's destination repository
+- **THEN** the pull request does not belong to it
+- **AND** no git invocation reads that repository's remotes
+
+#### Scenario: A host that does not agree does not match
+
+- **WHEN** a tracked repository's remote points at `bitbucket.org/acme/api` and GitHub lists a pull request into `acme/api`
+- **THEN** the pull request does not belong to that repository

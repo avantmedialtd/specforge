@@ -89,8 +89,8 @@ describe("groupsForHost", () => {
     })
 
     test("the browser still offers Integrations for its non-secret settings", () => {
-        // Its credential editors are desktop-only, but its switches, panel
-        // slots and skip patterns keep the group applicable (`web-ui`:
+        // Its credential editors are desktop-only, but its switches and skip
+        // patterns keep the group applicable (`web-ui`:
         // *Desktop-Only Settings Are Hidden in the Web UI*).
         expect(groupsForHost(BROWSER)).toContain("integrations")
         expect(groupsForHost(BROWSER)).not.toContain("desktop")

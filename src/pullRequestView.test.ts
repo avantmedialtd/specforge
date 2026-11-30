@@ -679,6 +679,7 @@ function repoView(logicals: { name: string; instances: ChangeInstance[] }[]): Wo
 const LINKS: PullRequestLinks = {
     worktrees: [],
     pullRequests: [{ url: URL_42, worktrees: [{ repoId: REPO, worktreePath: WT, branch: "rate-limits" }] }],
+    repositories: [{ url: URL_42, repoIds: [REPO] }],
 }
 
 describe("linkedChange", () => {

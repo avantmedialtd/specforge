@@ -199,7 +199,7 @@ Every surface that introduces SpecForge outside the running app SHALL describe i
 
 None of them SHALL call SpecForge a "menu-bar viewer". They SHALL name the menu bar, system tray or status area only as a place the active-change count appears. None SHALL describe the whole product as read-only. Wherever these surfaces state the mutation boundary, they SHALL state it accurately and consistently: SpecForge never changes local work or git state; the desktop app and the browser skin post a pull-request review, and only after explicit confirmation; the terminal does not post reviews; and SpecForge never merges.
 
-The README SHALL also describe SpecForge's network access accurately: each network feature (the Claude and ChatGPT usage gauges and the GitHub and BitBucket pull-request panels) is off by default, and none is described as the only one. It SHALL distinguish provider reads from the explicitly confirmed review writes of the desktop app and the browser skin. It SHALL state that the web server has no login of its own, so that any program on the serving machine and any login Tailscale Serve admits can review as the configured account, and SHALL not imply that a server published on a non-loopback address can perform those writes.
+The README SHALL also describe SpecForge's network access accurately: each network feature (the Claude and ChatGPT usage gauges, and GitHub and BitBucket pull-request tracking) is off by default, and none is described as the only one. It SHALL distinguish provider reads from the explicitly confirmed review writes of the desktop app and the browser skin. It SHALL state that the web server has no login of its own, so that any program on the serving machine and any login Tailscale Serve admits can review as the configured account, and SHALL not imply that a server published on a non-loopback address can perform those writes.
 
 #### Scenario: Bundle descriptions and the About tagline carry the positioning
 
@@ -223,8 +223,8 @@ The README SHALL also describe SpecForge's network access accurately: each netwo
 
 - **WHEN** the README's descriptions of the usage gauges, pull-request integrations, review actions and terminal Settings screen are read
 - **THEN** no feature SHALL be described as SpecForge's only network call
-- **AND** the Claude gauge, ChatGPT gauge and both pull-request panels SHALL each be described as off by default
-- **AND** the terminal Settings screen SHALL be described as toggling both quota gauges and both pull-request panels, not as submitting reviews
+- **AND** the Claude gauge, the ChatGPT gauge, GitHub pull-request tracking and BitBucket pull-request tracking SHALL each be described as off by default
+- **AND** the terminal Settings screen SHALL be described as toggling both quota gauges and pull-request tracking for both providers, not as submitting reviews
 - **AND** provider review writes SHALL be attributed only to an explicitly confirmed action in the desktop app or the browser skin
 - **AND** the web server's description SHALL state that a server published with `--bind` on a network address offers no review actions, and who can review through a loopback bind
 

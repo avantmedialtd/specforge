@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { PanelSnapshot } from "../components/PullRequestPanel"
+import type { PullRequestSnapshot } from "../pullRequestSnapshot"
 import type {
     ArtifactStatus,
     ChangeData,
@@ -616,11 +616,11 @@ function prRow(
     }
 }
 
-function githubPanel(
+function githubSnapshot(
     status: PullRequestsStatus,
     lists: { authored?: PullRequestSummary[]; reviewRequested?: PullRequestSummary[] } = {},
     stale = false,
-): PanelSnapshot {
+): PullRequestSnapshot {
     return {
         provider: "github",
         snapshot: {
@@ -634,11 +634,11 @@ function githubPanel(
     }
 }
 
-function bitbucketPanel(
+function bitbucketSnapshot(
     status: PullRequestsStatus,
     pullRequests: PullRequestSummary[] = [],
     stale = false,
-): PanelSnapshot {
+): PullRequestSnapshot {
     return {
         provider: "bitbucket",
         snapshot: {
@@ -667,8 +667,8 @@ describe("resolvePullRequestAddress", () => {
 
     test("references compare names ignoring case", () => {
         const snapshots: PullRequestSnapshots = {
-            github: githubPanel("ok", { authored: [acmeApi42] }),
-            bitbucket: bitbucketPanel("ok"),
+            github: githubSnapshot("ok", { authored: [acmeApi42] }),
+            bitbucket: bitbucketSnapshot("ok"),
         }
         const result = resolvePullRequestAddress(
             prAddress("/pr/github/acme/api/42"),
@@ -688,7 +688,7 @@ describe("resolvePullRequestAddress", () => {
     test("a case variant takes the row's spelling", () => {
         const result = resolvePullRequestAddress(prAddress("/pr/github/acme/api/42"), BOTH_ON, {
             ...NOTHING_READ,
-            github: githubPanel("ok", { authored: [acmeApi42] }),
+            github: githubSnapshot("ok", { authored: [acmeApi42] }),
         })
         expect(result).toEqual({
             status: "listed",
@@ -703,7 +703,7 @@ describe("resolvePullRequestAddress", () => {
     test("only ASCII letters fold", () => {
         const snapshots: PullRequestSnapshots = {
             ...NOTHING_READ,
-            github: githubPanel("ok", { authored: [prRow("Ärger/api", 42)] }),
+            github: githubSnapshot("ok", { authored: [prRow("Ärger/api", 42)] }),
         }
         expect(
             resolvePullRequestAddress(prAddress("/pr/github/%C3%A4rger/api/42"), BOTH_ON, snapshots)
@@ -718,7 +718,7 @@ describe("resolvePullRequestAddress", () => {
     test("another number, owner or repository is not listed", () => {
         const snapshots: PullRequestSnapshots = {
             ...NOTHING_READ,
-            github: githubPanel("ok", { authored: [acmeApi42] }),
+            github: githubSnapshot("ok", { authored: [acmeApi42] }),
         }
         for (const path of [
             "/pr/github/acme/api/43",
@@ -734,7 +734,7 @@ describe("resolvePullRequestAddress", () => {
     test("a row awaiting review resolves as an authored one does", () => {
         const result = resolvePullRequestAddress(prAddress("/pr/github/acme/api/42"), BOTH_ON, {
             ...NOTHING_READ,
-            github: githubPanel("ok", { reviewRequested: [acmeApi42] }),
+            github: githubSnapshot("ok", { reviewRequested: [acmeApi42] }),
         })
         expect(result.status).toBe("listed")
     })
@@ -744,7 +744,7 @@ describe("resolvePullRequestAddress", () => {
         expect(
             resolvePullRequestAddress(prAddress("/pr/bitbucket/acme/api/7"), BOTH_ON, {
                 ...NOTHING_READ,
-                bitbucket: bitbucketPanel("ok", [row]),
+                bitbucket: bitbucketSnapshot("ok", [row]),
             }),
         ).toEqual({
             status: "listed",
@@ -755,8 +755,8 @@ describe("resolvePullRequestAddress", () => {
 
     test("pending is told from provider off by the flag", () => {
         const snapshots: PullRequestSnapshots = {
-            github: githubPanel("disabled"),
-            bitbucket: bitbucketPanel("disabled"),
+            github: githubSnapshot("disabled"),
+            bitbucket: bitbucketSnapshot("disabled"),
         }
         const address = prAddress("/pr/github/acme/api/42")
         expect(
@@ -777,20 +777,20 @@ describe("resolvePullRequestAddress", () => {
         expect(
             resolvePullRequestAddress(address, BOTH_ON, {
                 ...NOTHING_READ,
-                github: githubPanel("disabled"),
+                github: githubSnapshot("disabled"),
             }),
         ).toEqual({ status: "pending" })
         expect(
             resolvePullRequestAddress(address, BOTH_ON, {
                 ...NOTHING_READ,
-                github: githubPanel("ok", { authored: [prRow("acme/api", 42)] }),
+                github: githubSnapshot("ok", { authored: [prRow("acme/api", 42)] }),
             }).status,
         ).toBe("listed")
     })
 
     test("enabling the provider resolves the pull-request address", () => {
         const address = prAddress("/pr/github/acme/api/42")
-        const snapshots: PullRequestSnapshots = { ...NOTHING_READ, github: githubPanel("disabled") }
+        const snapshots: PullRequestSnapshots = { ...NOTHING_READ, github: githubSnapshot("disabled") }
         expect(
             resolvePullRequestAddress(address, { github: false, bitbucket: null }, snapshots),
         ).toEqual({ status: "providerOff" })
@@ -801,7 +801,7 @@ describe("resolvePullRequestAddress", () => {
             resolvePullRequestAddress(
                 address,
                 { github: true, bitbucket: null },
-                { ...NOTHING_READ, github: githubPanel("ok", { authored: [prRow("acme/api", 42)] }) },
+                { ...NOTHING_READ, github: githubSnapshot("ok", { authored: [prRow("acme/api", 42)] }) },
             ).status,
         ).toBe("listed")
     })
@@ -812,7 +812,7 @@ describe("resolvePullRequestAddress", () => {
         expect(
             resolvePullRequestAddress(prAddress("/pr/bitbucket/acme/api/7"), BOTH_ON, {
                 ...NOTHING_READ,
-                bitbucket: bitbucketPanel("unavailable"),
+                bitbucket: bitbucketSnapshot("unavailable"),
             }),
         ).toEqual({ status: "unavailable", reason: "unavailable" })
     })
@@ -821,7 +821,7 @@ describe("resolvePullRequestAddress", () => {
         expect(
             resolvePullRequestAddress(prAddress("/pr/github/acme/api/42"), BOTH_ON, {
                 ...NOTHING_READ,
-                github: githubPanel("unauthenticated"),
+                github: githubSnapshot("unauthenticated"),
             }),
         ).toEqual({ status: "unavailable", reason: "unauthenticated" })
     })
@@ -829,7 +829,7 @@ describe("resolvePullRequestAddress", () => {
     test("a stale list still resolves", () => {
         const result = resolvePullRequestAddress(prAddress("/pr/github/acme/api/42"), BOTH_ON, {
             ...NOTHING_READ,
-            github: githubPanel("ok", { authored: [acmeApi42] }, true),
+            github: githubSnapshot("ok", { authored: [acmeApi42] }, true),
         })
         expect(result.status).toBe("listed")
     })
@@ -839,14 +839,14 @@ describe("resolvePullRequestAddress", () => {
         expect(
             resolvePullRequestAddress(prAddress("/pr/github/acme/api/42"), BOTH_ON, {
                 ...NOTHING_READ,
-                github: githubPanel("ok", { authored: [foreign] }),
+                github: githubSnapshot("ok", { authored: [foreign] }),
             }),
         ).toEqual({ status: "notListed" })
     })
 
     test("the address's own provider decides; the other's state is irrelevant", () => {
         const snapshots: PullRequestSnapshots = {
-            github: githubPanel("ok", { authored: [acmeApi42] }),
+            github: githubSnapshot("ok", { authored: [acmeApi42] }),
             bitbucket: null,
         }
         expect(
@@ -870,14 +870,14 @@ describe("resolvePullRequestAddress", () => {
     // not) reaches exactly one outcome, and the one the outcome table gives.
     describe("a pull-request address is never ambiguous", () => {
         const address = prAddress("/pr/github/acme/api/42")
-        const snapshotStates: Record<string, PanelSnapshot | null> = {
+        const snapshotStates: Record<string, PullRequestSnapshot | null> = {
             unread: null,
-            disabled: githubPanel("disabled"),
-            unauthenticated: githubPanel("unauthenticated"),
-            unavailable: githubPanel("unavailable"),
-            holding: githubPanel("ok", { authored: [acmeApi42] }),
-            "holding, stale": githubPanel("ok", { authored: [acmeApi42] }, true),
-            "not holding": githubPanel("ok", { authored: [prRow("acme/api", 41)] }),
+            disabled: githubSnapshot("disabled"),
+            unauthenticated: githubSnapshot("unauthenticated"),
+            unavailable: githubSnapshot("unavailable"),
+            holding: githubSnapshot("ok", { authored: [acmeApi42] }),
+            "holding, stale": githubSnapshot("ok", { authored: [acmeApi42] }, true),
+            "not holding": githubSnapshot("ok", { authored: [prRow("acme/api", 41)] }),
         }
         const expected: Record<string, Record<string, PullRequestResolution["status"]>> = {
             unread: {
@@ -910,12 +910,12 @@ describe("resolvePullRequestAddress", () => {
         }
         const flagStates: Record<string, boolean | null> = { unread: null, off: false, on: true }
         for (const [flagName, flag] of Object.entries(flagStates)) {
-            for (const [snapshotName, panel] of Object.entries(snapshotStates)) {
+            for (const [snapshotName, snapshot] of Object.entries(snapshotStates)) {
                 test(`flag ${flagName}, snapshot ${snapshotName}`, () => {
                     const result = resolvePullRequestAddress(
                         address,
                         { github: flag, bitbucket: true },
-                        { github: panel, bitbucket: bitbucketPanel("ok") },
+                        { github: snapshot, bitbucket: bitbucketSnapshot("ok") },
                     )
                     expect(result.status).toBe(expected[flagName]![snapshotName]!)
                 })
@@ -941,7 +941,7 @@ describe("resolveAddress for a pull-request address", () => {
 
         const snapshots: PullRequestSnapshots = {
             ...NOTHING_READ,
-            bitbucket: bitbucketPanel("ok", [prRow("acme/api", 7)]),
+            bitbucket: bitbucketSnapshot("ok", [prRow("acme/api", 7)]),
         }
         expect(resolvePullRequestAddress(address, BOTH_ON, snapshots).status).toBe("listed")
     })

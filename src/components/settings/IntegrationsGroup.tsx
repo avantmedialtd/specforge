@@ -29,7 +29,6 @@ import {
     withGroupPatterns,
     withoutGroup,
 } from "../../fileGroups"
-import type { SettingsGroup } from "../../settingsGroups"
 import {
     errorsByIndex,
     parsePattern,
@@ -42,7 +41,6 @@ import type {
     BitbucketConfigView,
     CredentialSource,
     GithubConfigView,
-    PanelPosition,
     RepositoryFileGroups,
     ReviewFileGroup,
     ReviewSkipPatterns,
@@ -58,7 +56,6 @@ import {
     LegacyCredentialPrompt,
 } from "./CredentialForm"
 import { IntegrationCard } from "./IntegrationCard"
-import { panelPositionLabel } from "./panelPositions"
 import { SettingsRow } from "./SettingsRow"
 import {
     useBitbucketConfig,
@@ -92,7 +89,6 @@ function SettingsUrl({ url, desktop }: { url: string; desktop: boolean }) {
 }
 
 interface IntegrationsGroupProps {
-    onSelectGroup: (group: SettingsGroup) => void
     /// Whether this host renders the native credential editors. The browser
     /// keeps the switches, descriptions and non-secret settings but none of
     /// the credential state or mutation controls (`settings-view`: *Provider
@@ -100,14 +96,15 @@ interface IntegrationsGroupProps {
     desktop: boolean
 }
 
-/// Settings → Integrations (`settings-view`: *Opt-In Integrations Collapse
-/// While Off*): every opt-in that reads something on your behalf. Off, each is
-/// one row; on, it opens to show what it needs. The panel slots are chosen in
-/// Layout, beside the switch that shares the rail with them — an enabled card
-/// only names its slot and links there. The review skip patterns follow the
-/// pull-request cards while either is on, and nothing stands in for them while
-/// both are off (`settings-view`: *Settings Are Organised Into Groups*).
-export function IntegrationsGroup({ onSelectGroup, desktop }: IntegrationsGroupProps) {
+/// Settings → Integrations (`settings-view`: *Opt-In Integration Cards
+/// Collapse While Off*): every opt-in that reads something on your behalf.
+/// Off, each is one row; on, it opens to show what it needs. A pull-request
+/// card states no placement: its pull requests are rows of the workspace tree,
+/// and nothing about where they appear is a setting. The review skip patterns
+/// follow the pull-request cards while either is on, and nothing stands in for
+/// them while both are off (`settings-view`: *Settings Are Organised Into
+/// Groups*).
+export function IntegrationsGroup({ desktop }: IntegrationsGroupProps) {
     // Read here rather than in each card, so the row after them follows a
     // switch flipped in either at once.
     const github = useGithubConfig()
@@ -117,16 +114,8 @@ export function IntegrationsGroup({ onSelectGroup, desktop }: IntegrationsGroupP
         <>
             <section className="settings-section">
                 <h3 className="settings-subheading">Pull requests</h3>
-                <GithubCard
-                    onSelectGroup={onSelectGroup}
-                    provider={github}
-                    desktop={desktop}
-                />
-                <BitbucketCard
-                    onSelectGroup={onSelectGroup}
-                    provider={bitbucket}
-                    desktop={desktop}
-                />
+                <GithubCard provider={github} desktop={desktop} />
+                <BitbucketCard provider={bitbucket} desktop={desktop} />
                 {anyOn && <><PrContentLoadingRows /><SkipPatternsRow /><FileGroupsRow /></>}
             </section>
             <section className="settings-section">
@@ -174,29 +163,6 @@ function PrContentLoadingRows() {
                 onChange={enabled => { void choose("autoLoadLargeDiffs", enabled) }} />}
         />
     </>
-}
-
-/// An enabled pull-request card's slot line: where its panel is, and the way
-/// to the group where that is chosen.
-function PanelSlotLine({
-    position,
-    onSelectGroup,
-}: {
-    position: PanelPosition
-    onSelectGroup: (group: SettingsGroup) => void
-}) {
-    return (
-        <div className="integration-card-slot">
-            <span>Panel: {panelPositionLabel(position)}</span>
-            <button
-                type="button"
-                className="settings-link-button"
-                onClick={() => onSelectGroup("layout")}
-            >
-                Change in Layout
-            </button>
-        </div>
-    )
 }
 
 /// A switch for a card whose writes go through the provider configuration
@@ -264,15 +230,13 @@ function storedCredentialLabel(
 /// Write-Only*). The token field is never pre-filled — no command returns the
 /// token — and the configuration says only whether one is set. The refresh
 /// interval is deliberately not exposed. The credential editor and its source
-/// state render only on the desktop; the browser keeps the switch, description
-/// and panel slot (`settings-view`: *Provider Credential Editing Is
+/// state render only on the desktop; the browser keeps the switch and the
+/// description (`settings-view`: *Provider Credential Editing Is
 /// Desktop-Only*).
 function GithubCard({
-    onSelectGroup,
     provider,
     desktop,
 }: {
-    onSelectGroup: (group: SettingsGroup) => void
     provider: ProviderConfigState<GithubConfigView>
     desktop: boolean
 }) {
@@ -321,8 +285,8 @@ function GithubCard({
             name="GitHub pull requests"
             description={
                 <>
-                    Your open GitHub pull requests, and those awaiting your review, in a panel beside
-                    your changes — with their checks, conflicts and unresolved conversations. Opening a
+                    Your open GitHub pull requests, and those awaiting your review, in the workspace
+                    tree beside your changes — with their checks, conflicts and unresolved conversations. Opening a
                     pull request reads its files, conversation and checks. Nothing is read or sent
                     until you turn this on, and the token is only ever sent to{" "}
                     <code>api.github.com</code>. Review actions — comments, replies, approvals and
@@ -348,16 +312,13 @@ function GithubCard({
             }
         >
             {!desktop ? (
-                <>
-                    {!config.credentialAvailable && (
-                        <p className="settings-help">
-                            Credentials are managed in the desktop app. Save a GitHub token
-                            there to power this panel; this browser tab cannot set or clear
-                            one.
-                        </p>
-                    )}
-                    <PanelSlotLine position={config.panelPosition} onSelectGroup={onSelectGroup} />
-                </>
+                !config.credentialAvailable && (
+                    <p className="settings-help">
+                        Credentials are managed in the desktop app. Save a GitHub token
+                        there to list your pull requests; this browser tab cannot set or
+                        clear one.
+                    </p>
+                )
             ) : (
                 <>
                     <CredentialSources
@@ -399,7 +360,7 @@ function GithubCard({
                             A <strong>fine-grained</strong> token sees only the one account
                             or organisation it was created for. Grant it read access to{" "}
                             <strong>Pull requests</strong>, <strong>Checks</strong> and{" "}
-                            <strong>Commit statuses</strong> to power the panel and viewer,
+                            <strong>Commit statuses</strong> to power the list and viewer,
                             and read/write access to <strong>Pull requests</strong> to
                             submit reviews:{" "}
                             <SettingsUrl
@@ -412,7 +373,7 @@ function GithubCard({
                             SpecForge performs after you confirm them (add{" "}
                             <code>read:org</code> for team review requests):{" "}
                             <SettingsUrl url={GITHUB_CLASSIC_TOKEN_URL} desktop={desktop} />
-                            . A read-only token can still power the panel and viewer, but
+                            . A read-only token can still power the list and viewer, but
                             not review actions. Either kind must be authorised for each
                             organisation that enforces single sign-on.
                         </p>
@@ -424,7 +385,6 @@ function GithubCard({
                             variable, when set, takes precedence over the stored token.
                         </p>
                     </details>
-                    <PanelSlotLine position={config.panelPosition} onSelectGroup={onSelectGroup} />
                 </>
             )}
         </IntegrationCard>
@@ -436,13 +396,11 @@ function GithubCard({
 /// Write-Only*). The token field is never pre-filled and shows only whether
 /// one is set. The refresh interval is deliberately not exposed. The credential
 /// editor and its source state render only on the desktop; the browser keeps
-/// the switch, description and panel slot.
+/// the switch and the description.
 function BitbucketCard({
-    onSelectGroup,
     provider,
     desktop,
 }: {
-    onSelectGroup: (group: SettingsGroup) => void
     provider: ProviderConfigState<BitbucketConfigView>
     desktop: boolean
 }) {
@@ -499,7 +457,7 @@ function BitbucketCard({
             description={
                 <>
                     The open pull requests you authored, across every BitBucket workspace you belong
-                    to, in a panel beside your changes. Opening a pull request reads its files,
+                    to, in the workspace tree beside your changes. Opening a pull request reads its files,
                     conversation and checks. Nothing is read or sent until you turn this on, and the
                     token is only ever sent to <code>api.bitbucket.org</code>. Review actions —
                     comments, replies, approvals and change requests — are sent only from the desktop
@@ -525,16 +483,13 @@ function BitbucketCard({
             }
         >
             {!desktop ? (
-                <>
-                    {!config.credentialAvailable && (
-                        <p className="settings-help">
-                            Credentials are managed in the desktop app. Save a BitBucket
-                            username and API token there to power this panel; this browser
-                            tab cannot set or clear them.
-                        </p>
-                    )}
-                    <PanelSlotLine position={config.panelPosition} onSelectGroup={onSelectGroup} />
-                </>
+                !config.credentialAvailable && (
+                    <p className="settings-help">
+                        Credentials are managed in the desktop app. Save a BitBucket
+                        username and API token there to list your pull requests; this
+                        browser tab cannot set or clear them.
+                    </p>
+                )
             ) : (
                 <>
                     <CredentialSources
@@ -596,12 +551,11 @@ function BitbucketCard({
                         <p className="settings-help">
                             Add the <strong>Pull requests</strong> write scope for
                             comments, replies, approvals and change requests. A read-only
-                            token still powers the panel and viewer, but not review
+                            token still powers the list and viewer, but not review
                             actions. Current authored-only discovery lists only your own
                             pull requests and offers <strong>Comment</strong> only.
                         </p>
                     </details>
-                    <PanelSlotLine position={config.panelPosition} onSelectGroup={onSelectGroup} />
                 </>
             )}
         </IntegrationCard>

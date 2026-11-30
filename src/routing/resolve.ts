@@ -15,8 +15,8 @@
 // against the providers' enabled flags and snapshots instead, and no outcome
 // of it depends on what is registered.
 
-import type { PanelSnapshot } from "../components/PullRequestPanel"
 import { pullRequestAddressFor } from "../pullRequestOpen"
+import type { PullRequestSnapshot } from "../pullRequestSnapshot"
 import { SETTINGS_GROUPS, type SettingsGroup } from "../settingsGroups"
 import type {
     ArtifactReadKind,
@@ -385,7 +385,7 @@ export type PullRequestProviderFlags = Record<PullRequestProvider, boolean | nul
 /// Each provider's pull-request snapshot, as the resolving root last read it
 /// (`usePullRequestSnapshot`), under its own provider's key; `null` until it
 /// is first read.
-export type PullRequestSnapshots = Record<PullRequestProvider, PanelSnapshot | null>
+export type PullRequestSnapshots = Record<PullRequestProvider, PullRequestSnapshot | null>
 
 /// What a pull-request address resolves to: the first of these, in this order,
 /// whose condition holds for the address's own provider (`view-routing`:
@@ -420,20 +420,20 @@ export function resolvePullRequestAddress(
     snapshots: PullRequestSnapshots,
 ): PullRequestResolution {
     const enabled = flags[address.provider]
-    const panel = snapshots[address.provider]
-    if (enabled === null || panel === null) { return PENDING }
+    const tagged = snapshots[address.provider]
+    if (enabled === null || tagged === null) { return PENDING }
     // Only the flag says off. Every snapshot reads `disabled` from startup
     // until its first poll completes, so an enabled provider whose snapshot
     // still reads it is pending, not off.
     if (!enabled) { return PROVIDER_OFF }
-    const status = panel.snapshot.status
+    const status = tagged.snapshot.status
     if (status === "disabled") { return PENDING }
     if (status === "unauthenticated" || status === "unavailable") {
         return { status: "unavailable", reason: status }
     }
     // A stale list keeps its rows, so it still resolves; a row without a URL
     // never does, since `pullRequestAddressFor` builds it no address.
-    for (const row of listedRows(panel)) {
+    for (const row of listedRows(tagged)) {
         const canonical = pullRequestAddressFor(address.provider, row)
         if (canonical && sameReference(canonical, address)) {
             return { status: "listed", row, address: canonical }
@@ -444,10 +444,10 @@ export function resolvePullRequestAddress(
 
 /// Every row a provider lists: for GitHub, both of its lists, the account's
 /// own and those awaiting its review.
-function listedRows(panel: PanelSnapshot): PullRequestSummary[] {
-    return panel.provider === "github"
-        ? [...panel.snapshot.authored, ...panel.snapshot.reviewRequested]
-        : panel.snapshot.pullRequests
+function listedRows(tagged: PullRequestSnapshot): PullRequestSummary[] {
+    return tagged.provider === "github"
+        ? [...tagged.snapshot.authored, ...tagged.snapshot.reviewRequested]
+        : tagged.snapshot.pullRequests
 }
 
 // ---- Shared helpers --------------------------------------------------

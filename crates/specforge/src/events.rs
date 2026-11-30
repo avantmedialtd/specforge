@@ -40,14 +40,6 @@ pub use openspec_app::events::EVENT_REVIEW_SKIP_PATTERNS_CHANGED;
 // once a list is stored, on the same terms.
 pub use openspec_app::events::EVENT_REVIEW_FILE_GROUPS_CHANGED;
 
-// Likewise the pull-request panels' position event, emitted directly by
-// `set_bitbucket_panel_position` and `set_github_panel_position` with the
-// provider in its payload. Every host renders the panels, so it is not
-// macOS-only either. (The snapshots' own `bitbucket-pull-requests-updated` and
-// `github-pull-requests-updated` need no re-export: they are `CacheEvent`s,
-// forwarded through `event_envelope` below.)
-pub use openspec_app::events::EVENT_PULL_REQUEST_PANEL_MOVED;
-
 // Pane-toggle events and the Settings… request, emitted directly by the macOS
 // application menu (`menu.rs` / `lib.rs`) rather than via the `CacheEvent`
 // forwarder — same situation as the presentation-updated event above.

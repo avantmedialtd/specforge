@@ -1,15 +1,15 @@
 import { identChipClass } from "../changeIdentity"
 import { pullRequestAddressFor } from "../pullRequestOpen"
+import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
 import { PROVIDER_NAMES } from "../pullRequestView"
 import type { PullRequestAddress } from "../routing/address"
 import type { LinkedPullRequest } from "../types"
 import { PullRequestControl } from "./PullRequestControl"
-import { checksLabel, reviewCellTitle } from "./PullRequestPanel"
 
 // The change header's pull-request chips (`spec-browser`: *Pull-Request Chip in
 // the Change Header*). A chip names a pull request linked to the worktree the
 // artifact is read from, carries the same draft / checks / conflict treatments
-// the panels use, and opens the pull request exactly as a panel row does.
+// the tree's rows use, and opens the pull request exactly as its row does.
 
 /// A chip's tooltip and accessible name: the provider, the destination
 /// repository, the number and title, whether it is the viewer's own or awaiting
@@ -41,7 +41,7 @@ export function overflowChipLabel(pullRequests: LinkedPullRequest[]): string {
 /// be swept into its copy. Neutral ink, never the workspace tint, so it is not
 /// mistaken for the branch chip.
 ///
-/// A control exactly as its panel row is (`PullRequestControl`): a click,
+/// A control (`PullRequestControl`) that opens as its tree row does: a click,
 /// Enter or Space shows the pull request in the center pane through `onOpen`,
 /// in place of the artifact whose header carries the chip, and the new-window
 /// gesture opens its own window. A chip with nothing to open — no `onOpen`, or

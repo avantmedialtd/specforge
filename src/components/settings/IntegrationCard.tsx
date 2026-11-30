@@ -18,12 +18,12 @@ interface IntegrationCardProps {
     /// card can say so and offer to remove it without turning the integration
     /// on — which would start polling with that very credential.
     storedCredential?: { label: string; onRemove: () => void; busy: boolean; error: string | null } | null
-    /// What the card adds while the integration is on — its credential form,
-    /// setup instructions and panel slot. Never rendered while it is off.
+    /// What the card adds while the integration is on — its credential form
+    /// and setup instructions. Never rendered while it is off.
     children?: ReactNode
 }
 
-/// One opt-in integration (`settings-view`: *Opt-In Integrations Collapse
+/// One opt-in integration (`settings-view`: *Opt-In Integration Cards Collapse
 /// While Off*). Off, it is a single row — name, description, switch — plus a
 /// line about a stored credential if one is left behind. On, it opens to show
 /// what it needs.

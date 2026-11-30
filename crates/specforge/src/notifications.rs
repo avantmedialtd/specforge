@@ -121,7 +121,7 @@ fn notification_for(
         // All other events are silent by design — including GraphChanged,
         // which is a pure git-history signal with no OpenSpec transition, and
         // the two pull-request variants, which only say a BitBucket or GitHub
-        // pull-request snapshot was re-read: the panel shows it, and a poll
+        // pull-request snapshot was re-read: the tree shows it, and a poll
         // result is not a change appearing or being archived.
         CacheEvent::Updated { .. }
         | CacheEvent::WorkspaceRemoved { .. }

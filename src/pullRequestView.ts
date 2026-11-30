@@ -581,9 +581,9 @@ export function progressWords(progress: ReviewProgress | null): ProgressWords | 
 }
 
 /// The linked change the header names (`pull-request-viewer`: *Linked Change in
-/// the Pull-Request View*): the change the panel's worktree marker would land
-/// on, by the marker's own rule (`worktreeDestination`), or the first linked
-/// worktree's branch alone when it hosts no change to open.
+/// the Pull-Request View*): the change the first linked worktree leads to
+/// (`worktreeDestination`), or that worktree's branch alone when it hosts no
+/// change to open.
 export type LinkedChange =
     | { kind: "change"; name: string; repoId: string; worktreePath: string }
     | { kind: "branch"; name: string }

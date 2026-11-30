@@ -2,7 +2,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { act } from "react"
 import { FakeElement, installFakeDom, type FakeDocument } from "../../testing/fakeDom"
 import { installFakeTransport, settle } from "../../testing/fakeTransport"
-import type { SettingsGroup } from "../../settingsGroups"
 import type {
     BitbucketConfigView,
     GithubConfigView,
@@ -11,7 +10,7 @@ import type {
 import { IntegrationsGroup } from "./IntegrationsGroup"
 
 // `settings-view`: *Provider Credential Editing Is Desktop-Only*, *Settings
-// Persist by One Rule*, *Opt-In Integrations Collapse While Off*; `web-ui`:
+// Persist by One Rule*, *Opt-In Integration Cards Collapse While Off*; `web-ui`:
 // *Desktop-Only Settings Are Hidden in the Web UI*. The native credential
 // editor's transactional failures and separate source state, and the browser
 // card that keeps its switch and non-secret settings but no credential
@@ -24,7 +23,6 @@ function githubConfig(overrides: Partial<GithubConfigView> = {}): GithubConfigVi
         activeSource: "none",
         storedSource: "none",
         refreshSecs: 60,
-        panelPosition: "right-top",
         ...overrides,
     }
 }
@@ -36,7 +34,6 @@ function bitbucketConfig(overrides: Partial<BitbucketConfigView> = {}): Bitbucke
         activeSource: "none",
         storedSource: "none",
         refreshSecs: 60,
-        panelPosition: "left-top",
         ...overrides,
     }
 }
@@ -186,15 +183,10 @@ function switchById(container: FakeElement, id: string): FakeElement {
     return found
 }
 
-async function mount(
-    desktop: boolean,
-    onSelectGroup: (group: SettingsGroup) => void = () => {},
-) {
+async function mount(desktop: boolean) {
     const container = dom.document.createElement("div") as unknown as FakeElement
     const root = createRoot(container as unknown as Element)
-    await act(async () =>
-        root.render(<IntegrationsGroup desktop={desktop} onSelectGroup={onSelectGroup} />),
-    )
+    await act(async () => root.render(<IntegrationsGroup desktop={desktop} />))
     await settle()
     return {
         container,
@@ -526,7 +518,7 @@ describe("the native credential editor", () => {
             const text = mounted.container.textContent
             expect(text).toContain("read/write access to Pull requests to submit reviews")
             expect(text).toContain("that scope permits the bounded review writes")
-            expect(text).toContain("A read-only token can still power the panel and viewer")
+            expect(text).toContain("A read-only token can still power the list and viewer")
             expect(text).toContain("organisation that enforces single sign-on")
             expect(text).toContain("gh auth token")
             expect(text).toContain("https://github.com/settings/personal-access-tokens/new")
@@ -549,7 +541,7 @@ describe("the native credential editor", () => {
             expect(text).toContain("Workspace membership")
             expect(text).toContain("Repositories")
             expect(text).toContain("Pull requests write scope")
-            expect(text).toContain("A read-only token still powers the panel and viewer")
+            expect(text).toContain("A read-only token still powers the list and viewer")
             expect(text).toContain("offers Comment only")
             expect(text).toContain("https://id.atlassian.com/manage-profile/security/api-tokens")
         } finally {
@@ -610,7 +602,7 @@ describe("the native credential editor", () => {
 })
 
 describe("the browser integrations", () => {
-    test("keep the switches, panel slot and skip patterns but show no credential control", async () => {
+    test("keep the switches and skip patterns, state no placement and show no credential control", async () => {
         const github = githubConfig({
             enabled: true,
             credentialAvailable: true,
@@ -630,8 +622,7 @@ describe("the browser integrations", () => {
                 () => ({ patterns: ["**/tests/**"], errors: [] }),
             ),
         )
-        const selected: SettingsGroup[] = []
-        const mounted = await mount(false, (group) => selected.push(group))
+        const mounted = await mount(false)
         try {
             expect(switchById(mounted.container, "settings-github-switch")).toBeDefined()
             expect(switchById(mounted.container, "settings-bitbucket-switch")).toBeDefined()
@@ -656,17 +647,15 @@ describe("the browser integrations", () => {
             expect(mounted.container.textContent).not.toContain("legacy plaintext")
 
             // Non-secret settings remain.
-            expect(mounted.container.textContent).toContain("Panel:")
-            expect(mounted.container.textContent).toContain("Change in Layout")
             expect(mounted.container.textContent).toContain("Skip in review")
             expect(inputById(mounted.container, "settings-skip-pattern-0")).toBeDefined()
 
-            const layoutLinks = mounted.container
-                .findAll("button")
-                .filter((button) => button.textContent === "Change in Layout")
-            expect(layoutLinks).toHaveLength(2)
-            await fire(layoutLinks[0]!, "onClick", {})
-            expect(selected).toEqual(["layout"])
+            // A card states no placement and offers no way to Layout: its
+            // pull requests are rows of the workspace tree.
+            expect(mounted.container.textContent).not.toContain("Panel:")
+            expect(
+                mounted.container.findAll("button").map((button) => button.textContent),
+            ).not.toContain("Change in Layout")
 
             await fire(switchById(mounted.container, "settings-github-switch"), "onChange", {
                 currentTarget: { checked: false },

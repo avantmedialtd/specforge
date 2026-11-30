@@ -10,10 +10,12 @@ Defines the structure of the graphical Settings view that the desktop app and th
 - **Rows.** Every setting uses one row grammar and one switch control, within a content width bounded for readable descriptions.
 - **Saving.** One rule covers how every control persists its value and reports a failed write.
 - **Integrations.** Opt-in integrations collapse to a single row while off.
-- **Layout.** The Layout group gathers everything that decides what occupies the side panes.
+- **Layout.** The Layout group holds the reading width and the Commit history switch, which alone decides whether the rail exists.
 
 Other capabilities own what each individual setting does. Each setting's capability also owns the copy that setting requires, such as a token's instructions. The terminal frontend's Settings screen is specified separately, in the `terminal-ui` capability.
+
 ## Requirements
+
 ### Requirement: Settings Are Organised Into Groups
 
 The Settings view of the desktop application and of the browser skin SHALL present its settings in six groups, offered in this order: **Workspaces**, **Appearance**, **Layout**, **Integrations**, **Identity** and **Desktop app**. It SHALL show exactly one group at a time, under a heading naming that group, and SHALL NOT present settings from several groups as one continuous column.
@@ -24,7 +26,7 @@ Each setting SHALL belong to exactly one group:
 |---|---|
 | Workspaces | the registered-workspaces list with its per-workspace controls, the add-workspace control, and, where offered, the WSL poll interval |
 | Appearance | the theme, the scheme, and their sample (see the *The Appearance Group Offers Theme and Scheme* requirement) |
-| Layout | the reading width with its sample, the Commit history switch, and the BitBucket and GitHub panel positions |
+| Layout | the reading width with its sample, and the Commit history switch |
 | Integrations | the GitHub and BitBucket pull-request features, their desktop-only credential editors, the two automatic PR loading preferences (see the *Pull-Request Loading Preferences* requirement in the `pr-content-loading` capability), the review skip patterns (see the *Review Skip Patterns* requirement in the `pull-request-viewer` capability), and the Claude and ChatGPT usage-quota opt-ins |
 | Identity | the display name, the identities folded onto the developer, and the detected git identities |
 | Desktop app | launch at login, notifications, and the embedded web server with its Tailscale options |
@@ -166,7 +168,7 @@ An address naming a group the current host omits SHALL show the Workspaces group
 
 Every setting SHALL render as a **settings row**, except the registered-workspace rows, which keep the list-row grammar they share with the tree (see the *Uniform Row Grammar Across List Surfaces* requirement in the `visual-identity` capability). A settings row SHALL place the setting's title, and where the setting needs one a short description, at its leading edge, and the setting's control at its trailing edge. When the row is too narrow to hold both side by side, the control SHALL move below the text, and neither SHALL be truncated.
 
-Every on/off setting SHALL be operated by the settings switch (see the *Settings Switch Control* requirement in the `visual-identity` capability), and this includes each registered-workspace row's enable toggle. No on/off setting SHALL render as a bare checkbox followed by a label. In a settings row, the title SHALL be the accessible name of its control, and activating the title SHALL flip an on/off setting just as activating its switch does. A registered-workspace row has no such title: its switch SHALL keep an accessible name that names the workspace and, where one applies, its shared scope (see the *Settings View* requirement in the `workspace-registry` capability). A choice among a fixed set of values, such as the reading width or a panel position, SHALL render as a row of mutually exclusive options exposed as a radio group.
+Every on/off setting SHALL be operated by the settings switch (see the *Settings Switch Control* requirement in the `visual-identity` capability), and this includes each registered-workspace row's enable toggle. No on/off setting SHALL render as a bare checkbox followed by a label. In a settings row, the title SHALL be the accessible name of its control, and activating the title SHALL flip an on/off setting just as activating its switch does. A registered-workspace row has no such title: its switch SHALL keep an accessible name that names the workspace and, where one applies, its shared scope (see the *Settings View* requirement in the `workspace-registry` capability). A choice among a fixed set of values, such as the reading width or the scheme, SHALL render as a row of mutually exclusive options exposed as a radio group.
 
 The shown group's content SHALL be bounded to a readable width: on a Settings view wider than the bound, the content SHALL occupy at most $$720$$ CSS pixels of the view's inline size, and rows and their descriptions SHALL NOT stretch beyond it.
 
@@ -247,126 +249,6 @@ A write that the backend rejects or cannot persist SHALL be reported on the cont
 - **THEN** the failure is reported beside that switch
 - **AND** the switch shows the stored state
 
-### Requirement: Opt-In Integrations Collapse While Off
-
-Each opt-in integration in the Integrations group SHALL render as a card whose content depends on whether it is on and on the current host. The integrations are GitHub pull requests, BitBucket pull requests, Claude usage and ChatGPT usage.
-
-While an integration is off, its card SHALL present only:
-
-- its name;
-- a description stating what turning it on reads and where it sends requests;
-- its switch; and
-- in native Settings only, a non-secret stored-credential state and clear action when one exists. An active environment credential SHALL NOT hide an underlying secure or legacy entry from this stored state, and clearing that entry SHALL NOT claim to clear the environment.
-
-It SHALL NOT present credential fields, setup instructions or panel placement while off. Clearing a stored provider credential in native Settings SHALL NOT turn the integration on. The browser skin SHALL present no credential state or clear action.
-
-While a provider integration is on, its native card SHALL additionally present:
-
-- empty credential fields with their explicit save action;
-- the non-secret active source (`environment`, `secure`, `legacy` or `none`) and stored source (`secure`, `legacy` or `none`);
-- the setup and review-scope instructions its capability requires (see the *Credentials Are Stored Write-Only* requirement in the `bitbucket-pull-requests` capability and the *The GitHub Token Is Stored Write-Only* requirement in the `github-pull-requests` capability); and
-- for a legacy source, an explicit prompt to re-save securely before review actions become available.
-
-The native setup instructions SHALL be expanded while no credential is available. Once a secure or environment credential is available, they SHALL be collapsed and remain available on request. The browser card SHALL instead omit all credential controls and SHALL state that credentials are managed in the desktop app when no active credential can power the integration.
-
-A pull-request integration that is on SHALL state which slot its panel occupies, and SHALL offer a way to reach the Layout group, where that slot is chosen.
-
-The Claude and ChatGPT usage opt-ins take no credential in Settings. Their cards SHALL present only their name, description and switch, whether on or off.
-
-#### Scenario: An integration that is off is a single row
-
-- **WHEN** the GitHub pull-request integration is off and no token is stored
-- **THEN** its card shows its name, its description and its switch
-- **AND** no token field, setup instructions or panel position is shown
-
-#### Scenario: Turning an integration on reveals its credentials
-
-- **WHEN** the user turns the BitBucket pull-request integration on in native Settings while no credential is available
-- **THEN** its card shows empty username and token fields with a save action
-- **AND** the setup instructions are shown expanded
-
-#### Scenario: Turning an integration on in the browser reveals no credential control
-
-- **WHEN** the user turns the BitBucket pull-request integration on in the browser skin
-- **THEN** its card shows no username field, token field, save action or clear action
-- **AND** it states that credentials are managed in the desktop app when one is needed
-
-#### Scenario: Instructions fold away once a credential is stored
-
-- **WHEN** the GitHub pull-request integration is on in native Settings and a secure token is stored
-- **THEN** its setup instructions are collapsed
-- **AND** the user can expand them
-
-#### Scenario: A stored token can be removed while off
-
-- **WHEN** the GitHub pull-request integration is off in native Settings and a secure or legacy token is stored
-- **THEN** its card states the non-secret storage source and offers to remove it
-- **AND** removing it clears stored secure and legacy values without turning the integration on
-
-#### Scenario: Environment and stored sources are shown separately
-
-- **WHEN** an environment credential is active while a secure or legacy credential is also stored
-- **THEN** native Settings identifies the environment as active and the stored source separately
-- **AND** its clear action removes only the stored credential and leaves the environment source active
-
-#### Scenario: A legacy credential asks to be re-saved
-
-- **WHEN** an enabled native provider card reports a legacy credential source
-- **THEN** it explains that reads continue but reviews require an explicit secure re-save
-- **AND** it does not display the legacy value
-
-#### Scenario: An enabled pull-request card points to its panel's slot
-
-- **WHEN** the GitHub pull-request integration is on
-- **THEN** its card names the slot the GitHub panel occupies
-- **AND** it offers a way to the Layout group
-
-### Requirement: The Layout Group Gathers the Side Panes' Occupants
-
-The Layout group SHALL present together:
-
-- the reading width with its sample (see the *Reading Width Is a Selectable Preference* requirement in the `document-width` capability);
-- the Commit history switch (see the *Commit History Can Be Turned Off* requirement in the `commit-graph` capability);
-- one panel-position choice per pull-request provider that is on, BitBucket then GitHub, matching the order in which panels sharing a slot stack (see the *Panel Position Is a Persisted Setting* requirement in the `bitbucket-pull-requests` capability and the *GitHub Panel Position Is a Persisted Setting* requirement in the `github-pull-requests` capability).
-
-The panel positions SHALL NOT also be presented in the Integrations group.
-
-A pull-request provider that is off SHALL have no panel-position choice in the Layout group. Nothing SHALL stand in for the absent choice: no note, no link, and no loading or error placeholder while the provider's configuration is read. The way to a provider's slot is its enabled card in the Integrations group (see the *Opt-In Integrations Collapse While Off* requirement). A slot chosen while the provider was on SHALL stay persisted while it is off, and SHALL be where its panel lands when the provider is turned on again.
-
-A panel position changed in another window or another connected client SHALL be reflected in an open Layout group without reopening it.
-
-#### Scenario: The layout settings are presented together
-
-- **WHEN** the BitBucket and GitHub pull-request integrations are both on and the user opens the Layout group
-- **THEN** the reading width, the Commit history switch and both panel-position choices are shown in that group
-
-#### Scenario: Panel position is chosen only in Layout
-
-- **WHEN** the user opens the Integrations group with the GitHub pull-request integration on
-- **THEN** no panel-position choice is shown there
-
-#### Scenario: The position of an off provider's panel
-
-- **WHEN** the BitBucket pull-request integration is off, the GitHub one is on, and the user opens the Layout group
-- **THEN** no BitBucket panel-position choice is shown, and nothing stands in for it
-- **AND** the GitHub panel-position choice is shown
-
-#### Scenario: A move made elsewhere is reflected
-
-- **WHEN** the Layout group is open and the GitHub panel's position is changed from another window
-- **THEN** the open Layout group shows the new position without being reopened
-
-#### Scenario: No pull-request integration is on
-
-- **WHEN** both pull-request integrations are off and the user opens the Layout group
-- **THEN** its Side panes section shows the Commit history switch and no panel-position choice
-
-#### Scenario: A slot survives turning its provider off and on
-
-- **WHEN** the GitHub panel is placed at Rail top, the GitHub integration is turned off, and later turned on again
-- **THEN** the GitHub panel-position choice shows Rail top
-- **AND** the panel appears at Rail top
-
 ### Requirement: The Settings File Is Saved Atomically and in Order
 
 Every write of the settings file SHALL be atomic. The new contents SHALL be written to a uniquely named temporary file in the settings file's directory, flushed to disk, and renamed over the settings file, so that a crash, a failed write or a concurrent writer can never leave a truncated or partly written settings file. A write that fails SHALL leave the previous settings file intact and SHALL leave no temporary file behind. The failure SHALL be returned to the caller and reported as the *Settings Persist by One Rule* requirement describes. It SHALL NOT be swallowed.
@@ -391,8 +273,8 @@ A provider credential save, replacement or clear SHALL hold that same inter-proc
 
 #### Scenario: Separate instances preserve unrelated changes
 
-- **WHEN** one instance saves a credential securely and removes its legacy plaintext while an older instance later changes a panel position
-- **THEN** the older instance re-reads the saved credential metadata and missing plaintext under the inter-process lock before applying the position
+- **WHEN** one instance saves a credential securely and removes its legacy plaintext while an older instance later changes the reading width
+- **THEN** the older instance re-reads the saved credential metadata and missing plaintext under the inter-process lock before applying the width
 - **AND** the resulting file contains both changes and no resurrected plaintext credential
 
 #### Scenario: An interrupted credential stage grants no authority
@@ -427,7 +309,7 @@ Loading the settings file SHALL NOT write to disk except as described here. The 
 - **The file exists but cannot be read.** Examples are a permission error or an I/O error. The file SHALL be left in place, untouched. The condition SHALL be logged, and the settings SHALL load as the defaults for the session. Every save in that session SHALL fail without writing to the settings path, and each failure SHALL be reported on the control the user operated, as the *Settings Persist by One Rule* requirement describes.
 - **Moving the damaged file aside fails.** The store SHALL then be treated as unreadable, as in the previous case, so that no save can overwrite the damaged file.
 
-Field-level tolerance SHALL be unchanged. A settings file that a version predating a setting wrote, or one that carries a value this version does not recognise for a field that tolerates unknown values, SHALL load without being moved aside. Examples are an unrecognised panel position and an unrecognised reading width.
+Field-level tolerance SHALL be unchanged. A settings file that a version predating a setting wrote, or one that carries a value this version does not recognise for a field that tolerates unknown values, SHALL load without being moved aside. An example is an unrecognised reading width. A key this version no longer reads SHALL be tolerated in the same way. A `panelPosition` stored under `bitbucket` or `github` by a version that had pull-request panels SHALL be ignored on load, whatever its value, SHALL NOT fail or alter the load of any other setting, and SHALL be absent from the settings file after the next settings write. Loading alone SHALL NOT rewrite the file to remove it.
 
 #### Scenario: A missing settings file creates nothing
 
@@ -460,13 +342,20 @@ Field-level tolerance SHALL be unchanged. A settings file that a version predati
 
 #### Scenario: A tolerated unknown value does not move the file aside
 
-- **WHEN** the application starts with a settings file whose pull-request panel position is a value this version does not recognise
-- **THEN** the file loads with the panel position at its default and every other setting as stored
+- **WHEN** the application starts with a settings file whose `bitbucket` and `github` blocks each carry a `panelPosition` written by an earlier version
+- **THEN** the file loads with every other setting as stored, and the stored positions have no effect
 - **AND** no `.corrupt-<n>` backup is created
+- **AND** loading does not rewrite the file
+
+#### Scenario: A stored panel position is dropped on the next write
+
+- **WHEN** a settings file carrying `bitbucket.panelPosition` and `github.panelPosition` has been loaded, and the user then changes any setting
+- **THEN** the settings file written holds the changed setting and every other stored setting
+- **AND** it holds no `panelPosition` under `bitbucket` or `github`
 
 ### Requirement: Provider Credential Editing Is Desktop-Only
 
-GitHub and BitBucket credential fields, active/stored source state, save actions, clear actions and legacy re-save prompts SHALL render only in the native desktop Settings view. The browser skin SHALL keep the integrations' enabled switches, descriptions and links to applicable non-secret layout settings, but SHALL render no credential value, source state, field or mutation control. It SHALL state that provider credentials are managed in the desktop app when guidance is needed. The terminal frontend SHALL retain only its existing provider enabled toggles and SHALL expose no credential source, field, save or clear operation.
+GitHub and BitBucket credential fields, active/stored source state, save actions, clear actions and legacy re-save prompts SHALL render only in the native desktop Settings view. The browser skin SHALL keep the integrations' enabled switches and descriptions, but SHALL render no credential value, source state, field or mutation control. It SHALL state that provider credentials are managed in the desktop app when guidance is needed. The terminal frontend SHALL retain only its existing provider enabled toggles and SHALL expose no credential source, field, save or clear operation.
 
 This host boundary SHALL apply whether the active credential comes from the environment, the operating-system credential store or legacy plaintext settings. Hiding the controls SHALL be backed by absent web-dispatch operations and native-only API guards (see the *Command Transport Mirrors the In-Process Command Surface* requirement in the `web-ui` capability), not by CSS alone.
 
@@ -539,3 +428,102 @@ Both choices SHALL be operable from the keyboard, and each card SHALL expose its
 - **THEN** five theme cards are offered, the last of them Avant
 - **AND** the Avant card's preview is rendered with Avant's colours and square corners
 
+### Requirement: The Layout Group Holds the Reading Width and Commit History
+
+The Layout group SHALL present exactly two settings, together:
+
+- the reading width with its sample (see the *Reading Width Is a Selectable Preference* requirement in the `document-width` capability);
+- the Commit history switch (see the *Commit History Can Be Turned Off* requirement in the `commit-graph` capability), which alone decides whether the rail exists (see the *Rail Exists Only While Commit History Is On* requirement in the `spec-browser` capability).
+
+The Layout group SHALL offer no choice of where pull requests appear, for either provider, whether its integration is on or off. Pull requests are rows of the workspace tree (see the *Pull-Request Rows in the Workspace Tree* requirement in the `spec-browser` capability), and nothing about where they appear is a setting. Nothing SHALL stand in for the panel-position choices an earlier version offered: no note, no disabled control and no link. Turning a pull-request integration on or off SHALL NOT change what the Layout group shows.
+
+#### Scenario: The layout settings are presented together
+
+- **WHEN** the user opens the Layout group
+- **THEN** the reading width with its sample and the Commit history switch are shown in that group
+- **AND** no other setting is shown there
+
+#### Scenario: No panel position is offered
+
+- **WHEN** the BitBucket and GitHub pull-request integrations are both on and the user opens the Layout group
+- **THEN** no panel-position choice is shown, and nothing stands in for one
+- **AND** no panel-position choice is shown in the Integrations group either
+
+#### Scenario: Integrations do not change the Layout group
+
+- **WHEN** the user turns the GitHub pull-request integration off and on again
+- **THEN** the Layout group shows the same two settings throughout
+
+### Requirement: Opt-In Integration Cards Collapse While Off
+
+Each opt-in integration in the Integrations group SHALL render as a card whose content depends on whether it is on and on the current host. The integrations are GitHub pull requests, BitBucket pull requests, Claude usage and ChatGPT usage.
+
+While an integration is off, its card SHALL present only:
+
+- its name;
+- a description stating what turning it on reads and where it sends requests;
+- its switch; and
+- in native Settings only, a non-secret stored-credential state and clear action when one exists. An active environment credential SHALL NOT hide an underlying secure or legacy entry from this stored state, and clearing that entry SHALL NOT claim to clear the environment.
+
+It SHALL NOT present credential fields or setup instructions while off. Clearing a stored provider credential in native Settings SHALL NOT turn the integration on. The browser skin SHALL present no credential state or clear action.
+
+While a provider integration is on, its native card SHALL additionally present:
+
+- empty credential fields with their explicit save action;
+- the non-secret active source (`environment`, `secure`, `legacy` or `none`) and stored source (`secure`, `legacy` or `none`);
+- the setup and review-scope instructions its capability requires (see the *Credentials Are Stored Write-Only* requirement in the `bitbucket-pull-requests` capability and the *The GitHub Token Is Stored Write-Only* requirement in the `github-pull-requests` capability); and
+- for a legacy source, an explicit prompt to re-save securely before review actions become available.
+
+The native setup instructions SHALL be expanded while no credential is available. Once a secure or environment credential is available, they SHALL be collapsed and remain available on request. The browser card SHALL instead omit all credential controls and SHALL state that credentials are managed in the desktop app when no active credential can power the integration.
+
+A pull-request integration's card SHALL state no placement and SHALL offer no way to the Layout group, whether the integration is on or off: its pull requests are rows of the workspace tree (see the *Pull-Request Rows in the Workspace Tree* requirement in the `spec-browser` capability), and nothing about where they appear is a setting.
+
+The Claude and ChatGPT usage opt-ins take no credential in Settings. Their cards SHALL present only their name, description and switch, whether on or off.
+
+#### Scenario: An integration that is off is a single row
+
+- **WHEN** the GitHub pull-request integration is off and no token is stored
+- **THEN** its card shows its name, its description and its switch
+- **AND** no token field or setup instructions are shown
+
+#### Scenario: Turning an integration on reveals its credentials
+
+- **WHEN** the user turns the BitBucket pull-request integration on in native Settings while no credential is available
+- **THEN** its card shows empty username and token fields with a save action
+- **AND** the setup instructions are shown expanded
+
+#### Scenario: Turning an integration on in the browser reveals no credential control
+
+- **WHEN** the user turns the BitBucket pull-request integration on in the browser skin
+- **THEN** its card shows no username field, token field, save action or clear action
+- **AND** it states that credentials are managed in the desktop app when one is needed
+
+#### Scenario: Instructions fold away once a credential is stored
+
+- **WHEN** the GitHub pull-request integration is on in native Settings and a secure token is stored
+- **THEN** its setup instructions are collapsed
+- **AND** the user can expand them
+
+#### Scenario: A stored token can be removed while off
+
+- **WHEN** the GitHub pull-request integration is off in native Settings and a secure or legacy token is stored
+- **THEN** its card states the non-secret storage source and offers to remove it
+- **AND** removing it clears stored secure and legacy values without turning the integration on
+
+#### Scenario: Environment and stored sources are shown separately
+
+- **WHEN** an environment credential is active while a secure or legacy credential is also stored
+- **THEN** native Settings identifies the environment as active and the stored source separately
+- **AND** its clear action removes only the stored credential and leaves the environment source active
+
+#### Scenario: A legacy credential asks to be re-saved
+
+- **WHEN** an enabled native provider card reports a legacy credential source
+- **THEN** it explains that reads continue but reviews require an explicit secure re-save
+- **AND** it does not display the legacy value
+
+#### Scenario: An enabled pull-request card states no placement
+
+- **WHEN** the GitHub pull-request integration is on
+- **THEN** its card names no slot and no position
+- **AND** it offers no way to the Layout group

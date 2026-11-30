@@ -1,6 +1,6 @@
 import type {
     DiffFile, FileReviewState, PullRequestCheck, PullRequestDetail, PullRequestReference,
-    PullRequestSummary, ReviewProgress, ReviewThread,
+    ReviewProgress, ReviewThread,
 } from "./types"
 import { fileKey, type NavigatorReviewBadge } from "./diffFiles"
 import { progressWords, referenceKey, splitThreads } from "./pullRequestView"
@@ -243,30 +243,6 @@ export function checkSummary(checks: readonly PullRequestCheck[]): string {
         failed ? `${failed} failed` : null, pending ? `${pending} pending` : null,
         passed ? `${passed} passed` : null, other ? `${other} other` : null,
     ].filter(Boolean).join(" · ")
-}
-
-export type PanelFilter = "all" | "failing" | "conflicts" | "drafts" | "requested"
-export function matchesPanel(pr: PullRequestSummary, filter: PanelFilter, requested: boolean): boolean {
-    return filter === "all" || (filter === "failing" && pr.checks === "failing") ||
-        (filter === "conflicts" && pr.conflicting === true) ||
-        (filter === "drafts" && pr.draft === true) || (filter === "requested" && requested)
-}
-
-export function panelRowKey(row: PullRequestSummary): string {
-    return `${(row.repoFullName || row.url).replace(/[A-Z]/g, (letter) => letter.toLowerCase())}#${row.id}`
-}
-
-export function stablePanelRows(previous: readonly PullRequestSummary[], next: readonly PullRequestSummary[]): PullRequestSummary[] {
-    const remaining = new Map(next.map((row) => [panelRowKey(row), row]))
-    const rows: PullRequestSummary[] = []
-    for (const row of previous) {
-        const updated = remaining.get(panelRowKey(row))
-        if (updated) {
-            rows.push(updated)
-            remaining.delete(panelRowKey(row))
-        }
-    }
-    return rows.concat([...remaining.values()])
 }
 
 /// The Files view's single-key shortcuts: `j` and `k` step to the next and

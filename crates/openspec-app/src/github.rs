@@ -130,7 +130,7 @@ fn request_body() -> String {
 // ---- the snapshot ----
 
 /// The snapshot every frontend renders (`github-pull-requests`: *GitHub
-/// Pull-Request Panel*). `stale` marks rows kept from an earlier refresh after a
+/// Pull Requests in the Workspace Tree*). `stale` marks rows kept from an earlier refresh after a
 /// transient failure or a rate limit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -810,7 +810,7 @@ fn summarize_review(node: &Value, author: Option<&str>) -> Option<ReviewSummary>
     })
 }
 
-/// The latest commit's check rollup in the panel's three states; `None` when
+/// The latest commit's check rollup in the row's three states; `None` when
 /// no checks ran (a null rollup) or the state is unrecognised.
 fn checks_state(node: &Value) -> Option<ChecksState> {
     match node
@@ -918,7 +918,7 @@ fn fetch_snapshot_with(
 
 /// GitHub's two rate-limit deadlines, each the Unix second it ends at, zero
 /// when never set. GraphQL and REST draw on separate primary limits, so a REST
-/// quota spent by other tools on the same token never freezes the panel,
+/// quota spent by other tools on the same token never freezes the list,
 /// whose GraphQL quota is untouched (design D8).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GithubDeadlines {
@@ -1000,7 +1000,7 @@ fn deadlines_set(request: GithubRequest, secondary: bool) -> (bool, bool) {
 /// (`github-pull-requests`: *GitHub Polling With Caching and Backoff*): while
 /// the GraphQL deadline holds, a snapshot still reading `disabled` is
 /// published as `unavailable` and announced at once, as a rate-limited
-/// refresh with no previous rows reads, so the panel and any pull-request
+/// refresh with no previous rows reads, so the tree and any pull-request
 /// address say GitHub is unavailable rather than loading until the deadline
 /// passes. The caller has checked that GitHub is enabled. Returns whether it
 /// published.
@@ -1119,7 +1119,7 @@ fn run_poller(
 
     loop {
         if !settings.github_enabled() {
-            // Idle: collapse to Disabled once (announcing, so the panel goes),
+            // Idle: collapse to Disabled once (announcing, so the rows go),
             // then keep sleeping without touching a token or the network. The
             // deadlines stay: they are the provider's, and switching it off
             // and on must not reset them (design D8).

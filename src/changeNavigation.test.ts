@@ -229,6 +229,7 @@ describe("instanceOptions", () => {
                 },
             ],
             pullRequests: [],
+            repositories: [],
         }
         const options = instanceOptions(
             [
