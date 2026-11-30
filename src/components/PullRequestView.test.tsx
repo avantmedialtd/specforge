@@ -585,7 +585,14 @@ async function mountFiles(
     progress: ReviewProgress | null = null,
     editor: ReviewDraftEditor | null = null,
     onFileRefused: () => void = () => {},
-    options: { initialPath?: string; jump?: ReviewJump; onJumpFinished?: (found: boolean) => void } = {},
+    options: {
+        initialPath?: string
+        jump?: ReviewJump
+        onJumpFinished?: (found: boolean) => void
+        /// What a progress read after a mark answers, in place of the
+        /// progress the view was rendered with.
+        reloadProgress?: () => Promise<ReviewProgress | null>
+    } = {},
 ) {
     const container = dom.document.createElement("div")
     const root = createRoot(container as unknown as Element)
@@ -596,7 +603,7 @@ async function mountFiles(
                 detail={nextDetail}
                 reference={REFERENCE}
                 progress={nextProgress}
-                reloadProgress={() => Promise.resolve(nextProgress)}
+                reloadProgress={options.reloadProgress ?? (() => Promise.resolve(nextProgress))}
                 onFileRefused={onFileRefused}
                 initialPath={options.initialPath}
                 jump={options.jump}
@@ -790,6 +797,156 @@ describe("review threads render where their line is", () => {
             await press(byClass(mounted.container, "diff-nav-row--file")[4])
             expect(current()).toEqual(["c.ts"])
             expect(calls).toEqual([])
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    test("marking the file being read viewed moves on, from its box and from its mark in the tree", async () => {
+        const files = ["a.ts", "b.ts", "c.ts"].map(path => changedFile(path))
+        const detail = detailWith([], files)
+        const progressOf = (viewed: readonly string[]) => ({
+            ...progressFor(files.map((file) => ({
+                ...viewedHunk(file.newPath!),
+                state: viewed.includes(file.newPath!) ? "viewed" as const : "unviewed" as const,
+                hunks: [viewed.includes(file.newPath!)],
+            }))),
+            viewed: viewed.length,
+        })
+        const marks: unknown[] = []
+        const transport = installFakeTransport((command, args) => {
+            if (command !== "set_file_viewed") { throw Error(command) }
+            marks.push([args.path, args.viewed])
+            return null
+        })
+        const mounted = await mountFiles(detail, progressOf([]))
+        const current = () => byClass(mounted.container, "diff-file")
+            .filter(section => !section.hidden).map(section => section.getAttribute("data-file-key"))
+        const box = (path: string) => allElements(mounted.container)
+            .find(element => element.getAttribute("aria-label") === `Viewed: ${path}`)!
+        const check = async (path: string, checked: boolean) => act(async () => {
+            ;(reactProps(box(path)).onChange as (event: unknown) => void)({ currentTarget: { checked } })
+        })
+        const treeMark = (path: string) => allElements(mounted.container).find(element =>
+            classesOf(element).includes("pr-file-review--action") &&
+            element.getAttribute("aria-label")?.endsWith(`: ${path}`))!
+        const pressMark = async (path: string) => {
+            let stopped = false
+            await act(async () => {
+                ;(reactProps(treeMark(path)).onClick as (event: unknown) => void)({
+                    stopPropagation: () => { stopped = true },
+                })
+            })
+            expect(stopped).toBe(true)
+        }
+        try {
+            expect(current()).toEqual(["a.ts"])
+            // The mark in the tree is a control, and no Tab stop.
+            expect(treeMark("a.ts").localName).toBe("button")
+            expect(treeMark("a.ts").getAttribute("aria-label")).toBe("Mark viewed: a.ts")
+            expect(treeMark("a.ts").getAttribute("tabindex")).toBe("-1")
+
+            // Another file's mark stores its mark and leaves the reader here.
+            await pressMark("c.ts")
+            expect(marks).toEqual([["c.ts", true]])
+            expect(current()).toEqual(["a.ts"])
+            await mounted.rerender(detail, progressOf(["c.ts"]))
+            expect(treeMark("c.ts").getAttribute("aria-label")).toBe("Unmark viewed: c.ts")
+
+            // The current file's box moves on to the next unreviewed file.
+            await check("a.ts", true)
+            expect(marks.at(-1)).toEqual(["a.ts", true])
+            expect(current()).toEqual(["b.ts"])
+            await mounted.rerender(detail, progressOf(["a.ts", "c.ts"]))
+
+            // The last one stays where it is: nothing is left to move to.
+            await pressMark("b.ts")
+            expect(marks.at(-1)).toEqual(["b.ts", true])
+            expect(current()).toEqual(["b.ts"])
+            await mounted.rerender(detail, progressOf(["a.ts", "b.ts", "c.ts"]))
+
+            // Unmarking never moves, from the tree or from the box.
+            await pressMark("b.ts")
+            expect(marks.at(-1)).toEqual(["b.ts", false])
+            expect(current()).toEqual(["b.ts"])
+            await mounted.rerender(detail, progressOf(["a.ts", "c.ts"]))
+            await pressMark("c.ts")
+            expect(marks.at(-1)).toEqual(["c.ts", false])
+            expect(current()).toEqual(["b.ts"])
+            await mounted.rerender(detail, progressOf(["a.ts"]))
+
+            // From the tree, the current file's mark moves on as its box does.
+            await pressMark("b.ts")
+            expect(current()).toEqual(["c.ts"])
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    test("a hunk's mark that completes the file being read moves on once its progress lands", async () => {
+        const files = ["a.ts", "b.ts"].map(path => changedFile(path))
+        const detail = detailWith([], files)
+        const progressOf = (viewed: boolean) => progressFor(files.map((file) => ({
+            ...viewedHunk(file.newPath!),
+            state: viewed && file.newPath === "a.ts" ? "viewed" as const : "unviewed" as const,
+            hunks: [viewed && file.newPath === "a.ts"],
+        })))
+        let stored = false
+        const transport = installFakeTransport((command) => {
+            if (command !== "set_hunk_viewed") { throw Error(command) }
+            stored = true
+            return null
+        })
+        const mounted = await mountFiles(detail, progressOf(false), null, () => {}, {
+            reloadProgress: () => Promise.resolve(progressOf(stored)),
+        })
+        const current = () => byClass(mounted.container, "diff-file")
+            .filter(section => !section.hidden).map(section => section.getAttribute("data-file-key"))
+        try {
+            expect(current()).toEqual(["a.ts"])
+            const hunkBox = byClass(sectionOf(mounted.container, "a.ts"), "pull-request-view-hunk-mark")[0]
+            await act(async () => {
+                ;(reactProps(hunkBox).onChange as (event: unknown) => void)({ currentTarget: { checked: true } })
+            })
+            expect(stored).toBe(true)
+            expect(current()).toEqual(["b.ts"])
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    test("a hunk's mark moves on only once every hunk of the file is viewed", async () => {
+        const two = { kind: "hunks" as const, hunks: [hunk(), { ...hunk(), oldStart: 40, newStart: 40 }] }
+        const files = [changedFile("a.ts", { content: two }), changedFile("b.ts")]
+        const detail = detailWith([], files)
+        const stored: boolean[] = [false, false]
+        const progressNow = () => progressFor(files.map((file) => {
+            const hunks = file.newPath === "a.ts" ? [...stored] : [false]
+            const state = hunks.every(Boolean) ? "viewed" as const
+                : hunks.some(Boolean) ? "partlyViewed" as const : "unviewed" as const
+            return { ...viewedHunk(file.newPath!), state, hunks }
+        }))
+        const transport = installFakeTransport((command, args) => {
+            if (command !== "set_hunk_viewed") { throw Error(command) }
+            stored[args.hunk as number] = args.viewed as boolean
+            return null
+        })
+        const mounted = await mountFiles(detail, progressNow(), null, () => {}, {
+            reloadProgress: () => Promise.resolve(progressNow()),
+        })
+        const current = () => byClass(mounted.container, "diff-file")
+            .filter(section => !section.hidden).map(section => section.getAttribute("data-file-key"))
+        const markHunk = async (index: number) => {
+            const box = byClass(sectionOf(mounted.container, "a.ts"), "pull-request-view-hunk-mark")[index]
+            await act(async () => {
+                ;(reactProps(box).onChange as (event: unknown) => void)({ currentTarget: { checked: true } })
+            })
+            await mounted.rerender(detail, progressNow())
+        }
+        try {
+            expect(current()).toEqual(["a.ts"])
+            // One of two hunks: the file is partly viewed, and stays.
+            await markHunk(0)
+            expect(stored).toEqual([true, false])
+            expect(current()).toEqual(["a.ts"])
+            // The last hunk: the file is viewed, and the reader moves on.
+            await markHunk(1)
+            expect(stored).toEqual([true, true])
+            expect(current()).toEqual(["b.ts"])
         } finally { await mounted.unmount(); transport.uninstall() }
     })
 

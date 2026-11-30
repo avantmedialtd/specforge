@@ -6618,6 +6618,48 @@ body[data-surface="image"] #root {
     color: var(--warn);
 }
 
+/* The mark as a control: the icon as it was, with a target as tall as its
+   row and wider than its column, and a ring that says it can be pressed. */
+.pr-file-review--action {
+    position: relative;
+    appearance: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    font: inherit;
+    cursor: pointer;
+}
+
+.pr-file-review--action::before {
+    content: "";
+    position: absolute;
+    inset: -6px calc(-1 * var(--space-2)) -6px -4px;
+}
+
+.pr-file-review--action:is(:hover, :focus-visible) {
+    color: var(--text);
+    box-shadow: 0 0 0 3px var(--surface-3);
+}
+
+.pr-file-review--action[data-review-state="unviewed"]:is(:hover, :focus-visible) svg {
+    transform: none;
+}
+
+.pr-file-review--action:focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus);
+}
+
+/* Under a finger the target widens; it stays its row's height, so one row's
+   mark never takes a tap meant for the next. */
+@media (pointer: coarse) {
+    .pr-file-review--action::before {
+        inset: -6px calc(-1 * var(--space-2)) -6px -18px;
+    }
+}
+
 .diff-view[data-review-navigation] .diff-toolbar {
     scroll-margin-top: calc(var(--diff-sticky-top, 0px) + var(--space-3));
 }

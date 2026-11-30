@@ -157,14 +157,22 @@ export function fileTabStatus(
 export function progressFilter(filter: FileFilter): boolean {
     return filter !== "all" && filter !== "discussion"
 }
+/// The navigator's files under a search and a filter: the matches, those of
+/// them still to review, and each file's badge. `marks` are the file marks
+/// in flight, by path: a file whose state the progress gives shows the state
+/// its mark asks for until the progress after it lands, as its header does.
 export function reviewFileList(
     files: readonly DiffFile[],
     progress: ReviewProgress | null,
     threads: readonly ReviewThread[],
     query: string,
     filter: FileFilter,
+    marks: ReadonlyMap<string, boolean> = new Map(),
 ) {
-    const states = new Map(progress?.files.map((file) => [file.path, file.state]))
+    const states = new Map(progress?.files.map((file) => {
+        const mark = marks.get(file.path)
+        return [file.path, mark === undefined ? file.state : mark ? "viewed" : "unviewed"]
+    }))
     const groups = new Map(progress?.files.map((file) => [file.path, file.group]))
     const byFile = splitThreads(threads, files).byFile
     const candidates = new Set<string>()

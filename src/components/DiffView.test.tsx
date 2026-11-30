@@ -797,6 +797,55 @@ describe("compact PR navigator rows", () => {
         }
     })
 
+    test("a host that takes marks gets the review mark as a control, except where a mark says nothing", async () => {
+        const states = ["unviewed", "viewed", "partlyViewed", "changedSinceViewed", "skipped", null] as const
+        const files = states.map((_, index) => fileAt(`src/${index}.ts`))
+        const marks: [string, boolean][] = []
+        const navigation = navigationFor(files, {
+            badges: new Map(files.map((candidate, index) =>
+                [fileKey(candidate), { reviewState: states[index], discussionCount: 0, label: "state" }])),
+        })
+        navigation.onMark = (path, viewed) => marks.push([path, viewed])
+        const mounted = await mount(files, undefined, {
+            navigation,
+            selectedPath: "src/0.ts",
+        })
+        try {
+            const markers = byClass(mounted.container, "diff-nav-row--file")
+                .map((row) => byClass(row, "pr-file-review")[0]!)
+            expect(markers.map((marker) => marker.localName))
+                .toEqual(["button", "button", "button", "button", "span", "span"])
+            expect(markers.slice(0, 4).map((marker) => marker.getAttribute("aria-label"))).toEqual([
+                "Mark viewed: src/0.ts", "Unmark viewed: src/1.ts",
+                "Mark viewed: src/2.ts", "Mark viewed: src/3.ts",
+            ])
+            for (const marker of markers.slice(0, 4)) {
+                // A pointer's shortcut: never a Tab stop beside the roving row.
+                expect(marker.getAttribute("tabindex")).toBe("-1")
+                expect(marker.getAttribute("type")).toBe("button")
+                let stopped = false
+                await act(async () => {
+                    ;(reactProps(marker).onClick as (event: unknown) => void)({
+                        stopPropagation: () => { stopped = true },
+                    })
+                })
+                // The row's own click, which selects, never hears it.
+                expect(stopped).toBe(true)
+            }
+            expect(marks).toEqual([
+                ["src/0.ts", true], ["src/1.ts", false], ["src/2.ts", true], ["src/3.ts", true],
+            ])
+            expect(byClass(mounted.container, "diff-file").filter((section) => !section.hidden)
+                .map((section) => section.getAttribute("data-file-key"))).toEqual(["src/0.ts"])
+            for (const marker of markers.slice(4)) {
+                expect(marker.getAttribute("aria-hidden")).toBe("true")
+                expect(reactProps(marker).onClick).toBeUndefined()
+            }
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
     test("groups and skipped files leave the tree for sections that open and close on request", async () => {
         const files = [fileAt("src/a.ts"), fileAt("src/a.test.ts"), fileAt("src/gen.snap"), fileAt("bun.lock")]
         const navigation = navigationFor(files)

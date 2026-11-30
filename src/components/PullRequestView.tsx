@@ -1426,10 +1426,33 @@ export function PullRequestFiles({
     const fileNavigationHintId = useId()
     const currentProgress = progress?.headCommit === head && progress.baseCommit === base &&
         progress.total === detail.files.length ? progress : null
+    // A mark the reader makes here that leaves the file being read viewed
+    // moves on to the next unreviewed file, when there is one (*Marking
+    // advances*). A whole-file mark moves at once, as its box shows its new
+    // state at once; a hunk's mark moves once the progress after it shows
+    // its file viewed, and collapses that file as before. Read through a
+    // ref: the target is whatever the navigator lists when the mark is made.
+    const advance = useRef<(path: string) => void>(() => {})
+    const completed = useCallback((file: DiffFile, through: "file" | "hunk") => {
+        diffRef.current?.collapse(file)
+        if (through === "hunk") { advance.current(fileKey(file)) }
+    }, [])
+    const { pending, hunkPending, includePending, failed, markFile: storeFileMark, markHunk, includeFile } =
+        useReviewMarks(reference, detail, reloadProgress, completed)
+    const markFile = useCallback((file: DiffFile, viewed: boolean) => {
+        storeFileMark(file, viewed)
+        if (viewed) { advance.current(fileKey(file)) }
+    }, [storeFileMark])
+    const filesRef = useLatest(detail.files)
+    const markPath = useCallback((path: string, viewed: boolean) => {
+        const file = filesRef.current.find((item) => fileKey(item) === path)
+        if (file) { markFile(file, viewed) }
+    }, [filesRef, markFile])
     const navigation = useMemo(() => ({
         ...reviewFileList(detail.files, currentProgress, detail.threads, fileQuery,
-            !currentProgress && progressFilter(fileFilter) ? "all" : fileFilter),
+            !currentProgress && progressFilter(fileFilter) ? "all" : fileFilter, pending),
         progressKnown: currentProgress !== null,
+        onMark: markPath,
         groups: fileQuery.trim() === "" && fileFilter === "all" && currentProgress
             ? currentProgress.groups : undefined,
         controls: {
@@ -1447,7 +1470,7 @@ export function PullRequestFiles({
             clear: (fileQuery || fileFilter !== "all") ? <button type="button" className="pull-request-view-action"
                 onClick={() => { setFileQuery(""); setFileFilter("all") }}>Clear filters</button> : null,
         },
-    }), [detail.files, detail.threads, currentProgress, fileQuery, fileFilter])
+    }), [detail.files, detail.threads, currentProgress, fileQuery, fileFilter, pending, markPath])
     // Previous and Next follow the navigator: the files of no group, then
     // each group's, the skipped ones never being a target.
     const fileOrder = useMemo(() => {
@@ -1459,6 +1482,9 @@ export function PullRequestFiles({
     }, [detail.files, navigation])
     const previousFile = nextCandidate(fileOrder, navigation.remaining, selectedPath, -1)
     const nextFile = nextCandidate(fileOrder, navigation.remaining, selectedPath)
+    advance.current = (path) => {
+        if (path === selectedPath && nextFile !== null) { chooseFile(nextFile) }
+    }
     const navigationHint = !currentProgress ? "Review progress unavailable." :
         nextFile === null ? "No other matching unreviewed files." : null
     const selection = {
@@ -1501,16 +1527,12 @@ export function PullRequestFiles({
         })
         return () => cancelAnimationFrame(frame)
     }, [visible, jump, onJumpFinished, detail.files])
-    const completed = useCallback((file: DiffFile) => diffRef.current?.collapse(file), [])
-    const { pending, hunkPending, includePending, failed, markFile, markHunk, includeFile } =
-        useReviewMarks(reference, detail, reloadProgress, completed)
-
     // Single-key review: `j`/`k` step through unreviewed files, `v` marks the
-    // current file viewed and moves on (or unmarks it and stays), `n` goes to
-    // the next unresolved thread. Only while Files shows, never while the
-    // reader types or a dialog is open, and only for a key pressed within the
-    // pull-request view or with nothing focused. The Viewed box itself still
-    // never moves the selection.
+    // current file viewed and moves on (or unmarks it and stays), as its
+    // Viewed box and its mark in the tree do, and `n` goes to the next
+    // unresolved thread. Only while Files shows, never while the reader types
+    // or a dialog is open, and only for a key pressed within the pull-request
+    // view or with nothing focused.
     const shortcuts = useLatest({
         step: (direction: 1 | -1) => {
             const target = direction === 1 ? nextFile : previousFile
@@ -1521,7 +1543,6 @@ export function PullRequestFiles({
             const state = currentProgress?.files.find((item) => item.path === selectedPath)?.state
             if (!file || state === undefined) { return }
             markFile(file, state !== "viewed")
-            if (state !== "viewed" && nextFile !== null) { chooseFile(nextFile) }
         },
         nextThread: () => onNextThread?.(),
     })
@@ -2328,13 +2349,14 @@ function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<strin
 /// says why in the file's header until the file or one of its hunks is marked
 /// or included again or a new detail arrives, and asks for no read. When the
 /// progress that follows a mark the reader made here shows its file viewed,
-/// `completed` is told, and nothing else ever tells it: an inclusion never
-/// completes a file.
+/// `completed` is told, with whether the mark was the file's own or one of
+/// its hunks', and nothing else ever tells it: an inclusion never completes a
+/// file.
 function useReviewMarks(
     reference: PullRequestReference,
     detail: PullRequestDetail,
     reloadProgress: () => Promise<ReviewProgress | null>,
-    completed: (file: DiffFile) => void,
+    completed: (file: DiffFile, through: "file" | "hunk") => void,
 ) {
     const [pending, setPending] = useState(NO_PENDING)
     const [hunkPending, setHunkPending] = useState(NO_PENDING)
@@ -2350,7 +2372,12 @@ function useReviewMarks(
     // completed file collapses, a refusal says why, and the mark in flight
     // ends either way.
     const settle = useCallback(
-        (file: DiffFile, viewed: boolean, write: Promise<void>, done: () => void) => {
+        (
+            file: DiffFile,
+            mark: "file" | "hunk" | null,
+            write: Promise<void>,
+            done: () => void,
+        ) => {
             const key = fileKey(file)
             setFailed((current) => without(current, key))
             write
@@ -2358,7 +2385,7 @@ function useReviewMarks(
                 .then(
                     (next) => {
                         const shown = { headCommit: head, baseCommit: base }
-                        if (viewed && fileViewedIn(next, shown, key)) { completed(file) }
+                        if (mark !== null && fileViewedIn(next, shown, key)) { completed(file, mark) }
                     },
                     (err: unknown) => {
                         setFailed((current) =>
@@ -2375,7 +2402,7 @@ function useReviewMarks(
         (file: DiffFile, viewed: boolean) => {
             const key = fileKey(file)
             setPending((current) => new Map(current).set(key, viewed))
-            settle(file, viewed, setFileViewed(reference, key, viewed, head, base), () =>
+            settle(file, viewed ? "file" : null, setFileViewed(reference, key, viewed, head, base), () =>
                 setPending((current) => without(current, key)),
             )
         },
@@ -2387,7 +2414,7 @@ function useReviewMarks(
             const key = fileKey(file)
             const at = hunkMarkKey(key, index)
             setHunkPending((current) => new Map(current).set(at, viewed))
-            settle(file, viewed, setHunkViewed(reference, key, index, viewed, head, base), () =>
+            settle(file, viewed ? "hunk" : null, setHunkViewed(reference, key, index, viewed, head, base), () =>
                 setHunkPending((current) => without(current, at)),
             )
         },
@@ -2400,7 +2427,7 @@ function useReviewMarks(
         (file: DiffFile, included: boolean) => {
             const key = fileKey(file)
             setIncludePending((current) => new Map(current).set(key, included))
-            settle(file, false, setFileIncluded(reference, key, included, head, base), () =>
+            settle(file, null, setFileIncluded(reference, key, included, head, base), () =>
                 setIncludePending((current) => without(current, key)),
             )
         },
@@ -2501,7 +2528,7 @@ function ViewedToggle({
                     onInclude={onInclude}
                 />
             )}
-            <label className="pull-request-view-viewed" title="V marks the current file viewed and moves to the next unreviewed file">
+            <label className="pull-request-view-viewed" title="Marks the file viewed and moves to the next unreviewed file (V)">
                 <input
                     ref={boxRef}
                     type="checkbox"

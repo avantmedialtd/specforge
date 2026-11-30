@@ -166,6 +166,20 @@ describe("review-aware file candidates", () => {
         expect([...reviewFileList(files, progress, [], "", "skipped").candidates]).toEqual(["bun.lock"])
         expect([...reviewFileList(files, progress, [], "", "changed").candidates]).toEqual(["src/b.ts"])
     })
+    test("a mark in flight shows the state it asks for, only where the progress gives one", () => {
+        const marks = new Map([["src/b.ts", true], ["bun.lock", false]])
+        const list = reviewFileList(files, progress, [thread], "", "unreviewed", marks)
+        expect(list.badges.get("src/b.ts")).toEqual({
+            reviewState: "viewed", discussionCount: 1, label: "Viewed · 1 discussion",
+        })
+        expect(list.badges.get("bun.lock")?.reviewState).toBe("unviewed")
+        expect(list.candidates.has("src/b.ts")).toBe(false)
+        expect(list.remaining.has("src/b.ts")).toBe(false)
+        expect(list.remaining.has("bun.lock")).toBe(true)
+        // Without progress a mark asserts nothing.
+        expect(reviewFileList(files, null, [thread], "", "all", marks).badges.get("src/b.ts")?.reviewState)
+            .toBeNull()
+    })
     test("unknown progress is never interpreted as unviewed or skipped", () => {
         const all = reviewFileList(files, null, [thread], "", "all")
         expect(all.candidates.size).toBe(4)

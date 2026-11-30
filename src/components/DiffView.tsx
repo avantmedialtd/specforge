@@ -239,6 +239,10 @@ export interface DiffNavigation {
     /// it. The host leaves it out while a search or a filter narrows the
     /// list, where every match belongs in view.
     groups?: readonly string[]
+    /// Marks a file viewed, or unmarks a viewed one. When present, a row's
+    /// review mark is a control for it, except on a skipped file and on one
+    /// whose state is unknown; the row itself still only selects.
+    onMark?: (path: string, viewed: boolean) => void
 }
 
 export interface DiffFileSelection {
@@ -1778,6 +1782,7 @@ const Navigator = memo(function Navigator({
         onToggle={toggleDirectory}
         onActivate={activate}
         badges={badges}
+        onMark={navigation?.onMark}
     />
     const entries = <>
         {rows(sections.rest, 1)}
@@ -1861,6 +1866,7 @@ interface NavigatorRowsProps {
     marked: string | null
     onToggle: (path: string) => void
     onActivate: (index: number, key: string) => void
+    onMark?: (path: string, viewed: boolean) => void
 }
 
 /// The key of the navigator section holding the files a skip pattern
@@ -1910,7 +1916,7 @@ function ReviewLegend() {
     )
 }
 
-function NavigatorRows({ nodes, level, closed, marked, onToggle, onActivate, badges }: NavigatorRowsProps) {
+function NavigatorRows({ nodes, level, closed, marked, onToggle, onActivate, badges, onMark }: NavigatorRowsProps) {
     // Visible indentation must agree with aria-level at every depth.
     const indent = { paddingLeft: (level - 1) * 12 + 4 }
     return nodes.map((node) => {
@@ -1945,6 +1951,7 @@ function NavigatorRows({ nodes, level, closed, marked, onToggle, onActivate, bad
                                 onToggle={onToggle}
                                 onActivate={onActivate}
                                 badges={badges}
+                                onMark={onMark}
                             />
                         </div>
                     )}
@@ -1957,6 +1964,12 @@ function NavigatorRows({ nodes, level, closed, marked, onToggle, onActivate, bad
         // A review row names itself through `aria-label`, so its visible name
         // may be cut in two and truncate in the middle.
         const parts = badge ? nameTruncationParts(node.name) : null
+        // The mark is a control where the host takes marks and the file has
+        // a state a mark changes: a pointer's shortcut, so it is no Tab stop
+        // and the row's own activation still only selects.
+        const state = badge?.reviewState ?? null
+        const markable = onMark !== undefined && state !== null && state !== "skipped"
+        const markLabel = `${state === "viewed" ? "Unmark viewed" : "Mark viewed"}: ${escapedLabel(node.path)}`
         return (
             <div
                 key={`f:${node.index}`}
@@ -1995,9 +2008,26 @@ function NavigatorRows({ nodes, level, closed, marked, onToggle, onActivate, bad
                     {badge.discussionCount > 0 && <span className="pr-file-discussion" aria-hidden="true">
                         <CommentIcon />
                     </span>}
-                    <span className="pr-file-review" aria-hidden="true" data-review-state={badge.reviewState ?? "unknown"}>
-                        <ReviewIcon />
-                    </span>
+                    {markable ? (
+                        <button
+                            type="button"
+                            className="pr-file-review pr-file-review--action"
+                            tabIndex={-1}
+                            data-review-state={state}
+                            aria-label={markLabel}
+                            title={markLabel}
+                            onClick={(event) => {
+                                event.stopPropagation()
+                                onMark(node.path, state !== "viewed")
+                            }}
+                        >
+                            <ReviewIcon />
+                        </button>
+                    ) : (
+                        <span className="pr-file-review" aria-hidden="true" data-review-state={state ?? "unknown"}>
+                            <ReviewIcon />
+                        </span>
+                    )}
                 </>}
             </div>
         )
