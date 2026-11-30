@@ -163,8 +163,9 @@ test.describe('SpecForge landing page', () => {
         await expect(page.locator('.hero-kicker')).toHaveText(
             'A companion for spec-driven development',
         );
-        // No blanket read-only claim in the hero: the native desktop app can
-        // post a review, so the product as a whole is not read-only.
+        // No blanket read-only claim in the hero: the desktop app and the
+        // browser skin can post a review, so the product as a whole is not
+        // read-only.
         await expect(page.locator('.hero-summary')).not.toContainText('read-only', {
             ignoreCase: true,
         });
@@ -212,17 +213,17 @@ test.describe('SpecForge landing page', () => {
         await expect(card).toContainText('never merges a pull request');
     });
 
-    test('distinguishes confirmed desktop reviews from browser and terminal reads', async ({
+    test('distinguishes confirmed desktop and browser reviews from terminal reads', async ({
         page,
     }) => {
         const card = page.locator('#read-only .trust-grid article', {
             hasText: 'Never changes your work',
         });
         await expect(card).toContainText(
-            'Only the native desktop app can post a pull-request review',
+            'The desktop app and the browser skin can post a pull-request review',
         );
-        await expect(card).toContainText('only after explicit native confirmation');
-        await expect(card).toContainText('The browser skin and terminal never post one');
+        await expect(card).toContainText('only after you explicitly confirm the exact draft');
+        await expect(card).toContainText('The terminal never posts one');
 
         const writes = page.locator('#read-only .trust-grid article', {
             hasText: 'Writes outside projects',
@@ -230,7 +231,9 @@ test.describe('SpecForge landing page', () => {
         await expect(writes).toContainText(
             'GitHub and BitBucket access stays off until you configure it',
         );
-        await expect(writes).toContainText('grants no provider-write authority');
+        await expect(writes).toContainText(
+            'a web server published on a network address offers no review actions',
+        );
     });
 
     test('gives an accurate npm first run', async ({ page }) => {

@@ -7052,8 +7052,15 @@ body[data-surface="image"] #root {
     color: var(--text-muted);
 }
 
-/* The native review composer: the draft's summary and one decision, then
+/* The review composer: the draft's summary and one decision, then
    submission. It takes the body column like the sections around it. */
+
+/* The section holds focus only as a fallback, when the control that should
+   take it back is disabled or gone; it is not a control, and draws no ring. */
+.pull-request-composer:focus {
+    outline: none;
+}
+
 .pull-request-composer-field,
 .pull-request-composer-decisions {
     display: flex;
@@ -7074,6 +7081,9 @@ body[data-surface="image"] #root {
 }
 
 .pull-request-composer-summary {
+    /* Its padding and border count inside the width, or the field runs past
+       the sheet's edge wherever the sheet is as narrow as the view. */
+    box-sizing: border-box;
     width: 100%;
     min-height: 5.5rem;
     resize: vertical;
@@ -7106,6 +7116,34 @@ body[data-surface="image"] #root {
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-3);
+}
+
+/* The browser skin's submission confirmation, in place of the Submit button:
+   what the frozen review holds, one fact to a line, then the two answers. */
+.pull-request-composer-confirm {
+    display: flex;
+    flex: 1 1 100%;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+}
+
+.pull-request-composer-confirm-text {
+    margin: 0;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    color: var(--text);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.pull-request-composer-confirm-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
 }
 
 .pull-request-composer-saving {
@@ -7154,7 +7192,7 @@ body[data-surface="image"] #root {
     margin-top: 0;
 }
 
-/* The native review status above the composer's form: the blocking reason,
+/* The review status above the composer's form: the blocking reason,
    explicit stale recovery, an operation's partial result or terminal receipt,
    and its explicit Resume, Abandon and Start over controls. Each block reads
    as one band, never as provider content. */

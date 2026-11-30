@@ -21,19 +21,27 @@
 //! disables that allowlist entirely — see `design.md`'s Decision 3 in the
 //! `add-network-bind-serve` change for exactly what that trades away.
 //!
-//! The server is provider-read-only: credential setters and every review-action
-//! command have no dispatch arm, and the review-action broadcast is neither
-//! subscribed to nor mapped to SSE (`pull-request-actions`: *Review Action
-//! State Synchronises Only Native Windows*). Its event stream carries only the
-//! shared cache events and service notices.
+//! The browser skin reviews pull requests (`pull-request-actions`:
+//! *Pull-Request Reviews in the Desktop App and the Browser Skin*): the
+//! review-action commands live in [`review`], which the invoke handler
+//! consults before the general command table, and the event stream carries
+//! `review-action-changed` beside the shared cache events and service notices
+//! (*Review Action State Synchronises Every Review Surface*). Those commands
+//! are answered only under the allowlist (a loopback bind) and only for a
+//! request that carries an `Origin`; a non-loopback bind refuses every one of
+//! them with a 403 (*Browser Review Actions Hold to the Trusted Boundary*).
+//! Three things stay off this transport altogether, with no
+//! arm anywhere: the credential setters, the window and link openers, and the
+//! desktop's native `submit_review`.
 
 mod assets;
 pub mod dispatch;
+mod review;
 mod sse;
 pub mod tailscale;
 
 use axum::{
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::{header, Extensions, HeaderMap, Request, StatusCode, Version},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -72,6 +80,10 @@ pub struct AppState {
     /// only after a grace period long enough for the browser's retry to land.
     /// See `sse::release_after_grace`.
     pub document_clients: Arc<Mutex<HashMap<String, usize>>>,
+    /// What review actions need from the transport: whether this server's
+    /// trust mode permits them at all, and the frozen draft revisions the
+    /// page has been asked to confirm. See `review.rs`.
+    pub(crate) review: review::ReviewState,
 }
 
 /// Build the HTTP application for an `AppService`, with the trust boundary set
@@ -107,9 +119,15 @@ fn router_with_guard(svc: AppService, guard: GuardConfig) -> Router {
         svc,
         extra_tx,
         document_clients: Arc::new(Mutex::new(HashMap::new())),
+        // Review actions follow the trust mode: on under the allowlist, off
+        // under the any-authority mode of an explicit network bind.
+        review: review::ReviewState::new(guard.trust.is_allowlist()),
     };
     Router::new()
-        .route("/api/invoke", post(invoke_handler))
+        .route(
+            "/api/invoke",
+            post(invoke_handler).layer(DefaultBodyLimit::max(INVOKE_BODY_LIMIT)),
+        )
         .route("/api/events", get(sse::events_handler))
         .fallback(assets::static_handler)
         .layer(middleware::from_fn_with_state(guard, authority_guard))
@@ -171,6 +189,16 @@ fn compression_layer() -> CompressionLayer<impl Predicate> {
 enum TrustMode {
     Allowlist(Arc<Vec<String>>),
     AnyAuthority,
+}
+
+impl TrustMode {
+    /// Whether requests are held to the allowlist, which is to say the server
+    /// is bound to loopback. Review actions are answered only then: under
+    /// `AnyAuthority` anyone who can reach the port would otherwise be able to
+    /// review as the configured account.
+    fn is_allowlist(&self) -> bool {
+        matches!(self, TrustMode::Allowlist(_))
+    }
 }
 
 /// Per-request trust-boundary inputs, resolved once when the router is built.
@@ -273,7 +301,27 @@ struct InvokeRequest {
 /// `POST /api/invoke` — dispatch one command and return its JSON result, or a
 /// `{ "error": "..." }` envelope with a 4xx status the frontend turns into a
 /// thrown error (matching how a rejected Tauri command surfaces).
-async fn invoke_handler(State(state): State<AppState>, Json(req): Json<InvokeRequest>) -> Response {
+///
+/// Review actions are answered by [`review`] and never reach the command
+/// table. They are the one place the envelope differs: a refusal the composer
+/// must read carries `refusal` beside `error`, and a request the boundary
+/// turns away is answered 403.
+async fn invoke_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<InvokeRequest>,
+) -> Response {
+    if review::is_review_command(&req.command) {
+        // Read exactly as the authority guard reads it, so a present `Origin`
+        // here is one the guard checked: a value that is not text is skipped
+        // there, and counts as absent here.
+        let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+        return match review::invoke(&state.svc, &state.review, origin, &req.command, req.args).await
+        {
+            Ok(value) => (StatusCode::OK, Json(value)).into_response(),
+            Err(error) => error.into_response(),
+        };
+    }
     match dispatch::dispatch(&state.svc, &state.extra_tx, &req.command, req.args).await {
         Ok(value) => (StatusCode::OK, Json(value)).into_response(),
         Err(message) => (
@@ -295,10 +343,15 @@ async fn invoke_handler(State(state): State<AppState>, Json(req): Json<InvokeReq
 ///   present, must also be allowed — blocks a cross-origin page's
 ///   `fetch`/`EventSource`. The allowlist is specific names only, never a
 ///   wildcard, so relaxing reachability never relaxes this check. When a
-///   login allow-list is configured, a non-loopback (tailnet) request must
-///   additionally carry an allowed `Tailscale-User-Login`. That header is
-///   trustworthy only because the server binds loopback — `tailscale serve`
-///   is then the sole non-local path and it strips any client-supplied copy.
+///   login allow-list is configured, a request that did not come straight
+///   from this machine must additionally carry an allowed
+///   `Tailscale-User-Login`. That header is trustworthy only because the
+///   server binds loopback — `tailscale serve` is then the sole non-local
+///   path and it strips any client-supplied copy. Whether a request came
+///   through that proxy is read from what the proxy adds
+///   ([`arrived_through_a_proxy`]) as well as from its `Host`: `Host` is the
+///   client's to choose, and a tailnet client naming a loopback host must
+///   not be taken for the desktop.
 /// - under [`TrustMode::AnyAuthority`] (explicit non-loopback bind): `Host`
 ///   and `Origin` are accepted unconditionally — the operator asking for a
 ///   network bind has declared that network trusted (`design.md` Decision
@@ -345,11 +398,15 @@ async fn authority_guard(
         }
     }
 
-    // Per-user gate: a non-loopback (tailnet) request must carry an allowed
-    // Tailscale identity when a login allow-list is configured. Loopback (the
-    // desktop / SSH-tunnel path) never requires a login.
+    // Per-user gate: a request that reached this server through a proxy must
+    // carry an allowed Tailscale identity when a login allow-list is
+    // configured. A request made directly on this machine (the desktop / an
+    // SSH tunnel) never requires a login. A loopback `Host` alone does not
+    // prove that: it is the client's to send, so a request carrying a
+    // proxy's headers is held to the gate whatever host it names.
     let host_is_loopback = host.map(is_loopback_authority).unwrap_or(false);
-    if !host_is_loopback && !guard.allowed_logins.is_empty() {
+    let direct = host_is_loopback && !arrived_through_a_proxy(headers);
+    if !direct && !guard.allowed_logins.is_empty() {
         let authorized = headers
             .get("tailscale-user-login")
             .and_then(|v| v.to_str().ok())
@@ -366,6 +423,34 @@ async fn authority_guard(
     }
 
     next.run(req).await
+}
+
+/// The largest `/api/invoke` body accepted. A whole-draft edit resends every
+/// item: a draft may hold 100 comments and replies of 30 KiB each, and a
+/// summary, about 3 MiB of prose, and JSON writes a control character as six
+/// bytes. The framework's default of 2 MiB would refuse a draft the service
+/// accepts, with an answer the composer cannot word.
+const INVOKE_BODY_LIMIT: usize = 20 * 1024 * 1024;
+
+/// The headers a reverse proxy adds to a request it forwards. `tailscale
+/// serve` sets the `X-Forwarded-*` trio on every request and the
+/// `Tailscale-*` identity headers for a tailnet user, and removes any copy the
+/// client sent.
+const PROXY_HEADERS: [&str; 7] = [
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "forwarded",
+    "tailscale-user-login",
+    "tailscale-user-name",
+    "tailscale-headers-info",
+];
+
+/// Whether `headers` carry any mark of a reverse proxy, which is to say the
+/// request did not come straight from a client on this machine. A local
+/// client that forges one only holds itself to the login gate.
+fn arrived_through_a_proxy(headers: &header::HeaderMap) -> bool {
+    PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
 }
 
 /// Whether an authority/origin string matches one of the allowed names, ignoring

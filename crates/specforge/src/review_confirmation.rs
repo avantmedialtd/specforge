@@ -4,23 +4,25 @@
 //!
 //! The service freezes one exact draft revision as a private [`ReviewFreeze`]
 //! — a Rust-only value that never crosses IPC — and hands back the non-secret
-//! [`NativeConfirmation`] summary. This module turns that summary into the
-//! native dialog's text, shows it, and only on acceptance hands the frozen
-//! value back to the service. Cancelling or dismissing the dialog drops the
-//! frozen value: no operation journal is created and no provider request is
-//! sent. Acceptance itself re-authorises current state, re-checks that the
-//! frozen draft UUID is still current, and atomically persists the operation
-//! before its first write; those rules live in `AppService` and are tested
-//! there.
+//! [`NativeConfirmation`] summary. This module shows that summary in the
+//! native dialog, worded by `openspec_app::review_actions::confirmation_text`,
+//! and only on acceptance hands the frozen value back to the service.
+//! Cancelling or dismissing the dialog drops the frozen value: no operation
+//! journal is created and no provider request is sent. Acceptance itself
+//! re-authorises current state, re-checks that the frozen draft UUID is still
+//! current, and atomically persists the operation before its first write;
+//! those rules live in `AppService` and are tested there.
 //!
-//! The dialog is deliberately native rather than a React modal: a renderer
-//! modal would be controlled by the same webview the command ACL constrains,
-//! and confirming only the decision would let the body change between
-//! confirmation and mutation.
+//! On the desktop the dialog is deliberately native rather than a React
+//! modal: a renderer modal would be controlled by the same webview the command
+//! ACL constrains, and confirming only the decision would let the body change
+//! between confirmation and mutation. The browser skin has no native dialog to
+//! borrow, so the web server asks in the page against a freeze it holds itself
+//! (`crates/specforge-web/src/review.rs`); the words are the same ones, which
+//! is why they live in `openspec-app` and not here.
 
-use openspec_app::events::PullRequestProvider;
 use openspec_app::review_actions::{
-    DraftMutationRefusal, NativeConfirmation, ReviewDecision, ReviewFreeze,
+    confirmation_text, DraftMutationRefusal, NativeConfirmation, ReviewFreeze,
 };
 use openspec_app::{AppService, PullRequestReference};
 use serde::Serialize;
@@ -115,49 +117,10 @@ pub(crate) fn ask_natively(
         .blocking_show()
 }
 
-/// The dialog's text: the provider, repository and pull-request number, the
-/// exact decision, whether a summary is present, the inline-comment and
-/// reply counts, and that edits made after this point are left out: the
-/// operation posts only the revision frozen when this dialog opened. The
-/// revision number itself stays out of the reviewer's way; it lives in the
-/// operation journal. No draft prose, receipt body or credential-derived
-/// value is ever named.
-fn confirmation_text(confirmation: &NativeConfirmation) -> String {
-    let provider = match confirmation.reference.provider {
-        PullRequestProvider::Github => "GitHub",
-        PullRequestProvider::Bitbucket => "BitBucket",
-    };
-    let decision = match confirmation.decision {
-        ReviewDecision::Comment => "Comment",
-        ReviewDecision::Approve => "Approve",
-        ReviewDecision::RequestChanges => "Request changes",
-    };
-    let summary = if confirmation.summary_present {
-        "included"
-    } else {
-        "none"
-    };
-    format!(
-        "Submit this review to {provider}?\n\n\
-         Repository: {owner}/{repo}\n\
-         Pull request: #{number}\n\
-         Decision: {decision}\n\
-         Summary: {summary}\n\
-         Inline comments: {inline}\n\
-         Replies: {replies}\n\n\
-         Edits you make to the draft after this point won't be included.\n\n\
-         SpecForge will post this review to {provider} now. It cannot undo it.",
-        owner = confirmation.reference.owner,
-        repo = confirmation.reference.repo,
-        number = confirmation.reference.number,
-        inline = confirmation.inline_comments,
-        replies = confirmation.replies,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openspec_app::events::PullRequestProvider;
     use openspec_app::review_actions::{CommitBasis, DraftItem, ReviewDecision, ReviewDraft};
     use std::cell::RefCell;
 
@@ -400,8 +363,13 @@ mod tests {
         );
     }
 
+    /// The native dialog shows the shared words, the ones the browser skin's
+    /// in-page confirmation shows too: every required fact, and neither prose
+    /// nor the revision number. The exact wording is pinned beside the
+    /// function, in `openspec_app::review_actions`; this holds the dialog to
+    /// that function.
     #[test]
-    fn the_confirmation_names_every_required_fact_and_no_prose() {
+    fn the_native_dialog_shows_the_shared_confirmation_words() {
         let text = confirmation_text(&confirmation(12));
         assert!(text.contains("GitHub"), "{text}");
         assert!(text.contains("acme/api"), "{text}");
@@ -418,23 +386,11 @@ mod tests {
             !text.contains("12"),
             "the revision number is not the reviewer's: {text}"
         );
-
-        let without_summary = NativeConfirmation {
-            summary_present: false,
-            ..confirmation(3)
-        };
-        assert!(confirmation_text(&without_summary).contains("Summary: none"));
-
-        let bitbucket = NativeConfirmation {
-            reference: PullRequestReference {
-                provider: PullRequestProvider::Bitbucket,
-                ..reference()
-            },
-            decision: ReviewDecision::Comment,
-            ..confirmation(1)
-        };
-        let text = confirmation_text(&bitbucket);
-        assert!(text.contains("BitBucket"), "{text}");
-        assert!(text.contains("Decision: Comment"), "{text}");
+        let source = include_str!("review_confirmation.rs");
+        let production = source.split("mod tests").next().unwrap_or(source);
+        assert!(
+            production.contains(".message(confirmation_text(confirmation))"),
+            "the native dialog no longer shows the shared confirmation words"
+        );
     }
 }

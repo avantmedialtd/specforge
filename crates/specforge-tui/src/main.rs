@@ -79,9 +79,11 @@ async fn main() -> io::Result<()> {
 
 /// Bootstrap the shared service from `config_dir` and populate it — the first
 /// step of every face of this binary. Deliberately no review-action call: the
-/// terminal is provider-read-only, and desktop review actions stay native
-/// (`pull-request-actions`: *Review Action State Synchronises Only Native
-/// Windows*, *Interrupted Operations Reconcile Without Automatic Mutation*).
+/// terminal is provider-read-only and starts no action client; reviews are
+/// written only from the desktop app and the browser skin
+/// (`pull-request-actions`: *Pull-Request Reviews in the Desktop App and the
+/// Browser Skin*, *Review Action State Synchronises Every Review Surface*,
+/// *Interrupted Operations Reconcile Without Automatic Mutation*).
 /// Shared with the startup test, so a future action-state read added here
 /// fails there.
 async fn start_service(config_dir: std::path::PathBuf) -> AppService {
@@ -387,9 +389,10 @@ mod tests {
     }
 
     /// `pull-request-actions`: *Interrupted Operations Reconcile Without
-    /// Automatic Mutation* — "The browser server and terminal frontend SHALL
-    /// not open, normalise or request action state" — and *Review Action State
-    /// Synchronises Only Native Windows*. A fresh configuration directory gets
+    /// Automatic Mutation* and *Review Action State Synchronises Every Review
+    /// Surface* — the terminal is no review surface: it starts no action
+    /// client and opens, normalises or requests no action state. A fresh
+    /// configuration directory gets
     /// no journal; a live operation a crashed desktop run left stays
     /// byte-for-byte as it was, with no execution sidecar (normalising it would
     /// rewrite the file and take the operation's lock).

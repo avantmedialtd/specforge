@@ -13,7 +13,6 @@ import {
     getPullRequestFile,
     getPullRequestFileImage,
     getReviewProgress,
-    isTauri,
     isWeb,
     openImageWindow,
     onReviewProgressChanged,
@@ -281,9 +280,8 @@ export function PullRequestView({
     const [progress, reloadProgress] = useReviewProgress(reference, detail)
     // One action state for this pull request's presentations: the center pane
     // and the detached window render this component, and its composer reads
-    // the value from here (`pull-request-actions`: *Review Action State
-    // Synchronises Only Native Windows*). A browser tab reads and subscribes
-    // to nothing.
+    // the value from here, in the desktop app and in a browser tab alike
+    // (`pull-request-actions`).
     const actions = usePullRequestActions(reference)
 
     // The action state answers from the service's cached detail, which every
@@ -469,12 +467,12 @@ export function PullRequestView({
                         <EscapedText text={headed.title} />
                     </h1>
                     <IdentityTrailing>
-                        {isTauri() && <PullRequestReviewSheet reference={reference} detail={detail}
+                        <PullRequestReviewSheet reference={reference} detail={detail}
                             progress={progress} onJump={(target) => {
                                 workspace.choose("files")
                                 setJumpNotice(null)
                                 setJump(target)
-                            }} />}
+                            }} />
                         <button
                             type="button"
                             className="pull-request-view-action pull-request-view-action--icon"
@@ -726,13 +724,9 @@ export function PullRequestView({
     return (
         <PullRequestLoadingProvider bodies={publishedBodies}>
         <PullRequestActionsContext.Provider value={actions}>
-            {isTauri() ? (
-                <ReviewDraftEditorProvider reference={reference} actions={actions}>
-                    {view}
-                </ReviewDraftEditorProvider>
-            ) : (
-                view
-            )}
+            <ReviewDraftEditorProvider reference={reference} actions={actions}>
+                {view}
+            </ReviewDraftEditorProvider>
         </PullRequestActionsContext.Provider>
         </PullRequestLoadingProvider>
     )
@@ -1405,8 +1399,8 @@ export function PullRequestFiles({
     )
     // The draft's own items, grouped once for every file's slots and for the
     // items no listed file can hold (`pull-request-viewer`: *Changed Files in
-    // the Pull-Request View*). A browser tab has no editor, so it has no
-    // items and renders no draft control.
+    // the Pull-Request View*). A view with no editor above it has no items
+    // and renders no draft control.
     const editor = useDraftItemsEditorContext()
     const draftItems = editor?.draft?.items ?? NO_DRAFT_ITEMS
     const draftAnchors = useMemo(

@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
-import { getReviewActionState, isTauri, onReviewActionChanged } from "../api"
+import { getReviewActionState, onReviewActionChanged } from "../api"
+import { draftRefusal, refusalText } from "../reviewActions"
 import { sameReference } from "../routing/address"
 import { createRequestSequence } from "../refreshSignals"
 import { shareStructure } from "../structuralShare"
 import type { PullRequestReference, ReviewActionState, ReviewDraft } from "../types"
 
-// `pull-request-actions`: *Review Action State Synchronises Only Native
-// Windows*, *Desktop-Only Pull-Request Reviews*. One pull request's action
-// state, read on mount, re-read after an action invalidation for that
-// pull request, and never read or subscribed to in a browser tab.
+// `pull-request-actions`. One pull request's action state, read on mount and
+// re-read after an action invalidation for that pull request, in a desktop
+// window and in a browser tab alike.
 
 /// What one pull request's presentations hold of its review actions.
 export interface PullRequestActions {
@@ -16,8 +16,8 @@ export interface PullRequestActions {
     /// the same in the center pane and in a detached window, both reading
     /// through this hook.
     state: ReviewActionState | null
-    /// Why the last read failed, as the transport worded it; the state stays
-    /// as it was. Cleared by a read that answers.
+    /// Why the last read failed, in words (`readFailureText`); the state
+    /// stays as it was. Cleared by a read that answers.
     error: string | null
     /// Reads the state again, and resolves with what the service said, or
     /// null when it could not be read or a newer read superseded this one.
@@ -44,20 +44,30 @@ export function useReviewActions(): PullRequestActions {
     return actions
 }
 
-/// One pull request's current review-action state, kept current by the native
-/// action broadcast (`pull-request-actions`: *Review Action State Synchronises
-/// Only Native Windows*).
+/// Why a state read failed, in words. Either transport rejects a refused read
+/// with the structured refusal, which is worded as the composer words any
+/// other; the web transport rejects everything else with an `Error`, whose
+/// message is the server's reason; the desktop's rejection is its own text.
+export function readFailureText(err: unknown): string {
+    const refusal = draftRefusal(err)
+    if (refusal) { return refusalText(refusal) }
+    if (err instanceof Error) { return err.message }
+    return String(err)
+}
+
+/// One pull request's current review-action state, kept current by the action
+/// broadcast: the desktop's `review-action-changed` event, and the same frame
+/// on the web event stream.
 ///
-/// The first read is the mount read, which is how a window that missed an
-/// event obtains current state. After that a read follows an invalidation for
-/// this reference alone: another pull request's edit never re-reads this one.
-/// Replies are newest-first-wins, and an equal reply keeps the state's
+/// The first read is the mount read, which is how a window or tab that missed
+/// an event obtains current state. After that a read follows an invalidation
+/// for this reference alone: another pull request's edit never re-reads this
+/// one. Replies are newest-first-wins, and an equal reply keeps the state's
 /// identity, so nothing derived from it renders again.
 ///
-/// In a browser tab there is no action state to read and no action event to
-/// hear, so the hook neither sends a command nor subscribes: `state` stays
-/// null and `reload` answers null without a request. That is the frontend half
-/// of the boundary whose other half is the absent web dispatch arm.
+/// A server that does not offer review actions refuses the read, so `state`
+/// stays null and `error` carries the server's reason; the composer shows it
+/// and offers no draft control.
 export function usePullRequestActions(reference: PullRequestReference): PullRequestActions {
     const [state, setState] = useState<ReviewActionState | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -68,7 +78,6 @@ export function usePullRequestActions(reference: PullRequestReference): PullRequ
     referenceRef.current = reference
 
     const reload = useCallback((): Promise<ReviewActionState | null> => {
-        if (!isTauri()) { return Promise.resolve(null) }
         const request = sequence.next()
         return getReviewActionState(referenceRef.current).then(
             (next) => {
@@ -78,7 +87,7 @@ export function usePullRequestActions(reference: PullRequestReference): PullRequ
                 return next
             },
             (err: unknown) => {
-                if (sequence.isLatest(request)) { setError(String(err)) }
+                if (sequence.isLatest(request)) { setError(readFailureText(err)) }
                 return null
             },
         )
@@ -93,7 +102,6 @@ export function usePullRequestActions(reference: PullRequestReference): PullRequ
     )
 
     useEffect(() => {
-        if (!isTauri()) { return }
         void reload()
         const subscription = onReviewActionChanged((invalidation) => {
             // An unparseable frame arrives as `undefined`.

@@ -887,9 +887,11 @@ mod tests {
         assert!(long.contains("proposal"));
         assert!(long.contains("pull request"));
         assert!(long.contains("never changes local work or git state"));
-        assert!(long.contains("Only the native desktop app posts a pull-request review"));
-        assert!(long.contains("only after explicit confirmation"));
-        assert!(long.contains("the browser skin and terminal do not post reviews"));
+        assert!(long.contains(
+            "The desktop app and the browser skin post a pull-request review, and only after \
+             explicit confirmation; the terminal does not post reviews"
+        ));
+        assert!(!long.contains("Only the native desktop app"));
         assert!(long.contains("never merges"));
 
         for description in [bundle["shortDescription"].as_str().unwrap(), long] {

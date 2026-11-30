@@ -105,16 +105,23 @@ specforge-serve`}</code>
             <DocsSection id="review-actions" heading="Review actions and the browser">
                 <p>
                     The browser skin reads GitHub and BitBucket data — pull requests, changed
-                    files, conversations and checks — but it never posts a review. Only the native
-                    desktop app can submit a comment, reply, approval or request for changes, and
-                    only after an explicit native confirmation. The terminal does not post reviews
-                    either.
+                    files, conversations and checks — and, like the desktop app, it can post a
+                    review: a comment, reply, approval or request for changes. Nothing is posted
+                    until you confirm it. Submitting freezes the draft on the server and asks you,
+                    in the page, to confirm that exact draft; a later edit cannot change what is
+                    posted, and cancelling posts nothing. The terminal does not post reviews.
                 </p>
                 <p>
-                    Serving the browser UI grants no provider-write authority: opening or
-                    publishing it cannot turn a provider read into a review write, and GitHub and
-                    BitBucket access stays off until a credential is configured in the desktop app.
-                    SpecForge never merges a pull request, from any surface.
+                    Review actions are offered only on a loopback bind, which is also what{' '}
+                    <a href="#tailscale">Tailscale Serve</a> connects to. The server has no login
+                    of its own, so any program on the machine running it, and any Tailscale login
+                    you admit, can review as the configured account. A server published with{' '}
+                    <a href="#bind">
+                        <code>--bind</code>
+                    </a>{' '}
+                    on a network address offers no review actions. GitHub and BitBucket access stays
+                    off until a credential is configured in the desktop app. SpecForge never merges
+                    a pull request, from any surface.
                 </p>
             </DocsSection>
 

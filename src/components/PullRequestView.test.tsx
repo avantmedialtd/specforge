@@ -213,13 +213,17 @@ describe("a listed pull request, before its first read answers", () => {
         }
     })
 
-    // *Nothing can be posted*.
-    test("no control comments, approves, requests changes or merges", () => {
-        const html = render(listed(), { pane: PANE }).toLowerCase()
+    // *The header posts nothing by itself*: the browser skin's header offers
+    // the review sheet's control, as the desktop's does, and every review
+    // control lives in that sheet, which is closed.
+    test("the header offers Finish review, and no control there comments, approves, requests changes or merges", () => {
+        const html = render(listed(), { pane: PANE })
+        expect(html).toContain("pr-finish-review")
+        expect(html).toContain("Finish review (0)")
+        const lower = html.toLowerCase()
         for (const action of ["approve", "merge", "request changes", "reply", "comment"]) {
-            expect(html).not.toContain(`>${action}`)
+            expect(lower).not.toContain(`>${action}`)
         }
-        // The native composer is not part of the browser skin's markup.
         expect(html).not.toContain("pull-request-composer")
         expect(html).not.toContain("<textarea")
     })
@@ -496,6 +500,9 @@ function fakeEditor(overrides: Partial<ReviewDraftEditor> = {}): ReviewDraftEdit
         saving: false,
         submitting: false,
         submit: () => {},
+        confirmation: null,
+        answerConfirmation: () => {},
+        formLocked: false,
         editable: true,
         canInline: true,
         canReply: true,
@@ -1705,7 +1712,7 @@ describe("draft comments and replies render where their anchor is", () => {
         }
     })
 
-    test("the native draft controls offer no multiline, suggestion, resolution, reopening, merge, close or decline action", async () => {
+    test("the draft controls offer no multiline, suggestion, resolution, reopening, merge, close or decline action", async () => {
         const editor = fakeEditor({ draft: draftWith([placedInlineItem("d1", "src/a.ts", "new", 22)]) })
         const mounted = await mountFiles(
             detailWith([thread("t1")], [changedFile("src/a.ts")]),
@@ -1725,7 +1732,9 @@ describe("draft comments and replies render where their anchor is", () => {
         }
     })
 
-    test("the browser skin renders the thread but no draft control", async () => {
+    // The draft controls come from the editor above the files, whichever host
+    // the view runs in; every test above renders them with no Tauri shell.
+    test("files with no draft editor above them render the thread but no draft control", async () => {
         const mounted = await mountFiles(detailWith([thread("t1")]))
         try {
             const a = sectionOf(mounted.container, "src/a.ts")

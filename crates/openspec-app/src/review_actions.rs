@@ -1824,11 +1824,11 @@ pub(crate) fn validate_draft_content(
 // ------------------------------------------------------------ action notices
 //
 // The review-action invalidation broadcast, deliberately not a
-// `ServiceNotice` variant and never an event of `events.rs`
-// (`pull-request-actions`: *Review Action State Synchronises Only Native
-// Windows*): windows of the desktop re-read action state when one arrives,
-// while the web server neither subscribes to it nor exposes it, there
-// being no action command on any served surface at all.
+// `ServiceNotice` variant: it is a channel of its own, mapped to its wire
+// form by `events::action_envelope` (`pull-request-actions`: *Review Action
+// State Synchronises Every Review Surface*). The desktop's review windows
+// and every served tab re-read action state when one arrives; the terminal
+// subscribes to nothing here.
 
 /// One review-action invalidation: that some action state of the canonical
 /// pull request moved on. It carries only the canonical reference plus the
@@ -1962,6 +1962,48 @@ pub(crate) fn freeze(
     (ReviewFreeze { draft, stamp }, confirmation)
 }
 
+/// The words a confirmation shows the reviewer before the first provider
+/// write, the same on every surface that asks: the desktop's operating-system
+/// dialog and the browser skin's in-page confirmation. It names the provider,
+/// repository and pull-request number, the exact decision, whether a summary
+/// is present, the inline-comment and reply counts, and that edits made after
+/// this point are left out: the operation posts only the revision frozen when
+/// the question was asked. The revision number itself stays out of the
+/// reviewer's way; it lives in the operation journal. No draft prose, receipt
+/// body or credential-derived value is ever named.
+pub fn confirmation_text(confirmation: &NativeConfirmation) -> String {
+    let provider = match confirmation.reference.provider {
+        crate::events::PullRequestProvider::Github => "GitHub",
+        crate::events::PullRequestProvider::Bitbucket => "BitBucket",
+    };
+    let decision = match confirmation.decision {
+        ReviewDecision::Comment => "Comment",
+        ReviewDecision::Approve => "Approve",
+        ReviewDecision::RequestChanges => "Request changes",
+    };
+    let summary = if confirmation.summary_present {
+        "included"
+    } else {
+        "none"
+    };
+    format!(
+        "Submit this review to {provider}?\n\n\
+         Repository: {owner}/{repo}\n\
+         Pull request: #{number}\n\
+         Decision: {decision}\n\
+         Summary: {summary}\n\
+         Inline comments: {inline}\n\
+         Replies: {replies}\n\n\
+         Edits you make to the draft after this point won't be included.\n\n\
+         SpecForge will post this review to {provider} now. It cannot undo it.",
+        owner = confirmation.reference.owner,
+        repo = confirmation.reference.repo,
+        number = confirmation.reference.number,
+        inline = confirmation.inline_comments,
+        replies = confirmation.replies,
+    )
+}
+
 /// A blocked reason worded for the reviewer, one sentence a status view can
 /// show as the operation's `last_error` without a Debug spelling.
 pub(crate) fn worded(reason: BlockedReason) -> String {
@@ -1991,6 +2033,129 @@ pub(crate) fn worded(reason: BlockedReason) -> String {
         BlockedReason::DecisionUnavailable => {
             "this decision is not offered by the provider's current capability".to_string()
         }
+    }
+}
+
+#[cfg(test)]
+mod confirmation_text_tests {
+    use super::*;
+    use crate::events::PullRequestProvider;
+
+    fn confirmation(
+        provider: PullRequestProvider,
+        decision: ReviewDecision,
+        summary_present: bool,
+    ) -> NativeConfirmation {
+        NativeConfirmation {
+            reference: PullRequestReference {
+                provider,
+                owner: "acme".to_string(),
+                repo: "api".to_string(),
+                number: 7,
+            },
+            decision,
+            summary_present,
+            inline_comments: 2,
+            replies: 1,
+            frozen_revision: 12,
+        }
+    }
+
+    /// The whole block, word for word: both transports show exactly this, so
+    /// a change to any line of it is a change to what the reviewer agrees to.
+    #[test]
+    fn the_confirmation_is_worded_exactly() {
+        assert_eq!(
+            confirmation_text(&confirmation(
+                PullRequestProvider::Github,
+                ReviewDecision::RequestChanges,
+                true,
+            )),
+            "Submit this review to GitHub?\n\n\
+             Repository: acme/api\n\
+             Pull request: #7\n\
+             Decision: Request changes\n\
+             Summary: included\n\
+             Inline comments: 2\n\
+             Replies: 1\n\n\
+             Edits you make to the draft after this point won't be included.\n\n\
+             SpecForge will post this review to GitHub now. It cannot undo it."
+        );
+    }
+
+    /// The other provider, a one-word decision, no summary and other counts:
+    /// the provider is named in both places it appears, and each count lands
+    /// on its own line.
+    #[test]
+    fn the_confirmation_names_bitbucket_and_an_absent_summary() {
+        assert_eq!(
+            confirmation_text(&NativeConfirmation {
+                inline_comments: 0,
+                replies: 3,
+                ..confirmation(
+                    PullRequestProvider::Bitbucket,
+                    ReviewDecision::Comment,
+                    false
+                )
+            }),
+            "Submit this review to BitBucket?\n\n\
+             Repository: acme/api\n\
+             Pull request: #7\n\
+             Decision: Comment\n\
+             Summary: none\n\
+             Inline comments: 0\n\
+             Replies: 3\n\n\
+             Edits you make to the draft after this point won't be included.\n\n\
+             SpecForge will post this review to BitBucket now. It cannot undo it."
+        );
+    }
+
+    /// Each decision has its own word, each summary state its own, and each
+    /// provider its own name.
+    #[test]
+    fn every_decision_summary_state_and_provider_has_its_own_words() {
+        for (decision, worded) in [
+            (ReviewDecision::Comment, "Decision: Comment\n"),
+            (ReviewDecision::Approve, "Decision: Approve\n"),
+            (
+                ReviewDecision::RequestChanges,
+                "Decision: Request changes\n",
+            ),
+        ] {
+            let text =
+                confirmation_text(&confirmation(PullRequestProvider::Github, decision, true));
+            assert!(text.contains(worded), "{text}");
+            assert_eq!(text.matches("Decision: ").count(), 1, "{text}");
+        }
+        for (summary_present, worded) in [(true, "Summary: included\n"), (false, "Summary: none\n")]
+        {
+            let text = confirmation_text(&confirmation(
+                PullRequestProvider::Github,
+                ReviewDecision::Approve,
+                summary_present,
+            ));
+            assert!(text.contains(worded), "{text}");
+        }
+        for (provider, worded) in [
+            (PullRequestProvider::Github, "GitHub"),
+            (PullRequestProvider::Bitbucket, "BitBucket"),
+        ] {
+            let text = confirmation_text(&confirmation(provider, ReviewDecision::Approve, true));
+            assert_eq!(text.matches(worded).count(), 2, "{text}");
+        }
+    }
+
+    /// The frozen revision is the journal's, not the reviewer's: it never
+    /// appears among the words.
+    #[test]
+    fn the_confirmation_never_names_the_frozen_revision() {
+        let text = confirmation_text(&confirmation(
+            PullRequestProvider::Github,
+            ReviewDecision::RequestChanges,
+            true,
+        ));
+        assert!(!text.contains("12"), "{text}");
+        assert!(!text.to_lowercase().contains("revision"), "{text}");
     }
 }
 

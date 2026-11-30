@@ -2,7 +2,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { act } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { FakeElement, FakeNode, installFakeDom, type FakeDocument } from "../testing/fakeDom"
-import { installFakeTransport, settle } from "../testing/fakeTransport"
+import {
+    FakeEventSource,
+    FakeFailure,
+    installFakeTransport,
+    settle,
+} from "../testing/fakeTransport"
 import type { PullRequestActions } from "../hooks/usePullRequestActions"
 import { PullRequestActionsContext } from "../hooks/usePullRequestActions"
 import { ReviewDraftEditorProvider } from "../hooks/useReviewDraftEditor"
@@ -20,11 +25,11 @@ import type {
 import { PullRequestReviewComposer } from "./PullRequestReviewComposer"
 import { PullRequestAtAddress, type PaneNavigation } from "./PullRequestView"
 
-// `pull-request-actions`: *Desktop-Only Pull-Request Reviews*, *Draft Items
-// and Decisions Are Explicit and Valid*. The composer's rendered states, and
-// the commands it sends when a reviewer edits or submits. The native shell is
-// faked at Tauri's `invoke` boundary, so the real API wrappers, the real
-// composer and the real provider take part.
+// `pull-request-actions`: *Draft Items and Decisions Are Explicit and Valid*.
+// The composer's rendered states, and the commands it sends when a reviewer
+// edits or submits. The native shell is faked at Tauri's `invoke` boundary and
+// a browser tab at `fetch`, so the real API wrappers, the real composer and
+// the real provider take part on either host.
 
 const REFERENCE: PullRequestReference = {
     provider: "github",
@@ -750,7 +755,7 @@ describe("the review composer's commands", () => {
 })
 
 // -------------------------------------------------------------------------
-// Both native presentations, and the browser's absence
+// Both native presentations, and the browser skin's
 // -------------------------------------------------------------------------
 
 const PANE: PaneNavigation = { openWorktree: () => {}, openSettings: () => {} }
@@ -793,7 +798,7 @@ function nativeAnswers(state: ReviewActionState): Record<string, (args: Record<s
     }
 }
 
-describe("the composer in both native presentations", () => {
+describe("the composer in each presentation", () => {
     test("the center pane and the detached window show the same review controls", async () => {
         const state = actionState({ draft: draft({ summary: "Draft summary" }) })
         const desktop = installDesktop(nativeAnswers(state))
@@ -874,14 +879,18 @@ describe("the composer in both native presentations", () => {
         }
     })
 
-    test("a browser tab renders the pull request but no composer or write command", async () => {
+    test("a browser tab renders the pull request and offers the same review composer", async () => {
+        const state = actionState({ draft: draft({ summary: "Draft summary" }) })
         const transport = installFakeTransport((command) => {
             if (command === "get_pull_request_detail") {
                 return { kind: "detail", detail: detail() }
             }
             if (command === "get_review_progress") { return progress() }
+            if (command === "get_review_action_state") { return state }
             throw new Error(`a browser sent ${command}`)
         })
+        const stateReads = () =>
+            transport.calls.filter((command) => command === "get_review_action_state").length
         const container = dom.document.createElement("div") as unknown as FakeElement
         const root = createRoot(container as unknown as Element)
         try {
@@ -898,9 +907,32 @@ describe("the composer in both native presentations", () => {
             )
             await settle()
             expect(container.textContent).toContain("Adds rate limits.")
+            // The header's control opens the sheet, as on the desktop, and the
+            // sheet holds the composer over the state the tab read.
             expect(byClass(container, "pull-request-composer")).toHaveLength(0)
-            expect(container.findAll("textarea")).toHaveLength(0)
-            expect(container.textContent).not.toContain("Submit review")
+            expect(stateReads()).toBeGreaterThanOrEqual(1)
+            await fire(byClass(container, "pr-finish-review")[0]!, "onClick", {})
+            const sheet = dom.document.body
+            expect(byClass(sheet, "pull-request-composer")).toHaveLength(1)
+            expect(valueOf(textareaOf(sheet))).toBe("Draft summary")
+            expect(submitButton(sheet).hasAttribute("disabled")).toBe(false)
+            expect(radioNamed(sheet, "Approve")).toBeDefined()
+            const close = sheet.findAll("button").find((button) => button.textContent === "Close")!
+            await fire(close, "onClick", {})
+            expect(sheet.findAll("dialog")).toHaveLength(0)
+
+            // An invalidation on the event stream reads the state again.
+            const before = stateReads()
+            await act(async () => {
+                FakeEventSource.current!.emit("review-action-changed", {
+                    kind: "draft",
+                    reference: REFERENCE,
+                    revision: 2,
+                })
+            })
+            await settle()
+            expect(stateReads()).toBe(before + 1)
+
             const reads = transport.calls.filter((command) => command === "get_pull_request_detail").length
             const tabs = allElements(container).filter((element) => element.getAttribute("role") === "tab")
             await fire(tabs[1]!, "onClick", {})
@@ -919,11 +951,14 @@ describe("the composer in both native presentations", () => {
             expect(tabs[0]!.getAttribute("aria-selected")).toBe("true")
             expect(overview.hasAttribute("hidden")).toBe(false)
             expect(transport.calls.filter((command) => command === "get_pull_request_detail")).toHaveLength(reads)
+            // Reading and looking writes nothing, and the desktop's own
+            // submission command is never a browser's to send.
             for (const write of [
-                "get_review_action_state",
                 "create_review_draft",
                 "edit_review_draft",
                 "submit_review",
+                "prepare_review_submission",
+                "confirm_review_submission",
                 "recover_review_draft",
                 "start_review_draft_over",
             ]) {
@@ -932,6 +967,636 @@ describe("the composer in both native presentations", () => {
         } finally {
             await act(async () => root.unmount())
             transport.uninstall()
+        }
+    })
+})
+
+// A server bound off loopback refuses every review action (`web-ui`). The
+// sheet then says why, in the server's words, and holds nothing to draft with.
+describe("a browser tab of a server that refuses review actions", () => {
+    test("shows the server's reason and offers no draft control", async () => {
+        const transport = installFakeTransport((command) => {
+            if (command === "get_pull_request_detail") {
+                return { kind: "detail", detail: detail() }
+            }
+            if (command === "get_review_progress") { return progress() }
+            if (command === "get_review_action_state") {
+                throw new FakeFailure(403, { error: "review actions are off on this address" })
+            }
+            throw new Error(`a browser sent ${command}`)
+        })
+        const container = dom.document.createElement("div") as unknown as FakeElement
+        const root = createRoot(container as unknown as Element)
+        try {
+            await act(async () =>
+                root.render(
+                    <PullRequestAtAddress
+                        address={ADDRESS}
+                        resolution={listed()}
+                        views={[]}
+                        links={null}
+                        pane={PANE}
+                    />,
+                ),
+            )
+            await settle()
+            expect(container.textContent).toContain("Adds rate limits.")
+            await fire(byClass(container, "pr-finish-review")[0]!, "onClick", {})
+            const sheet = dom.document.body
+            const review = byClass(sheet, "pull-request-composer")
+            expect(review).toHaveLength(1)
+            // The server's reason as it gave it, with no "Error:" in front.
+            expect(byClass(sheet, "pull-request-composer-error")[0]!.textContent).toBe(
+                "Couldn't read the review state — review actions are off on this address",
+            )
+            expect(sheet.findAll("textarea")).toHaveLength(0)
+            expect(byClass(sheet, "pull-request-composer-submit")).toHaveLength(0)
+            expect(
+                allElements(sheet).filter((element) => element.getAttribute("role") === "radio"),
+            ).toHaveLength(0)
+            for (const write of [
+                "create_review_draft",
+                "edit_review_draft",
+                "prepare_review_submission",
+                "start_review_draft_over",
+            ]) {
+                expect(transport.calls).not.toContain(write)
+            }
+        } finally {
+            await act(async () => root.unmount())
+            transport.uninstall()
+        }
+    })
+})
+
+// -------------------------------------------------------------------------
+// The browser's confirmation, in the page
+// -------------------------------------------------------------------------
+
+/// What `prepare_review_submission` answers. The text carries angle brackets
+/// to show that it is rendered as text.
+const REQUEST = {
+    id: "0b0f7a52-5d5f-4c0e-9d53-0c1b0a4f2f11",
+    text: "Submit this review to GitHub?\nacme/api #42\nDecision: Comment\nSummary: <b>included</b>",
+}
+
+/// What the server answers, with a 422 and no refusal, for a confirmation id
+/// it does not hold.
+const NO_LONGER_OPEN =
+    "this confirmation is no longer open: it was already answered, or it expired. Submit the review again."
+
+interface Browser {
+    sent: Sent[]
+    commands: () => string[]
+    calls: (command: string) => Sent[]
+    uninstall: () => void
+}
+
+/// A browser tab: the fake web transport, answering each command from
+/// `answers` (null when it has none) and recording what was posted. An answer
+/// that throws a `FakeFailure` is the server's error envelope.
+function installBrowser(
+    answers: Record<string, (args: Record<string, unknown>) => unknown>,
+): Browser {
+    const sent: Sent[] = []
+    const transport = installFakeTransport((command, args) => {
+        sent.push({ command, args })
+        return answers[command]?.(args) ?? null
+    })
+    return {
+        sent,
+        commands: () => sent.map((call) => call.command),
+        calls: (command) => sent.filter((call) => call.command === command),
+        uninstall: transport.uninstall,
+    }
+}
+
+function confirmationOf(container: FakeElement): FakeElement | undefined {
+    return allElements(container).find((element) => element.getAttribute("role") === "alertdialog")
+}
+
+function buttonNamed(root: FakeElement, name: string): FakeElement {
+    const found = root.findAll("button").filter((element) => element.textContent === name)
+    if (found.length !== 1) { throw new Error(`expected one ${name} button, found ${found.length}`) }
+    return found[0]!
+}
+
+function notices(container: FakeElement): string[] {
+    return byClass(container, "pull-request-composer-notice").map((element) => element.textContent)
+}
+
+/// A composer over a stored, submittable draft, counting state re-reads.
+async function mountReady(overrides: Partial<PullRequestActions> = {}) {
+    const stored = draft({ revision: 5, summary: "Ready" })
+    const counts = { reloads: 0 }
+    const mounted = await mountComposer(
+        actions(actionState({ draft: stored }), {
+            reload: () => {
+                counts.reloads += 1
+                return Promise.resolve(actionState({ draft: stored }))
+            },
+            ...overrides,
+        }),
+    )
+    return { ...mounted, counts }
+}
+
+/// Clicks Submit and answers with the question the page then shows.
+async function ask(container: FakeElement): Promise<FakeElement> {
+    await fire(submitButton(container), "onClick", {})
+    await settle()
+    const question = confirmationOf(container)
+    if (!question) { throw new Error("no confirmation opened") }
+    return question
+}
+
+describe("the browser's confirmation, in the page", () => {
+    test("Submit freezes the stored revision and asks in place of the button, focus on Cancel", async () => {
+        const browser = installBrowser({ prepare_review_submission: () => REQUEST })
+        const mounted = await mountReady()
+        try {
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            const question = await ask(mounted.container)
+            expect(browser.sent).toEqual([
+                {
+                    command: "prepare_review_submission",
+                    args: { reference: REFERENCE, expectedRevision: 5 },
+                },
+            ])
+            expect(question.getAttribute("aria-label")).toBe("Submit review")
+            const text = byClass(question, "pull-request-composer-confirm-text")
+            expect(text).toHaveLength(1)
+            // The words, line breaks and all, as one text: never as markup.
+            expect(text[0]!.textContent).toBe(REQUEST.text)
+            expect(text[0]!.children).toHaveLength(0)
+            expect(question.getAttribute("aria-describedby")).toBe(text[0]!.getAttribute("id"))
+            expect(question.findAll("button").map((button) => button.textContent)).toEqual([
+                "Submit review",
+                "Cancel",
+            ])
+            expect(dom.document.activeElement).toBe(buttonNamed(question, "Cancel"))
+            // The Submit button is gone, and the form the freeze came from
+            // holds still.
+            expect(byClass(mounted.container, "pull-request-composer-submit")).toHaveLength(0)
+            expect(textareaOf(mounted.container).hasAttribute("disabled")).toBe(true)
+            expect(radioNamed(mounted.container, "Comment")).toBeUndefined()
+            expect(buttonNamed(mounted.container, "Start over").hasAttribute("disabled")).toBe(true)
+            expect(mounted.counts.reloads).toBe(0)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("accepting confirms that freeze by its id, then re-reads the state", async () => {
+        const browser = installBrowser({ prepare_review_submission: () => REQUEST })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Submit review"), "onClick", {})
+            await settle()
+            expect(browser.sent.slice(1)).toEqual([
+                { command: "confirm_review_submission", args: { id: REQUEST.id } },
+            ])
+            expect(mounted.counts.reloads).toBe(1)
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(notices(mounted.container)).toEqual([])
+            expect(submitButton(mounted.container).textContent).toBe("Submit review")
+            expect(textareaOf(mounted.container).hasAttribute("disabled")).toBe(false)
+            expect(buttonNamed(mounted.container, "Start over").hasAttribute("disabled")).toBe(false)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a typed summary is saved first, and the freeze names the revision that save stored", async () => {
+        const browser = installBrowser({
+            edit_review_draft: (args) =>
+                draft({
+                    revision: 6,
+                    summary: typeof args.summary === "string" ? args.summary : "",
+                }),
+            prepare_review_submission: () => REQUEST,
+        })
+        const mounted = await mountReady()
+        try {
+            const field = textareaOf(mounted.container)
+            await fire(field, "onChange", { currentTarget: { value: "Typed, not blurred" } })
+            await ask(mounted.container)
+            expect(browser.commands()).toEqual(["edit_review_draft", "prepare_review_submission"])
+            expect(browser.calls("edit_review_draft")[0]?.args.summary).toBe("Typed, not blurred")
+            expect(browser.calls("prepare_review_submission")[0]?.args.expectedRevision).toBe(6)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("cancelling drops the freeze: nothing is confirmed and the state is not re-read", async () => {
+        const browser = installBrowser({ prepare_review_submission: () => REQUEST })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Cancel"), "onClick", {})
+            await settle()
+            expect(browser.sent.slice(1)).toEqual([
+                { command: "cancel_review_submission", args: { id: REQUEST.id } },
+            ])
+            expect(mounted.counts.reloads).toBe(0)
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(notices(mounted.container)).toEqual([])
+            // The form is as it was, and focus is back on Submit.
+            const submit = submitButton(mounted.container)
+            expect(submit.hasAttribute("disabled")).toBe(false)
+            expect(submit.textContent).toBe("Submit review")
+            expect(dom.document.activeElement).toBe(submit)
+            expect(valueOf(textareaOf(mounted.container))).toBe("Ready")
+            expect(textareaOf(mounted.container).hasAttribute("disabled")).toBe(false)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a cancel the server could not take is not the reviewer's problem", async () => {
+        const browser = installBrowser({
+            prepare_review_submission: () => REQUEST,
+            cancel_review_submission: () => {
+                throw new FakeFailure(500, { error: "the server is restarting" })
+            },
+        })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Cancel"), "onClick", {})
+            await settle()
+            expect(browser.calls("cancel_review_submission")).toHaveLength(1)
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(notices(mounted.container)).toEqual([])
+            expect(submitButton(mounted.container).hasAttribute("disabled")).toBe(false)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("Escape cancels, and keeps the key from the sheet around it", async () => {
+        const browser = installBrowser({ prepare_review_submission: () => REQUEST })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            const seen = { prevented: 0, stopped: 0 }
+            const key = (name: string) => ({
+                key: name,
+                preventDefault() {
+                    seen.prevented += 1
+                },
+                stopPropagation() {
+                    seen.stopped += 1
+                },
+            })
+            await fire(question, "onKeyDown", key("Enter"))
+            await settle()
+            expect(seen).toEqual({ prevented: 0, stopped: 0 })
+            expect(browser.commands()).toEqual(["prepare_review_submission"])
+
+            await fire(question, "onKeyDown", key("Escape"))
+            await settle()
+            expect(seen).toEqual({ prevented: 1, stopped: 1 })
+            expect(browser.commands()).toEqual([
+                "prepare_review_submission",
+                "cancel_review_submission",
+            ])
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(mounted.counts.reloads).toBe(0)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("the first answer is the only one, and the question stays until it is carried out", async () => {
+        let finish!: () => void
+        const browser = installBrowser({
+            prepare_review_submission: () => REQUEST,
+            confirm_review_submission: () =>
+                new Promise<null>((resolve) => {
+                    finish = () => resolve(null)
+                }),
+        })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Submit review"), "onClick", {})
+            await settle()
+            const waiting = confirmationOf(mounted.container)
+            expect(waiting).toBe(question)
+            expect(buttonNamed(question, "Submitting…").getAttribute("aria-busy")).toBe("true")
+            await fire(buttonNamed(question, "Cancel"), "onClick", {})
+            await fire(buttonNamed(question, "Submitting…"), "onClick", {})
+            await fire(question, "onKeyDown", {
+                key: "Escape",
+                preventDefault() {},
+                stopPropagation() {},
+            })
+            await settle()
+            expect(browser.commands()).toEqual([
+                "prepare_review_submission",
+                "confirm_review_submission",
+            ])
+            expect(mounted.counts.reloads).toBe(0)
+
+            await act(async () => finish())
+            await settle()
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(mounted.counts.reloads).toBe(1)
+            expect(browser.commands()).toEqual([
+                "prepare_review_submission",
+                "confirm_review_submission",
+            ])
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a refusal at prepare is worded and no confirmation opens", async () => {
+        const browser = installBrowser({
+            prepare_review_submission: () => {
+                throw new FakeFailure(422, {
+                    error: "an earlier review is unfinished",
+                    refusal: { kind: "operationUnfinished" },
+                })
+            },
+        })
+        const mounted = await mountReady()
+        try {
+            await fire(submitButton(mounted.container), "onClick", {})
+            await settle()
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(notices(mounted.container)).toEqual(["An earlier review is still unfinished."])
+            expect(browser.commands()).toEqual(["prepare_review_submission"])
+            expect(submitButton(mounted.container).textContent).toBe("Submit review")
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a revision conflict at prepare adopts the draft the refusal carries", async () => {
+        const theirs = draft({ revision: 6, summary: "theirs" })
+        const resolved: ReviewDraft[] = []
+        const browser = installBrowser({
+            prepare_review_submission: () => {
+                throw new FakeFailure(422, {
+                    error: "the draft changed since it was read",
+                    refusal: { kind: "staleRevision", current: theirs },
+                })
+            },
+        })
+        const mounted = await mountReady({
+            resolveConflict: (current) => {
+                resolved.push(current)
+                return Promise.resolve(actionState({ draft: theirs }))
+            },
+        })
+        try {
+            await fire(submitButton(mounted.container), "onClick", {})
+            await settle()
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(resolved).toEqual([theirs])
+            expect(valueOf(textareaOf(mounted.container))).toBe("theirs")
+            expect(notices(mounted.container)[0]).toContain("Another window changed this review.")
+            expect(browser.commands()).toEqual(["prepare_review_submission"])
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a refusal at confirm is worded and the confirmation closes", async () => {
+        const browser = installBrowser({
+            prepare_review_submission: () => REQUEST,
+            confirm_review_submission: () => {
+                throw new FakeFailure(422, {
+                    error: "the credential changed",
+                    refusal: { kind: "blocked", reason: "credentialChanged" },
+                })
+            },
+        })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Submit review"), "onClick", {})
+            await settle()
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(notices(mounted.container)).toEqual([
+                "The credential changed since this review was started.",
+            ])
+            // The freeze was taken by the confirm, so there is none to cancel.
+            expect(browser.commands()).toEqual([
+                "prepare_review_submission",
+                "confirm_review_submission",
+            ])
+            expect(submitButton(mounted.container).textContent).toBe("Submit review")
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a confirmation the server no longer holds says so and sends nothing more", async () => {
+        const browser = installBrowser({
+            prepare_review_submission: () => REQUEST,
+            confirm_review_submission: () => {
+                throw new FakeFailure(422, { error: NO_LONGER_OPEN })
+            },
+        })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Submit review"), "onClick", {})
+            await settle()
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(notices(mounted.container)).toHaveLength(1)
+            expect(notices(mounted.container)[0]).toContain(NO_LONGER_OPEN)
+            expect(mounted.counts.reloads).toBe(0)
+            expect(browser.commands()).toEqual([
+                "prepare_review_submission",
+                "confirm_review_submission",
+            ])
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a view that goes away with its question open declines it", async () => {
+        const browser = installBrowser({ prepare_review_submission: () => REQUEST })
+        const mounted = await mountReady()
+        try {
+            await ask(mounted.container)
+        } finally {
+            await mounted.unmount()
+        }
+        try {
+            await settle()
+            expect(browser.sent.slice(1)).toEqual([
+                { command: "cancel_review_submission", args: { id: REQUEST.id } },
+            ])
+            expect(mounted.counts.reloads).toBe(0)
+        } finally {
+            browser.uninstall()
+        }
+    })
+
+    test("the form holds still from the click on Submit, before the question can open", async () => {
+        let answer!: (request: typeof REQUEST) => void
+        const browser = installBrowser({
+            prepare_review_submission: () =>
+                new Promise<typeof REQUEST>((resolve) => {
+                    answer = resolve
+                }),
+        })
+        const mounted = await mountReady()
+        try {
+            await fire(submitButton(mounted.container), "onClick", {})
+            await settle()
+            // The freeze is being made: nothing typed now could be in it.
+            expect(browser.commands()).toEqual(["prepare_review_submission"])
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(submitButton(mounted.container).textContent).toBe("Submitting…")
+            expect(textareaOf(mounted.container).hasAttribute("disabled")).toBe(true)
+            expect(radioNamed(mounted.container, "Comment")).toBeUndefined()
+            expect(buttonNamed(mounted.container, "Start over").hasAttribute("disabled")).toBe(true)
+
+            await act(async () => answer(REQUEST))
+            await settle()
+            const question = confirmationOf(mounted.container)!
+            await fire(buttonNamed(question, "Cancel"), "onClick", {})
+            await settle()
+            expect(textareaOf(mounted.container).hasAttribute("disabled")).toBe(false)
+            expect(radioNamed(mounted.container, "Comment")).toBeDefined()
+            expect(buttonNamed(mounted.container, "Start over").hasAttribute("disabled")).toBe(false)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    // Where focus goes when the question closes. A disabled or absent Submit
+    // button cannot hold it, and would drop it on the page.
+    const BLOCKED = () =>
+        actions(
+            actionState({
+                draft: draft({ revision: 5, summary: "Ready" }),
+                blockedReason: "credentialChanged",
+            }),
+        )
+
+    function composerOf(container: FakeElement): FakeElement {
+        return byClass(container, "pull-request-composer")[0]!
+    }
+
+    test("a question that closes on a disabled Submit hands focus to the composer", async () => {
+        let finish!: () => void
+        const browser = installBrowser({
+            prepare_review_submission: () => REQUEST,
+            confirm_review_submission: () =>
+                new Promise<null>((resolve) => {
+                    finish = () => resolve(null)
+                }),
+        })
+        const mounted = await mountReady()
+        try {
+            expect(composerOf(mounted.container).getAttribute("tabindex")).toBe("-1")
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Submit review"), "onClick", {})
+            await settle()
+            // The submission's own invalidation re-reads the state while the
+            // confirm is still in flight: the draft can no longer be edited.
+            await mounted.rerender(BLOCKED())
+            await act(async () => finish())
+            await settle()
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(submitButton(mounted.container).hasAttribute("disabled")).toBe(true)
+            expect(dom.document.activeElement).toBe(composerOf(mounted.container))
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a Submit that took focus back and is then disabled hands it on to the composer", async () => {
+        const browser = installBrowser({ prepare_review_submission: () => REQUEST })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Cancel"), "onClick", {})
+            await settle()
+            expect(dom.document.activeElement).toBe(submitButton(mounted.container))
+            // A re-read lands a moment later and blocks the draft.
+            await mounted.rerender(BLOCKED())
+            expect(submitButton(mounted.container).hasAttribute("disabled")).toBe(true)
+            expect(dom.document.activeElement).toBe(composerOf(mounted.container))
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a reviewer who has moved on from Submit keeps their place when it is disabled", async () => {
+        const browser = installBrowser({ prepare_review_submission: () => REQUEST })
+        const mounted = await mountReady()
+        try {
+            const question = await ask(mounted.container)
+            await fire(buttonNamed(question, "Cancel"), "onClick", {})
+            await settle()
+            const submit = submitButton(mounted.container)
+            expect(dom.document.activeElement).toBe(submit)
+            await fire(submit, "onBlur", {})
+            const field = textareaOf(mounted.container)
+            field.focus()
+            await mounted.rerender(BLOCKED())
+            expect(dom.document.activeElement).toBe(field)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("the desktop still asks through submit_review, and never in the page", async () => {
+        let answer!: (outcome: string) => void
+        const desktop = installDesktop({
+            submit_review: () =>
+                new Promise<string>((resolve) => {
+                    answer = resolve
+                }),
+        })
+        const mounted = await mountReady()
+        try {
+            await fire(submitButton(mounted.container), "onClick", {})
+            await settle()
+            // The operating system's dialog is open: the page shows no
+            // question of its own, only a waiting Submit button. The dialog
+            // is modal over the window, so the form is left as it was; only
+            // the status actions wait, as they do in a browser tab.
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+            expect(submitButton(mounted.container).textContent).toBe("Submitting…")
+            expect(textareaOf(mounted.container).hasAttribute("disabled")).toBe(false)
+            expect(radioNamed(mounted.container, "Comment")).toBeDefined()
+            expect(buttonNamed(mounted.container, "Start over").hasAttribute("disabled")).toBe(true)
+            await act(async () => answer("accepted"))
+            await settle()
+            expect(desktop.sent).toEqual([
+                { command: "submit_review", args: { reference: REFERENCE, expectedRevision: 5 } },
+            ])
+            expect(mounted.counts.reloads).toBe(1)
+            expect(confirmationOf(mounted.container)).toBeUndefined()
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
         }
     })
 })

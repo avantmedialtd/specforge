@@ -16,12 +16,12 @@ import type {
 
 // `pull-request-actions`: *Current State Authorises Every Draft and Submission
 // Boundary*, *Interrupted Operations Reconcile Without Automatic Mutation*,
-// *Review Operations Respect Provider Failure Boundaries*. The native review
-// status: the blocking reason, explicit stale recovery, a live or paused
-// operation's ledger-derived partial result, terminal receipts, and the
-// explicit Resume, Abandon and Start over actions. Every control reads the
-// draft editor its pull-request view provides, so no browser surface renders
-// one; the composer mounts this block above its form.
+// *Review Operations Respect Provider Failure Boundaries*. The review status:
+// the blocking reason, explicit stale recovery, a live or paused operation's
+// ledger-derived partial result, terminal receipts, and the explicit Resume,
+// Abandon and Start over actions. Every control reads the draft editor its
+// pull-request view provides, on the desktop and in the browser skin alike;
+// the composer mounts this block above its form.
 
 /// What an operation's phase says to a reviewer. The three live phases mean a
 /// process still holds the execution lock, so no local action may touch it.
@@ -128,14 +128,14 @@ function Receipt({ operation }: { operation: ReviewOperationState }) {
     return null
 }
 
-/// One pull request's native review status, rendered by its composer. Nothing
-/// here edits frozen content: Resume and Abandon act on the operation, Start
-/// over replaces the current draft only when no operation is unfinished, and
+/// One pull request's review status, rendered by its composer. Nothing here
+/// edits frozen content: Resume and Abandon act on the operation, Start over
+/// replaces the current draft only when no operation is unfinished, and
 /// recovery is one explicit click that never remaps an inline comment.
 export function PullRequestReviewStatus() {
     const editor = useReviewDraftEditorContext()
     if (!editor) { return null }
-    const { state, draft, actionBusy, recover, startOver, resume, abandon } = editor
+    const { state, draft, actionBusy, submitting, recover, startOver, resume, abandon } = editor
     if (!state) { return null }
 
     const operation = state.operation
@@ -150,7 +150,10 @@ export function PullRequestReviewStatus() {
         blocked === "detailRequired" ||
         blocked === "legacyCredential"
     const startable = draft !== null && !unfinished && !startBlocked
-    const busy = actionBusy !== null
+    // A submission freezes the draft as it stands and asks about it, so no
+    // action may replace that draft or move its operation, or queue up to do
+    // so, until the submission has ended.
+    const busy = actionBusy !== null || submitting
     const canResume = operation !== null && resumeEligible(operation) && blocked === null
     const resumeReason =
         operation !== null && operation.phase === "paused" && blocked === null && !canResume

@@ -704,12 +704,12 @@ export const EVENT_REVIEW_SKIP_PATTERNS_CHANGED = "review-skip-patterns-changed"
 /// progress again, which names each file's group, and an open Settings view
 /// shows the list. A direct emit on both transports, like the skip patterns'.
 export const EVENT_REVIEW_FILE_GROUPS_CHANGED = "review-file-groups-changed"
-/// A pull request's desktop review-action state moved: a draft revision or an
-/// operation phase. Carries `ActionInvalidation` and reaches only the main and
-/// detached pull-request windows — it is the desktop action broadcast, never a
-/// service notice, cache event or SSE frame, and the browser skin and terminal
-/// never hear it. A receiver re-reads `get_review_action_state`; the event
-/// itself never carries draft prose or provider content.
+/// A pull request's review-action state moved: a draft revision or an
+/// operation phase. Carries `ActionInvalidation` and reaches the desktop's
+/// main and detached pull-request windows and, as an SSE frame, every browser
+/// tab — the action broadcast, never a service notice or cache event, and the
+/// terminal never hears it. A receiver re-reads `get_review_action_state`; the
+/// event itself never carries draft prose or provider content.
 export const EVENT_REVIEW_ACTION_CHANGED = "review-action-changed"
 
 /// Which provider a pull-request panel, or a panel-moved event, is about.
@@ -1246,12 +1246,13 @@ export type PullRequestDetailOutcome =
     | { kind: "deferred"; untilUnix: number; detail: PullRequestDetail | null }
     | { kind: "transient" }
 
-// ------------------------------------------------------ desktop review actions
+// -------------------------------------------------------------- review actions
 //
-// Types for the desktop-only review-action service (`ReviewCapability`,
-// `ReviewDraft` and friends in `crates/openspec-app/src/review_actions.rs`).
-// None may carry a credential fingerprint, credential or provider response
-// body; only the backend action file may hold the fingerprint.
+// Types for the review-action service the desktop app and the browser skin
+// share (`ReviewCapability`, `ReviewDraft` and friends in
+// `crates/openspec-app/src/review_actions.rs`). None may carry a credential
+// fingerprint, credential or provider response body; only the backend action
+// file may hold the fingerprint.
 
 /** The five reviewer actions current state can offer, provider-neutrally. */
 export type ReviewCapabilityName =
@@ -1387,24 +1388,36 @@ export type DraftMutationRefusal =
  *  operation and began its run (it may have submitted or paused). */
 export type ReviewConfirmationOutcome = "cancelled" | "accepted"
 
+/** What the web-only `prepare_review_submission` answers: the confirmation
+ *  the page must show before a review is submitted from a browser tab. `id`
+ *  names the one revision the server froze, for `confirm_review_submission`
+ *  or `cancel_review_submission`, and is good once. `text` is the sentence
+ *  block the desktop's dialog shows, lines separated by `\n`: plain text,
+ *  never markup. The frozen draft itself stays on the server. */
+export interface ReviewConfirmationRequest {
+    id: string
+    text: string
+}
+
 /** One review-action invalidation (`ActionInvalidation` in
- *  `crates/openspec-app/src/review_actions.rs`), heard only on the desktop
- *  action broadcast — never a `ServiceNotice` and never on the web event
- *  transport, there being no action command on any served surface. It
- *  carries only the canonical reference plus the draft's revision when a
- *  draft moved, or the operation's phase when one did: enough to know that
- *  the action state read is stale, and never draft prose, a receipt body,
- *  credential-derived values or claimed provider effects. */
+ *  `crates/openspec-app/src/review_actions.rs`), heard on the action
+ *  broadcast: the desktop's event of that name and the web event stream's
+ *  frame, never a `ServiceNotice`. It carries only the canonical reference
+ *  plus the draft's revision when a draft moved, or the operation's phase
+ *  when one did: enough to know that the action state read is stale, and
+ *  never draft prose, a receipt body, credential-derived values or claimed
+ *  provider effects. */
 export type ActionInvalidation =
     | { kind: "draft"; reference: PullRequestReference; revision: number }
     | { kind: "operation"; reference: PullRequestReference; phase: OperationPhase }
 
-/** The native confirmation's freeze never crosses IPC and so has no type
+/** The confirmation's freeze never crosses IPC or HTTP and so has no type
  *  here: `ReviewFreeze` and the confirmation summary
- *  (`NativeConfirmation`) are non-serialisable Rust values the submission
- *  command holds between freezing and acceptance, and the confirmation
- *  dialog is opened natively from their fields. Only the refusals above
- *  and the state below reach this wire. */
+ *  (`NativeConfirmation`) are non-serialisable Rust values held between
+ *  freezing and acceptance, by the submission command on the desktop, which
+ *  opens its dialog natively from their fields, and in server memory under
+ *  the request's id for a browser tab. Only the refusals above, the request
+ *  above and the state below reach this wire. */
 
 /** Why a review-action boundary refused, structured for the caller to word
  *  and the tests to pin (`BlockedReason` in

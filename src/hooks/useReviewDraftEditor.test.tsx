@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { act, useEffect } from "react"
 import { installFakeDom, type FakeDocument } from "../testing/fakeDom"
+import { installFakeTransport, settle } from "../testing/fakeTransport"
 import type { PullRequestActions } from "./usePullRequestActions"
 import {
     useDraftItemsEditor,
@@ -244,10 +245,12 @@ function Harness({
     return null
 }
 
-async function mount(current: PullRequestActions) {
+/// Mounts the editor; `onEach` sees it after every render that commits.
+async function mount(current: PullRequestActions, onEach?: (editor: ReviewDraftEditor) => void) {
     let latest: ReviewDraftEditor | null = null
     const onEditor = (editor: ReviewDraftEditor) => {
         latest = editor
+        onEach?.(editor)
     }
     const container = dom.document.createElement("div")
     const root = createRoot(container as unknown as Element)
@@ -643,6 +646,266 @@ describe("the shared draft editor writes one whole list at a time", () => {
         } finally {
             await mounted.unmount()
             desktop.uninstall()
+        }
+    })
+})
+
+// `pull-request-actions`: a browser tab confirms a submission in the page.
+// The same hook against the fake web transport: no Tauri shell, so the
+// submission goes through prepare, the editor's `confirmation` and the answer.
+describe("the editor's confirmation, in a browser tab", () => {
+    const REQUEST = { id: "freeze-1", text: "Submit this review?\nDecision: Approve" }
+
+    function installBrowser(answers: Record<string, (args: Record<string, unknown>) => unknown> = {}) {
+        const sent: Sent[] = []
+        const transport = installFakeTransport((command, args) => {
+            sent.push({ command, args })
+            if (command === "prepare_review_submission") { return REQUEST }
+            return answers[command]?.(args) ?? null
+        })
+        return { sent, commands: () => sent.map((call) => call.command), uninstall: transport.uninstall }
+    }
+
+    test("publishes the words without the freeze's id, and holds submitting until answered", async () => {
+        const browser = installBrowser()
+        const mounted = await mount(actions(state(draft([], { revision: 4, decision: "approve" }))))
+        try {
+            expect(mounted.get().confirmation).toBeNull()
+            // With no question open an answer answers nothing.
+            await act(async () => mounted.get().answerConfirmation(true))
+            await settle()
+            expect(browser.sent).toEqual([])
+
+            await act(async () => mounted.get().submit())
+            await settle()
+            expect(browser.sent).toEqual([
+                {
+                    command: "prepare_review_submission",
+                    args: { reference: REFERENCE, expectedRevision: 4 },
+                },
+            ])
+            expect(mounted.get().confirmation).toEqual({ text: REQUEST.text })
+            expect(mounted.get().submitting).toBe(true)
+
+            await act(async () => mounted.get().answerConfirmation(true))
+            await settle()
+            expect(browser.sent[1]).toEqual({
+                command: "confirm_review_submission",
+                args: { id: REQUEST.id },
+            })
+            expect(mounted.get().confirmation).toBeNull()
+            expect(mounted.get().submitting).toBe(false)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("while the question is open, a second Submit and every status action do nothing", async () => {
+        const browser = installBrowser({
+            start_review_draft_over: () => draft([], { id: "draft-2" }),
+        })
+        const mounted = await mount(
+            actions(state(draft([], { revision: 4, decision: "approve" }), { staleBasis: true })),
+        )
+        try {
+            await act(async () => mounted.get().submit())
+            await settle()
+            await act(async () => mounted.get().submit())
+            expect(await run(() => mounted.get().startOver())).toBe(false)
+            expect(await run(() => mounted.get().recover())).toBe(false)
+            await settle()
+            expect(browser.commands()).toEqual(["prepare_review_submission"])
+
+            // Two answers in one turn: the first is the answer.
+            await act(async () => {
+                mounted.get().answerConfirmation(false)
+                mounted.get().answerConfirmation(true)
+            })
+            await settle()
+            expect(browser.commands()).toEqual([
+                "prepare_review_submission",
+                "cancel_review_submission",
+            ])
+            expect(mounted.get().submitting).toBe(false)
+
+            // The queue is free again: the next action runs.
+            expect(await run(() => mounted.get().startOver())).toBe(true)
+            expect(browser.commands().at(-1)).toBe("start_review_draft_over")
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    // The sheet declines on closing. Closed while the submission is still
+    // saving or preparing, there is no question yet to decline: the
+    // submission is withdrawn instead, so none opens behind the closed sheet.
+    test("a decline during the save freezes nothing, asks nothing, and frees the queue", async () => {
+        let finishSave!: (saved: ReviewDraft) => void
+        const sent: Sent[] = []
+        const transport = installFakeTransport((command, args) => {
+            sent.push({ command, args })
+            if (command !== "edit_review_draft") { return null }
+            if (sent.filter((call) => call.command === command).length > 1) { return stored(args) }
+            return new Promise<ReviewDraft>((resolve) => {
+                finishSave = resolve
+            })
+        })
+        const commands = () => sent.map((call) => call.command)
+        const asked: unknown[] = []
+        const mounted = await mount(
+            actions(state(draft([], { revision: 4, decision: "approve" }))),
+            (editor) => {
+                if (editor.confirmation) { asked.push(editor.confirmation) }
+            },
+        )
+        try {
+            await act(async () => mounted.get().setSummary("Typed"))
+            await act(async () => mounted.get().submit())
+            await settle()
+            expect(commands()).toEqual(["edit_review_draft"])
+            expect(mounted.get().submitting).toBe(true)
+            expect(mounted.get().formLocked).toBe(true)
+
+            await act(async () => mounted.get().answerConfirmation(false))
+            await act(async () =>
+                finishSave(draft([], { revision: 5, decision: "approve", summary: "Typed" })),
+            )
+            await settle()
+            // The save landed, and that is all: no freeze was made, so there
+            // is none to cancel.
+            expect(commands()).toEqual(["edit_review_draft"])
+            expect(asked).toEqual([])
+            expect(mounted.get().confirmation).toBeNull()
+            expect(mounted.get().submitting).toBe(false)
+            expect(mounted.get().formLocked).toBe(false)
+
+            // A later edit is not stuck behind the withdrawn submission.
+            const added = await run(() =>
+                mounted.get().addInline({ path: "src/a.ts", side: "new", line: 22 }, "After"),
+            )
+            expect(added).toBe(true)
+            expect(commands()).toEqual(["edit_review_draft", "edit_review_draft"])
+            expect(sent[1]!.args.expectedRevision).toBe(5)
+        } finally {
+            await mounted.unmount()
+            transport.uninstall()
+        }
+    })
+
+    test("a decline during the prepare drops the freeze it made, asks nothing, and frees the queue", async () => {
+        let answerPrepare!: (request: typeof REQUEST) => void
+        const sent: Sent[] = []
+        const transport = installFakeTransport((command, args) => {
+            sent.push({ command, args })
+            if (command === "edit_review_draft") { return stored(args) }
+            if (command !== "prepare_review_submission") { return null }
+            if (sent.filter((call) => call.command === command).length > 1) { return REQUEST }
+            return new Promise<typeof REQUEST>((resolve) => {
+                answerPrepare = resolve
+            })
+        })
+        const commands = () => sent.map((call) => call.command)
+        const asked: unknown[] = []
+        const mounted = await mount(
+            actions(state(draft([], { revision: 4, decision: "approve" }))),
+            (editor) => {
+                if (editor.confirmation) { asked.push(editor.confirmation) }
+            },
+        )
+        try {
+            await act(async () => mounted.get().submit())
+            await settle()
+            expect(commands()).toEqual(["prepare_review_submission"])
+
+            await act(async () => mounted.get().answerConfirmation(false))
+            // Still withdrawn, not answered: an accept now accepts nothing.
+            await act(async () => mounted.get().answerConfirmation(true))
+            expect(mounted.get().submitting).toBe(true)
+            await act(async () => answerPrepare(REQUEST))
+            await settle()
+            expect(sent.slice(1)).toEqual([
+                { command: "cancel_review_submission", args: { id: REQUEST.id } },
+            ])
+            expect(asked).toEqual([])
+            expect(mounted.get().submitting).toBe(false)
+
+            const added = await run(() =>
+                mounted.get().addInline({ path: "src/a.ts", side: "new", line: 22 }, "After"),
+            )
+            expect(added).toBe(true)
+            expect(commands().at(-1)).toBe("edit_review_draft")
+
+            // The decline was that submission's alone: the next one asks.
+            await act(async () => mounted.get().submit())
+            await settle()
+            expect(commands().at(-1)).toBe("prepare_review_submission")
+            expect(mounted.get().confirmation).toEqual({ text: REQUEST.text })
+            await act(async () => mounted.get().answerConfirmation(false))
+            await settle()
+            expect(commands().at(-1)).toBe("cancel_review_submission")
+            expect(mounted.get().submitting).toBe(false)
+        } finally {
+            await mounted.unmount()
+            transport.uninstall()
+        }
+    })
+
+    test("a view that unmounts during the save freezes nothing", async () => {
+        let finishSave!: (saved: ReviewDraft) => void
+        const sent: string[] = []
+        const transport = installFakeTransport((command) => {
+            sent.push(command)
+            if (command !== "edit_review_draft") { return null }
+            return new Promise<ReviewDraft>((resolve) => {
+                finishSave = resolve
+            })
+        })
+        const mounted = await mount(actions(state(draft([], { revision: 4, decision: "approve" }))))
+        try {
+            await act(async () => mounted.get().setSummary("Typed"))
+            await act(async () => mounted.get().submit())
+            await settle()
+            expect(sent).toEqual(["edit_review_draft"])
+        } finally {
+            await mounted.unmount()
+        }
+        try {
+            await act(async () =>
+                finishSave(draft([], { revision: 5, decision: "approve", summary: "Typed" })),
+            )
+            await settle()
+            expect(sent).toEqual(["edit_review_draft"])
+        } finally {
+            transport.uninstall()
+        }
+    })
+
+    test("a view that unmounts before prepare answers shows no question and drops the freeze", async () => {
+        let answer!: (request: typeof REQUEST) => void
+        const sent: string[] = []
+        const transport = installFakeTransport((command) => {
+            sent.push(command)
+            if (command !== "prepare_review_submission") { return null }
+            return new Promise<typeof REQUEST>((resolve) => {
+                answer = resolve
+            })
+        })
+        const mounted = await mount(actions(state(draft([], { revision: 4, decision: "approve" }))))
+        try {
+            await act(async () => mounted.get().submit())
+            await settle()
+            expect(sent).toEqual(["prepare_review_submission"])
+        } finally {
+            await mounted.unmount()
+        }
+        try {
+            await act(async () => answer(REQUEST))
+            await settle()
+            expect(sent).toEqual(["prepare_review_submission", "cancel_review_submission"])
+        } finally {
+            transport.uninstall()
         }
     })
 })

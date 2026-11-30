@@ -51,7 +51,8 @@ function baseEditor(): ReviewDraftEditor {
     return {
         state, draft, error: null, reload: async () => state,
         summary: draft.summary, decision: "comment", setSummary() {}, setDecision() {}, saveForm() {},
-        notice: null, saving: false, submitting: false, submit() {}, editable: true,
+        notice: null, saving: false, submitting: false, submit() {},
+        confirmation: null, answerConfirmation() {}, formLocked: false, editable: true,
         canInline: true, canReply: true, inlineUnavailable: null, replyUnavailable: null, atItemLimit: false,
         placing: null, beginPlacing() {}, cancelPlacing() {}, composing: null,
         beginComposing() {}, cancelComposing() {}, itemBusy: null, itemError: null,
@@ -62,7 +63,8 @@ function baseEditor(): ReviewDraftEditor {
     }
 }
 
-test("the browser renders no review sheet control even with an editor in context", async () => {
+test("the browser skin renders the review sheet control and opens the same sheet", async () => {
+    // No Tauri internals: this is a browser tab.
     const container = dom.document.createElement("div")
     const root = createRoot(container as unknown as Element)
     try {
@@ -71,7 +73,58 @@ test("the browser renders no review sheet control even with an editor in context
                 <PullRequestReviewSheet reference={reference} detail={null} progress={null} onJump={() => {}} />
             </ReviewDraftEditorContext.Provider>,
         ))
+        expect(dom.document.body.findAll("dialog")).toHaveLength(0)
+        await fire(button(container, "Finish review (1)"), "onClick")
+        const dialog = dom.document.body.findAll("dialog")[0]!
+        expect(dialog.open).toBe(true)
+        expect(dialog.findAll("textarea")[0]!.value).toBe(draft.summary)
+        expect(button(dialog, "Submit review")).toBeDefined()
+        expect(dialog.textContent).toContain("Needs placement")
+    } finally {
+        await act(async () => root.unmount())
+    }
+})
+
+test("a view with no draft editor above it renders no review sheet control", async () => {
+    const container = dom.document.createElement("div")
+    const root = createRoot(container as unknown as Element)
+    try {
+        await act(async () => root.render(
+            <PullRequestReviewSheet reference={reference} detail={null} progress={null} onJump={() => {}} />,
+        ))
         expect(container.findAll("button")).toHaveLength(0)
+        expect(dom.document.body.findAll("dialog")).toHaveLength(0)
+    } finally {
+        await act(async () => root.unmount())
+    }
+})
+
+test("the sheet shows an open confirmation in place of Submit, and closing it declines", async () => {
+    const answers: boolean[] = []
+    const clean = { ...draft, items: [] }
+    const container = dom.document.createElement("div")
+    const root = createRoot(container as unknown as Element)
+    try {
+        const editor: ReviewDraftEditor = {
+            ...baseEditor(), draft: clean, state: { ...state, draft: clean }, submitting: true,
+            formLocked: true,
+            confirmation: { text: "Submit this review to GitHub?\nDecision: Comment" },
+            answerConfirmation: (accept) => { answers.push(accept) },
+        }
+        await act(async () => root.render(
+            <ReviewDraftEditorContext.Provider value={editor}>
+                <PullRequestReviewSheet reference={reference} detail={null} progress={null} onJump={() => {}} />
+            </ReviewDraftEditorContext.Provider>,
+        ))
+        await fire(button(container, "Finish review"), "onClick")
+        const dialog = dom.document.body.findAll("dialog")[0]!
+        const question = dialog.findAll("div").find((element) => element.getAttribute("role") === "alertdialog")!
+        expect(question.getAttribute("aria-label")).toBe("Submit review")
+        expect(question.textContent).toContain("Submit this review to GitHub?\nDecision: Comment")
+        expect(dialog.findAll("button").filter((element) => element.textContent === "Submit review")).toHaveLength(1)
+        expect(dom.document.activeElement).toBe(button(question, "Cancel"))
+        await fire(button(dialog, "Close"), "onClick")
+        expect(answers).toEqual([false])
         expect(dom.document.body.findAll("dialog")).toHaveLength(0)
     } finally {
         await act(async () => root.unmount())

@@ -50,11 +50,11 @@ pub use credential_store::{
     OsCredentialStore, BITBUCKET_NAMESPACE, GITHUB_NAMESPACE,
 };
 pub use events::{
-    document_envelope, event_envelope, notice_envelope, PanelMovedPayload, PullRequestProvider,
-    PullRequestProviderChangedPayload, ReviewFileGroupsChangedPayload,
+    action_envelope, document_envelope, event_envelope, notice_envelope, PanelMovedPayload,
+    PullRequestProvider, PullRequestProviderChangedPayload, ReviewFileGroupsChangedPayload,
     ReviewSkipPatternsChangedPayload, ServiceNotice, EVENT_APPEARANCE_CHANGED,
     EVENT_DOCUMENT_CHANGED, EVENT_PR_CONTENT_LOADING_CHANGED, EVENT_PULL_REQUEST_PROVIDER_CHANGED,
-    EVENT_REVIEW_FILE_GROUPS_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED,
+    EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_FILE_GROUPS_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED,
     EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
 };
 pub use github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};

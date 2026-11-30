@@ -30,7 +30,7 @@ SpecForge is a companion for **spec-driven development**. It follows every chang
 
 Peeking at your spec-driven-development state across multiple workspaces today means opening your editor and navigating away from the version-control view to a separate panel. That context switch is heavy enough that the state goes unchecked between deliberate visits — which defeats the whole point of *ambient* awareness.
 
-SpecForge keeps that state in one place, from the count in your menu bar to the pull request a change became, so you can check any registered workspace without bouncing through an IDE. Its boundary is deliberate: it **never changes local work or git state** — it does not edit specs or toggle task checkboxes — and it **never merges a pull request**. Only the **native desktop app** can post a pull-request review, and only after explicit confirmation; the **browser skin and terminal never post reviews**. GitHub and BitBucket access stays off until you configure it.
+SpecForge keeps that state in one place, from the count in your menu bar to the pull request a change became, so you can check any registered workspace without bouncing through an IDE. Its boundary is deliberate: it **never changes local work or git state** — it does not edit specs or toggle task checkboxes — and it **never merges a pull request**. The **desktop app and the browser skin** can post a pull-request review, and only after explicit confirmation; the **terminal never posts reviews**. GitHub and BitBucket access stays off until you configure it.
 
 ## Features
 
@@ -39,7 +39,7 @@ SpecForge keeps that state in one place, from the count in your menu bar to the 
 - **Rich markdown.** Proposals, designs, specs, and `tasks.md` render with GitHub-Flavored Markdown and syntax-highlighted code blocks. Click a section or task to jump straight to it. Task checkboxes render but are inert.
 - **Live commit graph.** A faithful `git log --all` DAG with lanes, branch/merge topology, ref decorations, and commits grouped into day bands (*Today*, *Yesterday*, weekday names, then absolute dates). Click a commit to see its changed files and diffs.
 - **Dashboard.** The home screen rolls every registered workspace into one overview: summary metrics, today's ships, and a commit garden of each repository's commits for the day.
-- **Pull requests (opt-in).** GitHub and BitBucket panels list your open pull requests, each linked to the local worktree it comes from. Open one to read its description, conversation, checks and a syntax-highlighted diff inside SpecForge. Mark files and hunks as viewed, and after a new push SpecForge shows what changed since. On the desktop you can also draft and submit a review — comments, replies, an approval or a request for changes — but only after an explicit native confirmation. The browser skin and terminal never post a review, and SpecForge never merges a pull request. Off by default; each panel needs a token, and provider reads are separate from the desktop's confirmed review writes.
+- **Pull requests (opt-in).** GitHub and BitBucket panels list your open pull requests, each linked to the local worktree it comes from. Open one to read its description, conversation, checks and a syntax-highlighted diff inside SpecForge. Mark files and hunks as viewed, and after a new push SpecForge shows what changed since. In the desktop app and the browser skin you can also draft and submit a review — comments, replies, an approval or a request for changes — but only after you explicitly confirm the exact draft. The terminal never posts a review, and SpecForge never merges a pull request. Off by default; each panel needs a token, and provider reads are separate from confirmed review writes.
 - **Image diffs.** A changed PNG, JPEG, GIF, WebP, ICO, BMP or AVIF file renders as a side-by-side or stacked comparison, with its dimensions and size, instead of "Binary file not shown".
 - **Always live.** Badges, tree, detail pane, and commit graph update automatically as files change on disk — there's no refresh button.
 - **One badge for every project.** The tray/menu-bar badge counts non-archived *logical* changes across all tracked workspaces. A change being worked on in several git worktrees counts once, not N times. Hidden at zero.
@@ -86,7 +86,9 @@ npm install -g @avantmedia/specforge
 specforge-serve
 ```
 
-Pass `--bind 0.0.0.0` (or another interface address) to publish it on the network instead — **unauthenticated**, so only do this on a network you trust. Run `specforge-serve --help` for the full flag/env-var reference.
+Pass `--bind 0.0.0.0` (or another interface address) to publish it on the network instead — **unauthenticated**, so only do this on a network you trust. A server published this way offers no review actions. Run `specforge-serve --help` for the full flag/env-var reference.
+
+On the default loopback bind, which is also what Tailscale Serve connects to, the browser can draft and submit pull-request reviews. The server has no login of its own: any program on the machine running it, and any Tailscale login you admit, can review as the configured account. Provider credentials are never entered in the browser.
 
 If you'd rather not involve npm, the same release ships `specforge-serve` as a standalone archive — `specforge-serve_<version>_macos-universal.tar.gz`, `_linux-x64.tar.gz`, `_linux-arm64.tar.gz`, or `_windows-x64.zip` (that route does need the quarantine step on macOS: `xattr -dr com.apple.quarantine specforge-serve`). The Linux builds are statically linked against musl, so one binary covers Alpine and containers as well as current and older glibc distributions.
 

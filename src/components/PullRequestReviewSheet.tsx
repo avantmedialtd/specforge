@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { isTauri } from "../api"
 import { useReviewDraftEditorContext } from "../hooks/useReviewDraftEditor"
 import type { ReviewJump } from "../pullRequestWorkspace"
 import type { PullRequestDetail, PullRequestReference, ReviewProgress } from "../types"
@@ -32,8 +31,11 @@ export function PullRequestReviewSheet({
             jumpRef.current = false
         }
     }, [open])
-    if (!isTauri() || !editor) { return null }
+    if (!editor) { return null }
     const close = () => {
+        // A confirmation the reviewer can no longer see is declined, never
+        // left open behind a closed sheet.
+        editor.answerConfirmation(false)
         editor.saveForm()
         setOpen(false)
     }

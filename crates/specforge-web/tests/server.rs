@@ -2,10 +2,10 @@
 //!
 //! Cover the command transport (round-trip + unknown-command rejection) and the
 //! loopback trust boundary (cross-origin and non-loopback host refused,
-//! same-origin loopback allowed), the bundle's HTTP caching and response
-//! compression. The `CacheEvent → SSE` wiring is covered by
-//! the in-crate `sse` tests; the name/payload mapping by `openspec-app`'s
-//! `event_envelope` tests.
+//! same-origin loopback allowed), the review-action commands and the boundary
+//! they hold to, the bundle's HTTP caching and response compression. The
+//! `CacheEvent → SSE` wiring is covered by the in-crate `sse` tests; the
+//! name/payload mapping by `openspec-app`'s `event_envelope` tests.
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
@@ -18,52 +18,95 @@ fn test_router() -> (axum::Router, tempfile::TempDir) {
     (specforge_web::router(svc), dir)
 }
 
-/// The two credential setters and all eight review-action commands, with the
-/// argument shapes the frontend sends (or will send). The web transport must
-/// answer every one of them as an unknown command: the browser skin and the
-/// terminal are provider-read-only, and review actions are desktop-only
-/// (`web-ui`: *Read-Only Parity With the Desktop Frontend*; `settings-view`:
-/// *Provider Credential Editing Is Desktop-Only*; `pull-request-actions`:
-/// *Desktop-Only Pull-Request Reviews*).
-const DESKTOP_ONLY_COMMANDS: [(&str, &str); 10] = [
+/// The commands that stay off the web transport, with the argument shapes the
+/// desktop frontend sends: the two credential setters, and the desktop's
+/// native `submit_review`, which takes a window and shows an operating-system
+/// dialog. The web transport must answer every one of them as an unknown
+/// command, under every trust mode (`web-ui`: *Read-Only Parity With the
+/// Desktop Frontend*; `settings-view`: *Provider Credential Editing Is
+/// Desktop-Only*; `pull-request-actions`: *Pull-Request Reviews in the Desktop
+/// App and the Browser Skin* — the browser confirms in the page instead).
+const DESKTOP_ONLY_COMMANDS: [(&str, &str); 3] = [
     ("set_github_token", r#"{"token":"ghp_s3cret"}"#),
     (
         "set_bitbucket_credentials",
         r#"{"username":"ada","apiToken":"s3cret-token"}"#,
     ),
     (
+        "submit_review",
+        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1}"#,
+    ),
+];
+
+/// The seven review-action commands the web transport shares with the
+/// desktop, with the argument shapes the frontend sends, and what a server
+/// that has never listed the pull request answers each: the state read
+/// succeeds, and each mutation reaches the service and is refused by it with
+/// this structured kind. A refusal by the service is the proof the command
+/// ran; an unknown command or a boundary refusal would mean it did not.
+const SHARED_REVIEW_COMMANDS: [(&str, &str, Option<&str>); 7] = [
+    (
         "get_review_action_state",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
+        None,
     ),
     (
         "create_review_draft",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
+        Some("blocked"),
     ),
     (
         "edit_review_draft",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1,"decision":"comment","summary":null,"items":[]}"#,
+        Some("noDraft"),
     ),
     (
         "recover_review_draft",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1}"#,
+        Some("noDraft"),
     ),
     (
         "start_review_draft_over",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
-    ),
-    (
-        "submit_review",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1}"#,
+        Some("noDraft"),
     ),
     (
         "resume_review_operation",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
+        Some("noOperation"),
     ),
     (
         "abandon_review_operation",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
+        Some("noOperation"),
     ),
 ];
+
+/// The web transport's own submission commands, which stand where the
+/// desktop's native `submit_review` does.
+const SUBMISSION_COMMANDS: [(&str, &str); 3] = [
+    (
+        "prepare_review_submission",
+        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1}"#,
+    ),
+    (
+        "confirm_review_submission",
+        r#"{"id":"5f0c9a0e-0000-4000-8000-000000000000"}"#,
+    ),
+    (
+        "cancel_review_submission",
+        r#"{"id":"5f0c9a0e-0000-4000-8000-000000000000"}"#,
+    ),
+];
+
+/// All ten review-action commands this transport answers, with arguments.
+fn every_review_command() -> Vec<(&'static str, &'static str)> {
+    SHARED_REVIEW_COMMANDS
+        .iter()
+        .map(|(command, args, _)| (*command, *args))
+        .chain(SUBMISSION_COMMANDS)
+        .collect()
+}
 
 /// A router that also hands back the service it serves, so a refusal test can
 /// prove nothing changed behind it.
@@ -361,17 +404,20 @@ async fn desktop_only_command_is_rejected_with_a_clear_message() {
     assert!(value["error"].as_str().unwrap().contains("launch-on-login"));
 }
 
-/// Every credential setter and review-action command is unknown over HTTP,
-/// exactly as it is in the dispatch table — and nothing behind the router
-/// moves: no credential becomes available, no settings file appears, and the
-/// review-action journal is never created (`web-ui`: *Command Transport
-/// Mirrors the In-Process Command Surface*; `pull-request-actions`:
-/// *Desktop-Only Pull-Request Reviews*).
+/// Every credential setter, and the desktop's native `submit_review`, is
+/// unknown over HTTP, exactly as it is in the dispatch table, with or without
+/// an `Origin` — and nothing behind the router moves: no credential becomes
+/// available, no settings file appears, and the review-action journal is never
+/// created (`web-ui`: *Command Transport Mirrors the In-Process Command
+/// Surface*; `settings-view`: *Provider Credential Editing Is Desktop-Only*).
+/// Reviewing from the browser did not bring credential entry with it, and its
+/// submission is the page's own two steps, never the native command.
 #[tokio::test]
-async fn credential_setters_and_review_actions_are_unknown_over_http() {
+async fn credential_setters_and_the_native_submit_are_unknown_over_http() {
     let (app, svc, dir) = router_and_service();
     let settings_before = serde_json::to_value(svc.settings.snapshot()).unwrap();
-    assert_desktop_only_refused(app, "localhost:4317", None, None).await;
+    assert_desktop_only_refused(app.clone(), "localhost:4317", None, None).await;
+    assert_desktop_only_refused(app, "localhost:4317", Some("http://localhost:4317"), None).await;
     assert_desktop_only_left_state_alone(&svc, &settings_before, dir.path());
 }
 
@@ -621,17 +667,197 @@ async fn loopback_never_requires_a_login() {
     assert_eq!(res.status(), StatusCode::OK);
 }
 
+/// One request to `get_active_count` naming `host`, with the headers a reverse
+/// proxy would add listed in `proxy`.
+fn proxied_req(host: &str, proxy: &[(&str, &str)]) -> Request<Body> {
+    let mut b = Request::builder()
+        .method("POST")
+        .uri("/api/invoke")
+        .header(header::HOST, host)
+        .header(header::ORIGIN, format!("http://{host}"))
+        .header(header::CONTENT_TYPE, "application/json");
+    for (name, value) in proxy {
+        b = b.header(*name, *value);
+    }
+    b.body(Body::from(
+        r#"{"command":"get_active_count","args":{}}"#.to_string(),
+    ))
+    .unwrap()
+}
+
+/// `Host` is the client's to choose. A tailnet client that names a loopback
+/// host is still a request `tailscale serve` forwarded, and the proxy's own
+/// headers say so: it is held to the login allow-list like any other
+/// (`web-ui`: *Localhost Trust Boundary*).
+#[tokio::test]
+async fn a_forged_loopback_host_does_not_skip_the_login_gate() {
+    // A tailnet user who is not on the list, naming localhost.
+    let (app, _dir) = tailscale_router(&["alice@example.com"]);
+    let res = app
+        .oneshot(proxied_req(
+            "localhost:4317",
+            &[
+                ("tailscale-user-login", "bob@example.com"),
+                ("x-forwarded-for", "100.64.0.7"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // Each mark of the proxy is enough by itself, with no login at all (a
+    // tagged device has none).
+    for name in [
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "forwarded",
+        "tailscale-user-name",
+        "tailscale-headers-info",
+    ] {
+        let (app, _dir) = tailscale_router(&["alice@example.com"]);
+        let res = app
+            .oneshot(proxied_req("127.0.0.1:4317", &[(name, "x")]))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{name}");
+    }
+
+    // A login the list admits passes, forged host or not.
+    let (app, _dir) = tailscale_router(&["alice@example.com"]);
+    let res = app
+        .oneshot(proxied_req(
+            "localhost:4317",
+            &[
+                ("tailscale-user-login", "alice@example.com"),
+                ("x-forwarded-for", "100.64.0.7"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // With no allow-list there is no gate to hold anyone to.
+    let (app, _dir) = tailscale_router(&[]);
+    let res = app
+        .oneshot(proxied_req(
+            "localhost:4317",
+            &[("x-forwarded-for", "100.64.0.7")],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+/// The same forgery aimed at a review action is turned away by the guard,
+/// before the review module is reached and before the action store is opened
+/// (`pull-request-actions`: *Browser Review Actions Hold to the Trusted
+/// Boundary*).
+#[tokio::test]
+async fn a_forged_loopback_host_reaches_no_review_action() {
+    let (app, _svc, dir) = tailscale_router_with_service(&["alice@example.com"]);
+    for (command, args) in every_review_command() {
+        let body = format!(r#"{{"command":"{command}","args":{args}}}"#);
+        let mut request = invoke_request_as(
+            "localhost:4317",
+            Some("http://localhost:4317"),
+            Some("bob@example.com"),
+            &body,
+        );
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", "100.64.0.7".parse().unwrap());
+        let res = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{command}");
+    }
+    assert!(
+        !dir.path().join("pull-request-actions.json").exists(),
+        "a refused request must not create the action journal"
+    );
+}
+
+/// A whole-draft edit resends every item, and a draft the service accepts may
+/// hold about 3 MiB of prose: the endpoint takes a body that size (the service
+/// answers it, here with a refusal) and still refuses one past its limit.
+#[tokio::test]
+async fn the_invoke_endpoint_takes_the_largest_draft_and_no_more() {
+    let (app, _dir) = test_router();
+    let reference = r#"{"provider":"github","owner":"acme","repo":"widgets","number":7}"#;
+    let edit = |bytes: usize| {
+        format!(
+            r#"{{"command":"edit_review_draft","args":{{"reference":{reference},"expectedRevision":1,"decision":"comment","summary":"{}","items":[]}}}}"#,
+            "x".repeat(bytes)
+        )
+    };
+
+    let res = app
+        .clone()
+        .oneshot(invoke_request_as(
+            "localhost:4317",
+            Some("http://localhost:4317"),
+            None,
+            &edit(4 * 1024 * 1024),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a 4 MiB edit reaches the service, which refuses it in its own words"
+    );
+
+    let res = app
+        .oneshot(invoke_request_as(
+            "localhost:4317",
+            Some("http://localhost:4317"),
+            None,
+            &edit(21 * 1024 * 1024),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
 /// Tailscale Serve access changes who may reach the endpoint, never what the
 /// endpoint offers: a tailnet request that passes the login gate still cannot
-/// set a credential or touch a review action (`web-ui`: *Read-Only Parity
-/// With the Desktop Frontend*; `pull-request-actions`: *Desktop-Only
-/// Pull-Request Reviews*).
+/// set a credential or call the desktop's native submission (`web-ui`:
+/// *Read-Only Parity With the Desktop Frontend*; `settings-view`: *Provider
+/// Credential Editing Is Desktop-Only*).
 #[tokio::test]
-async fn tailscale_serve_still_refuses_credential_setters_and_review_actions() {
+async fn tailscale_serve_still_refuses_credential_setters_and_the_native_submit() {
     let (app, svc, dir) = tailscale_router_with_service(&[]);
     let settings_before = serde_json::to_value(svc.settings.snapshot()).unwrap();
     assert_desktop_only_refused(app, TS_NAME, Some(&format!("https://{TS_NAME}")), None).await;
     assert_desktop_only_left_state_alone(&svc, &settings_before, dir.path());
+}
+
+/// A server reached through Tailscale Serve is still bound to loopback, so it
+/// is inside the trusted boundary: a login the allow-list admits reviews from
+/// the browser, and one it does not is turned away by the authority guard
+/// before any review command is looked at (`pull-request-actions`: *Browser
+/// Review Actions Hold to the Trusted Boundary*).
+#[tokio::test]
+async fn tailscale_serve_answers_review_actions_for_an_admitted_login_only() {
+    let (app, _svc, dir) = tailscale_router_with_service(&["alice@example.com"]);
+    let origin = format!("https://{TS_NAME}");
+
+    assert_shared_review_commands_answered(&app, TS_NAME, &origin, Some("alice@example.com")).await;
+
+    for (command, args) in every_review_command() {
+        let body = format!(r#"{{"command":"{command}","args":{args}}}"#);
+        let res = app
+            .clone()
+            .oneshot(invoke_request_as(
+                TS_NAME,
+                Some(&origin),
+                Some("bob@example.com"),
+                &body,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{command}");
+    }
+    assert_no_action_sidecars(dir.path());
 }
 
 // ---- AnyAuthority (explicit non-loopback bind, design.md Decision 3) ------
@@ -730,11 +956,13 @@ async fn any_authority_still_refuses_launch_on_login() {
 
 /// The explicit network bind disables the Host/Origin allowlist, never the
 /// command table's desktop-only refusals: a peer that can reach the port still
-/// cannot set a credential or reach review actions (`web-ui`: *Read-Only
-/// Parity With the Desktop Frontend*; `pull-request-actions`: *Desktop-Only
-/// Pull-Request Reviews*).
+/// cannot set a credential or call the native submission (`web-ui`:
+/// *Read-Only Parity With the Desktop Frontend*; `settings-view`: *Provider
+/// Credential Editing Is Desktop-Only*). The review actions themselves are
+/// refused there too, at their own boundary:
+/// `a_network_bind_refuses_every_review_action` below.
 #[tokio::test]
-async fn any_authority_still_refuses_credential_setters_and_review_actions() {
+async fn any_authority_still_refuses_credential_setters_and_the_native_submit() {
     let dir = tempfile::tempdir().unwrap();
     let svc = openspec_app::AppService::bootstrap(dir.path().to_path_buf());
     let settings_before = serde_json::to_value(svc.settings.snapshot()).unwrap();
@@ -1540,12 +1768,390 @@ async fn a_raster_icon_is_not_recompressed() {
     );
 }
 
-// ---- Review actions are outside the web event contract ---------------------
+// ---- Review actions on the web transport -----------------------------------
 
-/// A journal left by a desktop run that crashed mid-write: one operation in a
-/// live phase. If the web server requested action state, `review_action_state`
-/// would normalise it to `paused`, rewrite the file and take the operation's
-/// execution lock (creating its sidecar).
+/// POST one command to `/api/invoke` and read the answer: its status and its
+/// JSON body.
+async fn invoke_as(
+    app: &axum::Router,
+    host: &str,
+    origin: Option<&str>,
+    login: Option<&str>,
+    command: &str,
+    args: &str,
+) -> (StatusCode, serde_json::Value) {
+    let body = format!(r#"{{"command":"{command}","args":{args}}}"#);
+    let res = app
+        .clone()
+        .oneshot(invoke_request_as(host, origin, login, &body))
+        .await
+        .unwrap();
+    let status = res.status();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let value = serde_json::from_slice(&body)
+        .unwrap_or_else(|e| panic!("{command}: the body is not JSON ({e}): {body:?}"));
+    (status, value)
+}
+
+/// Each of the seven shared review commands reaches the service through this
+/// authority: the state read answers the state, and each mutation is refused
+/// by the service itself, as a 422 whose envelope carries the structured
+/// refusal beside its words.
+async fn assert_shared_review_commands_answered(
+    app: &axum::Router,
+    host: &str,
+    origin: &str,
+    login: Option<&str>,
+) {
+    for (command, args, refusal) in SHARED_REVIEW_COMMANDS {
+        let (status, body) = invoke_as(app, host, Some(origin), login, command, args).await;
+        match refusal {
+            None => {
+                assert_eq!(status, StatusCode::OK, "{command}: {body}");
+                assert_eq!(
+                    body["reference"],
+                    serde_json::json!({
+                        "provider": "github", "owner": "acme", "repo": "api", "number": 42
+                    }),
+                    "{command}: {body}"
+                );
+                assert!(body["draft"].is_null(), "{command}: {body}");
+                assert!(body["capabilities"].is_array(), "{command}: {body}");
+                assert!(body["blockedReason"].is_string(), "{command}: {body}");
+                assert!(body["operation"].is_null(), "{command}: {body}");
+                assert_eq!(body["staleBasis"], false, "{command}: {body}");
+            }
+            Some(kind) => {
+                assert_eq!(
+                    status,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "{command}: {body}"
+                );
+                assert_eq!(body["refusal"]["kind"], kind, "{command}: {body}");
+                let error = body["error"].as_str().expect("the refusal is worded");
+                assert!(!error.is_empty(), "{command}");
+                assert!(
+                    !error.contains("unknown command"),
+                    "{command} never reached the service: {body}"
+                );
+            }
+        }
+    }
+}
+
+/// `pull-request-actions`: *Pull-Request Reviews in the Desktop App and the
+/// Browser Skin*; `web-ui`: the review-action commands on the web transport.
+/// On a loopback bind, a request from the served page (it carries the page's
+/// `Origin`) is answered by every one of the seven shared commands.
+#[tokio::test]
+async fn a_loopback_server_answers_the_shared_review_commands() {
+    let (app, _svc, _dir) = router_and_service();
+    assert_shared_review_commands_answered(&app, "localhost:4317", "http://localhost:4317", None)
+        .await;
+    assert_shared_review_commands_answered(&app, "127.0.0.1:4317", "http://127.0.0.1:4317", None)
+        .await;
+}
+
+/// The web-only submission commands answer too. With no draft there is
+/// nothing to freeze, so prepare is the service's structured refusal; a
+/// confirmation that was never prepared is a plain error that reaches no
+/// service method and creates no journal; cancelling it is a no-op that
+/// succeeds.
+#[tokio::test]
+async fn a_loopback_server_answers_the_submission_commands() {
+    let (app, _svc, dir) = router_and_service();
+    let host = "localhost:4317";
+    let origin = Some("http://localhost:4317");
+    let id = r#"{"id":"5f0c9a0e-0000-4000-8000-000000000000"}"#;
+
+    let (status, body) = invoke_as(&app, host, origin, None, "confirm_review_submission", id).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let error = body["error"].as_str().expect("a plain error");
+    assert!(error.contains("no longer open"), "{error}");
+    assert!(
+        body.get("refusal").is_none(),
+        "an unknown confirmation is not a service refusal: {body}"
+    );
+
+    let (status, body) = invoke_as(&app, host, origin, None, "cancel_review_submission", id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.is_null(), "{body}");
+
+    assert!(
+        !dir.path().join("pull-request-actions.json").exists(),
+        "an unknown confirmation reached the action journal"
+    );
+
+    let (status, body) = invoke_as(
+        &app,
+        host,
+        origin,
+        None,
+        "prepare_review_submission",
+        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["refusal"], serde_json::json!({ "kind": "noDraft" }));
+    assert!(body.get("id").is_none() && body.get("text").is_none());
+}
+
+/// Every review-action command, refused through this authority with a 403 and
+/// the plain envelope: a reason in words, and no `refusal`, because no
+/// service method ran to produce one.
+async fn assert_every_review_action_forbidden(
+    app: &axum::Router,
+    host: &str,
+    origin: Option<&str>,
+    reason: &str,
+) {
+    for (command, args) in every_review_command() {
+        let (status, body) = invoke_as(app, host, origin, None, command, args).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{command}: {body}");
+        let object = body.as_object().expect("an error envelope");
+        assert_eq!(object.len(), 1, "{command}: only `error` — {body}");
+        let error = body["error"].as_str().expect("a reason in words");
+        assert!(error.contains(reason), "{command}: {error}");
+    }
+}
+
+/// `pull-request-actions`: *Browser Review Actions Hold to the Trusted
+/// Boundary*. A server bound to a non-loopback address accepts any authority
+/// and is unauthenticated, so it refuses all ten review-action commands,
+/// whatever `Origin` the request carries, before any service method runs: the
+/// journal is never created, and a journal an interrupted run left is neither
+/// normalised nor locked.
+#[tokio::test]
+async fn a_network_bind_refuses_every_review_action() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = openspec_app::AppService::bootstrap(dir.path().to_path_buf());
+    let app = specforge_web::router_with_bind(svc, "0.0.0.0".parse().unwrap());
+    for (host, origin) in [
+        ("evil.example:4317", Some("http://evil.example:4317")),
+        ("192.168.1.5:4317", Some("http://192.168.1.5:4317")),
+        ("localhost:4317", Some("http://localhost:4317")),
+        ("192.168.1.5:4317", None),
+    ] {
+        assert_every_review_action_forbidden(&app, host, origin, "non-loopback").await;
+    }
+    assert!(!dir.path().join("pull-request-actions.json").exists());
+    assert_no_action_sidecars(dir.path());
+
+    let interrupted = tempfile::tempdir().unwrap();
+    let path = interrupted.path().join("pull-request-actions.json");
+    seed_live_operation(&path);
+    let before = std::fs::read(&path).unwrap();
+    let svc = openspec_app::AppService::bootstrap(interrupted.path().to_path_buf());
+    let app = specforge_web::router_with_bind(svc, "0.0.0.0".parse().unwrap());
+    assert_every_review_action_forbidden(
+        &app,
+        "192.168.1.5:4317",
+        Some("http://192.168.1.5:4317"),
+        "non-loopback",
+    )
+    .await;
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "a refused review action normalised an interrupted operation"
+    );
+    assert_no_action_sidecars(interrupted.path());
+}
+
+/// The other half of the boundary: on a loopback bind, a request with no
+/// `Origin` is one the origin check could not see, so no review action is
+/// taken from it. Refused before any service method runs, as above.
+#[tokio::test]
+async fn a_request_without_an_origin_is_refused_every_review_action() {
+    let (app, _svc, dir) = router_and_service();
+    assert_every_review_action_forbidden(&app, "localhost:4317", None, "Origin").await;
+    assert!(!dir.path().join("pull-request-actions.json").exists());
+    assert_no_action_sidecars(dir.path());
+
+    let interrupted = tempfile::tempdir().unwrap();
+    let path = interrupted.path().join("pull-request-actions.json");
+    seed_live_operation(&path);
+    let before = std::fs::read(&path).unwrap();
+    let svc = openspec_app::AppService::bootstrap(interrupted.path().to_path_buf());
+    let app = specforge_web::router(svc);
+    assert_every_review_action_forbidden(&app, "localhost:4317", None, "Origin").await;
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "a refused review action normalised an interrupted operation"
+    );
+    assert_no_action_sidecars(interrupted.path());
+}
+
+/// A cross-origin page is still turned away by the authority guard, review
+/// command or not: the boundary's "a present `Origin`" means one the guard
+/// accepted.
+#[tokio::test]
+async fn a_cross_origin_review_action_is_refused_by_the_guard() {
+    let (app, _svc, dir) = router_and_service();
+    for (command, args) in every_review_command() {
+        let body = format!(r#"{{"command":"{command}","args":{args}}}"#);
+        let res = app
+            .clone()
+            .oneshot(invoke_request_as(
+                "localhost:4317",
+                Some("http://evil.example"),
+                None,
+                &body,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{command}");
+    }
+    assert!(!dir.path().join("pull-request-actions.json").exists());
+}
+
+/// A draft in the action store, as a review started in the desktop app leaves
+/// one, with prose in its summary.
+fn seed_draft(svc: &openspec_app::AppService, revision: u64) -> openspec_app::ReviewDraft {
+    use openspec_app::review_action_store::reference_key;
+    use openspec_app::{
+        ActionAuthorisationStamp, ActionDraft, CommitBasis, PullRequestProvider,
+        PullRequestReference, ReviewDecision, ReviewDraft,
+    };
+
+    let reference = PullRequestReference {
+        provider: PullRequestProvider::Github,
+        owner: "acme".to_string(),
+        repo: "api".to_string(),
+        number: 42,
+    };
+    let draft = ReviewDraft {
+        id: "draft-1".to_string(),
+        reference: reference.clone(),
+        revision,
+        basis: CommitBasis {
+            head: "0".repeat(40),
+            base: "1".repeat(40),
+        },
+        decision: ReviewDecision::Comment,
+        summary: "Private prose of the draft.".to_string(),
+        items: Vec::new(),
+    };
+    let stored = ActionDraft {
+        draft: draft.clone(),
+        stamp: ActionAuthorisationStamp {
+            fingerprint: "f".repeat(64),
+            actor: "U_viewer".to_string(),
+        },
+    };
+    svc.action_store
+        .transact(|documents| {
+            documents.drafts.insert(reference_key(&reference), stored);
+            ((), true)
+        })
+        .expect("the draft is stored");
+    draft
+}
+
+/// `web-ui`: structured refusals in the error envelope. The composer depends
+/// on the refusal itself, so a review command the service refuses is answered
+/// 422 with `{ error, refusal }`: a revision conflict carries the current
+/// draft in `refusal`, in the wire shape the desktop command rejects with, and
+/// only words in `error`. Malformed arguments keep the plain envelope.
+#[tokio::test]
+async fn a_refused_review_command_carries_its_structured_refusal() {
+    let (app, svc, _dir) = router_and_service();
+    let draft = seed_draft(&svc, 3);
+    let host = "localhost:4317";
+    let origin = Some("http://localhost:4317");
+    let reference = r#"{"provider":"github","owner":"acme","repo":"api","number":42}"#;
+
+    // The state read shows the draft the desktop left, to a tab.
+    let (status, body) = invoke_as(
+        &app,
+        host,
+        origin,
+        None,
+        "get_review_action_state",
+        &format!(r#"{{"reference":{reference}}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["draft"], serde_json::to_value(&draft).unwrap());
+
+    // Freezing a revision that has moved on: nothing is held, and the
+    // conflict hands back the current draft.
+    let (status, body) = invoke_as(
+        &app,
+        host,
+        origin,
+        None,
+        "prepare_review_submission",
+        &format!(r#"{{"reference":{reference},"expectedRevision":2}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body["refusal"],
+        serde_json::json!({
+            "kind": "staleRevision",
+            "current": serde_json::to_value(&draft).unwrap(),
+        })
+    );
+    assert_eq!(body["refusal"]["current"]["revision"], 3);
+    let error = body["error"].as_str().expect("the refusal is worded");
+    assert!(!error.is_empty());
+    assert!(!error.contains("Private prose"), "{error}");
+    assert_eq!(
+        body.as_object().unwrap().len(),
+        2,
+        "exactly `error` and `refusal`: {body}"
+    );
+
+    // An authorisation refusal is structured too: this host lists no such
+    // pull request, so the gate blocks the edit with its reason.
+    let (status, body) = invoke_as(
+        &app,
+        host,
+        origin,
+        None,
+        "edit_review_draft",
+        &format!(
+            r#"{{"reference":{reference},"expectedRevision":3,"decision":"approve","items":[]}}"#
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["refusal"]["kind"], "blocked");
+    assert!(body["refusal"]["reason"].is_string(), "{body}");
+
+    // Malformed arguments are not a refusal by the service.
+    let (status, body) = invoke_as(
+        &app,
+        host,
+        origin,
+        None,
+        "prepare_review_submission",
+        &format!(r#"{{"reference":{reference}}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("invalid arguments: "));
+    assert!(body.get("refusal").is_none(), "{body}");
+
+    // None of it changed the draft.
+    assert_eq!(
+        svc.action_store
+            .draft(&draft.reference)
+            .unwrap()
+            .unwrap()
+            .draft,
+        draft
+    );
+}
+
+/// A journal left by a run that crashed mid-write: one operation in a live
+/// phase. A review-action state read would normalise it to `paused`, rewrite
+/// the file and take the operation's execution lock (creating its sidecar).
 fn seed_live_operation(path: &std::path::Path) {
     use openspec_app::{
         ActionAuthorisationStamp, ActionOperation, CommitBasis, OperationPhase,
@@ -1594,7 +2200,8 @@ fn seed_live_operation(path: &std::path::Path) {
 }
 
 /// An operation-execution lock file is the observable trace of normalising or
-/// reconciling an operation; the web server must never create one.
+/// reconciling an operation; the web server creates one only while answering
+/// a review command, never by starting, streaming or refusing.
 fn assert_no_action_sidecars(dir: &std::path::Path) {
     let names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
@@ -1605,11 +2212,12 @@ fn assert_no_action_sidecars(dir: &std::path::Path) {
 }
 
 /// `pull-request-actions`: *Interrupted Operations Reconcile Without Automatic
-/// Mutation* — "The browser server and terminal frontend SHALL not open,
-/// normalise or request action state" — and *Review Action State Synchronises
-/// Only Native Windows*. Starting the web server and opening its event stream
-/// creates no journal; an interrupted desktop run's journal stays byte-for-byte
-/// as it was, with no execution sidecar.
+/// Mutation* and *Review Action State Synchronises Every Review Surface*.
+/// Starting the web server and opening its event stream — which now
+/// subscribes to the review-action broadcast — opens, normalises and requests
+/// no action state: no journal is created, and an interrupted run's journal
+/// stays byte-for-byte as it was, with no execution sidecar. Only a review
+/// command the boundary admits reads action state.
 #[tokio::test]
 async fn starting_the_web_server_opens_and_normalises_no_action_journal() {
     // A fresh configuration directory: the server never creates the journal.
@@ -1642,31 +2250,84 @@ async fn starting_the_web_server_opens_and_normalises_no_action_journal() {
     drop(body);
 }
 
-/// The review-action broadcast stays outside the web transport: neither the
-/// server's wiring (`lib.rs`) nor its event stream (`sse.rs`) may name the
-/// action subscription, its invalidation type, its channel or the desktop
-/// event name (`pull-request-actions`: *Review Action State Synchronises Only
-/// Native Windows*; `web-ui`: *Event Transport Reproduces the Frontend Event
-/// Contract*). The behavioural test above pins today's invalidation; this keeps
-/// a subscription from being added beside it. Test code may name them, so the
-/// scan stops at each file's test module.
+/// The browser skin's provider-write surface is one file. Every review-action
+/// service method is called from `review.rs` alone, behind its boundary: the
+/// command table (`dispatch.rs`), the server's wiring (`lib.rs`) and the event
+/// stream (`sse.rs`) call none of them, so no second path can reach a draft,
+/// a freeze or an operation without the allowlist and the `Origin` check
+/// (`pull-request-actions`: *Browser Review Actions Hold to the Trusted
+/// Boundary*). The event stream's part is the subscription alone, mapped
+/// through the shared envelope (*Review Action State Synchronises Every Review
+/// Surface*). Test code may name them, so the scan stops at each file's test
+/// module.
 #[test]
-fn the_web_transport_never_subscribes_to_review_actions() {
+fn review_action_service_calls_live_in_the_review_module_alone() {
+    const SERVICE_CALLS: [&str; 10] = [
+        ".review_action_state(",
+        ".create_review_draft(",
+        ".edit_review_draft(",
+        ".recover_review_draft_stale_basis(",
+        ".start_review_draft_over(",
+        ".freeze_review_draft(",
+        ".submit_review_confirmation(",
+        ".accept_review_confirmation(",
+        ".resume_review_operation(",
+        ".abandon_review_operation(",
+    ];
+    let production = |source: &'static str| source.split("mod tests").next().unwrap_or(source);
+
     for (file, source) in [
+        ("dispatch.rs", include_str!("../src/dispatch.rs")),
         ("lib.rs", include_str!("../src/lib.rs")),
         ("sse.rs", include_str!("../src/sse.rs")),
+        ("main.rs", include_str!("../src/main.rs")),
     ] {
-        let production = source.split("mod tests").next().unwrap_or(source);
-        for forbidden in [
-            "subscribe_action_notices",
-            "ActionInvalidation",
-            "EVENT_REVIEW_ACTION_CHANGED",
-            "action_notices",
-        ] {
+        for call in SERVICE_CALLS {
             assert!(
-                !production.contains(forbidden),
-                "{file} names `{forbidden}` outside its tests"
+                !production(source).contains(call),
+                "{file} calls `{call}` outside review.rs"
             );
         }
+        // Nor the store those methods guard, which is a public field of the
+        // service: reading a draft through it would skip the boundary too.
+        assert!(
+            !production(source).contains(".action_store"),
+            "{file} reaches the action store outside review.rs"
+        );
+        // Only the event stream hears the review-action broadcast.
+        assert_eq!(
+            production(source).contains(".subscribe_action_notices("),
+            file == "sse.rs",
+            "{file} and the review-action broadcast"
+        );
     }
+
+    // And the review module does make them, so the scan above is looking for
+    // the right spellings. `accept_review_confirmation` is the service's own
+    // inner step; nothing on this transport calls it directly.
+    let review = production(include_str!("../src/review.rs"));
+    for call in SERVICE_CALLS {
+        assert_eq!(
+            review.contains(call),
+            call != ".accept_review_confirmation(",
+            "review.rs and `{call}`"
+        );
+    }
+
+    // The handler reaches the review module before the command table.
+    let lib = production(include_str!("../src/lib.rs"));
+    let review_at = lib
+        .find("review::invoke(")
+        .expect("the invoke handler consults review.rs");
+    let dispatch_at = lib
+        .find("dispatch::dispatch(")
+        .expect("the invoke handler falls back to the command table");
+    assert!(review_at < dispatch_at);
+
+    // The stream subscribes to the action broadcast and emits through the
+    // shared envelope, never a name or payload of its own.
+    let sse = production(include_str!("../src/sse.rs"));
+    assert!(sse.contains("subscribe_action_notices()"));
+    assert!(sse.contains("action_envelope(&invalidation)"));
+    assert!(!sse.contains("\"review-action-changed\""));
 }

@@ -211,8 +211,9 @@ function WebAccessSection() {
                                 server — no SSH tunnel. The server is never bound to a non-loopback
                                 interface. While GitHub or BitBucket pull requests are turned on and
                                 no logins are listed, every device on your tailnet can read the listed
-                                pull requests' changed files, conversations and checks, read with this
-                                computer's credentials — list logins to restrict that.
+                                pull requests' changed files, conversations and checks, and post
+                                reviews on them, with this computer's credentials — list logins to
+                                restrict that.
                             </>
                         }
                         error={tailscaleError}

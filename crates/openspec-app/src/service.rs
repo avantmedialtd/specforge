@@ -585,9 +585,9 @@ pub struct AppService {
     /// [`Self::subscribe_notices`].
     notices: broadcast::Sender<ServiceNotice>,
     /// The review-action invalidation broadcast: a separate channel, not a
-    /// [`ServiceNotice`] and never on `events.rs`'s transports, that only
-    /// native windows hear. Each invalidation carries the canonical
-    /// reference plus a revision or phase — nothing else. See
+    /// [`ServiceNotice`], that the desktop's review windows and every served
+    /// tab hear. Each invalidation carries the canonical reference plus a
+    /// revision or phase — nothing else. See
     /// [`Self::subscribe_action_notices`].
     action_notices: broadcast::Sender<review_actions::ActionInvalidation>,
     /// Per-repository cache of mined [`openspec_core::ChangeLifecycle`] data
@@ -938,14 +938,14 @@ impl AppService {
     }
 
     /// Subscribe to the review-action invalidation broadcast: the channel
-    /// only desktop review-action windows hear
-    /// (`pull-request-actions`: *Review Action State Synchronises Only
-    /// Native Windows*). Deliberately not a [`ServiceNotice`] and not
-    /// carried on any `events.rs` transport — the web server neither
-    /// subscribes to it nor exposes it, there being no action command on
-    /// any served surface at all, and the terminal starts neither an
-    /// action client nor an action UI. Each invalidation carries only the
-    /// canonical reference plus a revision or phase, enough for a native
+    /// the desktop's review-action windows and the web server's event
+    /// stream hear, each mapping it through
+    /// [`crate::events::action_envelope`] (`pull-request-actions`: *Review
+    /// Action State Synchronises Every Review Surface*). Deliberately not a
+    /// [`ServiceNotice`], so the desktop can forward it only to the windows
+    /// that show review state; the terminal starts neither an action client
+    /// nor an action UI and never subscribes. Each invalidation carries only
+    /// the canonical reference plus a revision or phase, enough for a
     /// re-read and nothing more.
     pub fn subscribe_action_notices(
         &self,
@@ -963,9 +963,9 @@ impl AppService {
     }
 
     /// Raise one review-action invalidation on the action broadcast, after
-    /// the store transaction it answers has committed: every native window
-    /// subscribed re-reads that pull request's action state, and nothing
-    /// else sees it. With nobody subscribed it goes nowhere, which is not
+    /// the store transaction it answers has committed: every subscribed
+    /// window or served tab re-reads that pull request's action state, and
+    /// nothing else sees it. With nobody subscribed it goes nowhere, which is not
     /// an error. Never called for a refused mutation — a refusal changed
     /// no state, so no reader is stale.
     fn notify_action(&self, invalidation: review_actions::ActionInvalidation) {
@@ -1891,11 +1891,11 @@ impl AppService {
         })
     }
 
-    /// One pull request's review-action state as the native windows read it
-    /// (`pull-request-actions`: *Review Action State Synchronises Only Native
-    /// Windows*): the current draft, the five capabilities current state
-    /// offers, the one structured reason boundaries block for, and the
-    /// unfinished or last operation.
+    /// One pull request's review-action state as a review composer reads it,
+    /// in a desktop window or a served tab (`pull-request-actions`: *Review
+    /// Action State Synchronises Every Review Surface*): the current draft,
+    /// the five capabilities current state offers, the one structured reason
+    /// boundaries block for, and the unfinished or last operation.
     ///
     /// A damaged `pull-request-actions.json` is not an error here: it is
     /// reported as `actionStoreCorrupt` so a window can word it, and nothing

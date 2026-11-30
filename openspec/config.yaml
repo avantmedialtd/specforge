@@ -6,9 +6,9 @@ schema: spec-driven
 context: |
   SpecForge follows OpenSpec changes across repositories and worktrees, from
   proposal to pull request, through a Tauri 2 desktop app, a terminal UI and a
-  local web server. It never changes local work or git state; only the native
-  desktop app posts a pull-request review, and only after explicit confirmation;
-  the browser skin and terminal do not post reviews; and it never merges. This
+  local web server. It never changes local work or git state; the desktop app
+  and the browser skin post a pull-request review, and only after explicit
+  confirmation; the terminal does not post reviews; and it never merges. This
   repo dogfoods OpenSpec (active changes in openspec/changes/<id>/, archive in
   openspec/changes/archive/, capability specs in openspec/specs/<capability>/spec.md).
 

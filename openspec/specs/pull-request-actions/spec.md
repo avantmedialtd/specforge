@@ -1,35 +1,9 @@
 # pull-request-actions Specification
 
 ## Purpose
-Lets a reviewer prepare and submit a pull-request review — a summary, single-line inline comments, replies to existing threads and a Comment, Approve or Request changes decision — to GitHub or BitBucket from the native desktop application only. A durable draft holds the review until one exact revision is frozen by an operating-system confirmation; its submission runs as a journalled operation that writes each step once, reconciles any write it cannot prove, and resumes or abandons only on the reviewer's explicit action. Every boundary re-checks the current credential, actor, listing and commits, and the browser skin and terminal stay unable to write to a provider.
+Lets a reviewer prepare and submit a pull-request review — a summary, single-line inline comments, replies to existing threads and a Comment, Approve or Request changes decision — to GitHub or BitBucket from the native desktop application or the browser skin. A durable draft holds the review until one exact revision is frozen and confirmed, by an operating-system confirmation on the desktop and by a confirmation in the page in the browser; its submission runs as a journalled operation that writes each step once, reconciles any write it cannot prove, and resumes or abandons only on the reviewer's explicit action. Every boundary re-checks the current credential, actor, listing and commits, the browser skin's review actions hold to the server's trusted boundary, and the terminal stays unable to write to a provider.
 
 ## Requirements
-### Requirement: Desktop-Only Pull-Request Reviews
-
-The native desktop application SHALL let a reviewer prepare and submit a pull-request review. One review SHALL contain:
-
-- an optional summary;
-- zero or more comments on one current diff line;
-- zero or more replies to existing review threads; and
-- one explicit decision: Comment, Approve or Request changes, subject to the current pull request's capabilities.
-
-The center-pane and detached-window presentations of a pull request SHALL offer the same review actions. The browser skin and terminal frontend SHALL offer no review composer and no operation that writes to a provider. SpecForge SHALL expose no review action that merges, closes or declines a pull request, resolves or reopens a thread, creates a multiline range or first-class structured suggestion item, or changes repository content or git state. User-authored comment Markdown remains opaque prose and SHALL NOT be rewritten or censored merely because a provider may render some Markdown sequence specially.
-
-#### Scenario: Both native pull-request presentations can review
-
-- **WHEN** an actionable pull request is shown in the native main window and in its native pull-request window
-- **THEN** both presentations offer the same draft and review controls
-- **AND** an edit in either presentation reaches the other through the shared application service
-
-#### Scenario: Browser and terminal remain provider-read-only
-
-- **WHEN** the same pull request is opened in the browser skin, or the terminal frontend is used
-- **THEN** neither frontend offers a review composer or a provider-write operation
-
-#### Scenario: No merge action exists
-
-- **WHEN** every pull-request review action is inspected
-- **THEN** none can merge, decline or close the pull request, change a branch, resolve or reopen a thread, or modify local work
 
 ### Requirement: Durable Review Drafts Use Optimistic Revisions
 
@@ -41,7 +15,7 @@ An operation's persisted phase SHALL be `running`, `attempting`, `reconciling`, 
 
 Every draft mutation SHALL include the revision the caller read. Every read-modify-write SHALL take an inter-process lock across re-reading the action file, checking the expected revision or operation invariant, and atomically replacing the file. A mutation SHALL apply only when that expected revision is current and SHALL increment the revision exactly once. A revision conflict SHALL change nothing and SHALL return enough non-secret state for the caller to re-read. Before any journal transition can permit a provider mutation, the replacement file and its parent-directory entry SHALL cross the platform's durability barrier; a failed write or flush SHALL send no provider mutation.
 
-Because the same file is also the idempotency journal, damaged input SHALL be preserved and SHALL block every draft or operation mutation as `actionStoreCorrupt`. The service SHALL NOT replace it with an empty model or send a provider mutation until the file has been repaired or explicitly removed outside the action API. Starting the browser server or terminal frontend SHALL neither open nor normalise this store; native action initialisation is the boundary that loads it.
+Because the same file is also the idempotency journal, damaged input SHALL be preserved and SHALL block every draft or operation mutation as `actionStoreCorrupt`. The service SHALL NOT replace it with an empty model or send a provider mutation until the file has been repaired or explicitly removed outside the action API. Starting the desktop app, the browser server or the terminal frontend SHALL neither open nor normalise this store; the first review-action command, from the desktop app or the browser skin, is the boundary that loads it, and the terminal frontend SHALL never load it.
 
 Each operation SHALL also have an execution lock that serialises work within one process and between processes. A caller SHALL acquire it before first persisting the operation as `running`, before read-only provider reconciliation, and before Resume or Abandon, and SHALL hold it across that activity's provider requests and journal transitions. Every action-store transaction for such activity SHALL be nested inside the execution lock; no path SHALL acquire them in the opposite order. A settings lock SHALL never be acquired while an action-store lock is held: a current-state gate that needs durable credential state SHALL complete that read before the short action-store transaction, and every provider request SHALL repeat the credential gate after the journal transition that precedes it. A caller that cannot acquire the execution lock non-blockingly SHALL only expose the live in-flight phase and SHALL neither normalise, reconcile, resume nor abandon it. A caller MAY change a persisted `running`, `attempting` or `reconciling` phase to paused only while holding the execution lock, thereby proving that no other live runner owns the operation.
 
@@ -70,7 +44,7 @@ Each operation SHALL also have an execution lock that serialises work within one
 
 #### Scenario: Corrupt action state fails closed
 
-- **WHEN** native action initialisation finds a damaged `pull-request-actions.json`
+- **WHEN** the first review-action command, from the desktop app or the browser skin, finds a damaged `pull-request-actions.json`
 - **THEN** the damaged file is preserved and review actions report `actionStoreCorrupt`
 - **AND** no empty replacement, operation journal or provider request is created
 
@@ -100,7 +74,7 @@ Each operation SHALL also have an execution lock that serialises work within one
 
 ### Requirement: Draft Items and Decisions Are Explicit and Valid
 
-A present summary and every inline-comment or reply body SHALL be stored exactly as the reviewer entered it and SHALL be rejected when it is empty after whitespace is ignored. Each body SHALL be at most 30 KiB (30 × 1024 bytes) when UTF-8 encoded, excluding SpecForge's temporary reconciliation marker, and one draft SHALL contain at most 100 comment/reply items in total. An inline comment SHALL identify exactly one current diff-file identity (its new path, or its old path when deleted), old/new side and current line in the draft's cached commit basis. A reply SHALL identify an existing provider thread/comment that the current detail reports as replyable. This slice SHALL accept no start line, multiline range or structured suggestion item; bodies remain opaque Markdown as *Desktop-Only Pull-Request Reviews* requires.
+A present summary and every inline-comment or reply body SHALL be stored exactly as the reviewer entered it and SHALL be rejected when it is empty after whitespace is ignored. Each body SHALL be at most 30 KiB (30 × 1024 bytes) when UTF-8 encoded, excluding SpecForge's temporary reconciliation marker, and one draft SHALL contain at most 100 comment/reply items in total. An inline comment SHALL identify exactly one current diff-file identity (its new path, or its old path when deleted), old/new side and current line in the draft's cached commit basis. A reply SHALL identify an existing provider thread/comment that the current detail reports as replyable. This slice SHALL accept no start line, multiline range or structured suggestion item; bodies remain opaque Markdown as *Pull-Request Reviews in the Desktop App and the Browser Skin* requires.
 
 The service SHALL return provider-neutral capabilities for Comment, Approve, Request changes, inline comment and reply, each either available or unavailable with a reason, and SHALL validate the selected operation against them rather than trusting hidden or disabled controls. Comment SHALL require at least one non-empty summary or item. Approve SHALL permit an otherwise empty review. Request changes SHALL require at least one non-empty summary or item.
 
@@ -199,11 +173,15 @@ A fenced draft SHALL remain readable but SHALL NOT adopt a new credential or act
 
 ### Requirement: Native Confirmation Freezes One Exact Draft Revision
 
-The initial submission path SHALL exist only as a native Tauri command. It SHALL validate and freeze the caller's expected draft revision as a private native value before showing an operating-system confirmation. The confirmation SHALL name the provider, repository, pull-request number, decision, whether a summary is present, the number of inline comments and replies, and that edits made to the draft after it opened will not be included. It SHALL NOT show the revision number, which belongs to the operation journal rather than the reviewer.
+In the desktop app the initial submission path SHALL exist only as a native Tauri command. It SHALL validate and freeze the caller's expected draft revision as a private native value before showing an operating-system confirmation. The confirmation SHALL name the provider, repository, pull-request number, decision, whether a summary is present, the number of inline comments and replies, and that edits made to the draft after it opened will not be included. It SHALL NOT show the revision number, which belongs to the operation journal rather than the reviewer.
 
-Cancelling or dismissing the confirmation SHALL create no operation journal and send no provider mutation. Accepting it SHALL allocate the operation id and acquire that operation's execution lock first. While holding it, acceptance SHALL repeat current authorisation, releasing any settings lock before it takes the action-store lock. It SHALL then atomically verify that the current draft still has the frozen draft's UUID, that the frozen revision has not already been confirmed, and that the canonical pull request has no other unfinished operation. A later revision of that same draft UUID SHALL not invalidate the frozen value, but a Start over replacement SHALL. Acceptance SHALL durably persist an operation in its `running` phase containing the complete frozen revision before the first provider mutation; the mandatory pre-request gate SHALL catch a credential or provider-state change that occurs after acceptance's authorisation read. At most one unfinished operation SHALL exist for a canonical pull request, and a draft revision SHALL belong to at most one operation. Every mutation in that operation SHALL use the frozen content and order; a later draft revision SHALL NOT alter it. Draft edits MAY continue while the frozen operation runs, but submitting their newer revision SHALL wait until the older operation is submitted or abandoned and SHALL require a new freeze and confirmation.
+In the browser skin the initial submission path SHALL be three commands that exist on the web transport alone. `prepare_review_submission` SHALL validate and freeze the caller's expected draft revision as the native command does, hold the frozen value in the web server's memory under a fresh random id, and answer that id and the confirmation's text and nothing else. The text SHALL be the words the operating-system confirmation shows, produced by one function in the application layer that both transports call. The page SHALL show that text in place of its Submit control, with a Submit review action and a Cancel action, and SHALL keep the draft form locked until the reviewer answers. `confirm_review_submission` SHALL take the freeze held under its id out of the server, so that an id is accepted at most once, and SHALL run the acceptance below on it; an unknown, used or expired id SHALL be refused with a plain error and SHALL send nothing. `cancel_review_submission` SHALL drop the freeze held under its id and SHALL succeed whether or not one was held. The frozen draft and its prose SHALL NOT cross the wire in either direction.
 
-An interrupted operation that was already confirmed SHALL require an explicit native Resume action before another mutation. Resume SHALL re-authorise the unchanged frozen operation but SHALL NOT silently substitute the current draft or create a new confirmation for different content.
+The web server SHALL hold at most one freeze per canonical pull request, a later prepare for the same pull request replacing the earlier one; at most 32 freezes in all, the oldest being dropped for a new one; and each freeze for at most 10 minutes. A held freeze is transport state: it SHALL NOT be persisted and SHALL NOT outlive the server process.
+
+Cancelling or dismissing the confirmation, or letting a browser confirmation expire or be replaced, SHALL create no operation journal and send no provider mutation. Accepting it, natively or through `confirm_review_submission`, SHALL allocate the operation id and acquire that operation's execution lock first. While holding it, acceptance SHALL repeat current authorisation, releasing any settings lock before it takes the action-store lock. It SHALL then atomically verify that the current draft still has the frozen draft's UUID, that the frozen revision has not already been confirmed, and that the canonical pull request has no other unfinished operation. A later revision of that same draft UUID SHALL not invalidate the frozen value, but a Start over replacement SHALL. Acceptance SHALL durably persist an operation in its `running` phase containing the complete frozen revision before the first provider mutation; the mandatory pre-request gate SHALL catch a credential or provider-state change that occurs after acceptance's authorisation read. At most one unfinished operation SHALL exist for a canonical pull request, and a draft revision SHALL belong to at most one operation. Every mutation in that operation SHALL use the frozen content and order; a later draft revision SHALL NOT alter it. Draft edits MAY continue while the frozen operation runs, but submitting their newer revision SHALL wait until the older operation is submitted or abandoned and SHALL require a new freeze and confirmation.
+
+An interrupted operation that was already confirmed SHALL require an explicit Resume action, in the desktop app or the browser skin, before another mutation. Resume SHALL re-authorise the unchanged frozen operation but SHALL NOT silently substitute the current draft or create a new confirmation for different content.
 
 #### Scenario: Cancelling writes nothing
 
@@ -240,6 +218,42 @@ An interrupted operation that was already confirmed SHALL require an explicit na
 - **WHEN** revision 12 has an unfinished operation and another window edits the draft to revision 13
 - **THEN** revision 13 remains editable but cannot start another operation yet
 - **AND** it can be confirmed only after the revision-12 operation is submitted or abandoned
+
+#### Scenario: Accepting in the browser posts exactly the frozen revision
+
+- **WHEN** a browser prepares revision 12, the page shows the confirmation's text, and the reviewer chooses Submit review
+- **THEN** `confirm_review_submission` persists and runs an operation holding exactly revision 12
+- **AND** the acceptance ran the same authorisation, draft-UUID, unclaimed-revision and unfinished-operation checks as a native acceptance
+
+#### Scenario: Preparing answers an id and the confirmation's words only
+
+- **WHEN** `prepare_review_submission` freezes a draft holding a summary and two inline comments
+- **THEN** its answer holds the confirmation id and the text the operating-system confirmation would show
+- **AND** it holds no summary, comment or reply body, and no revision number
+
+#### Scenario: Cancelling or letting a browser confirmation expire writes nothing
+
+- **WHEN** the reviewer chooses Cancel in the page, or ten minutes pass without an answer
+- **THEN** no operation journal is created and no provider mutation is sent
+- **AND** confirming that id afterwards is refused
+
+#### Scenario: A confirmation id is accepted once
+
+- **WHEN** `confirm_review_submission` is sent twice with the same id
+- **THEN** the first runs the acceptance and the second is refused before any journal or provider mutation
+- **AND** an id the server never issued is refused in the same way
+
+#### Scenario: A later edit cannot change what a browser confirmation posts
+
+- **WHEN** a browser prepares revision 12, another window or tab stores revision 13, and the reviewer then chooses Submit review
+- **THEN** the operation submits exactly revision 12
+- **AND** revision 13 can be submitted only after a new prepare and confirmation
+
+#### Scenario: A new prepare replaces the pull request's earlier freeze
+
+- **WHEN** a second `prepare_review_submission` for the same pull request is answered before the first confirmation was accepted
+- **THEN** the first confirmation's id is refused
+- **AND** only the second freeze can be confirmed
 
 ### Requirement: GitHub Submission Owns a Commit-Pinned Pending Review
 
@@ -337,17 +351,17 @@ Every confirmed write SHALL remain confirmed. A later failure SHALL produce a du
 
 ### Requirement: Interrupted Operations Reconcile Without Automatic Mutation
 
-An operation persisted as running, attempting or reconciling when the native action store is opened SHALL be exposed as paused only after the opener acquires its execution lock non-blockingly, proving no live process still owns the run. If the lock is held, the operation SHALL remain exposed in its live phase and that process SHALL not normalise, reconcile, resume or abandon it. The browser server and terminal frontend SHALL not open, normalise or request action state.
+An operation persisted as running, attempting or reconciling when the action store is opened SHALL be exposed as paused only after the opener acquires its execution lock non-blockingly, proving no live process still owns the run. If the lock is held, the operation SHALL remain exposed in its live phase and that process SHALL not normalise, reconcile, resume or abandon it. The terminal frontend SHALL not open, normalise or request action state, and the browser server SHALL do so only to answer a review-action command inside the boundary of *Browser Review Actions Hold to the Trusted Boundary*.
 
-When native action state is requested and provider reconciliation is needed, the service SHALL first acquire and hold the operation's execution lock non-blockingly across the bounded provider reads and resulting journal transitions. Those reads SHALL require the provider still enabled, the canonical pull request still listed, the current snapshot to have been read under the freshly resolved environment/secure credential fingerprint, and that fingerprint and the snapshot actor to equal the operation stamp. They SHALL not require unchanged commits or decision capability, because their purpose includes classifying a write that raced a push or later capability change. They SHALL NOT trigger a provider mutation or move the operation into `running`.
+When action state is requested and provider reconciliation is needed, the service SHALL first acquire and hold the operation's execution lock non-blockingly across the bounded provider reads and resulting journal transitions. Those reads SHALL require the provider still enabled, the canonical pull request still listed, the current snapshot to have been read under the freshly resolved environment/secure credential fingerprint, and that fingerprint and the snapshot actor to equal the operation stamp. They SHALL not require unchanged commits or decision capability, because their purpose includes classifying a write that raced a push or later capability change. They SHALL NOT trigger a provider mutation or move the operation into `running`.
 
-Only an explicit desktop Resume or Abandon action SHALL permit another provider mutation. Either action SHALL acquire and hold the operation's execution lock non-blockingly, re-read the operation under the nested action-store lock, and release that store lock before any durable-credential authorisation read. Resume SHALL be available only when the first unresolved ledger step is eligible for another attempt; it SHALL repeat current authorisation, durably persist its transition before writing, skip every confirmed ledger entry and stop at the first unresolved step. When a read cannot prove whether an attempted write landed, the operation SHALL remain paused and SHALL NOT infer absence. Abandon SHALL preserve the receipt of every confirmed or uncertain provider effect. When provider cleanup is not currently authorised, its result is uncertain or GitHub content is foreign, Abandon SHALL still make the local terminal transition, SHALL identify the provider state that may require manual handling and SHALL send no further cleanup mutation.
+Only an explicit Resume or Abandon action, in the desktop app or the browser skin, SHALL permit another provider mutation. Either action SHALL acquire and hold the operation's execution lock non-blockingly, re-read the operation under the nested action-store lock, and release that store lock before any durable-credential authorisation read. Resume SHALL be available only when the first unresolved ledger step is eligible for another attempt; it SHALL repeat current authorisation, durably persist its transition before writing, skip every confirmed ledger entry and stop at the first unresolved step. When a read cannot prove whether an attempted write landed, the operation SHALL remain paused and SHALL NOT infer absence. Abandon SHALL preserve the receipt of every confirmed or uncertain provider effect. When provider cleanup is not currently authorised, its result is uncertain or GitHub content is foreign, Abandon SHALL still make the local terminal transition, SHALL identify the provider state that may require manual handling and SHALL send no further cleanup mutation.
 
 After a completed submission, the service SHALL invalidate the affected cached detail, arrange an ordinary provider read, and publish action state as submitted. Submitted conversation and threads SHALL then return through the same pull-request detail model as provider content created outside SpecForge.
 
 The durable transition that records the submission SHALL, in the same write, take what it posted out of the current draft when that draft still has the frozen draft's UUID: every item it holds exactly as frozen, the summary when it is still the frozen one, and the decision, reset to Comment, when it is still the frozen one. Content added or edited after the freeze SHALL stay for a later submission, and a draft that Start over put in place SHALL be left untouched. When the draft changed it SHALL take one new revision and its invalidation SHALL be published. The cached detail SHALL be invalidated before any window is told of the submission.
 
-A native view that learns of a submission while open, in its own window or another, SHALL read the detail again under the freshness rule, and SHALL read action state again whenever a detail read lands, since action state answers from the cached detail that read replaces. Neither read SHALL send a provider mutation.
+A view that learns of a submission while open, in its own window or tab or another, SHALL read the detail again under the freshness rule, and SHALL read action state again whenever a detail read lands, since action state answers from the cached detail that read replaces. Neither read SHALL send a provider mutation.
 
 #### Scenario: Restart never resumes by itself
 
@@ -462,29 +476,6 @@ Every unplaced item SHALL be ineligible for submission until the reviewer explic
 - **THEN** its body and former target remain visible but ineligible for submission
 - **AND** it becomes eligible only after the reviewer explicitly chooses a current line or replyable thread
 
-### Requirement: Review Action State Synchronises Only Native Windows
-
-The application service SHALL publish review-action invalidations on a broadcast separate from cache events and `ServiceNotice`. Each invalidation SHALL carry only the canonical pull-request reference and the non-secret draft revision or operation phase. The Tauri shell SHALL forward this broadcast to native windows under its own event name. The web server SHALL neither subscribe to it nor expose it through SSE.
-
-The main and detached pull-request windows SHALL re-read action state after the event and SHALL show the same current draft revision, blocked reason, progress ledger, partial result, stale recovery state and submitted receipt. Draft prose SHALL NOT be carried in the event. A receiver that missed an event SHALL obtain current state on mount.
-
-#### Scenario: A detached-window edit reaches the main window
-
-- **WHEN** a reviewer stores an edit in a detached pull-request window
-- **THEN** the main window receives a native action invalidation for that pull request
-- **AND** it re-reads and shows the new revision
-
-#### Scenario: Served tabs receive no action event
-
-- **WHEN** a review operation advances while browser tabs are connected to the event stream
-- **THEN** no review-action event or draft content is sent through SSE
-
-#### Scenario: The event contains no prose
-
-- **WHEN** an action invalidation is inspected
-- **THEN** it contains a pull-request reference and revision or phase only
-- **AND** it contains no summary, comment, reply or credential-derived value
-
 ### Requirement: Application Commands Are Granted Per Window Kind
 
 The Tauri application manifest SHALL register every application command in the invoke handler: all 83 handlers that predate this capability and every review-action handler added by it. Once command ACL enforcement is active, capabilities SHALL grant commands by window kind rather than matching the main and reader windows together.
@@ -508,3 +499,109 @@ The main window SHALL receive the commands its complete application surface uses
 - **WHEN** a reader or image window invokes any review-action command directly
 - **THEN** Tauri refuses the invocation before the service method runs
 
+### Requirement: Pull-Request Reviews in the Desktop App and the Browser Skin
+
+The native desktop application and the browser skin SHALL let a reviewer prepare and submit a pull-request review, with the same contents and the same decisions. One review SHALL contain:
+
+- an optional summary;
+- zero or more comments on one current diff line;
+- zero or more replies to existing review threads; and
+- one explicit decision: Comment, Approve or Request changes, subject to the current pull request's capabilities.
+
+The center-pane and detached-window presentations of a pull request SHALL offer the same review actions, and so SHALL the browser skin, inside the boundary of *Browser Review Actions Hold to the Trusted Boundary*. The desktop app and the browser skin SHALL work on the one current draft of a pull request, through the shared application service and its action store. The terminal frontend SHALL offer no review composer and no operation that writes to a provider. SpecForge SHALL expose no review action that merges, closes or declines a pull request, resolves or reopens a thread, creates a multiline range or first-class structured suggestion item, or changes repository content or git state. User-authored comment Markdown remains opaque prose and SHALL NOT be rewritten or censored merely because a provider may render some Markdown sequence specially.
+
+#### Scenario: Both native pull-request presentations can review
+
+- **WHEN** an actionable pull request is shown in the native main window and in its native pull-request window
+- **THEN** both presentations offer the same draft and review controls
+- **AND** an edit in either presentation reaches the other through the shared application service
+
+#### Scenario: The browser skin can review
+
+- **WHEN** the same pull request is opened in the browser skin of a server bound to loopback
+- **THEN** it offers the draft and review controls the native presentations offer, with the same decisions
+- **AND** the draft it reads and edits is the draft the desktop app shows
+
+#### Scenario: The terminal offers no review action
+
+- **WHEN** the terminal frontend is used
+- **THEN** it offers no review composer and no provider-write operation
+- **AND** it reads no review-action state
+
+#### Scenario: No merge action exists
+
+- **WHEN** every pull-request review action is inspected
+- **THEN** none can merge, decline or close the pull request, change a branch, resolve or reopen a thread, or modify local work
+
+### Requirement: Review Action State Synchronises Every Review Surface
+
+The application service SHALL publish review-action invalidations on a broadcast separate from cache events and `ServiceNotice`. Each invalidation SHALL carry only the canonical pull-request reference and the non-secret draft revision or operation phase. The Tauri shell SHALL forward this broadcast to native windows, and the web server SHALL forward it to browser tabs over its event stream (see the *Event Transport Reproduces the Frontend Event Contract* requirement in the `web-ui` capability). Both SHALL use the one event name, `review-action-changed`, and the one payload the application layer defines for it. The terminal frontend SHALL NOT subscribe to it.
+
+The main and detached pull-request windows, and every browser tab showing the pull request, SHALL re-read action state after the event and SHALL show the same current draft revision, blocked reason, progress ledger, partial result, stale recovery state and submitted receipt. Draft prose SHALL NOT be carried in the event. A receiver that missed an event SHALL obtain current state on mount. The broadcast is per process: a surface served by another process SHALL obtain current state on its next read, and until then the optimistic revision SHALL refuse its stale write.
+
+#### Scenario: A detached-window edit reaches the main window
+
+- **WHEN** a reviewer stores an edit in a detached pull-request window
+- **THEN** the main window receives a native action invalidation for that pull request
+- **AND** it re-reads and shows the new revision
+
+#### Scenario: A desktop edit reaches a browser tab
+
+- **WHEN** a reviewer stores an edit in a native window while a tab served by that application's web server shows the same pull request
+- **THEN** the tab receives `review-action-changed` for that pull request over the event stream
+- **AND** it re-reads and shows the new revision
+
+#### Scenario: A browser edit reaches the native windows
+
+- **WHEN** a reviewer stores an edit in a browser tab served by the desktop app's web server
+- **THEN** the main and detached windows showing that pull request receive the native action invalidation
+- **AND** they re-read and show the new revision
+
+#### Scenario: The event contains no prose
+
+- **WHEN** an action invalidation is inspected
+- **THEN** it contains a pull-request reference and revision or phase only
+- **AND** it contains no summary, comment, reply or credential-derived value
+
+### Requirement: Browser Review Actions Hold to the Trusted Boundary
+
+The web server SHALL answer a review-action command, meaning any of the seven it shares with the desktop and the three submission commands of its own (see the *Command Transport Mirrors the In-Process Command Surface* requirement in the `web-ui` capability), only when both of the following hold:
+
+- the server is bound to the loopback interface, so that it validates request authorities against its allowlist (see the *Localhost Trust Boundary* requirement in the `web-ui` capability); and
+- the request carries an `Origin` header, which that validation has by then accepted.
+
+Any other review-action request SHALL be answered 403 with a plain error, before any application-service method runs and before the action store is opened. A server bound to a non-loopback interface accepts any authority and is unauthenticated, so it SHALL refuse every review-action command whatever the request carries. Browser reviewing SHALL have no switch: inside the boundary it is always offered, and no setting, flag or environment variable SHALL offer it outside.
+
+A server reached through Tailscale Serve is bound to loopback and is inside the boundary. A request bearing the trusted tailnet name SHALL be answered as a loopback request is, subject to the login allow-list when one is configured (see the *Tailscale Serve Access* requirement in the `web-ui` capability). The boundary is not authentication: every program on the serving machine that can reach the loopback port, and every login the allow-list admits, or every member of the tailnet when the list is empty, can review as the configured account.
+
+The boundary SHALL NOT replace any check of *Current State Authorises Every Draft and Submission Boundary*: a request inside it SHALL still pass that authorisation at every draft and submission boundary. Provider credentials SHALL be set and cleared in the desktop app alone, and the web transport SHALL expose no credential setter or clearer on any bind.
+
+#### Scenario: A loopback request with an accepted Origin is answered
+
+- **WHEN** the server is bound to loopback and a review-action request arrives with a loopback `Host` and `Origin`
+- **THEN** the command runs under the application service's own authorisation checks
+
+#### Scenario: A request without an Origin is refused
+
+- **WHEN** the server is bound to loopback and a review-action request arrives with no `Origin` header
+- **THEN** the server answers 403
+- **AND** no application-service method runs and the action store is not opened
+
+#### Scenario: A non-loopback bind refuses every review-action command
+
+- **WHEN** the standalone server is bound to a non-loopback interface and a request names any review-action command, with any `Origin`
+- **THEN** the server answers 403 before any application-service method runs
+- **AND** the action store is not opened or normalised, no draft is frozen and no provider request is created
+- **AND** the commands that server serves for reading still answer
+
+#### Scenario: Tailscale Serve is inside the boundary
+
+- **WHEN** Tailscale Serve support is enabled and a visitor the login allow-list admits sends a review-action request bearing the tailnet `Host` and `Origin`
+- **THEN** the command is answered as a loopback request's is
+- **AND** a visitor the allow-list does not admit is refused before the command is considered
+
+#### Scenario: Credentials stay with the desktop app
+
+- **WHEN** a browser sends a command request naming a provider credential setter or clearer, on a loopback or a non-loopback bind
+- **THEN** the server rejects it as unsupported
+- **AND** neither application settings nor the operating-system credential store changes

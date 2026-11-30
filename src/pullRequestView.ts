@@ -923,8 +923,8 @@ export interface FileSlotInputs {
     repliesByThread: ReadonlyMap<string, readonly PlacedReplyItem[]>
     /// Image files that link to their diff on the host once read.
     linked: ReadonlySet<string>
-    /// Whether every rendered line carries a comment affordance: a native
-    /// draft editor offers inline comments and the draft has room for one.
+    /// Whether every rendered line carries a comment affordance: the draft
+    /// editor offers inline comments and the draft has room for one.
     inlineAffordances: boolean
     /// The one line whose new-comment editor is open, if any, by file key,
     /// side and line.

@@ -53,9 +53,9 @@ const REPOSITORY_URL: &str = "https://github.com/avantmedialtd/specforge";
 fn credits_text() -> String {
     format!(
         "Follow OpenSpec changes from proposal to pull request, across your repositories.\n\n\
-         It never changes local work or git state. Only the native desktop app posts a \
-         pull-request review, and only after explicit confirmation; the browser skin and \
-         terminal do not post reviews. It never merges.\n\n\
+         It never changes local work or git state. The desktop app and the browser skin \
+         post a pull-request review, and only after explicit confirmation; the terminal \
+         does not post reviews. It never merges.\n\n\
          {REPOSITORY_URL}\nMIT License"
     )
 }
@@ -209,9 +209,11 @@ mod tests {
             "Follow OpenSpec changes from proposal to pull request, across your repositories.\n\n"
         ));
         assert!(credits.contains("never changes local work or git state"));
-        assert!(credits.contains("Only the native desktop app posts a pull-request review"));
-        assert!(credits.contains("only after explicit confirmation"));
-        assert!(credits.contains("the browser skin and terminal do not post reviews"));
+        assert!(credits.contains(
+            "The desktop app and the browser skin post a pull-request review, and only after \
+             explicit confirmation; the terminal does not post reviews"
+        ));
+        assert!(!credits.contains("Only the native desktop app"));
         assert!(credits.contains("It never merges."));
         assert!(credits.contains(REPOSITORY_URL));
         assert!(credits.ends_with("MIT License"));

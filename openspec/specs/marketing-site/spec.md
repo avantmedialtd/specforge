@@ -7,7 +7,9 @@ The SpecForge marketing site at `specforge.avantmedia.uk`, built from `site/` an
 It lives in this repository because its documentation pages describe this repository's artefacts — the dashboard, the commit graph, the terminal UI, `specforge-serve`, the settings surface, the quarantine incantations, the npm route and the platform matrix of every release bundle. Co-location is the point: a renamed flag or a new platform can be documented in the same change that introduces it. The site previously lived in the Avant Media studio monorepo, where it drifted for exactly that reason.
 
 Two properties are load-bearing and easy to break. The site names **no version number** anywhere, so it cannot go stale between releases — an e2e test fails the build if one appears. And `site/` is deliberately isolated from the desktop app: its own lockfile and `node_modules`, outside any workspace glob, with every command run from `site/` because the build plugins resolve paths from the working directory.
+
 ## Requirements
+
 ### Requirement: Site lives in this repository and serves its own domain
 
 The repository SHALL host the SpecForge marketing site at `site/`, a Vike application deployed to `https://specforge.avantmedia.uk`. It SHALL declare `<html lang="en">`, root every absolute URL in its rendered head at that origin, and SHALL NOT reference an Avant Media studio domain in any canonical, Open Graph, or sitemap URL.
@@ -94,9 +96,9 @@ The landing page's "One change, end to end" section SHALL follow a change throug
 
 ### Requirement: Read-only is framed as a design choice
 
-The site's dedicated safety section SHALL replace the obsolete blanket read-only claim with the precise design boundary: SpecForge never edits specs, never toggles task checkboxes, never changes local work or git state; only the native desktop app can post a pull-request review, and only after explicit native confirmation; the browser skin and terminal do not post reviews; and SpecForge never merges a pull request. It SHALL state that GitHub and BitBucket access remains off until configured and SHALL NOT imply that opening or publishing the browser skin grants provider-write authority.
+The site's dedicated safety section SHALL replace the obsolete blanket read-only claim with the precise design boundary: SpecForge never edits specs, never toggles task checkboxes, never changes local work or git state; the desktop app and the browser skin can post a pull-request review, each only after the reviewer explicitly confirms one frozen draft; the terminal does not post reviews; and SpecForge never merges a pull request. It SHALL state that GitHub and BitBucket access remains off until configured and SHALL state that a server published on a non-loopback address offers no review actions.
 
-The section SHALL frame these boundaries as deliberate design choices and SHALL NOT hedge them with "yet", "for now" or "v1 only". It SHALL not call the whole product read-only, because a confirmed native review is a provider write.
+The section SHALL frame these boundaries as deliberate design choices and SHALL NOT hedge them with "yet", "for now" or "v1 only". It SHALL not call the whole product read-only, because a confirmed review is a provider write.
 
 #### Scenario: The read-only section reads as intent, not limitation
 
@@ -108,8 +110,9 @@ The section SHALL frame these boundaries as deliberate design choices and SHALL 
 
 - **WHEN** the landing page's safety section renders
 - **THEN** it SHALL state that GitHub and BitBucket access remains off until configured
-- **AND** it SHALL state that only the native desktop app posts a review and only after explicit confirmation
-- **AND** it SHALL state that the browser skin and terminal never post one
+- **AND** it SHALL state that the desktop app and the browser skin post a review, and only after explicit confirmation of the exact draft
+- **AND** it SHALL state that the terminal never posts one
+- **AND** it SHALL state that a server published on a network address offers no review actions
 
 #### Scenario: The safety section covers local work and merges
 
@@ -427,4 +430,3 @@ so that a nameless control fails rather than passing silently.
 - **WHEN** the repository link's text alternative is removed
 - **THEN** the site's end-to-end suite SHALL fail rather than pass on the link's
   target alone
-

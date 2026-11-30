@@ -30,8 +30,20 @@ export class FakeEventSource {
     }
 }
 
-/// Answers one command: its result, or a promise of it.
+/// Answers one command: its result, or a promise of it. Throwing a
+/// `FakeFailure` answers a failed request; any other throw fails the fetch
+/// itself, as an unreachable server does.
 export type CommandHandler = (command: string, args: Record<string, unknown>) => unknown
+
+/// A failed request, thrown by a handler: the HTTP status and the JSON error
+/// envelope the server sends with it, `{ error }`, plus `refusal` for a
+/// refused review action.
+export class FakeFailure {
+    constructor(
+        readonly status: number,
+        readonly body: unknown,
+    ) {}
+}
 
 /// Installs the fake transport, with `IS_REACT_ACT_ENVIRONMENT` on; returns the
 /// commands seen and the function that restores the globals.
@@ -51,8 +63,13 @@ export function installFakeTransport(handler: CommandHandler): {
             args: Record<string, unknown>
         }
         calls.push(command)
-        const body: unknown = await handler(command, args)
-        return new Response(JSON.stringify(body ?? null), { status: 200 })
+        try {
+            const body: unknown = await handler(command, args)
+            return new Response(JSON.stringify(body ?? null), { status: 200 })
+        } catch (err) {
+            if (!(err instanceof FakeFailure)) { throw err }
+            return new Response(JSON.stringify(err.body), { status: err.status })
+        }
     }
     __resetEventStreamForTests()
     FakeEventSource.current = null

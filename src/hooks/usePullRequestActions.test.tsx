@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { act } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { installFakeDom, type FakeDocument } from "../testing/fakeDom"
-import { settle } from "../testing/fakeTransport"
+import { FakeEventSource, FakeFailure, installFakeTransport, settle } from "../testing/fakeTransport"
 import type {
     ActionInvalidation,
     PullRequestReference,
@@ -10,19 +10,21 @@ import type {
     ReviewCapability,
     ReviewDraft,
 } from "../types"
+import { blockedReasonText } from "../reviewActions"
 import {
     PullRequestActionsContext,
+    readFailureText,
     usePullRequestActions,
     useReviewActions,
     type PullRequestActions,
 } from "./usePullRequestActions"
 
-// `pull-request-actions`: *Review Action State Synchronises Only Native
-// Windows*, *Desktop-Only Pull-Request Reviews*. The real hook, rendered
-// through `react-dom/client` on the fake DOM against a fake Tauri shell: its
-// `invoke` answers `get_review_action_state`, and its `transformCallback`
-// hands back the action broadcast's listener so a test can emit an
-// invalidation exactly as the native shell forwards one.
+// `pull-request-actions`. The real hook, rendered through `react-dom/client`
+// on the fake DOM against a fake Tauri shell: its `invoke` answers
+// `get_review_action_state`, and its `transformCallback` hands back the action
+// broadcast's listener so a test can emit an invalidation exactly as the
+// native shell forwards one. The last tests run it as a browser tab, against
+// the fake web transport and its event stream.
 
 const REFERENCE: PullRequestReference = {
     provider: "github",
@@ -136,23 +138,28 @@ function installDesktop(first: () => unknown): Desktop {
     }
 }
 
-/// The browser skin: no Tauri internals, and a `fetch` that records anything
-/// a command would post.
-function installBrowser(): { posted: string[]; uninstall: () => void } {
-    const g = globalThis as unknown as Record<string, unknown>
-    const hadFetch = "fetch" in g
-    const savedFetch = g.fetch
-    const posted: string[] = []
-    g.fetch = (_input: unknown, init?: { body?: string }) => {
-        posted.push(String(init?.body))
-        return Promise.reject(new Error("nothing may be sent"))
-    }
+/// The browser skin: no Tauri internals, the fake web transport answering
+/// `get_review_action_state` from the reply the test sets, and its event
+/// stream, on which a test emits an invalidation as the server's SSE does.
+function installBrowser(first: () => unknown) {
+    let reply = first
+    const posted: [string, Record<string, unknown>][] = []
+    const transport = installFakeTransport((command, args) => {
+        posted.push([command, args])
+        return command === "get_review_action_state" ? reply() : null
+    })
     return {
         posted,
-        uninstall() {
-            if (hadFetch) { g.fetch = savedFetch }
-            else { delete g.fetch }
+        reads: () => posted.filter(([command]) => command === "get_review_action_state").length,
+        setReply(next: () => unknown) {
+            reply = next
         },
+        emit(payload: unknown): Promise<void> {
+            return act(async () => {
+                FakeEventSource.current?.emit("review-action-changed", payload)
+            })
+        },
+        uninstall: transport.uninstall,
     }
 }
 
@@ -403,26 +410,126 @@ describe("usePullRequestActions", () => {
         desktop.uninstall()
     })
 
-    test("the browser reads and subscribes to nothing", async () => {
-        const browser = installBrowser()
+    test("a browser tab reads the state through the web transport, by its reference", async () => {
+        const state = actionState()
+        const browser = installBrowser(() => state)
         const mounted = await mountProbe()
         try {
             await settle()
-            expect(browser.posted).toEqual([])
-            expect(mounted.last().state).toBeNull()
+            expect(browser.posted).toEqual([
+                ["get_review_action_state", { reference: REFERENCE }],
+            ])
+            expect(mounted.last().state).toEqual(state)
             expect(mounted.last().error).toBeNull()
 
-            let reloaded: ReviewActionState | null = null
+            const reloaded: (ReviewActionState | null)[] = []
             await act(async () => {
-                reloaded = await mounted.last().reload()
+                reloaded.push(await mounted.last().reload())
             })
-            expect(reloaded).toBeNull()
-            expect(browser.posted).toEqual([])
-            expect(mounted.seen).toHaveLength(1)
+            expect(reloaded).toEqual([state])
+            expect(browser.reads()).toBe(2)
         } finally {
             await mounted.unmount()
             browser.uninstall()
         }
+    })
+
+    test("a browser tab follows the event stream's invalidations for its own pull request", async () => {
+        const first = actionState()
+        const browser = installBrowser(() => first)
+        const mounted = await mountProbe()
+        try {
+            await settle()
+            const second = actionState({ draft: draft(2, { summary: "from the desktop" }) })
+            browser.setReply(() => second)
+            await browser.emit({ kind: "operation", reference: OTHER, phase: "paused" })
+            await browser.emit(undefined)
+            await settle()
+            expect(browser.reads()).toBe(1)
+
+            await browser.emit({ kind: "draft", reference: REFERENCE, revision: 2 })
+            await settle()
+            expect(browser.reads()).toBe(2)
+            expect(mounted.last().state).toEqual(second)
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("a tab whose view has gone no longer hears the event stream", async () => {
+        const browser = installBrowser(() => actionState())
+        const mounted = await mountProbe()
+        await settle()
+        await mounted.unmount()
+        try {
+            await browser.emit({ kind: "draft", reference: REFERENCE, revision: 2 })
+            await settle()
+            expect(browser.reads()).toBe(1)
+        } finally {
+            browser.uninstall()
+        }
+    })
+
+    // A server bound off loopback refuses every review action (`web-ui`), and
+    // the reason it gives is what the composer shows.
+    test("a server that refuses review actions leaves no state and reports its reason", async () => {
+        const browser = installBrowser(() => {
+            throw new FakeFailure(403, { error: "review actions are off on this address" })
+        })
+        const mounted = await mountProbe()
+        try {
+            await settle()
+            expect(browser.reads()).toBe(1)
+            expect(mounted.last().state).toBeNull()
+            // The reason as the server gave it, with no "Error: " in front.
+            expect(mounted.last().error).toBe("review actions are off on this address")
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    // Either transport rejects a refused read with the structured refusal: an
+    // object, which must be worded, never shown as "[object Object]".
+    test("a refused read is worded from its refusal, in a browser tab and on the desktop", async () => {
+        const browser = installBrowser(() => {
+            throw new FakeFailure(422, {
+                error: "the review action store could not be read",
+                refusal: { kind: "storeCorrupt" },
+            })
+        })
+        const tab = await mountProbe()
+        try {
+            await settle()
+            expect(tab.last().state).toBeNull()
+            expect(tab.last().error).toBe(blockedReasonText("actionStoreCorrupt"))
+        } finally {
+            await tab.unmount()
+            browser.uninstall()
+        }
+
+        const desktop = installDesktop(() => {
+            throw { kind: "blocked", reason: "legacyCredential" }
+        })
+        const native = await mountProbe()
+        try {
+            await settle()
+            expect(native.last().error).toBe(blockedReasonText("legacyCredential"))
+        } finally {
+            await native.unmount()
+            desktop.uninstall()
+        }
+    })
+})
+
+describe("readFailureText", () => {
+    test("words a refusal, takes an Error's message, and passes the desktop's text through", () => {
+        expect(readFailureText({ kind: "noDraft" })).toBe(
+            "There is no current draft for this pull request.",
+        )
+        expect(readFailureText(new Error("the server is restarting"))).toBe("the server is restarting")
+        expect(readFailureText("action store unavailable")).toBe("action store unavailable")
     })
 })
 

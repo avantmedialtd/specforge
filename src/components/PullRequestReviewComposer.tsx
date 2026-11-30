@@ -1,3 +1,4 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useReviewDraftEditorContext } from "../hooks/useReviewDraftEditor"
 import {
     bodyBytes,
@@ -13,19 +14,119 @@ import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup"
 import { prettifyError } from "./errors"
 import { PullRequestReviewStatus } from "./PullRequestReviewStatus"
 
-// `pull-request-actions`: *Desktop-Only Pull-Request Reviews*, *Draft Items
-// and Decisions Are Explicit and Valid*. The native review composer: the
-// draft's exact summary, one explicit decision from the current capabilities,
-// and a submission that freezes the revision the reviewer read. Mounted only
-// from `PullRequestView` under `isTauri()`, inside the one draft editor the
-// diff's line and thread affordances also write through; the browser skin
-// renders none of it, and no wrapper here would send a command there anyway.
+// `pull-request-actions`: *Draft Items and Decisions Are Explicit and Valid*.
+// The review composer: the draft's exact summary, one explicit decision from
+// the current capabilities, and a submission that freezes the revision the
+// reviewer read. Mounted from `PullRequestView`'s review sheet, inside the one
+// draft editor the diff's line and thread affordances also write through, in
+// the desktop app and in the browser skin. The desktop confirms a submission
+// in the operating system's dialog; a browser tab has none to borrow, so the
+// composer asks in the page, in place of its Submit button.
+
+/// The browser's confirmation of one submission: the words the server gave
+/// for the revision it froze, and the two answers. `text` is rendered as text,
+/// its line breaks kept by the stylesheet, never as markup. Focus starts on
+/// Cancel, so a stray Enter declines, and Escape declines too without closing
+/// the sheet around it. The first answer is the only one: the region then
+/// stays, reading as busy, until the submission or the cancel has ended.
+function SubmissionConfirmation({
+    text,
+    onAnswer,
+}: {
+    text: string
+    onAnswer: (accept: boolean) => void
+}) {
+    const [answer, setAnswer] = useState<boolean | null>(null)
+    const cancel = useRef<HTMLButtonElement>(null)
+    useEffect(() => {
+        cancel.current?.focus()
+    }, [])
+    const choose = (accept: boolean) => {
+        if (answer !== null) { return }
+        setAnswer(accept)
+        onAnswer(accept)
+    }
+    // An answered button stays focusable, so the keyboard keeps its place
+    // while the answer is carried out; it only reads as busy.
+    const waiting = answer !== null || undefined
+    const textId = "pull-request-composer-confirm-text"
+    return (
+        <div
+            className="pull-request-composer-confirm"
+            role="alertdialog"
+            aria-label="Submit review"
+            aria-describedby={textId}
+            onKeyDown={(event) => {
+                if (event.key !== "Escape") { return }
+                event.preventDefault()
+                event.stopPropagation()
+                choose(false)
+            }}
+        >
+            <p className="pull-request-composer-confirm-text" id={textId}>
+                {text}
+            </p>
+            <div className="pull-request-composer-confirm-actions">
+                <button
+                    type="button"
+                    className="pull-request-view-action pr-finish-review"
+                    aria-disabled={waiting}
+                    aria-busy={waiting}
+                    onClick={() => choose(true)}
+                >
+                    {answer === true ? "Submitting…" : "Submit review"}
+                </button>
+                <button
+                    type="button"
+                    className="pull-request-view-action"
+                    ref={cancel}
+                    aria-disabled={waiting}
+                    aria-busy={waiting}
+                    onClick={() => choose(false)}
+                >
+                    Cancel
+                </button>
+            </div>
+        </div>
+    )
+}
 
 /// One pull request's review composer, reading the action state and draft
 /// editor its pull-request view provides so the center pane and the detached
 /// window show one draft, one revision and one blocking reason.
 export function PullRequestReviewComposer({ reference }: { reference: PullRequestReference }) {
     const editor = useReviewDraftEditorContext()
+    // The question takes the Submit button's place, and hands focus back to
+    // it on closing. A Submit button that is disabled or gone cannot hold
+    // focus, which would fall to the page: the composer itself takes it
+    // then, whether the button is unusable as the question closes (the
+    // review was submitted) or becomes so just after (a refusal's re-read
+    // blocks the draft).
+    const asking = editor != null && editor.confirmation !== null
+    const sectionRef = useRef<HTMLElement>(null)
+    const submitRef = useRef<HTMLButtonElement>(null)
+    const wasAsking = useRef(false)
+    // True while focus sits on Submit because this composer put it there.
+    const handedRef = useRef(false)
+    useLayoutEffect(() => {
+        if (!handedRef.current) { return }
+        const submit = submitRef.current
+        if (submit && !submit.hasAttribute("disabled")) { return }
+        handedRef.current = false
+        sectionRef.current?.focus()
+    })
+    useEffect(() => {
+        if (wasAsking.current && !asking) {
+            const submit = submitRef.current
+            if (submit && !submit.hasAttribute("disabled")) {
+                submit.focus()
+                handedRef.current = true
+            } else {
+                sectionRef.current?.focus()
+            }
+        }
+        wasAsking.current = asking
+    }, [asking])
     if (!editor) { throw new Error("the review composer renders only inside a pull-request view") }
     const {
         state,
@@ -41,6 +142,9 @@ export function PullRequestReviewComposer({ reference }: { reference: PullReques
         saving,
         submitting,
         submit,
+        confirmation,
+        answerConfirmation,
+        formLocked,
         actionBusy,
         editable,
         inlineUnavailable,
@@ -74,6 +178,8 @@ export function PullRequestReviewComposer({ reference }: { reference: PullReques
         <section
             className="pull-request-view-section pull-request-composer"
             aria-label={`Review of pull request #${reference.number}`}
+            ref={sectionRef}
+            tabIndex={-1}
         >
             <h2 className="pull-request-view-heading">Review</h2>
             {error && (
@@ -112,7 +218,7 @@ export function PullRequestReviewComposer({ reference }: { reference: PullReques
                             rows={4}
                             value={summary}
                             placeholder="Leave a summary for this review."
-                            disabled={!editable}
+                            disabled={!editable || formLocked}
                             onChange={(event) => setSummary(event.currentTarget.value)}
                             onBlur={saveForm}
                         />
@@ -122,7 +228,7 @@ export function PullRequestReviewComposer({ reference }: { reference: PullReques
                     </div>
                     <div className="pull-request-composer-decisions">
                         <span className="pull-request-composer-label">Decision</span>
-                        {!editable ? (
+                        {!editable || formLocked ? (
                             <p className="pull-request-composer-decision">{decisionLabel(decision)}</p>
                         ) : options.length > 0 ? (
                             <ChoiceGroup
@@ -170,20 +276,31 @@ export function PullRequestReviewComposer({ reference }: { reference: PullReques
                         </div>
                     )}
                     <div className="pull-request-composer-actions">
-                        <button
-                            type="button"
-                            className="btn-primary pull-request-composer-submit"
-                            disabled={
-                                !eligibility.eligible ||
-                                saving ||
-                                submitting ||
-                                actionBusy !== null
-                            }
-                            aria-describedby={!eligibility.eligible ? reasonId : undefined}
-                            onClick={submit}
-                        >
-                            {submitting ? "Submitting…" : "Submit review"}
-                        </button>
+                        {confirmation ? (
+                            <SubmissionConfirmation
+                                text={confirmation.text}
+                                onAnswer={answerConfirmation}
+                            />
+                        ) : (
+                            <button
+                                type="button"
+                                className="btn-primary pull-request-composer-submit"
+                                ref={submitRef}
+                                onBlur={() => {
+                                    handedRef.current = false
+                                }}
+                                disabled={
+                                    !eligibility.eligible ||
+                                    saving ||
+                                    submitting ||
+                                    actionBusy !== null
+                                }
+                                aria-describedby={!eligibility.eligible ? reasonId : undefined}
+                                onClick={submit}
+                            >
+                                {submitting ? "Submitting…" : "Submit review"}
+                            </button>
+                        )}
                         {saving && (
                             <span className="pull-request-composer-saving" role="status">
                                 Saving draft…

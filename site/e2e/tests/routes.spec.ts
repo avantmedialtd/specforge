@@ -43,21 +43,18 @@ test.describe('SpecForge routes', () => {
         await expect(intro).not.toContainText('viewer', { ignoreCase: true });
     });
 
-    test('the web UI docs keep provider writes with the confirmed desktop app', async ({
-        page,
-    }) => {
+    test('the web UI docs say who can post a review, and on which bind', async ({ page }) => {
         await page.goto('/docs/web-ui');
         const section = page.locator('h2#review-actions').locator('..');
         await expect(section).toContainText(
             'The browser skin reads GitHub and BitBucket data',
         );
-        await expect(section).toContainText('it never posts a review');
-        await expect(section).toContainText('Only the native desktop app can submit');
-        await expect(section).toContainText('explicit native confirmation');
-        await expect(section).toContainText('The terminal does not post reviews either');
-        await expect(section).toContainText(
-            'opening or publishing it cannot turn a provider read into a review write',
-        );
+        await expect(section).toContainText('like the desktop app, it can post a review');
+        await expect(section).toContainText('Nothing is posted until you confirm it');
+        await expect(section).toContainText('to confirm that exact draft');
+        await expect(section).toContainText('The terminal does not post reviews');
+        await expect(section).toContainText('Review actions are offered only on a loopback bind');
+        await expect(section).toContainText('on a network address offers no review actions');
         await expect(section).toContainText('never merges a pull request');
     });
 

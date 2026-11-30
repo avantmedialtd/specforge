@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the read-only pull-request viewer. A listed GitHub or BitBucket pull request opens the way a document does: in the center pane at its `/pr/...` address, or in a pull-request window (a browser tab in the browser skin). The view shows the pull request's header signals, description, conversation, checks and review threads. Its changed files render through the `diff-view` renderer. It keeps per-file review progress keyed by what each file's patch was, so a push flags only the files it changed. Detail reads are scoped to pull requests the provider's poller already lists. They share that provider's backoff and an hourly budget, and their results are cached and read on clear triggers rather than on a timer. Pull-request text is untrusted. It renders without raw HTML, scripts or remote fetches, and its links leave only through a checked opener. The window gets a narrow capability, a content-security policy and a sanitised title. The terminal frontend has no pull-request view.
+Defines the pull-request viewer, which reads a pull request; what it may post is the review the `pull-request-actions` capability defines. A listed GitHub or BitBucket pull request opens the way a document does: in the center pane at its `/pr/...` address, or in a pull-request window (a browser tab in the browser skin). The view shows the pull request's header signals, description, conversation, checks and review threads. Its changed files render through the `diff-view` renderer. It keeps per-file review progress keyed by what each file's patch was, so a push flags only the files it changed. Detail reads are scoped to pull requests the provider's poller already lists. They share that provider's backoff and an hourly budget, and their results are cached and read on clear triggers rather than on a timer. Pull-request text is untrusted. It renders without raw HTML, scripts or remote fetches, and its links leave only through a checked opener. The window gets a narrow capability, a content-security policy and a sanitised title. The terminal frontend has no pull-request view.
 
 ## Requirements
 
@@ -32,7 +32,7 @@ The working views, counts and resumption SHALL follow the *PR Working Views and 
 
 **Clearance.** In the native desktop main window on macOS, the header SHALL keep its controls clear of the titlebar drag region at every scroll position, leaving the region itself draggable, as the change header does (see the *Change Identity Header in the Detail Pane* requirement in the `spec-browser` capability). The pull-request window has a native titlebar and SHALL take no such inset, and neither SHALL the served web UI.
 
-**Review actions.** In the native desktop application, both presentations SHALL offer the same draft and explicitly confirmed review controls when current capabilities allow them (see the *Desktop-Only Pull-Request Reviews* requirement in the `pull-request-actions` capability). A persistent Finish review control SHALL open the review sheet holding pending drafts, summary, decision and Submit, as specified by the *Persistent Finish-Review Sheet* requirement in the `pr-review-workspace` capability, rather than placing the composer above changed files. In the browser skin the view SHALL offer no provider-write control. No presentation SHALL offer a merge, decline, close, thread-resolution or thread-reopening control. Marking a file or hunk viewed SHALL remain local to this machine (see *Review Progress*).
+**Review actions.** In the native desktop application, both presentations SHALL offer the same draft and explicitly confirmed review controls when current capabilities allow them, and the view in the browser skin SHALL offer them too (see the *Pull-Request Reviews in the Desktop App and the Browser Skin* requirement in the `pull-request-actions` capability). A persistent Finish review control SHALL open the review sheet holding pending drafts, summary, decision and Submit, as specified by the *Persistent Finish-Review Sheet* requirement in the `pr-review-workspace` capability, rather than placing the composer above changed files. In the browser skin of a server that refuses review actions (see the *Browser Review Actions Hold to the Trusted Boundary* requirement in the `pull-request-actions` capability), the view SHALL say that the review state could not be read, with the server's reason, and SHALL offer no draft control. No presentation SHALL offer a merge, decline, close, thread-resolution or thread-reopening control. Marking a file or hunk viewed SHALL remain local to this machine (see *Review Progress*).
 
 #### Scenario: One view in both presentations
 
@@ -112,15 +112,15 @@ The working views, counts and resumption SHALL follow the *PR Working Views and 
 
 #### Scenario: Review controls follow the host boundary
 
-- **WHEN** the same actionable pull request is shown in the native desktop and the browser skin
-- **THEN** the native view offers Finish review and its composer sheet and the browser view does not
-- **AND** neither view offers merge, decline, close, thread-resolution or thread-reopening controls
+- **WHEN** the same actionable pull request is shown in the native desktop, in the browser skin of a server bound to loopback, and in the browser skin of a server bound to a non-loopback address
+- **THEN** the first two offer Finish review and its composer sheet, and the third says the review state could not be read and offers no draft control
+- **AND** no view offers merge, decline, close, thread-resolution or thread-reopening controls
 
 #### Scenario: Nothing can be posted
 
-- **WHEN** the view shows a pull request in the browser skin
-- **THEN** it offers no control that comments, approves, requests changes, merges or marks anything on either host
-- **AND** in the native desktop nothing is posted to either host except a review action the reviewer explicitly confirms, and marking a file or hunk viewed stays local to this machine
+- **WHEN** the view shows a pull request in the native desktop or the browser skin
+- **THEN** it offers no control that merges or marks anything on either host
+- **AND** nothing is posted to either host except a review action the reviewer explicitly confirms, and marking a file or hunk viewed stays local to this machine
 
 ### Requirement: Changed Files in the Pull-Request View
 
@@ -128,7 +128,7 @@ The pull-request view SHALL render the pull request's changed files through the 
 
 **Review threads.** A current, non-outdated review thread anchored to exactly one line of a listed file SHALL render in that file's matching old/new line slot, immediately with the line in either layout; its replies SHALL render with it. On GitHub, `diffSide` SHALL map `LEFT` to old and `RIGHT` to new. On BitBucket, `inline.from` SHALL map to old and `inline.to` to new. A thread SHALL instead render in its listed file's preamble, across the section's full width and naming its original anchor, when it is outdated, spans a range, has no usable side/line, or its matching line is not rendered. A thread whose file is not among the listed files, such as one on a file past GitHub's thousandth or a file the pull request no longer changes, SHALL render below the diff view, after its files. A thread comment that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason, wherever its thread renders.
 
-**Draft comments and replies.** In the native desktop, a placed single-line draft SHALL render in the same line slot as submitted single-line content, and the current line's review affordance — a comment action in the line's gutter, shown while the line is hovered or focused — SHALL create or move a draft only through the action service. A line SHALL gain a line slot only for content: a thread, a draft, or the one new-comment editor the reviewer opened on it (see the *Draft Items and Decisions Are Explicit and Valid* requirement in the `pull-request-actions` capability). A draft reply SHALL render with its target thread. An unplaced inline draft SHALL render in the former file's preamble when that file is listed, otherwise below the files, retaining its former path, side and line. An unplaced former reply SHALL retain and name its former target beside the files. Either kind SHALL offer explicit conversion onto a current line or current replyable thread and SHALL remain ineligible for submission until converted. No draft control SHALL render in the browser skin.
+**Draft comments and replies.** In the native desktop and the browser skin, a placed single-line draft SHALL render in the same line slot as submitted single-line content, and the current line's review affordance — a comment action in the line's gutter, shown while the line is hovered or focused — SHALL create or move a draft only through the action service. A line SHALL gain a line slot only for content: a thread, a draft, or the one new-comment editor the reviewer opened on it (see the *Draft Items and Decisions Are Explicit and Valid* requirement in the `pull-request-actions` capability). A draft reply SHALL render with its target thread. An unplaced inline draft SHALL render in the former file's preamble when that file is listed, otherwise below the files, retaining its former path, side and line. An unplaced former reply SHALL retain and name its former target beside the files. Either kind SHALL offer explicit conversion onto a current line or current replyable thread and SHALL remain ineligible for submission until converted. No draft control SHALL render in the browser skin of a server that refuses review actions.
 
 **Withheld files.** A file the budgets withheld, and a file GitHub sent without its patch, SHALL show its counts and a control that loads it. Loading it SHALL go through `get_pull_request_file` (see *Detail Reads Are Scoped to the Snapshot*). A file the budgets withheld SHALL load from the cached detail without a request to the provider. A file GitHub sent without its patch SHALL be read from GitHub the first time it is loaded (see *GitHub Detail Reads*) and from the cached detail after that. An answer of `changed` SHALL make the view read the pull request again. An answer of `failed` SHALL leave the file withheld, show its reason beside the control in the view's words, and SHALL NOT make the view read again:
 
@@ -213,9 +213,9 @@ The view SHALL apply hunk states only to the detail whose head and base commits 
 
 #### Scenario: A placed draft follows its line
 
-- **WHEN** the native draft contains a placed comment on new line 27 of `src/api.ts`
+- **WHEN** the draft contains a placed comment on new line 27 of `src/api.ts`
 - **THEN** that draft renders with new line 27 in unified and side-by-side layouts
-- **AND** the browser skin renders no draft or draft control
+- **AND** the browser skin renders the same draft with that line, with its draft controls
 
 #### Scenario: An unplaced draft stays in the preamble
 

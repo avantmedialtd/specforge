@@ -102,13 +102,18 @@ async fn main() {
 /// listed pull requests' changed files and conversations, read with this
 /// host's credentials. Their repositories need not be cloned here, so the
 /// workspace warning alone would not tell the operator their content is
-/// served.
+/// served. It ends by saying what this bind does not offer: review actions
+/// are answered only on a loopback bind, so nobody who reaches this port can
+/// comment on, approve or request changes to a pull request as this host's
+/// account.
 fn network_bind_announcement() -> &'static str {
     "warning: bound to a non-loopback interface — the UI is reachable from \
      the network and is UNAUTHENTICATED. Anyone who can reach this port can \
      read every registered workspace. The served UI also discloses the listed \
      pull requests' changed files and conversations, read with this host's \
-     credentials, whether or not their repositories are cloned here."
+     credentials, whether or not their repositories are cloned here. Review \
+     actions are off on this bind: pull requests can be read here but not \
+     reviewed. Bind loopback (the default) to review from the browser."
 }
 
 /// Handle `--help`/`--version` (exit 0) and reject any unrecognized
@@ -328,5 +333,18 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("this host's credentials"), "{text}");
+    }
+
+    /// The announcement also says what a network bind withholds: review
+    /// actions are answered only on a loopback bind.
+    #[test]
+    fn the_network_bind_announcement_says_review_actions_are_off() {
+        let text = network_bind_announcement();
+        assert!(
+            text.contains("Review actions are off on this bind"),
+            "{text}"
+        );
+        assert!(text.contains("read here but not reviewed"), "{text}");
+        assert!(text.contains("Bind loopback"), "{text}");
     }
 }

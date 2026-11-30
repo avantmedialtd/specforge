@@ -2310,11 +2310,12 @@ fn draft_mutation_wire_matches_the_declared_mirror() {
 /// `src/types.ts` declares it: the camelCase roots `draft` and `operation`,
 /// keys exactly kind/reference/revision and kind/reference/phase, and
 /// never a draft-prose, receipt, ledger or credential-derived key
-/// (`pull-request-actions`: *Review Action State Synchronises Only Native
-/// Windows*). Deliberately absent from `notice_envelope`: that mapping is
-/// exhaustive over `ServiceNotice`'s two variants, so an action variant
-/// would not compile in — and the served transports never subscribe to
-/// this channel at all.
+/// (`pull-request-actions`: *Review Action State Synchronises Every Review
+/// Surface*). Deliberately absent from `notice_envelope`:
+/// that mapping is exhaustive over `ServiceNotice`, so an action variant
+/// would not compile in. It has an envelope of its own, `action_envelope`,
+/// which the desktop's action forwarder and the web server's event stream
+/// both emit through.
 #[test]
 fn action_invalidation_wire_matches_the_declared_mirror() {
     let sorted = |names: &[&str]| -> Vec<String> {

@@ -19,6 +19,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 use crate::pull_request_detail::PullRequestReference;
+use crate::review_actions::ActionInvalidation;
 use crate::settings::{Appearance, PanelPosition, PrContentLoading};
 
 /// Emitted whenever a debounced batch of filesystem events caused the cache for
@@ -141,6 +142,19 @@ pub const EVENT_REVIEW_PROGRESS_CHANGED: &str = "review-progress-changed";
 /// *Provider Enabled Flags Stay Current*). A [`ServiceNotice`], for the reason
 /// [`EVENT_REVIEW_PROGRESS_CHANGED`] gives.
 pub const EVENT_PULL_REQUEST_PROVIDER_CHANGED: &str = "pull-request-provider-changed";
+/// Emitted when a pull request's review-action state moved on: a draft was
+/// created, edited, recovered or started over, or an operation changed phase.
+/// It carries the [`ActionInvalidation`] itself, which is the canonical
+/// reference plus the draft's revision or the operation's phase and never
+/// prose, so a receiver re-reads `get_review_action_state` rather than trust
+/// the event as a payload.
+///
+/// Neither a [`CacheEvent`] nor a [`ServiceNotice`]: the service raises it on
+/// a broadcast of its own (`AppService::subscribe_action_notices`), and both
+/// transports map it through [`action_envelope`]. The desktop forwards it to
+/// the windows that show review state; the web server's event stream carries
+/// it to every tab.
+pub const EVENT_REVIEW_ACTION_CHANGED: &str = "review-action-changed";
 /// Emitted after `set_review_skip_patterns` stores a list, the empty one
 /// included, carrying [`ReviewSkipPatternsChangedPayload`], so every
 /// pull-request view reads its review progress again and an open Settings view
@@ -330,6 +344,15 @@ pub fn notice_envelope(notice: &ServiceNotice) -> (&'static str, Value) {
             (EVENT_PR_CONTENT_LOADING_CHANGED, to_value(preferences))
         }
     }
+}
+
+/// Map a review-action invalidation to its `(name, payload)` wire form, the
+/// twin of [`notice_envelope`] for the service's action broadcast. Both
+/// transports consume this one mapping, so a desktop window and a served tab
+/// hear the same frame: [`EVENT_REVIEW_ACTION_CHANGED`] carrying the
+/// invalidation as it serializes, tagged `draft` or `operation`.
+pub fn action_envelope(invalidation: &ActionInvalidation) -> (&'static str, Value) {
+    (EVENT_REVIEW_ACTION_CHANGED, to_value(invalidation))
 }
 
 /// Map a [`CacheEvent`] to its `(event name, JSON payload)` wire form. The one
@@ -529,6 +552,85 @@ mod tests {
             EVENT_COMMIT_HISTORY_ENABLED_CHANGED,
             EVENT_DOCUMENT_WIDTH_CHANGED
         );
+    }
+
+    fn action_reference() -> PullRequestReference {
+        PullRequestReference {
+            provider: PullRequestProvider::Github,
+            owner: "acme".to_string(),
+            repo: "api".to_string(),
+            number: 7,
+        }
+    }
+
+    /// A draft move names the event, the reference and the new revision, and
+    /// nothing else: the exact frame both transports emit.
+    #[test]
+    fn a_draft_invalidation_maps_to_the_action_event_with_its_revision() {
+        let (name, payload) = action_envelope(&ActionInvalidation::Draft {
+            reference: action_reference(),
+            revision: 12,
+        });
+        assert_eq!(name, "review-action-changed");
+        assert_eq!(name, EVENT_REVIEW_ACTION_CHANGED);
+        assert_eq!(
+            payload,
+            serde_json::json!({
+                "kind": "draft",
+                "reference": {
+                    "provider": "github",
+                    "owner": "acme",
+                    "repo": "api",
+                    "number": 7
+                },
+                "revision": 12
+            })
+        );
+    }
+
+    /// An operation move names the same event, the reference and the new
+    /// phase.
+    #[test]
+    fn an_operation_invalidation_maps_to_the_action_event_with_its_phase() {
+        let (name, payload) = action_envelope(&ActionInvalidation::Operation {
+            reference: action_reference(),
+            phase: crate::review_actions::OperationPhase::Attempting,
+        });
+        assert_eq!(name, "review-action-changed");
+        assert_eq!(
+            payload,
+            serde_json::json!({
+                "kind": "operation",
+                "reference": {
+                    "provider": "github",
+                    "owner": "acme",
+                    "repo": "api",
+                    "number": 7
+                },
+                "phase": "attempting"
+            })
+        );
+    }
+
+    /// The action event is its own name: not a cache event, and not one of
+    /// the service notices, whose envelope never produces it. A receiver that
+    /// confused it with `review-progress-changed` would re-read viewed marks
+    /// when a draft moved, and never re-read the draft.
+    #[test]
+    fn the_action_event_is_no_cache_event_and_no_service_notice() {
+        assert!(!CACHE_EVENT_NAMES.contains(&EVENT_REVIEW_ACTION_CHANGED));
+        assert_ne!(EVENT_REVIEW_ACTION_CHANGED, EVENT_DOCUMENT_CHANGED);
+        for notice in [
+            ServiceNotice::ReviewProgressChanged(action_reference()),
+            ServiceNotice::PullRequestProviderChanged(PullRequestProviderChangedPayload {
+                provider: PullRequestProvider::Github,
+                enabled: true,
+            }),
+            ServiceNotice::AppearanceChanged(Appearance::default()),
+            ServiceNotice::PrContentLoadingChanged(PrContentLoading::default()),
+        ] {
+            assert_ne!(notice_envelope(&notice).0, EVENT_REVIEW_ACTION_CHANGED);
+        }
     }
 
     #[test]

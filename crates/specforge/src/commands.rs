@@ -1025,14 +1025,19 @@ pub fn open_pull_request_link(
 
 // ------------------------------------------------------ desktop review actions
 //
-// These commands are the only provider-write path SpecForge exposes, and they
-// exist only in the Tauri shell: the web dispatcher has no arm for any of
-// them and the terminal starts no action client (`pull-request-actions`:
-// *Desktop-Only Pull-Request Reviews*). Every one runs its filesystem,
-// credential-store or provider work on the blocking pool; the main thread
-// keeps painting. Their refusals stay structured — `DraftMutationRefusal`
-// carries the current draft for a revision conflict — so the composer can
-// re-read authoritative state instead of guessing.
+// These commands are the desktop's provider-write path. Seven of them — the
+// state read, the four draft mutations, Resume and Abandon — have a twin with
+// the same name and arguments on the web transport
+// (`crates/specforge-web/src/review.rs`), where the browser skin's composer
+// drives the same `AppService` methods; `submit_review` is native-only,
+// because it takes a window and shows the operating-system dialog, and the
+// web transport confirms in the page against a freeze it holds instead. The
+// terminal starts no action client (`pull-request-actions`: *Pull-Request
+// Reviews in the Desktop App and the Browser Skin*). Every one runs
+// its filesystem, credential-store or provider work on the blocking pool; the
+// main thread keeps painting. Their refusals stay structured —
+// `DraftMutationRefusal` carries the current draft for a revision conflict —
+// so the composer can re-read authoritative state instead of guessing.
 
 /// Runs one review-action service call on the blocking pool, mapping a task
 /// panic or cancellation to a store failure rather than a silent success.
@@ -1122,7 +1127,8 @@ pub async fn start_review_draft_over(
 /// The initial submission path: freeze the expected revision, show the
 /// operating-system confirmation, and — only when the reviewer accepts —
 /// persist and run the frozen operation. Cancelling creates no journal and
-/// sends nothing. The frozen draft never crosses IPC.
+/// sends nothing. The frozen draft never crosses IPC. Native-only: the web
+/// transport has no arm for it.
 #[tauri::command]
 pub async fn submit_review(
     reference: PullRequestReference,

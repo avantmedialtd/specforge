@@ -47,6 +47,7 @@ import type {
     RegisteredWorkspace,
     ReviewActionState,
     ReviewConfirmationOutcome,
+    ReviewConfirmationRequest,
     ReviewDecision,
     ReviewDraft,
     ReviewProgress,
@@ -127,7 +128,10 @@ export function isWeb(): boolean {
 // The web command transport: POST { command, args } to the server's invoke
 // endpoint, mirroring Tauri's `invoke(command, args)` shape. A non-2xx response
 // carries a `{ error }` envelope which becomes a thrown Error, matching how a
-// rejected Tauri command surfaces to callers.
+// rejected Tauri command surfaces to callers. A refused review action adds its
+// structured `refusal` to the envelope, and that object is thrown as it is:
+// what a rejected Tauri command hands the same caller, so `draftRefusal` reads
+// both transports alike.
 async function webInvoke<T>(
     command: string,
     args?: Record<string, unknown>,
@@ -139,12 +143,17 @@ async function webInvoke<T>(
     })
     if (!res.ok) {
         let message = `${command} failed (${res.status})`
+        let refusal: object | null = null
         try {
             const body = await res.json()
             if (body && typeof body.error === "string") { message = body.error }
+            if (body && typeof body.refusal === "object" && body.refusal !== null) {
+                refusal = body.refusal as object
+            }
         } catch {
             // Non-JSON error body — keep the status-based message.
         }
+        if (refusal) { throw refusal }
         throw new Error(message)
     }
     // 200: the body is the raw result JSON (`null` for unit-returning commands).
@@ -155,13 +164,56 @@ async function webInvoke<T>(
 // has been suspended — lives in ./eventStream; this only adapts SSE frames into
 // typed payloads.
 
+/// Every review-action command. Any of them can be refused, and a refusal can
+/// carry the current draft, so none of their errors is logged.
+const REVIEW_ACTION_COMMANDS: readonly string[] = [
+    "get_review_action_state",
+    "create_review_draft",
+    "edit_review_draft",
+    "recover_review_draft",
+    "start_review_draft_over",
+    "submit_review",
+    "resume_review_operation",
+    "abandon_review_operation",
+    "prepare_review_submission",
+    "confirm_review_submission",
+    "cancel_review_submission",
+]
+
+/// The review-action commands whose reply is a draft, a state holding one, or
+/// the confirmation's words about one.
+const REVIEW_DRAFT_REPLIES: readonly string[] = [
+    "get_review_action_state",
+    "create_review_draft",
+    "edit_review_draft",
+    "recover_review_draft",
+    "start_review_draft_over",
+    "prepare_review_submission",
+]
+
 /// PR replies may contain signed image sources or image bytes. Diagnostics
 /// intentionally reveal neither replies nor underlying transport errors.
+///
+/// A review draft is the reviewer's unposted prose, so it stays out too: the
+/// whole-list edit's arguments, every reply that is or holds a draft, and
+/// every review action's error, since a rejection may be a refusal carrying
+/// the current draft. A confirmation's one-shot id is what submits a frozen
+/// review, so the two commands that take it log a placeholder for it. The
+/// other arguments are a reference and a revision, and stay readable.
 export function apiDiagnostic(command: string, part: "args" | "result" | "error", value: unknown): unknown {
     if (command === "get_pull_request_content_image") { return "<private content image>" }
     if (part !== "args" && [
         "get_pull_request_detail", "get_pull_request_file", "get_pull_request_file_image",
     ].includes(command)) { return "<private PR content>" }
+    if (part === "args") {
+        if (command === "edit_review_draft") { return "<review draft>" }
+        if (command === "confirm_review_submission" || command === "cancel_review_submission") {
+            return "<confirmation id>"
+        }
+        return value
+    }
+    if (part === "error" && REVIEW_ACTION_COMMANDS.includes(command)) { return "<review draft>" }
+    if (part === "result" && REVIEW_DRAFT_REPLIES.includes(command)) { return "<review draft>" }
     return value
 }
 
@@ -182,24 +234,19 @@ function webListen<T>(
     return Promise.resolve(unlisten)
 }
 
-// Wraps the active transport so every command logs its name, args, and
-// result/error in dev. `import.meta.env.DEV` is constant-folded out of
-// production builds so the logging has zero runtime cost there.
-async function invokeLogged<T>(
+// Sends one command through `send`, logging its name, args, and result/error
+// in dev. `import.meta.env.DEV` is constant-folded out of production builds so
+// the logging has zero runtime cost there.
+async function sendLogged<T>(
     command: string,
-    args?: Record<string, unknown>,
-    // What the dev log shows in place of `args`, for the one command whose
-    // arguments carry a secret: a credential is sent, never logged
-    // (`bitbucket-pull-requests`: *Privacy and Safety*).
-    loggedArgs: Record<string, unknown> | undefined = args,
+    loggedArgs: Record<string, unknown> | undefined,
+    send: () => Promise<T>,
 ): Promise<T> {
     if (import.meta.env.DEV) {
         console.log(`[api] → ${command}`, apiDiagnostic(command, "args", loggedArgs ?? {}))
     }
     try {
-        const result = isTauri()
-            ? await tauriInvoke<T>(command, args)
-            : await webInvoke<T>(command, args)
+        const result = await send()
         if (import.meta.env.DEV) {
             console.log(`[api] ← ${command}`, apiDiagnostic(command, "result", result))
         }
@@ -211,6 +258,31 @@ async function invokeLogged<T>(
         if (command === "get_pull_request_content_image") { throw new Error("The embedded image could not be read") }
         throw err
     }
+}
+
+// Wraps the active transport, so a command both hosts serve is sent and
+// logged alike on each.
+async function invokeLogged<T>(
+    command: string,
+    args?: Record<string, unknown>,
+    // What the dev log shows in place of `args`, for the one command whose
+    // arguments carry a secret: a credential is sent, never logged
+    // (`bitbucket-pull-requests`: *Privacy and Safety*).
+    loggedArgs: Record<string, unknown> | undefined = args,
+): Promise<T> {
+    return sendLogged(command, loggedArgs, () =>
+        isTauri() ? tauriInvoke<T>(command, args) : webInvoke<T>(command, args),
+    )
+}
+
+// A command only the web transport serves. The desktop shell registers no
+// such command, so it is refused here before anything is sent. It is kept out
+// of the shared wrapper above on purpose: the desktop's capability test
+// (`crates/specforge/src/pull_request_window.rs`) reads that wrapper's calls
+// as the commands a window may invoke, and these are not among them.
+async function webOnlyLogged<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    if (isTauri()) { throw new Error(`${command} is browser-only`) }
+    return sendLogged(command, args, () => webInvoke<T>(command, args))
 }
 
 function listenLogged<T>(
@@ -708,15 +780,25 @@ export async function setReviewSkipPatterns(patterns: string[]): Promise<SkipPat
 }
 
 // -------------------------------------------------------------------------
-// Desktop-only review actions
+// Review actions
 // -------------------------------------------------------------------------
 //
-// `pull-request-actions`: *Desktop-Only Pull-Request Reviews*. Every wrapper
-// below checks `isTauri()` before `invokeLogged` can select a transport, so a
-// browser tab rejects locally — before a request is built, let alone sent —
-// and no served surface can read action state or reach a provider write. The
-// web dispatch table has no arm for any of these commands either; the guard is
-// the frontend half of the same boundary.
+// `pull-request-actions`. Seven commands are shared: the state read, the four
+// draft writes, Resume and Abandon carry the same names and camelCase
+// arguments on both transports (the web arms live in
+// `crates/specforge-web/src/review.rs`). Submission is the one step that
+// differs by host, because its confirmation does. The desktop's
+// `submitReview` shows the operating-system dialog and has no web arm, so it
+// rejects in a browser tab before a request is built. A tab uses the three
+// web-only commands instead: `prepareReviewSubmission` freezes one revision on
+// the server and answers the words to confirm, and `confirmReviewSubmission`
+// or `cancelReviewSubmission` settles that freeze by its id. The desktop
+// registers none of the three, so they reject there locally. On either host
+// the frozen draft never crosses the wire.
+//
+// A server that does not offer review actions (a non-loopback bind) refuses
+// each of them with its reason, and a refused action rejects with its
+// structured refusal on both transports (see `webInvoke`).
 
 /// One pull request's current action state: the draft, the five capabilities,
 /// the one blocking reason and the unfinished or last operation. A state read
@@ -725,14 +807,12 @@ export async function setReviewSkipPatterns(patterns: string[]): Promise<SkipPat
 export async function getReviewActionState(
     reference: PullRequestReference,
 ): Promise<ReviewActionState> {
-    if (!isTauri()) { throw new Error("get_review_action_state is desktop-only") }
     return invokeLogged<ReviewActionState>("get_review_action_state", { reference })
 }
 
 /// The current draft, created empty when none exists. A concurrent create
 /// returns the same current draft rather than a competing one.
 export async function createReviewDraft(reference: PullRequestReference): Promise<ReviewDraft> {
-    if (!isTauri()) { throw new Error("create_review_draft is desktop-only") }
     return invokeLogged<ReviewDraft>("create_review_draft", { reference })
 }
 
@@ -746,7 +826,6 @@ export async function editReviewDraft(
     summary: string | null,
     items: DraftItemInput[],
 ): Promise<ReviewDraft> {
-    if (!isTauri()) { throw new Error("edit_review_draft is desktop-only") }
     return invokeLogged<ReviewDraft>("edit_review_draft", {
         reference,
         expectedRevision,
@@ -765,7 +844,6 @@ export async function recoverReviewDraft(
     reference: PullRequestReference,
     expectedRevision: number,
 ): Promise<ReviewDraft> {
-    if (!isTauri()) { throw new Error("recover_review_draft is desktop-only") }
     return invokeLogged<ReviewDraft>("recover_review_draft", { reference, expectedRevision })
 }
 
@@ -773,7 +851,6 @@ export async function recoverReviewDraft(
 /// revision 1, the current basis and no content. Local-only; an older open
 /// confirmation for the replaced UUID is refused at acceptance.
 export async function startReviewDraftOver(reference: PullRequestReference): Promise<ReviewDraft> {
-    if (!isTauri()) { throw new Error("start_review_draft_over is desktop-only") }
     return invokeLogged<ReviewDraft>("start_review_draft_over", { reference })
 }
 
@@ -781,7 +858,8 @@ export async function startReviewDraftOver(reference: PullRequestReference): Pro
 /// only when the reviewer accepts — persist and run the frozen operation. The
 /// frozen draft never crosses IPC; a cancel answers `cancelled` and sends
 /// nothing (`pull-request-actions`: *Native Confirmation Freezes One Exact
-/// Draft Revision*).
+/// Draft Revision*). Desktop-only: the web transport has no such command, and
+/// a browser tab confirms in the page through the three wrappers below.
 export async function submitReview(
     reference: PullRequestReference,
     expectedRevision: number,
@@ -793,11 +871,40 @@ export async function submitReview(
     })
 }
 
+/// The browser's first submission step: freeze `expectedRevision` on the
+/// server and answer the confirmation to show, its one-shot id and the same
+/// words the desktop's dialog says. Nothing is persisted or sent to the
+/// provider yet, and a later edit cannot change what a confirmation of this
+/// id posts. A newer prepare for the same pull request replaces this one, and
+/// an unanswered one lapses after ten minutes. Browser-only.
+export async function prepareReviewSubmission(
+    reference: PullRequestReference,
+    expectedRevision: number,
+): Promise<ReviewConfirmationRequest> {
+    return webOnlyLogged<ReviewConfirmationRequest>("prepare_review_submission", {
+        reference,
+        expectedRevision,
+    })
+}
+
+/// The reviewer accepted the confirmation `id` names: persist and run exactly
+/// the revision frozen for it. An unknown, used or lapsed id is refused and
+/// sends nothing. Browser-only.
+export async function confirmReviewSubmission(id: string): Promise<void> {
+    return webOnlyLogged<void>("confirm_review_submission", { id })
+}
+
+/// The reviewer declined the confirmation `id` names: drop its freeze.
+/// Nothing was persisted and nothing is sent; cancelling twice is harmless.
+/// Browser-only.
+export async function cancelReviewSubmission(id: string): Promise<void> {
+    return webOnlyLogged<void>("cancel_review_submission", { id })
+}
+
 /// Explicit Resume of one paused operation. It skips every confirmed step and
 /// stops at the first unresolved eligible one; an uncertain or failed step
 /// refuses and sends nothing.
 export async function resumeReviewOperation(reference: PullRequestReference): Promise<void> {
-    if (!isTauri()) { throw new Error("resume_review_operation is desktop-only") }
     return invokeLogged<void>("resume_review_operation", { reference })
 }
 
@@ -805,7 +912,6 @@ export async function resumeReviewOperation(reference: PullRequestReference): Pr
 /// uncertain effects, attempt provider cleanup only when current authorisation
 /// permits it, and always make the local terminal transition.
 export async function abandonReviewOperation(reference: PullRequestReference): Promise<void> {
-    if (!isTauri()) { throw new Error("abandon_review_operation is desktop-only") }
     return invokeLogged<void>("abandon_review_operation", { reference })
 }
 
@@ -1342,18 +1448,16 @@ export function onReviewFileGroupsChanged(
 }
 
 /// A pull request's review-action state moved: a draft revision or an
-/// operation phase (`pull-request-actions`: *Review Action State Synchronises
-/// Only Native Windows*). Carries only the canonical reference and the
-/// revision or phase, so a native view showing that pull request re-reads
-/// `get_review_action_state` and every other view ignores it. Desktop-only:
-/// the action broadcast is never an SSE frame and no served surface may read
-/// action state, so a browser call rejects before any subscription exists.
+/// operation phase (`pull-request-actions`). Carries only the canonical
+/// reference and the revision or phase, never prose, so a view showing that
+/// pull request re-reads `get_review_action_state` and every other view
+/// ignores it. Heard in the desktop's main and pull-request windows and, over
+/// the event stream, in every browser tab, so a draft edited on one surface
+/// stays in step on the others. An unparseable SSE frame arrives as
+/// `undefined`.
 export function onReviewActionChanged(
     handler: (invalidation: ActionInvalidation) => void,
 ): Promise<UnlistenFn> {
-    if (!isTauri()) {
-        return Promise.reject(new Error("review-action-changed is desktop-only"))
-    }
     return listenLogged<ActionInvalidation>(EVENT_REVIEW_ACTION_CHANGED, handler)
 }
 

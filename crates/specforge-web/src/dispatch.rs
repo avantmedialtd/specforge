@@ -7,14 +7,22 @@
 //! served commands need a new arm here and a new arm in the Tauri crate, never
 //! new routes.
 //!
-//! Commands that act on the serving host or write credentials or review state
-//! deliberately have **no** arm — `open_artifact_link`, `open_pull_request`,
-//! the window openers and size setters, `launch_on_login`,
-//! `set_github_token`, `set_bitbucket_credentials` and every review-action
-//! command. They fall through to the `unknown command` error before any
-//! service method runs (`web-ui`: *Read-Only Parity With the Desktop
-//! Frontend*; `settings-view`: *Provider Credential Editing Is Desktop-Only*;
-//! `pull-request-actions`: *Desktop-Only Pull-Request Reviews*).
+//! Commands that act on the serving host or write credentials deliberately
+//! have **no** arm — `open_artifact_link`, `open_pull_request`, the window
+//! openers and size setters, `launch_on_login`, `set_github_token` and
+//! `set_bitbucket_credentials`. They fall through to the `unknown command`
+//! error before any service method runs (`web-ui`: *Read-Only Parity With the
+//! Desktop Frontend*; `settings-view`: *Provider Credential Editing Is
+//! Desktop-Only*).
+//!
+//! Review actions have no arm here either, for a different reason: the browser
+//! skin does review pull requests (`pull-request-actions`: *Pull-Request
+//! Reviews in the Desktop App and the Browser Skin*), but that whole write
+//! surface is `review.rs`, which the invoke handler consults before this
+//! table, behind its own boundary (*Browser Review Actions Hold to the
+//! Trusted Boundary*). Called directly, this table still answers
+//! `unknown command` for every one of them. The desktop's native
+//! `submit_review` has no arm in either file.
 //!
 //! Argument keys are camelCase, matching what the frontend sends (Tauri maps
 //! snake_case Rust params to camelCase on the JS side; the web transport sends
@@ -200,14 +208,16 @@ pub async fn dispatch(
         // desktop put there. The getters stay mirrored and never return the
         // secret, which is what the browser skin's Settings reads.
         //
-        // The eight review-action commands are desktop-only as well
-        // (`pull-request-actions`: *Desktop-Only Pull-Request Reviews*): none
-        // has an arm here, so a served tab cannot read action state, create,
-        // edit or recover a draft, start one over, submit, resume or abandon
-        // an operation — and therefore cannot reach a provider transport or
-        // `pull-request-actions.json`. The event side is equally absent: the
-        // action broadcast is not a `ServiceNotice`, and `sse.rs` subscribes
-        // only to notices and cache events, so no frame can carry one.
+        // The review-action commands have no arm here on purpose
+        // (`pull-request-actions`: *Pull-Request Reviews in the Desktop App
+        // and the Browser Skin*): the invoke handler hands them to
+        // `review.rs` before it ever reaches this table, so the browser
+        // skin's provider-write surface, its boundary and its pending
+        // confirmations are one file. A direct call of this function with
+        // one of their names is an unknown command, and so is the desktop's
+        // native `submit_review` on every path: the web transport confirms
+        // in the page, through `review.rs`'s own prepare and confirm
+        // commands.
 
         // ---- Dashboard / garden -----------------------------------------
         "get_dashboard" => to_val(svc.dashboard().await?)?,
@@ -1907,16 +1917,20 @@ mod tests {
         (svc, cfg)
     }
 
-    /// Every credential setter and every review-action command is
-    /// desktop-only. The web transport has no arm for any of them, so each is
-    /// refused as an unknown command before settings, the action journal or a
-    /// provider transport is touched (`web-ui`: *Command Transport Mirrors the
-    /// In-Process Command Surface*, *Read-Only Parity With the Desktop
-    /// Frontend*; `settings-view`: *Provider Credential Editing Is
-    /// Desktop-Only*; `pull-request-actions`: *Desktop-Only Pull-Request
-    /// Reviews*). A future mirror arm — even one that only reads — fails here.
+    /// The command table has no arm for a credential setter or for any
+    /// review-action command, so a direct call refuses each as an unknown
+    /// command before settings, the action journal or a provider transport is
+    /// touched. For the credential setters and the desktop's native
+    /// `submit_review` that is the whole story: they are off this transport
+    /// (`settings-view`: *Provider Credential Editing Is Desktop-Only*). The
+    /// other review commands are answered, but only by `review.rs`, which the
+    /// invoke handler consults first and which holds them to its boundary
+    /// (`pull-request-actions`: *Pull-Request Reviews in the Desktop App and
+    /// the Browser Skin*, *Browser Review Actions Hold to the Trusted
+    /// Boundary*). An arm added here would be a second write path that skips
+    /// that boundary, and fails this test.
     #[tokio::test]
-    async fn credential_setters_and_review_actions_are_unknown_on_the_web_transport() {
+    async fn credential_setters_and_review_actions_have_no_arm_in_the_command_table() {
         let cfg = tempfile::tempdir().unwrap();
         let svc = AppService::bootstrap(cfg.path().to_path_buf());
         let (tx, mut rx) = broadcast::channel(8);
@@ -1968,10 +1982,22 @@ mod tests {
                 "abandon_review_operation",
                 json!({ "reference": reference.clone() }),
             ),
+            (
+                "prepare_review_submission",
+                json!({ "reference": reference.clone(), "expectedRevision": 1 }),
+            ),
+            (
+                "confirm_review_submission",
+                json!({ "id": "5f0c9a0e-0000-4000-8000-000000000000" }),
+            ),
+            (
+                "cancel_review_submission",
+                json!({ "id": "5f0c9a0e-0000-4000-8000-000000000000" }),
+            ),
         ] {
             let err = dispatch(&svc, &tx, command, args)
                 .await
-                .expect_err("a desktop-only command is not served here");
+                .expect_err("the command table has no arm for it");
             assert_eq!(err, format!("unknown command: {command}"));
             assert!(rx.try_recv().is_err(), "{command} announced on extra_tx");
             assert!(notices.try_recv().is_err(), "{command} raised a notice");

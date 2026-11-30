@@ -10,8 +10,12 @@ import {
 import { useLatest } from "./useLatest"
 import {
     abandonReviewOperation,
+    cancelReviewSubmission,
+    confirmReviewSubmission,
     createReviewDraft,
     editReviewDraft,
+    isTauri,
+    prepareReviewSubmission,
     recoverReviewDraft,
     resumeReviewOperation,
     startReviewDraftOver,
@@ -39,6 +43,7 @@ import type {
     PlacedInlineItem,
     PlacedReplyItem,
     PullRequestReference,
+    ReviewConfirmationOutcome,
     ReviewDecision,
     ReviewDraft,
     ReviewThread,
@@ -47,11 +52,11 @@ import type {
 } from "../types"
 
 // `pull-request-actions`: *Draft Items and Decisions Are Explicit and Valid*,
-// *Stale Commit Recovery Never Remaps an Inline Comment*, *Desktop-Only
-// Pull-Request Reviews*. One draft's form and item edits, shared by the
-// composer and the diff's line and thread affordances so every control writes
-// through one serialised whole-list mutation. Mounted only under Tauri; the
-// browser skin has no provider and so renders no draft or draft control.
+// *Stale Commit Recovery Never Remaps an Inline Comment*. One draft's form and
+// item edits, shared by the composer and the diff's line and thread
+// affordances so every control writes through one serialised whole-list
+// mutation. Mounted by every pull-request view, in the desktop app and in the
+// browser skin; the two differ only in how a submission is confirmed.
 
 /// One line a reviewer may place an inline comment on.
 export interface DraftAnchor {
@@ -78,6 +83,13 @@ export interface Notice {
     failed: boolean
 }
 
+/// The question a browser tab asks before a review is submitted: the words
+/// the server gave for the one revision it froze, lines separated by `\n`.
+/// Plain text, never markup. The freeze's id stays inside the editor.
+export interface ReviewConfirmation {
+    text: string
+}
+
 /// What the composer and the diff affordances hold of one draft.
 export interface ReviewDraftEditor {
     state: PullRequestActions["state"]
@@ -91,8 +103,22 @@ export interface ReviewDraftEditor {
     saveForm: () => void
     notice: Notice | null
     saving: boolean
+    /// True from the click on Submit until the whole submission has ended:
+    /// the saves, the confirmation however it is answered, and the run.
     submitting: boolean
     submit: () => void
+    /// The confirmation open in the page, or null. Only a browser tab ever
+    /// holds one: the desktop asks through the operating system's dialog.
+    confirmation: ReviewConfirmation | null
+    /// Answers the open confirmation: `true` submits the frozen revision and
+    /// `false` drops it. Once answered it does nothing. With no question open
+    /// yet, `false` during a submission withdraws it before it can ask, and
+    /// anything else does nothing.
+    answerConfirmation: (accept: boolean) => void
+    /// Whether the summary and decision hold still: in a browser tab, for the
+    /// whole of a submission, so nothing typed can differ from the revision
+    /// being frozen or confirmed. Never on the desktop.
+    formLocked: boolean
     editable: boolean
     canInline: boolean
     canReply: boolean
@@ -127,9 +153,8 @@ export interface ReviewDraftEditor {
 
 export const ReviewDraftEditorContext = createContext<ReviewDraftEditor | null>(null)
 
-/// The enclosing pull-request view's draft editor, or null in a browser tab
-/// where no draft exists. Controls that can render on either surface read
-/// this and render nothing without it.
+/// The enclosing pull-request view's draft editor, or null outside one.
+/// Controls read this and render nothing without it.
 export function useReviewDraftEditorContext(): ReviewDraftEditor | null {
     return useContext(ReviewDraftEditorContext)
 }
@@ -162,8 +187,7 @@ export type DraftItemsEditor = Pick<
 
 export const DraftItemsEditorContext = createContext<DraftItemsEditor | null>(null)
 
-/// The enclosing pull-request view's draft-item editor, or null in a browser
-/// tab where no draft exists.
+/// The enclosing pull-request view's draft-item editor, or null outside one.
 export function useDraftItemsEditorContext(): DraftItemsEditor | null {
     return useContext(DraftItemsEditorContext)
 }
@@ -231,8 +255,8 @@ export function useDraftItemsEditor(editor: ReviewDraftEditor): DraftItemsEditor
     )
 }
 
-/// Provides one draft editor to a native pull-request view's composer, files
-/// and threads: the whole editor to the composer and its status, and the item
+/// Provides one draft editor to a pull-request view's composer, files and
+/// threads: the whole editor to the composer and its status, and the item
 /// half to the diff, so typing a summary re-renders no line slot.
 export function ReviewDraftEditorProvider({
     reference,
@@ -278,6 +302,16 @@ export function useReviewDraftEditor(
     const [notice, setNotice] = useState<Notice | null>(null)
     const [saving, setSaving] = useState(false)
     const [submitting, setSubmitting] = useState(false)
+    const submittingRef = useRef(false)
+    const [confirmation, setConfirmation] = useState<ReviewConfirmation | null>(null)
+    // The open confirmation's answer: set while the page shows the question,
+    // taken by the first answer, so a second one finds nothing to resolve.
+    const answerRef = useRef<((accept: boolean) => void) | null>(null)
+    // A decline that came before the question could open: the sheet closed
+    // while the submission was still saving or preparing. The submission
+    // then ends without asking.
+    const declinedRef = useRef(false)
+    const unmountedRef = useRef(false)
     const [placing, setPlacing] = useState<DraftPlacing | null>(null)
     const [composing, setComposing] = useState<DraftAnchor | null>(null)
     const [itemBusy, setItemBusy] = useState<string | null>(null)
@@ -467,11 +501,63 @@ export function useReviewDraftEditor(
 
     const save = () => runExclusive(saveNow)
 
-    /// Saves any pending form edit, then asks the native confirmation to
-    /// freeze exactly the stored revision. Only an accepted confirmation
-    /// starts an operation; a cancel writes nothing.
+    const answerConfirmation = (accept: boolean) => {
+        const answer = answerRef.current
+        if (!answer) {
+            // No question is open. A decline during a submission withdraws
+            // it, so its question never opens where nobody is looking.
+            if (!accept && submittingRef.current) { declinedRef.current = true }
+            return
+        }
+        answerRef.current = null
+        answer(accept)
+    }
+
+    // A view that goes away with its question open declines it, so the queue
+    // drains and the server drops the freeze rather than letting it lapse.
+    useEffect(() => {
+        unmountedRef.current = false
+        return () => {
+            unmountedRef.current = true
+            const answer = answerRef.current
+            answerRef.current = null
+            answer?.(false)
+        }
+    }, [])
+
+    /// The browser's confirmation, asked in the page: freeze `revision` on
+    /// the server, show the words it answers and wait for the reviewer.
+    /// Accepting submits exactly that freeze, whatever the form holds by
+    /// then; declining drops it. The freeze's id never leaves this function.
+    ///
+    /// A submission withdrawn before its question could open, by an unmount
+    /// or a decline, never asks: withdrawn during the save it freezes
+    /// nothing, and withdrawn during the prepare it drops the freeze made.
+    const confirmInPage = async (revision: number): Promise<ReviewConfirmationOutcome> => {
+        const withdrawn = () => unmountedRef.current || declinedRef.current
+        if (withdrawn()) { return "cancelled" }
+        const request = await prepareReviewSubmission(reference, revision)
+        const accepted = withdrawn()
+            ? false
+            : await new Promise<boolean>((resolve) => {
+                  answerRef.current = resolve
+                  setConfirmation({ text: request.text })
+              })
+        if (!accepted) {
+            // A cancel that fails leaves a freeze that lapses by itself.
+            await cancelReviewSubmission(request.id).catch(() => {})
+            return "cancelled"
+        }
+        await confirmReviewSubmission(request.id)
+        return "accepted"
+    }
+
+    /// Saves any pending form edit, then asks for a confirmation that freezes
+    /// exactly the stored revision: the operating system's dialog on the
+    /// desktop, the page's own in a browser tab. Only an accepted
+    /// confirmation starts an operation; a cancel writes nothing.
     const submit = () => {
-        if (submitting || actionBusyRef.current !== null) { return }
+        if (submittingRef.current || actionBusyRef.current !== null) { return }
         const current = stateRef.current
         const eligibility = submitEligibility(
             current,
@@ -481,6 +567,8 @@ export function useReviewDraftEditor(
             unplacedCount(current?.draft?.items),
         )
         if (!eligibility.eligible) { return }
+        declinedRef.current = false
+        submittingRef.current = true
         setSubmitting(true)
         void runExclusive(async () => {
             try {
@@ -493,7 +581,9 @@ export function useReviewDraftEditor(
                     if (!next) { return }
                     saved = next
                 }
-                const outcome = await submitReview(reference, saved.revision)
+                const outcome = isTauri()
+                    ? await submitReview(reference, saved.revision)
+                    : await confirmInPage(saved.revision)
                 if (outcome === "accepted") {
                     setNotice(null)
                     await reload()
@@ -501,6 +591,9 @@ export function useReviewDraftEditor(
             } catch (err) {
                 fail(err)
             } finally {
+                answerRef.current = null
+                setConfirmation(null)
+                submittingRef.current = false
                 setSubmitting(false)
             }
         })
@@ -677,12 +770,16 @@ export function useReviewDraftEditor(
 
     /// Runs one explicit status action through the same queue as every draft
     /// write, so a recovery, start-over, resume or abandonment never interleaves
-    /// with a save or item mutation.
+    /// with a save or item mutation. During a submission none runs, and none
+    /// queues behind it: the revision being frozen, and the question about
+    /// it, are about the draft and operation as they stand.
     const perform = (
         action: ReviewAction,
         work: () => Promise<boolean>,
     ): Promise<boolean> => {
-        if (actionBusyRef.current !== null) { return Promise.resolve(false) }
+        if (actionBusyRef.current !== null || submittingRef.current) {
+            return Promise.resolve(false)
+        }
         actionBusyRef.current = action
         setActionBusy(action)
         return runExclusive(work).finally(() => {
@@ -823,6 +920,11 @@ export function useReviewDraftEditor(
         saving,
         submitting,
         submit,
+        confirmation,
+        answerConfirmation,
+        // The desktop's dialog is modal over its window, so its form needs
+        // no lock and keeps its focus; a browser tab has only the page.
+        formLocked: submitting && !isTauri(),
         editable,
         canInline,
         canReply,

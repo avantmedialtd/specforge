@@ -292,10 +292,10 @@ export default function Home() {
                             <p>
                                 It never edits a spec, toggles a task checkbox, archives a change,
                                 or changes local work or git state: no checkout, merge, rebase or
-                                reset, and it never merges a pull request. Only the native desktop
-                                app can post a pull-request review — a comment, reply, approval or
-                                request for changes — and only after explicit native confirmation.
-                                The browser skin and terminal never post one.
+                                reset, and it never merges a pull request. The desktop app and the
+                                browser skin can post a pull-request review — a comment, reply,
+                                approval or request for changes — and only after you explicitly
+                                confirm the exact draft. The terminal never posts one.
                             </p>
                         </article>
                         <article>
@@ -304,8 +304,8 @@ export default function Home() {
                                 SpecForge writes only its own app state outside your workspaces:
                                 registry, settings, favourites, presentation and activity history.
                                 GitHub and BitBucket access stays off until you configure it, and
-                                opening or publishing the browser skin grants no provider-write
-                                authority.
+                                a web server published on a network address offers no review
+                                actions.
                             </p>
                         </article>
                     </div>

@@ -7,7 +7,9 @@
 //! forwarding sinks, which map each `CacheEvent`, document change and service
 //! notice through the shared envelopes and emit it as a Tauri event.
 
-use openspec_app::{document_envelope, event_envelope, notice_envelope, AppService, ServiceNotice};
+use openspec_app::{
+    action_envelope, document_envelope, event_envelope, notice_envelope, AppService, ServiceNotice,
+};
 use openspec_core::{DocumentWatcher, WatcherManager};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast;
@@ -54,19 +56,11 @@ pub use openspec_app::events::{
     EVENT_OPEN_SETTINGS, EVENT_TOGGLE_COMMIT_RAIL, EVENT_TOGGLE_SIDEBAR,
 };
 
-/// The desktop-only event name for review-action invalidations
-/// (`pull-request-actions`: *Review Action State Synchronises Only Native
-/// Windows*, design D12). It deliberately does not live in
-/// `openspec_app::events` with the shared names: the web server neither
-/// subscribes to the action broadcast nor knows this name, so no SSE frame can
-/// ever carry one.
-pub const EVENT_REVIEW_ACTION_CHANGED: &str = "review-action-changed";
-
 /// Whether a window with this label shows review-action state: the main window
 /// and every detached `pull-request-*` window do; readers, image windows and
-/// anything else do not. The browser skin and terminal receive no action event
-/// at all, because the action broadcast is not a `ServiceNotice` and the web
-/// server never subscribes to it.
+/// anything else do not. This filter is the desktop's own: the web server's
+/// event stream carries the same `review-action-changed` frame to every tab,
+/// and the terminal subscribes to nothing.
 pub fn receives_action_events(label: &str) -> bool {
     label == "main" || crate::pull_request_window::is_pull_request_label(label)
 }
@@ -152,17 +146,18 @@ pub fn spawn_notice_forwarder(app: AppHandle, svc: &AppService) {
 
 /// Subscribe to the service's separate action-notice broadcast and forward each
 /// `ActionInvalidation` to the windows that show review state — the main
-/// window and every detached pull-request window — under
-/// [`EVENT_REVIEW_ACTION_CHANGED`] (`pull-request-actions`: *Review Action
-/// State Synchronises Only Native Windows*, design D12).
+/// window and every detached pull-request window — through the shared
+/// `action_envelope`, so the name (`review-action-changed`) and payload match
+/// the web server's SSE frame exactly (`pull-request-actions`: *Review Action
+/// State Synchronises Every Review Surface*).
 ///
-/// A fourth task, and a deliberately separate channel: `ServiceNotice` is
-/// bridged to browser SSE, so action state is not a notice variant. The web
-/// server neither subscribes to `subscribe_action_notices` nor serialises
-/// `ActionInvalidation`, which makes accidental exposure of draft existence,
-/// prose or operation timing to served tabs structurally impossible. The
-/// event carries only the canonical reference and a revision or phase; every
-/// receiver re-reads action state instead of trusting the event as a payload.
+/// A fourth task, and a deliberately separate channel: a `ServiceNotice` goes
+/// to every window, while an action invalidation goes only to the windows
+/// that show review state. The web server's event stream subscribes to the
+/// same broadcast and carries the same frame to its tabs, so a draft edited
+/// in a tab and in a window stay in step. The event carries only the
+/// canonical reference and a revision or phase; every receiver re-reads
+/// action state instead of trusting the event as a payload.
 ///
 /// A lagging receiver skips invalidations rather than stopping, exactly like
 /// the notice forwarder: each one only asks a view to re-read, and a receiver
@@ -173,9 +168,10 @@ pub fn spawn_action_forwarder(app: AppHandle, svc: &AppService) {
         loop {
             match rx.recv().await {
                 Ok(invalidation) => {
+                    let (name, payload) = action_envelope(&invalidation);
                     for (label, window) in app.webview_windows() {
                         if receives_action_events(&label) {
-                            let _ = window.emit(EVENT_REVIEW_ACTION_CHANGED, &invalidation);
+                            let _ = window.emit(name, &payload);
                         }
                     }
                 }
@@ -191,7 +187,7 @@ mod tests {
     use super::*;
     use openspec_app::events::{
         PullRequestProviderChangedPayload, ServiceNotice, EVENT_PULL_REQUEST_PROVIDER_CHANGED,
-        EVENT_REVIEW_PROGRESS_CHANGED,
+        EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED,
     };
     use openspec_app::review_actions::{ActionInvalidation, OperationPhase};
     use openspec_app::PullRequestReference;
@@ -223,14 +219,15 @@ mod tests {
     /// The invalidation is an invalidation, not a payload: a draft move names
     /// only the reference and the new revision, an operation move only the
     /// reference and the new phase. No summary, comment, reply, receipt,
-    /// credential or provider body is present under any key.
+    /// credential or provider body is present under any key. Read through
+    /// `action_envelope`, which is what the forwarder emits.
     #[test]
     fn an_action_event_carries_no_prose_or_secret() {
-        let draft = serde_json::to_value(ActionInvalidation::Draft {
+        let (name, draft) = action_envelope(&ActionInvalidation::Draft {
             reference: reference(),
             revision: 12,
-        })
-        .unwrap();
+        });
+        assert_eq!(name, EVENT_REVIEW_ACTION_CHANGED);
         assert_eq!(
             draft,
             json!({
@@ -245,11 +242,11 @@ mod tests {
             })
         );
 
-        let operation = serde_json::to_value(ActionInvalidation::Operation {
+        let (name, operation) = action_envelope(&ActionInvalidation::Operation {
             reference: reference(),
             phase: OperationPhase::Attempting,
-        })
-        .unwrap();
+        });
+        assert_eq!(name, EVENT_REVIEW_ACTION_CHANGED);
         assert_eq!(
             operation,
             json!({
@@ -283,11 +280,12 @@ mod tests {
         }
     }
 
-    /// The dedicated name is shell-only: it is neither of the shared
+    /// The action event keeps a name of its own, owned by `openspec-app` and
+    /// shared with the web server's event stream: it is neither of the
     /// service-notice names, so adding the action broadcast to the notice
-    /// forwarder — or folding its event name into `notice_envelope` — would
-    /// fail this pin. The frontend contract spells the same name in
-    /// `src/types.ts`, ready for the listener task.
+    /// forwarder — which emits to every window, readers and image windows
+    /// included — or folding its event name into `notice_envelope` would fail
+    /// this pin. The frontend contract spells the same name in `src/types.ts`.
     #[test]
     fn the_action_event_is_separate_from_service_notices() {
         assert_ne!(EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED);
@@ -318,7 +316,7 @@ mod tests {
         let types = include_str!("../../../src/types.ts");
         assert!(
             types.contains("export const EVENT_REVIEW_ACTION_CHANGED = \"review-action-changed\""),
-            "src/types.ts no longer pins the desktop action event name"
+            "src/types.ts no longer pins the action event name"
         );
     }
 }
