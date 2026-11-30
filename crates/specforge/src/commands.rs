@@ -7,8 +7,8 @@
 
 use crate::events::{
     EVENT_COMMIT_HISTORY_ENABLED_CHANGED, EVENT_DOCUMENT_WIDTH_CHANGED,
-    EVENT_PULL_REQUEST_PANEL_MOVED, EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
-    EVENT_WORKSPACE_PRESENTATION_UPDATED,
+    EVENT_PULL_REQUEST_PANEL_MOVED, EVENT_REVIEW_FILE_GROUPS_CHANGED,
+    EVENT_REVIEW_SKIP_PATTERNS_CHANGED, EVENT_WORKSPACE_PRESENTATION_UPDATED,
 };
 use crate::review_confirmation::{self, ReviewConfirmationOutcome};
 use openspec_app::events::{PanelMovedPayload, PullRequestProvider};
@@ -23,6 +23,7 @@ use openspec_app::{
     PullRequestFileOutcome, PullRequestImageOutcome, PullRequestLinks, PullRequestReference,
     ReviewProgress, ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
 };
+use openspec_app::{FileGroupsOutcome, ReviewFileGroup, ReviewFileGroups};
 use openspec_core::{
     ArchiveScope, ArchivedChangeRow, Author, ChangeData, CommitGraph, DashboardData, DiffFile,
     FileScope, IdentityConfig, PaletteColor, RegisteredWorkspace, WatcherManager, WorkspaceFileRow,
@@ -967,6 +968,36 @@ pub fn set_review_skip_patterns(
     let outcome = svc.set_review_skip_patterns(patterns)?;
     if let SkipPatternsOutcome::Stored(payload) = &outcome {
         let _ = app.emit(EVENT_REVIEW_SKIP_PATTERNS_CHANGED, payload);
+    }
+    Ok(outcome)
+}
+
+/// The review file groups the Settings view shows (`pull-request-viewer`:
+/// *Review File Groups*): every repository with stored groups, and each name
+/// and pattern a hand-edited settings file holds that a list would not be
+/// accepted with.
+#[tauri::command]
+pub fn get_review_file_groups(
+    settings: State<'_, SharedSettings>,
+) -> Result<ReviewFileGroups, String> {
+    Ok(settings.review_file_groups())
+}
+
+/// Store one repository's file groups, the empty list included, and tell
+/// every window, so every pull-request view reads its progress again and an
+/// open Settings view shows the list. A list that is not accepted answers
+/// what it refused, stores nothing and announces nothing. Direct-emit,
+/// following [`set_review_skip_patterns`].
+#[tauri::command]
+pub fn set_review_file_groups(
+    repository: String,
+    groups: Vec<ReviewFileGroup>,
+    svc: State<'_, AppService>,
+    app: tauri::AppHandle,
+) -> Result<FileGroupsOutcome, String> {
+    let outcome = svc.set_review_file_groups(&repository, groups)?;
+    if let FileGroupsOutcome::Stored(payload) = &outcome {
+        let _ = app.emit(EVENT_REVIEW_FILE_GROUPS_CHANGED, payload);
     }
     Ok(outcome)
 }

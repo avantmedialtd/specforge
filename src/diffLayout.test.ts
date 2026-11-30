@@ -4,7 +4,9 @@ import {
     NAVIGATOR_WIDTH_STORAGE_KEY,
     clampNavigatorWidth,
     navigatorWidthForKey,
+    readClosedFileGroups,
     readStoredNavigatorWidth,
+    storeClosedFileGroups,
     storeNavigatorWidth,
     DIFF_LAYOUT_STORAGE_KEY,
     NARROW_FALLBACK_TEXT,
@@ -828,5 +830,30 @@ describe("the navigator's width", () => {
         expect(navigatorWidthForKey("Home", 300)).toBe(NAVIGATOR_WIDTH.min)
         expect(navigatorWidthForKey("End", 300)).toBe(NAVIGATOR_WIDTH.max)
         expect(navigatorWidthForKey("a", 300)).toBeNull()
+    })
+})
+
+describe("the file groups the reader closed", () => {
+    const holding = (raw: string | null) => {
+        const written: [string, string][] = []
+        return { written, getItem: () => raw, setItem: (key: string, value: string) => { written.push([key, value]) } }
+    }
+
+    test("read as the names stored, and as none for anything else", () => {
+        expect(readClosedFileGroups(holding('["Tests","Docs"]'))).toEqual(["Tests", "Docs"])
+        expect(readClosedFileGroups(holding('["Tests",3,null]'))).toEqual(["Tests"])
+        expect(readClosedFileGroups(holding(null))).toEqual([])
+        expect(readClosedFileGroups(holding('{"Tests":true}'))).toEqual([])
+        expect(readClosedFileGroups(holding("not json"))).toEqual([])
+        expect(readClosedFileGroups(null)).toEqual([])
+        expect(readClosedFileGroups({ getItem: () => { throw Error("blocked") }, setItem: () => {} })).toEqual([])
+    })
+
+    test("are stored by name under the surface's key, best-effort", () => {
+        const store = holding(null)
+        expect(storeClosedFileGroups(["Tests"], store)).toBe(true)
+        expect(store.written).toEqual([["specforge.prFileGroupsClosed", '["Tests"]']])
+        expect(storeClosedFileGroups(["Tests"], null)).toBe(false)
+        expect(storeClosedFileGroups(["Tests"], { getItem: () => null, setItem: () => { throw Error("full") } })).toBe(false)
     })
 })

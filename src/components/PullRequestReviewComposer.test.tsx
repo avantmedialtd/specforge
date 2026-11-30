@@ -125,6 +125,7 @@ function progress(): ReviewProgress {
         lastMarkedHead: null,
         headCommit: "head1",
         baseCommit: "base1",
+        groups: [],
     }
 }
 

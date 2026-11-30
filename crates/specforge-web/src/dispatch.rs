@@ -25,11 +25,12 @@ use std::time::Duration;
 
 use openspec_app::events::{
     PanelMovedPayload, PullRequestProvider, EVENT_COMMIT_HISTORY_ENABLED_CHANGED,
-    EVENT_DOCUMENT_WIDTH_CHANGED, EVENT_PULL_REQUEST_PANEL_MOVED,
+    EVENT_DOCUMENT_WIDTH_CHANGED, EVENT_PULL_REQUEST_PANEL_MOVED, EVENT_REVIEW_FILE_GROUPS_CHANGED,
     EVENT_REVIEW_SKIP_PATTERNS_CHANGED, EVENT_WORKSPACE_PRESENTATION_UPDATED,
 };
 use openspec_app::{
-    AppService, Appearance, DocumentWidth, PanelPosition, PullRequestReference, SkipPatternsOutcome,
+    AppService, Appearance, DocumentWidth, FileGroupsOutcome, PanelPosition, PullRequestReference,
+    ReviewFileGroup, SkipPatternsOutcome,
 };
 use openspec_core::{ArchiveScope, Author, FileScope, PaletteColor};
 use serde::Deserialize;
@@ -479,6 +480,21 @@ pub async fn dispatch(
             Value::Null
         }
 
+        // ---- Settings: review file groups --------------------------------
+        // Served here as on the desktop, on the skip patterns' terms below.
+        "get_review_file_groups" => to_val(svc.settings.review_file_groups())?,
+        "set_review_file_groups" => {
+            let a: FileGroupsArg = parse(args)?;
+            let outcome = svc.set_review_file_groups(&a.repository, a.groups)?;
+            if let FileGroupsOutcome::Stored(payload) = &outcome {
+                let _ = extra_tx.send((
+                    EVENT_REVIEW_FILE_GROUPS_CHANGED.to_string(),
+                    serde_json::to_value(payload).map_err(|e| e.to_string())?,
+                ));
+            }
+            to_val(outcome)?
+        }
+
         // ---- Settings: review skip patterns ------------------------------
         // Served here as on the desktop: the patterns are local state of the
         // person using SpecForge (`pull-request-viewer`: *Review Skip
@@ -769,6 +785,15 @@ struct FileIncludedArg {
     included: bool,
     head: String,
     base: String,
+}
+
+/// A repository and the list of file groups to store for it, the empty one
+/// included. Always a list.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileGroupsArg {
+    repository: String,
+    groups: Vec<ReviewFileGroup>,
 }
 
 /// The list of skip patterns to store, the empty one included. Always a
@@ -1652,6 +1677,88 @@ mod tests {
         );
         assert!(notices.try_recv().is_err(), "nothing was announced");
         assert!(rx.try_recv().is_err());
+    }
+
+    /// The file groups over this transport: a fresh settings file answers no
+    /// repository; a refused list answers what it refused, stores and
+    /// announces nothing; an accepted one is stored trimmed under its
+    /// repository and announced on the app-event channel; a missing list, a
+    /// missing repository or a name that is no repository's stores nothing.
+    #[tokio::test]
+    async fn the_file_groups_are_read_refused_stored_and_announced() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let (tx, mut rx) = broadcast::channel(8);
+        let mut notices = svc.subscribe_notices();
+
+        let read = dispatch(&svc, &tx, "get_review_file_groups", json!({}))
+            .await
+            .expect("get_review_file_groups should succeed");
+        assert_eq!(read, json!({ "repositories": [] }));
+
+        let refused = dispatch(
+            &svc,
+            &tx,
+            "set_review_file_groups",
+            json!({ "repository": "github/acme/api", "groups": [{ "name": "", "patterns": ["*.md"] }] }),
+        )
+        .await
+        .expect("a refusal is an answer, not an error");
+        assert_eq!(refused["kind"], "refused");
+        assert_eq!(refused["refused"][0]["group"], 0);
+        assert_eq!(refused["refused"][0]["reason"], "the name is empty");
+        assert!(rx.try_recv().is_err(), "a refused list announces nothing");
+        assert!(svc.settings.review_file_groups().repositories.is_empty());
+
+        let stored = dispatch(
+            &svc,
+            &tx,
+            "set_review_file_groups",
+            json!({ "repository": "GitHub/Acme/API", "groups": [{ "name": " Tests ", "patterns": [" *.test.ts "] }] }),
+        )
+        .await
+        .expect("set_review_file_groups should succeed");
+        let list = json!([{ "name": "Tests", "patterns": ["*.test.ts"] }]);
+        assert_eq!(
+            stored,
+            json!({ "kind": "stored", "repository": "github/acme/api", "groups": list })
+        );
+        let (name, payload) = rx.try_recv().expect("an event must have been emitted");
+        assert_eq!(name, EVENT_REVIEW_FILE_GROUPS_CHANGED);
+        assert_eq!(
+            payload,
+            json!({ "repository": "github/acme/api", "groups": list })
+        );
+        let read = dispatch(&svc, &tx, "get_review_file_groups", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(
+            read,
+            json!({ "repositories": [{ "repository": "github/acme/api", "groups": list, "errors": [] }] })
+        );
+
+        for args in [
+            json!({}),
+            json!({ "repository": "github/acme/api" }),
+            json!({ "groups": [] }),
+        ] {
+            let err = dispatch(&svc, &tx, "set_review_file_groups", args.clone())
+                .await
+                .expect_err("a repository and a list");
+            assert!(err.starts_with("invalid arguments"), "{args}: {err}");
+        }
+        let err = dispatch(
+            &svc,
+            &tx,
+            "set_review_file_groups",
+            json!({ "repository": "acme/api", "groups": [] }),
+        )
+        .await
+        .expect_err("no repository is named");
+        assert!(err.contains("names no repository"), "{err}");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(svc.settings.review_file_groups().repositories.len(), 1);
+        assert!(notices.try_recv().is_err(), "no service notice");
     }
 
     /// `pull-request-viewer`: *The list starts empty*, over this transport: a

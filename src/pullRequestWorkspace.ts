@@ -165,6 +165,7 @@ export function reviewFileList(
     filter: FileFilter,
 ) {
     const states = new Map(progress?.files.map((file) => [file.path, file.state]))
+    const groups = new Map(progress?.files.map((file) => [file.path, file.group]))
     const byFile = splitThreads(threads, files).byFile
     const candidates = new Set<string>()
     const remaining = new Set<string>()
@@ -178,6 +179,8 @@ export function reviewFileList(
             reviewState: state ?? null,
             discussionCount: count,
             label: `${label}${count ? ` · ${count} discussion${count === 1 ? "" : "s"}` : ""}`,
+            // Named only on a file that has one, for the navigator's sections.
+            ...(groups.get(key) ? { group: groups.get(key) } : {}),
         })
         const unreviewed = state !== undefined && state !== "viewed" && state !== "skipped"
         const matches = filter === "all" ||

@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react"
 import {
     getChatGptQuotaEnabled,
+    getBitbucketPullRequests,
     getClaudeQuotaEnabled,
+    getGithubPullRequests,
+    getReviewFileGroups,
     getReviewSkipPatterns,
+    onReviewFileGroupsChanged,
     onReviewSkipPatternsChanged,
     setBitbucketCredentials,
     setBitbucketEnabled,
@@ -10,8 +14,21 @@ import {
     setClaudeQuotaEnabled,
     setGithubEnabled,
     setGithubToken,
+    setReviewFileGroups,
     setReviewSkipPatterns,
 } from "../../api"
+import {
+    groupErrorAt,
+    groupRefusalText,
+    offeredRepositories,
+    repositoryKey,
+    repositoryLabel,
+    withRepositoryGroups,
+    withAddedGroup,
+    withGroupName,
+    withGroupPatterns,
+    withoutGroup,
+} from "../../fileGroups"
 import type { SettingsGroup } from "../../settingsGroups"
 import {
     errorsByIndex,
@@ -26,6 +43,8 @@ import type {
     CredentialSource,
     GithubConfigView,
     PanelPosition,
+    RepositoryFileGroups,
+    ReviewFileGroup,
     ReviewSkipPatterns,
     StoredCredentialSource,
 } from "../../types"
@@ -108,7 +127,7 @@ export function IntegrationsGroup({ onSelectGroup, desktop }: IntegrationsGroupP
                     provider={bitbucket}
                     desktop={desktop}
                 />
-                {anyOn && <><PrContentLoadingRows /><SkipPatternsRow /></>}
+                {anyOn && <><PrContentLoadingRows /><SkipPatternsRow /><FileGroupsRow /></>}
             </section>
             <section className="settings-section">
                 <h3 className="settings-subheading">Usage</h3>
@@ -767,6 +786,303 @@ function SkipPatternsRow() {
                 </div>
             }
         />
+    )
+}
+
+const FILE_GROUPS_TITLE_ID = "settings-file-groups-title"
+
+const FILE_GROUPS_DESCRIPTION = (
+    <p>
+        Per repository: files whose path matches a group's pattern are listed under that
+        group's name in the file tree of that repository's pull requests, after the other
+        files, and stepped through after them. A file belongs to the first group that matches
+        it. Grouping changes nothing about what counts as reviewed. Patterns are written as
+        for <em>Skip in review</em>.
+    </p>
+)
+
+/// The review file groups, "Group in review" (`pull-request-viewer`: *Review
+/// File Groups*): a block per repository that has groups, and a choice that
+/// adds one for a repository of a listed pull request. A repository added
+/// here is stored with its first group; one left with no groups keeps its
+/// block until the view goes. A change made in another window arrives as
+/// `review-file-groups-changed`.
+function FileGroupsRow() {
+    const [held, setHeld] = useState<RepositoryFileGroups[] | null>(null)
+    const [loadFailed, setLoadFailed] = useState(false)
+    // The repositories of the listed pull requests, to offer.
+    const [listed, setListed] = useState<string[]>([])
+
+    useEffect(() => {
+        let cancelled = false
+        getReviewFileGroups()
+            .then((read) => {
+                if (!cancelled) { setHeld(read.repositories) }
+            })
+            .catch(() => {
+                if (!cancelled) { setLoadFailed(true) }
+            })
+        // Best-effort: a provider that is off, or a read that fails, offers
+        // none of its repositories.
+        void Promise.allSettled([getGithubPullRequests(), getBitbucketPullRequests()]).then(([github, bitbucket]) => {
+            if (cancelled) { return }
+            const rows = [
+                ...(github.status === "fulfilled"
+                    ? [...(github.value?.authored ?? []), ...(github.value?.reviewRequested ?? [])]
+                        .map((row) => repositoryKey("github", row.repoFullName))
+                    : []),
+                ...(bitbucket.status === "fulfilled"
+                    ? (bitbucket.value?.pullRequests ?? []).map((row) => repositoryKey("bitbucket", row.repoFullName))
+                    : []),
+            ]
+            setListed(rows)
+        })
+        let unlisten: (() => void) | undefined
+        void onReviewFileGroupsChanged((payload) => {
+            // An unparseable SSE frame arrives as `undefined`.
+            if (!cancelled && payload) {
+                setHeld((now) => now && withRepositoryGroups(now, payload.repository, payload.groups))
+            }
+        }).then((u) => {
+            if (cancelled) { u() }
+            else { unlisten = u }
+        })
+        return () => {
+            cancelled = true
+            unlisten?.()
+        }
+    }, [])
+
+    if (!held) {
+        return (
+            <SettingsRow
+                title="Group in review"
+                description={FILE_GROUPS_DESCRIPTION}
+                layout="stacked"
+                control={
+                    <p className="settings-empty">
+                        {loadFailed ? "Could not load the file groups." : "Loading…"}
+                    </p>
+                }
+            />
+        )
+    }
+
+    const offered = offeredRepositories(listed, held)
+
+    return (
+        <SettingsRow
+            title="Group in review"
+            titleId={FILE_GROUPS_TITLE_ID}
+            description={FILE_GROUPS_DESCRIPTION}
+            layout="stacked"
+            control={
+                <div className="file-groups-repositories" role="group" aria-labelledby={FILE_GROUPS_TITLE_ID}>
+                    {held.map((entry, r) => (
+                        <RepositoryGroups
+                            key={entry.repository.toLowerCase()}
+                            index={r}
+                            entry={entry}
+                            onStored={(groups) =>
+                                setHeld((now) => now && withRepositoryGroups(now, entry.repository, groups))}
+                        />
+                    ))}
+                    {offered.length > 0 ? (
+                        <label className="file-groups-add-repository">
+                            <span className="sr-only">Add groups for a repository</span>
+                            <select
+                                id="settings-file-groups-add-repository"
+                                className="settings-text-input"
+                                value=""
+                                onChange={(event) => {
+                                    const repository = event.currentTarget.value
+                                    if (repository !== "") {
+                                        setHeld((now) => now && [...now, { repository, groups: [], errors: [] }])
+                                    }
+                                }}
+                            >
+                                <option value="">Add groups for a repository…</option>
+                                {offered.map((repository) => (
+                                    <option key={repository} value={repository}>{repositoryLabel(repository)}</option>
+                                ))}
+                            </select>
+                        </label>
+                    ) : held.length === 0 && (
+                        <p className="settings-empty">
+                            Repositories are offered here once a pull request of theirs is listed.
+                        </p>
+                    )}
+                </div>
+            }
+        />
+    )
+}
+
+/// One repository's groups: per group a name field and a control that
+/// removes the group, its patterns edited as the skip patterns are, then an
+/// empty field that adds a group. Every field persists by the one rule, each
+/// commit and removal stores the repository's whole list, and a refused list
+/// stores nothing and is reported on the field that sent it.
+function RepositoryGroups({
+    index: r,
+    entry,
+    onStored,
+}: {
+    index: number
+    entry: RepositoryFileGroups
+    onStored: (groups: ReviewFileGroup[]) => void
+}) {
+    // Why the last Remove did not take, on the place of what was removed.
+    const [failure, setFailure] = useState<{ at: string; text: string } | null>(null)
+    const [busy, setBusy] = useState(false)
+    // New add fields after each addition, so they start empty again.
+    const [added, setAdded] = useState(0)
+    const { repository, groups, errors } = entry
+    const titleId = `settings-file-groups-${r}-title`
+
+    // Stores `next` and shows the list now stored; a refusal comes back as
+    // what the field at `group` and `pattern` says, or with a null `group`
+    // as what a removal says.
+    const store = async (
+        next: ReviewFileGroup[],
+        group: number | null,
+        pattern: number | null,
+    ): Promise<string | null> => {
+        const outcome = await setReviewFileGroups(repository, next)
+        if (outcome.kind === "refused") { return groupRefusalText(outcome.refused, group, pattern) }
+        onStored(outcome.groups)
+        return null
+    }
+
+    const commit = async (next: ReviewFileGroup[], group: number | null, pattern: number | null) => {
+        setFailure(null)
+        const refusal = await store(next, group, pattern)
+        if (refusal !== null) { throw refusal }
+    }
+
+    const remove = async (next: ReviewFileGroup[], at: string) => {
+        setBusy(true)
+        setFailure(null)
+        try {
+            const refusal = await store(next, null, null)
+            if (refusal !== null) { setFailure({ at, text: `Couldn't remove it — ${refusal}` }) }
+        } catch (err) {
+            setFailure({ at, text: `Couldn't remove it — ${prettifyError(err)}` })
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    const reported = (text: string) => (
+        <p className="settings-error settings-row-error" role="alert">
+            {text}
+        </p>
+    )
+    const leftOut = (group: number, pattern: number | null) => {
+        const reason = groupErrorAt(errors, group, pattern)
+        return reason === undefined ? null : reported(`Left out of grouping: ${reason}`)
+    }
+
+    return (
+        <div className="skip-patterns file-groups" role="group" aria-labelledby={titleId}>
+            <h4 className="file-groups-repository" id={titleId}>{repositoryLabel(repository)}</h4>
+            {groups.length > 0 && (
+                <ul className="skip-patterns-list">
+                    {groups.map((group, g) => (
+                        <li key={g} className="skip-patterns-item file-groups-item">
+                            <div className="skip-patterns-field file-groups-name">
+                                <CommittedField
+                                    id={`settings-file-group-${r}-${g}`}
+                                    stored={group.name}
+                                    format={(value) => value}
+                                    parse={parsePattern}
+                                    ariaLabel={`Group ${g + 1} name`}
+                                    onCommit={(value) =>
+                                        commit(withGroupName(groups, g, value), value === "" ? null : g, null)}
+                                />
+                                <button
+                                    type="button"
+                                    className="btn-remove"
+                                    aria-label={`Remove group ${group.name}`}
+                                    disabled={busy}
+                                    onClick={() => void remove(withoutGroup(groups, g), `${g}`)}
+                                >
+                                    Remove
+                                </button>
+                            </div>
+                            {leftOut(g, null)}
+                            {failure && failure.at === `${g}` && reported(failure.text)}
+                            <ul className="skip-patterns-list file-groups-patterns">
+                                {group.patterns.map((pattern, p) => (
+                                    <li key={p} className="skip-patterns-item">
+                                        <div className="skip-patterns-field">
+                                            <CommittedField
+                                                id={`settings-file-group-${r}-${g}-pattern-${p}`}
+                                                stored={pattern}
+                                                format={(value) => value}
+                                                parse={parsePattern}
+                                                ariaLabel={`${group.name} pattern ${p + 1}`}
+                                                onCommit={(value) => commit(
+                                                    withGroupPatterns(groups, g, withPattern(group.patterns, p, value)),
+                                                    value === "" ? null : g,
+                                                    value === "" ? null : p,
+                                                )}
+                                            />
+                                            <button
+                                                type="button"
+                                                className="btn-remove"
+                                                aria-label={`Remove ${pattern} from ${group.name}`}
+                                                disabled={busy}
+                                                onClick={() => void remove(
+                                                    withGroupPatterns(groups, g, withoutPattern(group.patterns, p)),
+                                                    `${g}:${p}`,
+                                                )}
+                                            >
+                                                Remove
+                                            </button>
+                                        </div>
+                                        {leftOut(g, p)}
+                                        {failure && failure.at === `${g}:${p}` && reported(failure.text)}
+                                    </li>
+                                ))}
+                                <li className="skip-patterns-item">
+                                    <CommittedField
+                                        key={added}
+                                        id={`settings-file-group-${r}-${g}-pattern-add`}
+                                        stored=""
+                                        format={(value) => value}
+                                        parse={parsePattern}
+                                        placeholder="Add a pattern, such as **/tests/**"
+                                        ariaLabel={`Add a pattern to ${group.name}`}
+                                        onCommit={async (value) => {
+                                            await commit(
+                                                withGroupPatterns(groups, g, withAddedPattern(group.patterns, value)),
+                                                g,
+                                                group.patterns.length,
+                                            )
+                                            setAdded((n) => n + 1)
+                                        }}
+                                    />
+                                </li>
+                            </ul>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <CommittedField
+                key={added}
+                id={`settings-file-group-${r}-add`}
+                stored=""
+                format={(value) => value}
+                parse={parsePattern}
+                placeholder="Add a group, such as Tests"
+                ariaLabel={`Add a file group for ${repositoryLabel(repository)}`}
+                onCommit={async (value) => {
+                    await commit(withAddedGroup(groups, value), groups.length, null)
+                    setAdded((n) => n + 1)
+                }}
+            />
+        </div>
     )
 }
 

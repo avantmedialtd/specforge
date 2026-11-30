@@ -10,6 +10,7 @@ import {
     getPullRequestFile,
     getReviewActionState,
     getReviewProgress,
+    getReviewFileGroups,
     getReviewSkipPatterns,
     onAppearanceChanged,
     onPullRequestProviderChanged,
@@ -26,6 +27,7 @@ import {
     setFileViewed,
     setGithubToken,
     setPullRequestWindowSize,
+    setReviewFileGroups,
     setReviewSkipPatterns,
     startReviewDraftOver,
     submitReview,
@@ -313,6 +315,8 @@ describe("the pull-request commands both transports serve", () => {
         await setFileIncluded(REFERENCE, "tests/api.rs", false, "head1", "base1")
         await setReviewSkipPatterns(["**/tests/**", "/^docs//"])
         await setReviewSkipPatterns([])
+        await getReviewFileGroups()
+        await setReviewFileGroups("github/acme/api", [{ name: "Tests", patterns: ["**/tests/**"] }])
     }
 
     const SENT: [string, unknown][] = [
@@ -339,6 +343,11 @@ describe("the pull-request commands both transports serve", () => {
         ["set_review_skip_patterns", { patterns: ["**/tests/**", "/^docs//"] }],
         // Removing every pattern sends the empty list, never null.
         ["set_review_skip_patterns", { patterns: [] }],
+        ["get_review_file_groups", {}],
+        [
+            "set_review_file_groups",
+            { repository: "github/acme/api", groups: [{ name: "Tests", patterns: ["**/tests/**"] }] },
+        ],
     ]
 
     test("the desktop invokes each command with its camelCase arguments", async () => {

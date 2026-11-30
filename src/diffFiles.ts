@@ -14,6 +14,8 @@ export interface NavigatorReviewBadge {
     reviewState: FileReviewState | null
     discussionCount: number
     label: string
+    /// The review file group the file belongs to, if any.
+    group?: string | null
 }
 
 /// Complete text for a compact PR row's accessible name and tooltip. Labels
@@ -337,6 +339,74 @@ function compact(node: Building | NavigatorFile): NavigatorNode {
         name = `${name}/${only.name}`
     }
     return { kind: "directory", name, path: deepest.path, children: deepest.children.map(compact) }
+}
+
+/// One group of the navigator's files, set apart from the rest of its tree.
+export interface NavigatorGroup {
+    key: string
+    nodes: readonly NavigatorNode[]
+    /// How many files it holds.
+    count: number
+}
+
+/// The tree's files divided by `groupOf` into the groups `order` names, in
+/// that order, and `rest`, the files of no group (or of a key `order` does
+/// not name). Each part keeps the tree's order, drops the directories the
+/// division emptied and compacts the chains it left with a single directory;
+/// a group with no file is left out. When every file lands in one part, the
+/// tree is `rest` as given and there are no groups: a group of everything is
+/// no group.
+export function groupNavigatorTree(
+    nodes: readonly NavigatorNode[],
+    groupOf: (file: NavigatorFile) => string | null,
+    order: readonly string[],
+): { rest: readonly NavigatorNode[]; groups: NavigatorGroup[] } {
+    const keyOf = (file: NavigatorFile) => {
+        const key = groupOf(file)
+        return key !== null && order.includes(key) ? key : null
+    }
+    const pick = (list: readonly NavigatorNode[], want: string | null): { nodes: NavigatorNode[]; count: number } => {
+        let count = 0
+        const picked = list.flatMap<NavigatorNode>((node) => {
+            if (node.kind === "file") {
+                if (keyOf(node) !== want) { return [] }
+                count++
+                return [node]
+            }
+            const inner = pick(node.children, want)
+            count += inner.count
+            if (inner.nodes.length === 0) { return [] }
+            const only = inner.nodes.length === 1 ? inner.nodes[0] : undefined
+            return only?.kind === "directory"
+                ? [{ ...only, name: `${node.name}/${only.name}` }]
+                : [{ ...node, children: inner.nodes }]
+        })
+        return { nodes: picked, count }
+    }
+    const groups = order
+        .map((key) => ({ key, ...pick(nodes, key) }))
+        .filter((group) => group.count > 0)
+    const rest = pick(nodes, null)
+    const parts = groups.length + (rest.count > 0 ? 1 : 0)
+    return parts < 2 ? { rest: nodes, groups: [] } : { rest: rest.nodes, groups }
+}
+
+/// The order Previous and Next step through `keys`, the files' keys in model
+/// order: the files of no group first, then each group's in `order`, as the
+/// navigator lists them, model order kept within each.
+export function groupedFileOrder(
+    keys: readonly string[],
+    groupOf: (key: string) => string | null,
+    order: readonly string[],
+): string[] {
+    const rank = (key: string) => {
+        const group = groupOf(key)
+        return group === null ? -1 : order.indexOf(group)
+    }
+    return keys
+        .map((key, index) => ({ key, index, rank: rank(key) }))
+        .sort((a, b) => a.rank - b.rank || a.index - b.index)
+        .map((entry) => entry.key)
 }
 
 /// How many files the view does not show in full: those withheld by the

@@ -1,6 +1,7 @@
 use openspec_core::config_file::{preserve_corrupt_config, read_if_present, write_atomic};
 use openspec_core::{Author, IdentityConfig};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -10,6 +11,9 @@ use crate::credential_store::{
     CredentialSource, CredentialStore, GithubCredential, BITBUCKET_NAMESPACE, GITHUB_NAMESPACE,
 };
 use crate::file_lock::PathLock;
+use crate::review_groups::{
+    self, GroupError, GroupRule, RepositoryFileGroups, ReviewFileGroup, ReviewFileGroups,
+};
 use crate::review_skip::{self, PatternError, ReviewSkipPatterns, SkipRule};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,6 +150,14 @@ pub struct AppSettings {
     /// not be accepted with is left out of matching and kept in the file.
     #[serde(default)]
     pub review_skip_patterns: Vec<String>,
+    /// The review file groups, by repository (`provider/owner/repo`): named
+    /// lists of patterns the Files navigator of that repository's pull
+    /// requests sets apart (`pull-request-viewer`: *Review File Groups*).
+    /// Empty until the reader stores a list, and read as empty from every
+    /// file written before the groups existed. Only the setter validates,
+    /// as for the skip patterns.
+    #[serde(default)]
+    pub review_file_groups: BTreeMap<String, Vec<ReviewFileGroup>>,
     /// Opt-in PR previews. A tolerant block keeps a malformed preference from
     /// invalidating unrelated identity, credential and review configuration.
     #[serde(default)]
@@ -773,6 +785,7 @@ impl Default for AppSettings {
             bitbucket: BitbucketConfig::default(),
             github: GithubConfig::default(),
             review_skip_patterns: Vec::new(),
+            review_file_groups: BTreeMap::new(),
             pr_content_loading: PrContentLoading::default(),
         }
     }
@@ -1439,6 +1452,76 @@ impl SettingsStore {
             Err(refused) => return Ok(refused),
         };
         self.update(|settings| settings.review_skip_patterns = stored)?;
+        Ok(Vec::new())
+    }
+
+    /// The review file groups as `get_review_file_groups` answers them:
+    /// every repository the settings file holds groups for, by its name, with
+    /// each name and pattern of its list a list would not be accepted with,
+    /// which grouping leaves out.
+    pub fn review_file_groups(&self) -> ReviewFileGroups {
+        let stored = self.settings.lock().unwrap().review_file_groups.clone();
+        let repositories = stored
+            .into_iter()
+            .map(|(repository, groups)| {
+                let (_, errors) = GroupRule::compile(&groups);
+                RepositoryFileGroups {
+                    repository,
+                    groups,
+                    errors,
+                }
+            })
+            .collect();
+        ReviewFileGroups { repositories }
+    }
+
+    /// The groups stored for `repository`, a name in lower case
+    /// ([`review_groups::repository_key`]), whatever case a hand-edited
+    /// settings file names it in; none when it has none.
+    pub fn repository_file_groups(&self, repository: &str) -> Vec<ReviewFileGroup> {
+        self.settings
+            .lock()
+            .unwrap()
+            .review_file_groups
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(repository))
+            .map(|(_, groups)| groups.clone())
+            .unwrap_or_default()
+    }
+
+    /// The groups stored for `repository`, compiled, for a progress read to
+    /// name each file's group with. Compiled afresh on every call, as
+    /// [`Self::skip_rule`] is.
+    pub fn group_rule(&self, repository: &str) -> GroupRule {
+        GroupRule::compile(&self.repository_file_groups(repository)).0
+    }
+
+    /// Store `groups` as the file groups of `repository`, a name in lower
+    /// case, each name and pattern without its surrounding whitespace; the
+    /// empty list removes the repository from the settings. A list the
+    /// setting does not accept is not stored, in memory or on disk, and
+    /// everything refused is returned with why; an accepted one returns
+    /// nothing. Announcing the change (`review-file-groups-changed`) is the
+    /// caller's job, on its own transport.
+    pub fn set_review_file_groups(
+        &self,
+        repository: &str,
+        groups: Vec<ReviewFileGroup>,
+    ) -> io::Result<Vec<GroupError>> {
+        let stored = match review_groups::validate(&groups) {
+            Ok(accepted) => accepted,
+            Err(refused) => return Ok(refused),
+        };
+        self.update(|settings| {
+            settings
+                .review_file_groups
+                .retain(|name, _| !name.eq_ignore_ascii_case(repository));
+            if !stored.is_empty() {
+                settings
+                    .review_file_groups
+                    .insert(repository.to_string(), stored);
+            }
+        })?;
         Ok(Vec::new())
     }
 
@@ -3938,6 +4021,166 @@ mod tests {
             "legacy contributor roster survived a write: {raw}"
         );
         assert_eq!(SettingsStore::load(path).wsl_poll_interval_secs(), 7);
+    }
+
+    // --------------------------------------------------- review file groups
+
+    const ACME_API: &str = "github/acme/api";
+
+    fn file_group(name: &str, list: &[&str]) -> ReviewFileGroup {
+        ReviewFileGroup {
+            name: name.to_string(),
+            patterns: patterns(list),
+        }
+    }
+
+    /// A file from before the groups reads as no repository and groups
+    /// nothing; a stored list is trimmed, survives a restart, belongs to its
+    /// repository alone and is what that repository's rule groups with; the
+    /// empty list removes the repository.
+    #[test]
+    fn a_repositorys_file_groups_start_empty_and_survive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r#"{"notificationsEnabled": false}"#).unwrap();
+        let store = SettingsStore::load(path.clone());
+        assert_eq!(
+            store.review_file_groups(),
+            ReviewFileGroups {
+                repositories: Vec::new(),
+            }
+        );
+        assert_eq!(
+            store.group_rule(ACME_API).first_match(&["src/app.test.ts"]),
+            None
+        );
+        assert!(AppSettings::default().review_file_groups.is_empty());
+
+        assert_eq!(
+            store
+                .set_review_file_groups(ACME_API, vec![file_group(" Tests ", &[" *.test.ts "])])
+                .unwrap(),
+            [],
+            "accepted, so nothing refused"
+        );
+        store
+            .set_review_file_groups("bitbucket/acme/api", vec![file_group("Docs", &["*.md"])])
+            .unwrap();
+        for read in [&store, &SettingsStore::load(path.clone())] {
+            assert_eq!(
+                read.review_file_groups(),
+                ReviewFileGroups {
+                    repositories: vec![
+                        RepositoryFileGroups {
+                            repository: "bitbucket/acme/api".to_string(),
+                            groups: vec![file_group("Docs", &["*.md"])],
+                            errors: Vec::new(),
+                        },
+                        RepositoryFileGroups {
+                            repository: ACME_API.to_string(),
+                            groups: vec![file_group("Tests", &["*.test.ts"])],
+                            errors: Vec::new(),
+                        },
+                    ],
+                }
+            );
+            assert_eq!(
+                read.repository_file_groups(ACME_API),
+                [file_group("Tests", &["*.test.ts"])]
+            );
+            let rule = read.group_rule(ACME_API);
+            assert_eq!(rule.first_match(&["src/app.test.ts"]), Some("Tests"));
+            assert_eq!(rule.first_match(&["README.md"]), None, "another's group");
+            assert_eq!(
+                read.group_rule("github/acme/other")
+                    .first_match(&["a.test.ts"]),
+                None
+            );
+            assert!(!read.snapshot().notifications_enabled, "neighbours kept");
+        }
+
+        assert_eq!(
+            store.set_review_file_groups(ACME_API, Vec::new()).unwrap(),
+            []
+        );
+        let reread = SettingsStore::load(path.clone()).review_file_groups();
+        assert_eq!(
+            reread
+                .repositories
+                .iter()
+                .map(|held| held.repository.as_str())
+                .collect::<Vec<_>>(),
+            ["bitbucket/acme/api"],
+            "the emptied repository is gone, the other kept"
+        );
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("github/acme/api"), "{raw}");
+    }
+
+    /// A list that is not accepted stores nothing, in memory or on disk, and
+    /// names what it was refused for; what a hand-edited file holds is
+    /// reported, kept, and left out of grouping, and a repository it names
+    /// in another case is still that repository, replaced under its
+    /// lower-case name by the next store.
+    #[test]
+    fn a_refused_list_of_groups_stores_nothing_and_a_hand_edited_one_degrades() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let store = SettingsStore::load(path.clone());
+        store
+            .set_review_file_groups(ACME_API, vec![file_group("Docs", &["*.md"])])
+            .unwrap();
+        let refused = store
+            .set_review_file_groups(ACME_API, vec![file_group("Tests", &["/(unclosed/"])])
+            .unwrap();
+        assert_eq!(
+            refused
+                .iter()
+                .map(|error| (error.group, error.pattern))
+                .collect::<Vec<_>>(),
+            [(0, Some(0))]
+        );
+        for read in [&store, &SettingsStore::load(path)] {
+            assert_eq!(
+                read.repository_file_groups(ACME_API),
+                [file_group("Docs", &["*.md"])],
+                "nothing stored"
+            );
+        }
+
+        let edited = dir.path().join("edited.json");
+        fs::write(
+            &edited,
+            r#"{"reviewFileGroups": {"GitHub/Acme/API": [{"name": "", "patterns": ["*.md"]}, {"name": "Tests", "patterns": ["/(unclosed/", "*.test.ts"]}]}}"#,
+        )
+        .unwrap();
+        let store = SettingsStore::load(edited);
+        let read = store.review_file_groups();
+        assert_eq!(read.repositories.len(), 1);
+        assert_eq!(read.repositories[0].repository, "GitHub/Acme/API");
+        assert_eq!(
+            read.repositories[0].groups.len(),
+            2,
+            "kept as the file holds them"
+        );
+        assert_eq!(
+            read.repositories[0]
+                .errors
+                .iter()
+                .map(|error| (error.group, error.pattern))
+                .collect::<Vec<_>>(),
+            [(0, None), (1, Some(0))]
+        );
+        let rule = store.group_rule(ACME_API);
+        assert_eq!(rule.first_match(&["README.md"]), None);
+        assert_eq!(rule.first_match(&["a.test.ts"]), Some("Tests"));
+
+        store
+            .set_review_file_groups(ACME_API, vec![file_group("Docs", &["*.md"])])
+            .unwrap();
+        let read = store.review_file_groups();
+        assert_eq!(read.repositories.len(), 1, "replaced, not doubled");
+        assert_eq!(read.repositories[0].repository, ACME_API);
     }
 
     // ------------------------------------------------- review skip patterns

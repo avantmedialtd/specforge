@@ -110,6 +110,9 @@ use openspec_app::review_actions::{
     ReviewActionState, ReviewCapability, ReviewCapabilityName, ReviewDecision, ReviewDraft,
     ReviewOperationState, ReviewReceipt,
 };
+use openspec_app::review_groups::{
+    FileGroupsOutcome, GroupError, RepositoryFileGroups, ReviewFileGroup, ReviewFileGroups,
+};
 use openspec_app::review_progress::{FileReviewProgress, FileReviewState, ReviewProgress};
 use openspec_app::review_skip::{PatternError, ReviewSkipPatterns, SkipPatternsOutcome};
 use openspec_app::service::{ArtifactRead, IdentityInfo};
@@ -118,6 +121,7 @@ use openspec_app::settings::{
     PrContentLoading, PrContentPreference, StoredCredentialSource, TailscaleConfig, Theme,
     WebServerConfig,
 };
+use openspec_app::ReviewFileGroupsChangedPayload;
 use openspec_app::{ContentImageFailure, PullRequestContentImageOutcome, UnavailableReason};
 
 use openspec_core::dashboard::{
@@ -840,6 +844,72 @@ fn pattern_error() -> PatternError {
     }
 }
 
+/// What the file-group commands answer and emit (`pull-request-viewer`:
+/// *Review File Groups*), key for key as `src/types.ts` declares
+/// `ReviewFileGroups`, `RepositoryFileGroups`, `ReviewFileGroup`,
+/// `GroupError`, `FileGroupsOutcome` and `ReviewFileGroupsChangedPayload`.
+#[test]
+fn file_group_payloads_match_the_declared_mirror() {
+    let groups = vec![ReviewFileGroup {
+        name: "Tests".to_string(),
+        patterns: vec!["**/tests/**".to_string()],
+    }];
+    let errors = vec![
+        GroupError {
+            group: 0,
+            pattern: None,
+            reason: "the name is empty".to_string(),
+        },
+        GroupError {
+            group: 1,
+            pattern: Some(2),
+            reason: "the pattern is empty".to_string(),
+        },
+    ];
+    let answered = ReviewFileGroups {
+        repositories: vec![RepositoryFileGroups {
+            repository: "github/acme/api".to_string(),
+            groups: groups.clone(),
+            errors: errors.clone(),
+        }],
+    };
+    assert_camel_case("ReviewFileGroups", answered.clone());
+    assert_eq!(
+        serde_json::to_value(answered).unwrap(),
+        serde_json::json!({
+            "repositories": [{
+                "repository": "github/acme/api",
+                "groups": [{ "name": "Tests", "patterns": ["**/tests/**"] }],
+                "errors": [
+                    { "group": 0, "pattern": null, "reason": "the name is empty" },
+                    { "group": 1, "pattern": 2, "reason": "the pattern is empty" },
+                ],
+            }],
+        })
+    );
+
+    let payload = ReviewFileGroupsChangedPayload {
+        repository: "github/acme/api".to_string(),
+        groups,
+    };
+    let stored = FileGroupsOutcome::Stored(payload.clone());
+    let refused = FileGroupsOutcome::Refused { refused: errors };
+    for outcome in [stored.clone(), refused.clone()] {
+        assert_camel_case("FileGroupsOutcome", outcome);
+    }
+    let changed = serde_json::json!({
+        "repository": "github/acme/api",
+        "groups": [{ "name": "Tests", "patterns": ["**/tests/**"] }],
+    });
+    let mut kinded = changed.clone();
+    kinded["kind"] = "stored".into();
+    assert_eq!(serde_json::to_value(stored).unwrap(), kinded);
+    let refused = serde_json::to_value(refused).unwrap();
+    assert_eq!(refused["kind"], "refused");
+    assert_eq!(refused["refused"][1]["pattern"], 2);
+    assert_eq!(serde_json::to_value(payload).unwrap(), changed);
+}
+
 /// What the skip-pattern commands answer and emit (`pull-request-viewer`:
 /// *Review Skip Patterns*), key for key as `src/types.ts` declares
 /// `ReviewSkipPatterns`, `PatternError`, `SkipPatternsOutcome` and
@@ -1511,6 +1581,7 @@ fn review_progress() -> ReviewProgress {
         hunks,
         matched: None,
         included: false,
+        group: None,
     };
     ReviewProgress {
         files: vec![
@@ -1530,6 +1601,7 @@ fn review_progress() -> ReviewProgress {
             file("README.md", FileReviewState::Unviewed, false, None),
             FileReviewProgress {
                 matched: Some("**/tests/**".to_string()),
+                group: Some("Tests".to_string()),
                 ..file(
                     "tests/parse.rs",
                     FileReviewState::Skipped,
@@ -1550,6 +1622,7 @@ fn review_progress() -> ReviewProgress {
         last_marked_head: Some("a".repeat(40)),
         head_commit: "b".repeat(40),
         base_commit: "c".repeat(40),
+        groups: vec!["Tests".to_string(), "Docs".to_string()],
     }
 }
 
@@ -1571,6 +1644,7 @@ fn review_progress_keys_match_the_declared_mirror() {
             "baseCommit",
             "changedSinceViewed",
             "files",
+            "groups",
             "headCommit",
             "lastMarkedHead",
             "skipped",
@@ -1581,6 +1655,7 @@ fn review_progress_keys_match_the_declared_mirror() {
     assert_eq!(
         keys(&wire["files"][1]),
         [
+            "group",
             "hunks",
             "included",
             "keyedByHead",
@@ -1592,6 +1667,11 @@ fn review_progress_keys_match_the_declared_mirror() {
     // `matched` crosses as the pattern, or as `null` with its key present,
     // and `included` as a boolean.
     assert_eq!(wire["files"][4]["matched"], "**/tests/**");
+    // `group` crosses as the group's name, or as `null` with its key
+    // present, and `groups` as the names in order.
+    assert_eq!(wire["files"][4]["group"], "Tests");
+    assert_eq!(wire["files"][1].get("group"), Some(&Value::Null));
+    assert_eq!(wire["groups"], serde_json::json!(["Tests", "Docs"]));
     assert_eq!(wire["files"][4]["state"], "skipped");
     assert_eq!(wire["files"][4]["included"], false);
     assert_eq!(wire["files"][1].get("matched"), Some(&Value::Null));

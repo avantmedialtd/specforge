@@ -34,6 +34,10 @@ pub use openspec_app::events::EVENT_COMMIT_HISTORY_ENABLED_CHANGED;
 // views and the same Settings.
 pub use openspec_app::events::EVENT_REVIEW_SKIP_PATTERNS_CHANGED;
 
+// The review file groups' event, emitted directly by `set_review_file_groups`
+// once a list is stored, on the same terms.
+pub use openspec_app::events::EVENT_REVIEW_FILE_GROUPS_CHANGED;
+
 // Likewise the pull-request panels' position event, emitted directly by
 // `set_bitbucket_panel_position` and `set_github_panel_position` with the
 // provider in its payload. Every host renders the panels, so it is not

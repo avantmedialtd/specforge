@@ -10,6 +10,8 @@ import {
     navigatorKeyAction,
     navigatorFileLabel,
     navigatorTree,
+    groupNavigatorTree,
+    groupedFileOrder,
     notShownInFull,
     notShownInFullLabel,
     sectionBeingRead,
@@ -253,6 +255,62 @@ describe("navigatorTree", () => {
         const count = (nodes: readonly NavigatorNode[]): number =>
             nodes.reduce((sum, node) => sum + (node.kind === "file" ? 1 : count(node.children)), 0)
         expect(count(navigatorTree(files))).toBe(900)
+    })
+})
+
+describe("groupNavigatorTree", () => {
+    const tree = navigatorTree([
+        modified("src/a.ts"),
+        modified("src/gen/one.snap"),
+        modified("src/gen/deep/two.snap"),
+        modified("src/lib/b.ts"),
+        modified("src/lib/b.test.ts"),
+        modified("bun.lock"),
+    ])
+    const groupOf = (node: { path: string }) =>
+        node.path.endsWith(".snap") || node.path === "bun.lock" ? "generated"
+            : node.path.endsWith(".test.ts") ? "tests" : null
+
+    test("each group's files leave the rest, every part in order and compacted", () => {
+        const parts = groupNavigatorTree(tree, groupOf, ["tests", "empty", "generated"])
+        expect(shape(parts.rest)).toEqual([{ "src/": ["a.ts", { "lib/": ["b.ts"] }] }])
+        expect(parts.groups.map((group) => [group.key, group.count, shape(group.nodes)])).toEqual([
+            ["tests", 1, [{ "src/lib/": ["b.test.ts"] }]],
+            ["generated", 3, [{ "src/gen/": ["one.snap", { "deep/": ["two.snap"] }] }, "bun.lock"]],
+        ])
+        const [directory] = parts.groups[1].nodes
+        expect(directory.path).toBe("src/gen")
+    })
+
+    test("a group the order does not name stays with the rest", () => {
+        const parts = groupNavigatorTree(tree, groupOf, ["tests"])
+        expect(parts.groups.map((group) => group.key)).toEqual(["tests"])
+        expect(shape(parts.rest)).toEqual([
+            { "src/": ["a.ts", { "gen/": ["one.snap", { "deep/": ["two.snap"] }] }, { "lib/": ["b.ts"] }] },
+            "bun.lock",
+        ])
+    })
+
+    test("groups with nothing left over still stand apart", () => {
+        const parts = groupNavigatorTree(tree, (node) => groupOf(node) ?? "tests", ["tests", "generated"])
+        expect(parts.rest).toEqual([])
+        expect(parts.groups.map((group) => [group.key, group.count])).toEqual([["tests", 3], ["generated", 3]])
+    })
+
+    test("every file in one part is no group", () => {
+        expect(groupNavigatorTree(tree, () => null, ["tests"])).toEqual({ rest: tree, groups: [] })
+        expect(groupNavigatorTree(tree, () => "tests", ["tests"])).toEqual({ rest: tree, groups: [] })
+        expect(groupNavigatorTree(tree, groupOf, [])).toEqual({ rest: tree, groups: [] })
+    })
+})
+
+describe("groupedFileOrder", () => {
+    test("ungrouped files come first, then each group's, model order kept within", () => {
+        const group: Record<string, string> = { "a.test.ts": "tests", "README.md": "docs", "b.test.ts": "tests" }
+        const keys = ["a.test.ts", "a.ts", "README.md", "b.ts", "b.test.ts"]
+        expect(groupedFileOrder(keys, (key) => group[key] ?? null, ["docs", "tests"]))
+            .toEqual(["a.ts", "b.ts", "README.md", "a.test.ts", "b.test.ts"])
+        expect(groupedFileOrder(keys, () => null, ["docs"])).toEqual(keys)
     })
 })
 

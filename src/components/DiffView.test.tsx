@@ -797,6 +797,53 @@ describe("compact PR navigator rows", () => {
         }
     })
 
+    test("groups and skipped files leave the tree for sections that open and close on request", async () => {
+        const files = [fileAt("src/a.ts"), fileAt("src/a.test.ts"), fileAt("src/gen.snap"), fileAt("bun.lock")]
+        const navigation = navigationFor(files)
+        navigation.badges = new Map([
+            [fileKey(files[0]), { reviewState: "unviewed", discussionCount: 0, label: "Unreviewed" }],
+            [fileKey(files[1]), { reviewState: "unviewed", discussionCount: 0, label: "Unreviewed", group: "Tests" }],
+            [fileKey(files[2]), { reviewState: "skipped", discussionCount: 0, label: "Skipped", group: "Tests" }],
+            [fileKey(files[3]), { reviewState: "skipped", discussionCount: 0, label: "Skipped" }],
+        ])
+        const names = (root: Parameters<typeof byClass>[0]) =>
+            byClass(root, "diff-nav-row--file").map((row) => row.getAttribute("aria-label")!.split(";")[0])
+        const sections = (root: Parameters<typeof byClass>[0]) => byClass(root, "diff-nav-row--group")
+            .map((row) => [row.getAttribute("aria-label"), row.getAttribute("aria-expanded")])
+        const press = async (root: Parameters<typeof byClass>[0], index: number) =>
+            act(async () => { (reactProps(byClass(root, "diff-nav-row--group")[index]).onClick as () => void)() })
+        const flat = await mount(files, undefined, { navigation })
+        try {
+            expect(sections(flat.container)).toEqual([])
+            expect(names(flat.container)).toEqual(["src/a.ts", "src/a.test.ts", "src/gen.snap", "bun.lock"])
+        } finally { await flat.unmount() }
+
+        const grouped = await mount(files, undefined, { navigation: { ...navigation, groups: ["Docs", "Tests"] } })
+        try {
+            // A group is open and the skipped files closed; a skipped file
+            // is in the skipped section whatever group matches it.
+            expect(sections(grouped.container)).toEqual([["Tests, 1 file", "true"], ["Skipped, 2 files", "false"]])
+            expect(byClass(grouped.container, "diff-nav-row--group")[0].getAttribute("aria-level")).toBe("1")
+            expect(names(grouped.container)).toEqual(["src/a.ts", "src/a.test.ts"])
+            await press(grouped.container, 1)
+            expect(names(grouped.container)).toEqual(["src/a.ts", "src/a.test.ts", "src/gen.snap", "bun.lock"])
+            expect(byClass(grouped.container, "diff-nav-row--file").map((row) => row.getAttribute("aria-level")))
+                .toEqual(["2", "3", "3", "2"])
+            await press(grouped.container, 0)
+            expect(sections(grouped.container)).toEqual([["Tests, 1 file", "false"], ["Skipped, 2 files", "true"]])
+            expect(names(grouped.container)).toEqual(["src/a.ts", "src/gen.snap", "bun.lock"])
+        } finally { await grouped.unmount() }
+
+        const current = await mount(files, undefined, {
+            navigation: { ...navigation, groups: [] },
+            selectedPath: "bun.lock",
+        })
+        try {
+            expect(sections(current.container)).toEqual([["Skipped, 2 files", "true"]])
+            expect(names(current.container)).toContain("bun.lock")
+        } finally { await current.unmount() }
+    })
+
     test("discussion presence adds no control and missing counts never become zeroes", async () => {
         const files = [
             fileAt("src/a/index.ts", { additions: 1234, deletions: 5678 }),

@@ -32,6 +32,7 @@ pub mod quota;
 pub mod review_action_io;
 pub mod review_action_store;
 pub mod review_actions;
+pub mod review_groups;
 pub mod review_progress;
 pub mod review_skip;
 pub mod service;
@@ -50,9 +51,10 @@ pub use credential_store::{
 };
 pub use events::{
     document_envelope, event_envelope, notice_envelope, PanelMovedPayload, PullRequestProvider,
-    PullRequestProviderChangedPayload, ReviewSkipPatternsChangedPayload, ServiceNotice,
-    EVENT_APPEARANCE_CHANGED, EVENT_DOCUMENT_CHANGED, EVENT_PR_CONTENT_LOADING_CHANGED,
-    EVENT_PULL_REQUEST_PROVIDER_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED,
+    PullRequestProviderChangedPayload, ReviewFileGroupsChangedPayload,
+    ReviewSkipPatternsChangedPayload, ServiceNotice, EVENT_APPEARANCE_CHANGED,
+    EVENT_DOCUMENT_CHANGED, EVENT_PR_CONTENT_LOADING_CHANGED, EVENT_PULL_REQUEST_PROVIDER_CHANGED,
+    EVENT_REVIEW_FILE_GROUPS_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED,
     EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
 };
 pub use github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};
@@ -77,6 +79,9 @@ pub use review_actions::{
     BlockedReason, CommitBasis, DraftItem, LedgerEntry, LedgerOutcome, LedgerStep, OperationPhase,
     PartialResult, ReviewActionState, ReviewCapability, ReviewCapabilityName, ReviewDecision,
     ReviewDraft, ReviewOperationState, ReviewReceipt,
+};
+pub use review_groups::{
+    FileGroupsOutcome, GroupError, RepositoryFileGroups, ReviewFileGroup, ReviewFileGroups,
 };
 pub use review_progress::{FileReviewProgress, FileReviewState, ReviewProgress};
 pub use review_skip::{PatternError, ReviewSkipPatterns, SkipPatternsOutcome};

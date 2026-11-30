@@ -562,6 +562,7 @@ describe("progressWords", () => {
             lastMarkedHead: null,
             headCommit: "head",
             baseCommit: "base",
+            groups: [],
             ...overrides,
         }
     }
@@ -893,7 +894,7 @@ describe("viewedMark", () => {
         keyedByHead,
         hunks,
         matched: null,
-        included: false,
+        included: false, group: null,
     })
 
     // *A skipped file opens collapsed*: its box unchecked, so activating it
@@ -982,7 +983,7 @@ describe("viewedMark", () => {
                     keyedByHead: false,
                     hunks: null,
                     matched: null,
-                    included: false,
+                    included: false, group: null,
                 },
                 {
                     path: "README.md",
@@ -990,7 +991,7 @@ describe("viewedMark", () => {
                     keyedByHead: false,
                     hunks: null,
                     matched: null,
-                    included: false,
+                    included: false, group: null,
                 },
             ],
             viewed: 1,
@@ -1000,6 +1001,7 @@ describe("viewedMark", () => {
             lastMarkedHead: "abc1234",
             headCommit: "head",
             baseCommit: "base",
+            groups: [],
         })
         expect(viewedMark(byPath.get("src/api.ts")).box).toBe("checked")
         expect(viewedMark(byPath.get("README.md")).box).toBe("unchecked")
@@ -1016,7 +1018,7 @@ describe("hunk marks", () => {
                 keyedByHead: false,
                 hunks: [true, false],
                 matched: null,
-                included: false,
+                included: false, group: null,
             },
             {
                 path: "logo.png",
@@ -1024,7 +1026,7 @@ describe("hunk marks", () => {
                 keyedByHead: false,
                 hunks: null,
                 matched: null,
-                included: false,
+                included: false, group: null,
             },
         ],
         viewed: 1,
@@ -1034,6 +1036,7 @@ describe("hunk marks", () => {
         lastMarkedHead: "abc1234",
         headCommit: "abc1234",
         baseCommit: "0f1e2d3",
+        groups: [],
     }
 
     // *Hunk states of another detail are not applied*.
@@ -1095,7 +1098,7 @@ function fileProgress(
     matched: string | null = null,
     included = false,
 ): FileReviewProgress {
-    return { path, state, keyedByHead: false, hunks: null, matched, included }
+    return { path, state, keyedByHead: false, hunks: null, matched, included, group: null }
 }
 
 /// Progress of `files` read for the detail at `head`.
@@ -1109,6 +1112,7 @@ function progressOf(files: FileReviewProgress[], head = "head1"): ReviewProgress
         lastMarkedHead: null,
         headCommit: head,
         baseCommit: "base1",
+        groups: [],
     }
 }
 

@@ -565,6 +565,32 @@ export function storeNavigatorWidth(px: number, store: DiffLayoutStore | null = 
     }
 }
 
+/// The review file groups the reader closed in the navigator, by name: view
+/// state of this surface, like the width above. A group not named is open.
+export const FILE_GROUPS_CLOSED_STORAGE_KEY = "specforge.prFileGroupsClosed"
+
+/// The names stored, or none when nothing is stored, the value is no list of
+/// strings, or the store throws. Never throws.
+export function readClosedFileGroups(store: DiffLayoutStore | null = ambientStore()): string[] {
+    try {
+        const parsed: unknown = JSON.parse(store?.getItem(FILE_GROUPS_CLOSED_STORAGE_KEY) ?? "[]")
+        return Array.isArray(parsed) ? parsed.filter((name): name is string => typeof name === "string") : []
+    } catch {
+        return []
+    }
+}
+
+/// Store the closed groups' names. Best-effort; never throws.
+export function storeClosedFileGroups(names: readonly string[], store: DiffLayoutStore | null = ambientStore()): boolean {
+    if (!store) { return false }
+    try {
+        store.setItem(FILE_GROUPS_CLOSED_STORAGE_KEY, JSON.stringify(names))
+        return true
+    } catch {
+        return false
+    }
+}
+
 /// The width a key on the navigator's resize handle asks for, or null for a
 /// key that is not its own.
 export function navigatorWidthForKey(key: string, width: number): number | null {

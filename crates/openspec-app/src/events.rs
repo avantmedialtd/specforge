@@ -152,6 +152,13 @@ pub const EVENT_PULL_REQUEST_PROVIDER_CHANGED: &str = "pull-request-provider-cha
 /// D9). It is not [`EVENT_REVIEW_PROGRESS_CHANGED`] either, whose reference
 /// names one pull request while a rule change touches every one.
 pub const EVENT_REVIEW_SKIP_PATTERNS_CHANGED: &str = "review-skip-patterns-changed";
+/// Emitted after `set_review_file_groups` stores a list, the empty one
+/// included, carrying [`ReviewFileGroupsChangedPayload`], so every
+/// pull-request view reads its review progress again, which names each
+/// file's group, and an open Settings view shows the list now stored
+/// (`pull-request-viewer`: *Review File Groups*). A direct emit on both
+/// transports, for the reasons [`EVENT_REVIEW_SKIP_PATTERNS_CHANGED`] gives.
+pub const EVENT_REVIEW_FILE_GROUPS_CHANGED: &str = "review-file-groups-changed";
 /// Emitted after `set_appearance` stores a theme and scheme, carrying the full
 /// [`Appearance`], so every open window — and every served tab — re-stamps
 /// both at once without a reload (`theme-system`: *The Appearance Persists and
@@ -211,6 +218,17 @@ pub enum ServiceNotice {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewSkipPatternsChangedPayload {
     pub patterns: Vec<String>,
+}
+
+/// The payload of [`EVENT_REVIEW_FILE_GROUPS_CHANGED`]: a repository, as
+/// `provider/owner/repo` in lower case, and the file groups now stored for
+/// it, none once its last is removed. A list just stored has been accepted,
+/// so nothing of it is in error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewFileGroupsChangedPayload {
+    pub repository: String,
+    pub groups: Vec<crate::review_groups::ReviewFileGroup>,
 }
 
 /// The payload of [`EVENT_PULL_REQUEST_PANEL_MOVED`]: which panel moved, and

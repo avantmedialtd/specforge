@@ -3320,6 +3320,41 @@ label.settings-row-title {
     font-family: var(--font-mono);
 }
 
+/* The file groups, a block per repository under its name. */
+.file-groups-repositories {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    max-width: 28rem;
+}
+
+.file-groups-repository {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text);
+}
+
+/* A file group: its name in the UI face, its patterns indented under it. */
+.file-groups .file-groups-name .settings-text-input {
+    font-family: inherit;
+    font-weight: 600;
+}
+
+.file-groups > .settings-field-control .settings-text-input {
+    font-family: inherit;
+}
+
+.file-groups-patterns {
+    margin-left: var(--space-3);
+    padding-left: var(--space-3);
+    border-left: var(--border-width) solid var(--border);
+}
+
+.file-groups-item + .file-groups-item {
+    margin-top: var(--space-2);
+}
+
 /* An error under a pattern sits in the list's own flow, not a grid's. */
 .skip-patterns .settings-error {
     margin-top: 0;
@@ -6251,6 +6286,29 @@ body[data-surface="image"] #root {
 
 .diff-view[data-review-navigation] .diff-nav-status {
     grid-column: 1;
+}
+
+/* The files a skip pattern matches, apart from the ones to review: a rule
+   above the group, its row quieter than a directory's, its count trailing. */
+.diff-nav-group {
+    margin-top: var(--space-2);
+    padding-top: var(--space-1);
+    border-top: var(--border-width) solid var(--border);
+}
+
+.diff-view[data-review-navigation] .diff-nav-row--group {
+    grid-template-columns: 14px minmax(6ch, 1fr) max-content;
+    font-weight: 600;
+}
+
+.diff-nav-group[data-skipped] .diff-nav-row--group {
+    font-weight: inherit;
+    color: var(--text-faint);
+}
+
+.diff-nav-group-count {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
 }
 
 .diff-view[data-review-navigation] .diff-nav-row--file .diff-nav-name {

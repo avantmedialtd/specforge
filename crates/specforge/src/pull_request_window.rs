@@ -461,9 +461,9 @@ mod tests {
 
         assert_eq!(
             handlers.len(),
-            96,
-            "the 83 handlers that predate the capability, its eight review-action handlers \
-             and the appearance pair plus three PR loading commands"
+            98,
+            "the 83 handlers that predate the capability, its eight review-action handlers, \
+             the appearance pair plus three PR loading commands, and the file-groups pair"
         );
         for review_command in [
             "get_review_action_state",
@@ -600,7 +600,7 @@ mod tests {
         }
         assert_eq!(
             commands.len(),
-            92,
+            94,
             "src/api.ts's command wrappers changed shape"
         );
         commands.into_iter().collect()

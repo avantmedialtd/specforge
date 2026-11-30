@@ -47,6 +47,7 @@ use crate::pull_request_detail::{
     file_path, listed_row, CachedFile, PullRequestDetail, PullRequestKey, PullRequestReference,
 };
 use crate::pull_requests::PullRequestsStatus;
+use crate::review_groups::GroupRule;
 use crate::review_skip::{match_paths, SkipRule};
 
 /// An entry untouched this long is pruned once its provider's list no longer
@@ -101,6 +102,10 @@ pub struct FileReviewProgress {
     pub matched: Option<String>,
     /// The reader included the file's path in the review.
     pub included: bool,
+    /// The name of the first review file group with a pattern that matches
+    /// the file, whatever its state; `None` when none does. Presentation
+    /// alone: no state and no count reads it.
+    pub group: Option<String>,
 }
 
 /// What `get_review_progress` answers for one pull request: each file of its
@@ -127,6 +132,9 @@ pub struct ReviewProgress {
     pub head_commit: String,
     /// The cached detail's base commit.
     pub base_commit: String,
+    /// The review file groups' names, in the order the reader listed them,
+    /// whether or not a file of this pull request belongs to each.
+    pub groups: Vec<String>,
 }
 
 // ---- keys ----
@@ -339,11 +347,15 @@ pub(crate) fn include_write(
 ///
 /// So the reader's marks always come first, and a skipped file has nothing
 /// stored that a push could make stale.
-pub(crate) fn progress(
+///
+/// Each file also names its group under `groups`, matched by the paths the
+/// skip patterns match it by, which changes no state and no count.
+pub(crate) fn progress_grouped(
     detail: &PullRequestDetail,
     files: &[CachedFile],
     entry: Option<&Entry>,
     rule: &SkipRule,
+    groups: &GroupRule,
 ) -> ReviewProgress {
     let files: Vec<FileReviewProgress> = detail
         .files
@@ -380,6 +392,7 @@ pub(crate) fn progress(
                 hunks,
                 matched,
                 included,
+                group: groups.first_match(&match_paths(file)).map(str::to_string),
             })
         })
         .collect();
@@ -392,8 +405,20 @@ pub(crate) fn progress(
         last_marked_head: entry.and_then(|entry| entry.last_marked_head.clone()),
         head_commit: detail.head_commit.clone(),
         base_commit: detail.base_commit.clone(),
+        groups: groups.names(),
         files,
     }
+}
+
+/// [`progress_grouped`] with no file groups.
+#[cfg(test)]
+pub(crate) fn progress(
+    detail: &PullRequestDetail,
+    files: &[CachedFile],
+    entry: Option<&Entry>,
+    rule: &SkipRule,
+) -> ReviewProgress {
+    progress_grouped(detail, files, entry, rule, &GroupRule::default())
 }
 
 // ---- the writes ----
@@ -2321,6 +2346,65 @@ mod tests {
         assert_eq!(arrived.prune(&store, NOW).unwrap(), [github(1)]);
         assert_eq!(store.entry(&github(1).key()).unwrap(), None);
         assert!(store.entry(&github(2).key()).unwrap().is_some());
+    }
+
+    // -------------------------------------------------------------- file groups
+
+    /// `pull-request-viewer`: *Review File Groups*: each file names the
+    /// first group that matches it, a renamed one by its old path too, and a
+    /// skipped one as well; the names are listed in the reader's order, and
+    /// no state or count moves. Without groups, none is named.
+    #[test]
+    fn each_file_names_its_group_and_no_state_or_count_moves() {
+        use crate::review_groups::ReviewFileGroup;
+        let group = |name: &str, pattern: &str| ReviewFileGroup {
+            name: name.to_string(),
+            patterns: vec![pattern.to_string()],
+        };
+        let (groups, errors) =
+            GroupRule::compile(&[group("Tests", "**/tests/**"), group("Docs", "*.md")]);
+        assert_eq!(errors, []);
+        let renamed = DiffFile {
+            old_path: Some("tests/parse.rs".to_string()),
+            status: FileStatus::Renamed { similarity: None },
+            ..file("checks/parse.rs")
+        };
+        let read = detail(
+            HEAD,
+            &[
+                file("src/lib.rs"),
+                renamed,
+                file("README.md"),
+                file("a/tests/b.rs"),
+            ],
+        );
+        let cached = [patched(b"a"), patched(b"b"), patched(b"c"), patched(b"d")];
+        let rule = skipping(&["*.md"]);
+
+        let grouped = progress_grouped(&read, &cached, None, &rule, &groups);
+        assert_eq!(grouped.groups, ["Tests", "Docs"]);
+        assert_eq!(
+            grouped
+                .files
+                .iter()
+                .map(|file| (file.path.as_str(), file.group.as_deref(), file.state))
+                .collect::<Vec<_>>(),
+            [
+                ("src/lib.rs", None, FileReviewState::Unviewed),
+                ("checks/parse.rs", Some("Tests"), FileReviewState::Unviewed),
+                ("README.md", Some("Docs"), FileReviewState::Skipped),
+                ("a/tests/b.rs", Some("Tests"), FileReviewState::Unviewed),
+            ]
+        );
+
+        let plain = progress(&read, &cached, None, &rule);
+        assert_eq!(plain.groups, Vec::<String>::new());
+        assert!(plain.files.iter().all(|file| file.group.is_none()));
+        assert_eq!(
+            (grouped.viewed, grouped.skipped, grouped.total),
+            (plain.viewed, plain.skipped, plain.total)
+        );
+        assert_eq!((plain.skipped, plain.total), (1, 4));
     }
 
     // ------------------------------------------------------------ skip patterns

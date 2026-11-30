@@ -33,8 +33,8 @@ use crate::bitbucket::{BitbucketLimits, BitbucketPullRequestsHandle, BitbucketPu
 use crate::chatgpt_quota::{ChatGptQuotaHandle, ChatGptQuotaState};
 use crate::credential_store::ResolvedCredentialContext;
 use crate::events::{
-    PullRequestProvider, PullRequestProviderChangedPayload, ReviewSkipPatternsChangedPayload,
-    ServiceNotice,
+    PullRequestProvider, PullRequestProviderChangedPayload, ReviewFileGroupsChangedPayload,
+    ReviewSkipPatternsChangedPayload, ServiceNotice,
 };
 use crate::github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};
 use crate::pull_request_cache::{FileAnswer, FileChanged, PullRequestDetails};
@@ -54,6 +54,7 @@ use crate::pull_request_read::{
 use crate::quota::{ClaudeQuotaState, QuotaHandle};
 use crate::review_action_store::{new_record_id, reference_key, ReviewActionStore};
 use crate::review_actions;
+use crate::review_groups::{self, FileGroupsOutcome, ReviewFileGroup};
 use crate::review_progress::{self, Lists, ReviewProgress, ReviewProgressStore, ReviewWrite};
 use crate::review_skip::{ReviewSkipPatterns, SkipPatternsOutcome, SkipRule};
 use crate::settings::{
@@ -4931,9 +4932,12 @@ impl AppService {
             .entry(&key)
             .map_err(|error| format!("the review progress could not be read: {error}"))?;
         let rule = self.settings.skip_rule();
+        let groups = self
+            .settings
+            .group_rule(&review_groups::repository_key(reference));
         self.pull_request_details
             .with_entry(&key, |detail, files| {
-                review_progress::progress(detail, files, entry.as_ref(), &rule)
+                review_progress::progress_grouped(detail, files, entry.as_ref(), &rule, &groups)
             })
             .ok_or_else(|| "no detail of this pull request is cached".to_string())
     }
@@ -4964,6 +4968,35 @@ impl AppService {
         Ok(SkipPatternsOutcome::Stored(
             ReviewSkipPatternsChangedPayload { patterns },
         ))
+    }
+
+    /// Stores the file groups of one repository, named
+    /// `provider/owner/repo`, the empty list included, which leaves it with
+    /// none — the service half of `set_review_file_groups` on both
+    /// transports (`pull-request-viewer`: *Review File Groups*), on the terms
+    /// of [`Self::set_review_skip_patterns`]: a list the setting does not
+    /// accept is refused, naming everything refused, and nothing is stored;
+    /// a stored list answers the repository and the list now stored, which
+    /// the command then emits as `review-file-groups-changed`. A name that
+    /// is no repository's, or a list that cannot be saved, is an error.
+    pub fn set_review_file_groups(
+        &self,
+        repository: &str,
+        groups: Vec<ReviewFileGroup>,
+    ) -> Result<FileGroupsOutcome, String> {
+        let repository = review_groups::parse_repository(repository)?;
+        let refused = self
+            .settings
+            .set_review_file_groups(&repository, groups)
+            .map_err(|error| format!("the file groups could not be saved: {error}"))?;
+        if !refused.is_empty() {
+            return Ok(FileGroupsOutcome::Refused { refused });
+        }
+        let groups = self.settings.repository_file_groups(&repository);
+        Ok(FileGroupsOutcome::Stored(ReviewFileGroupsChangedPayload {
+            repository,
+            groups,
+        }))
     }
 
     /// Authorizes a link from a pull request for the platform opener — the
@@ -13029,6 +13062,101 @@ mod tests {
             svc.review_progress(&acme).unwrap().skipped,
             0,
             "the empty list"
+        );
+    }
+
+    /// `set_review_file_groups` answers the repository and the list now
+    /// stored once it is accepted, and what it refused otherwise, storing
+    /// nothing; a stored list names each file's group on the next progress
+    /// read of that repository's pull requests, and of no other's; a name
+    /// that is no repository's, or a list that cannot be saved, is an error.
+    #[tokio::test]
+    async fn storing_a_repositorys_file_groups_groups_its_next_progress_read() {
+        let (cfg, svc, io, acme) = serving_acme();
+        detail(ask(&svc, &acme, false, false, &io).await);
+        let group = |name: &str, pattern: &str| ReviewFileGroup {
+            name: name.to_string(),
+            patterns: vec![pattern.to_string()],
+        };
+        let repository = review_groups::repository_key(&acme);
+        let spelt = repository.to_uppercase();
+        let stored = |groups: Vec<ReviewFileGroup>| {
+            Ok(FileGroupsOutcome::Stored(ReviewFileGroupsChangedPayload {
+                repository: repository.clone(),
+                groups,
+            }))
+        };
+        let before = svc.review_progress(&acme).unwrap();
+        assert_eq!(before.groups, Vec::<String>::new());
+        assert_eq!(progress_of(&svc, &acme, "src/lib.rs").group, None);
+
+        // Another repository's groups group nothing here.
+        let other = format!("{repository}-other");
+        svc.set_review_file_groups(&other, vec![group("Elsewhere", "src/**")])
+            .unwrap();
+        assert_eq!(
+            svc.review_progress(&acme).unwrap().groups,
+            Vec::<String>::new()
+        );
+
+        assert_eq!(
+            svc.set_review_file_groups(&format!(" {spelt} "), vec![group(" Source ", " src/** ")]),
+            stored(vec![group("Source", "src/**")])
+        );
+        let after = svc.review_progress(&acme).unwrap();
+        assert_eq!(after.groups, ["Source"]);
+        assert_eq!(
+            progress_of(&svc, &acme, "src/lib.rs").group.as_deref(),
+            Some("Source")
+        );
+        assert_eq!(
+            (after.viewed, after.skipped, after.total),
+            (before.viewed, before.skipped, before.total),
+            "grouping moves no count"
+        );
+
+        let refused = svc
+            .set_review_file_groups(&repository, vec![group("Skipped", "*.md")])
+            .unwrap();
+        let FileGroupsOutcome::Refused { refused } = refused else {
+            panic!("refused, got {refused:?}");
+        };
+        assert_eq!(
+            refused
+                .iter()
+                .map(|error| (error.group, error.pattern))
+                .collect::<Vec<_>>(),
+            [(0, None)]
+        );
+        assert_eq!(
+            svc.settings.repository_file_groups(&repository),
+            [group("Source", "src/**")],
+            "nothing stored"
+        );
+        let unnamed = svc
+            .set_review_file_groups("acme/api", vec![group("Docs", "*.md")])
+            .unwrap_err();
+        assert!(unnamed.contains("names no repository"), "{unnamed}");
+
+        assert_eq!(
+            svc.set_review_file_groups(&repository, Vec::new()),
+            stored(Vec::new())
+        );
+        assert_eq!(
+            svc.review_progress(&acme).unwrap().groups,
+            Vec::<String>::new()
+        );
+        assert_eq!(svc.settings.review_file_groups().repositories.len(), 1);
+
+        let settings = cfg.path().join("settings.json");
+        std::fs::remove_file(&settings).unwrap();
+        std::fs::create_dir(&settings).unwrap();
+        let unsaved = svc
+            .set_review_file_groups(&repository, vec![group("Docs", "*.md")])
+            .unwrap_err();
+        assert!(
+            unsaved.starts_with("the file groups could not be saved"),
+            "{unsaved}"
         );
     }
 

@@ -50,6 +50,10 @@ import type {
     ReviewDecision,
     ReviewDraft,
     ReviewProgress,
+    FileGroupsOutcome,
+    ReviewFileGroup,
+    ReviewFileGroups,
+    ReviewFileGroupsChangedPayload,
     ReviewSkipPatterns,
     ReviewSkipPatternsChangedPayload,
     SkipPatternsOutcome,
@@ -80,6 +84,7 @@ import {
     EVENT_PULL_REQUEST_PROVIDER_CHANGED,
     EVENT_QUOTA_UPDATED,
     EVENT_REVIEW_ACTION_CHANGED,
+    EVENT_REVIEW_FILE_GROUPS_CHANGED,
     EVENT_REVIEW_PROGRESS_CHANGED,
     EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
     EVENT_TOGGLE_COMMIT_RAIL,
@@ -666,6 +671,24 @@ export async function setFileIncluded(
     base: string,
 ): Promise<void> {
     return invokeLogged<void>("set_file_included", { reference, path, included, head, base })
+}
+
+/// The review file groups (`pull-request-viewer`: *Review File Groups*):
+/// every repository with stored groups, and everything of each list a list
+/// would not be accepted with.
+export async function getReviewFileGroups(): Promise<ReviewFileGroups> {
+    return invokeLogged<ReviewFileGroups>("get_review_file_groups")
+}
+
+/// Store the file groups of `repository` (`provider/owner/repo`) as given;
+/// the empty list leaves it with none. Answers the repository and the list
+/// now stored, or everything refused and why, in which case nothing was
+/// stored. The backend emits `review-file-groups-changed` for a stored list.
+export async function setReviewFileGroups(
+    repository: string,
+    groups: ReviewFileGroup[],
+): Promise<FileGroupsOutcome> {
+    return invokeLogged<FileGroupsOutcome>("set_review_file_groups", { repository, groups })
 }
 
 /// The review skip patterns (`pull-request-viewer`: *Review Skip Patterns*):
@@ -1302,6 +1325,18 @@ export function onReviewSkipPatternsChanged(
 ): Promise<UnlistenFn> {
     return listenLogged<ReviewSkipPatternsChangedPayload>(
         EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
+        handler,
+    )
+}
+
+/// The review file groups were stored in any window of this transport.
+/// Carries the list now stored, for Settings; a pull-request view reads its
+/// review progress again. An unparseable SSE frame arrives as `undefined`.
+export function onReviewFileGroupsChanged(
+    handler: (payload: ReviewFileGroupsChangedPayload) => void,
+): Promise<UnlistenFn> {
+    return listenLogged<ReviewFileGroupsChangedPayload>(
+        EVENT_REVIEW_FILE_GROUPS_CHANGED,
         handler,
     )
 }

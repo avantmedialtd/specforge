@@ -137,6 +137,7 @@ function baseAnswers(
         get_claude_quota_enabled: () => false,
         get_chatgpt_quota_enabled: () => false,
         get_review_skip_patterns: () => patterns(),
+        get_review_file_groups: () => ({ repositories: [] }),
     }
 }
 
@@ -254,6 +255,117 @@ describe("automatic PR loading settings", () => {
             await settle(1)
             expect(pair.autoShowImages).toBe(true)
             expect(mounted.container.textContent).toContain("Couldn't save this setting.")
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+})
+
+describe("the review file groups", () => {
+    test("show each repository's groups and stored errors, and remove by sending its whole list", async () => {
+        let groups = [
+            { name: "Tests", patterns: ["*.test.ts", "/(unclosed/"] },
+            { name: "Docs", patterns: ["*.md"] },
+        ]
+        let refuse = false
+        const transport = installBrowser({
+            ...baseAnswers(() => githubConfig({ enabled: true }), () => bitbucketConfig()),
+            get_review_file_groups: () => ({
+                repositories: [{
+                    repository: "github/acme/api",
+                    groups,
+                    errors: [{ group: 0, pattern: 1, reason: "the regular expression does not compile: unclosed group" }],
+                }],
+            }),
+            get_github_pull_requests: () => ({
+                authored: [{ repoFullName: "Acme/API" }, { repoFullName: "acme/cli" }],
+                reviewRequested: [{ repoFullName: "acme/cli" }],
+            }),
+            get_bitbucket_pull_requests: () => ({ pullRequests: [{ repoFullName: "acme/web" }] }),
+            set_review_file_groups: (args) => {
+                if (refuse) {
+                    return { kind: "refused", refused: [{ group: 0, pattern: null, reason: "the name is empty" }] }
+                }
+                groups = args.groups as typeof groups
+                return { kind: "stored", repository: args.repository, groups }
+            },
+        })
+        const mounted = await mount(false)
+        const labelled = (label: string) => {
+            const found = mounted.container.findAll("button").filter((button) => button.getAttribute("aria-label") === label)
+            if (found.length !== 1) { throw new Error(`expected one ${label} button, found ${found.length}`) }
+            return found[0]!
+        }
+        try {
+            const text = mounted.container.textContent
+            expect(text.indexOf("Skip in review")).toBeLessThan(text.indexOf("Group in review"))
+            expect(text).toContain("acme/api · GitHub")
+            expect(inputValue(inputById(mounted.container, "settings-file-group-0-0")!)).toBe("Tests")
+            expect(inputValue(inputById(mounted.container, "settings-file-group-0-0-pattern-1")!)).toBe("/(unclosed/")
+            expect(inputValue(inputById(mounted.container, "settings-file-group-0-1-pattern-0")!)).toBe("*.md")
+            expect(inputById(mounted.container, "settings-file-group-0-1-pattern-add")).toBeDefined()
+            expect(inputById(mounted.container, "settings-file-group-0-add")).toBeDefined()
+            expect(text).toContain("Left out of grouping: the regular expression does not compile: unclosed group")
+
+            await fire(labelled("Remove /(unclosed/ from Tests"), "onClick", {})
+            await settle(1)
+            expect(transport.calls("set_review_file_groups")[0].args).toEqual({
+                repository: "github/acme/api",
+                groups: [{ name: "Tests", patterns: ["*.test.ts"] }, { name: "Docs", patterns: ["*.md"] }],
+            })
+            expect(inputById(mounted.container, "settings-file-group-0-0-pattern-1")).toBeUndefined()
+            expect(mounted.container.textContent).not.toContain("Left out of grouping")
+
+            refuse = true
+            await fire(labelled("Remove group Docs"), "onClick", {})
+            await settle(1)
+            expect(mounted.container.textContent).toContain("Couldn't remove it — group 1: the name is empty")
+            expect(inputById(mounted.container, "settings-file-group-0-1")).toBeDefined()
+
+            refuse = false
+            await fire(labelled("Remove group Docs"), "onClick", {})
+            await settle(1)
+            expect(transport.calls("set_review_file_groups")[2].args).toEqual({
+                repository: "github/acme/api",
+                groups: [{ name: "Tests", patterns: ["*.test.ts"] }],
+            })
+            expect(inputById(mounted.container, "settings-file-group-0-1")).toBeUndefined()
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    test("offer the listed pull requests' other repositories, and add a block for the one chosen", async () => {
+        const transport = installBrowser({
+            ...baseAnswers(() => githubConfig({ enabled: true }), () => bitbucketConfig()),
+            get_review_file_groups: () => ({
+                repositories: [{ repository: "github/acme/api", groups: [{ name: "Tests", patterns: [] }], errors: [] }],
+            }),
+            get_github_pull_requests: () => ({
+                authored: [{ repoFullName: "Acme/API" }, { repoFullName: "acme/cli" }],
+                reviewRequested: [{ repoFullName: "acme/cli" }],
+            }),
+            get_bitbucket_pull_requests: () => ({ pullRequests: [{ repoFullName: "acme/web" }] }),
+        })
+        const mounted = await mount(false)
+        const choice = () => mounted.container.findAll("select")
+            .find((select) => select.getAttribute("id") === "settings-file-groups-add-repository")!
+        try {
+            expect(choice().findAll("option").map((option) => option.textContent)).toEqual([
+                "Add groups for a repository…", "acme/web · BitBucket", "acme/cli · GitHub",
+            ])
+            await fire(choice(), "onChange", { currentTarget: { value: "github/acme/cli" } })
+            expect(mounted.container.textContent).toContain("acme/cli · GitHub")
+            expect(inputById(mounted.container, "settings-file-group-1-add")).toBeDefined()
+            expect(choice().findAll("option").map((option) => option.textContent)).toEqual([
+                "Add groups for a repository…", "acme/web · BitBucket",
+            ])
+            expect(transport.calls("set_review_file_groups")).toHaveLength(0)
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    test("are not offered while no pull-request provider is on", async () => {
+        const transport = installBrowser(baseAnswers(() => githubConfig(), () => bitbucketConfig()))
+        const mounted = await mount(false)
+        try {
+            expect(mounted.container.textContent).not.toContain("Group in review")
+            expect(transport.calls("get_review_file_groups")).toHaveLength(0)
         } finally { await mounted.unmount(); transport.uninstall() }
     })
 })

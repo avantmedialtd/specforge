@@ -95,6 +95,8 @@ const APP_COMMANDS: &[&str] = &[
     "set_file_included",
     "get_review_skip_patterns",
     "set_review_skip_patterns",
+    "get_review_file_groups",
+    "set_review_file_groups",
     "open_pull_request_link",
     "get_review_action_state",
     "create_review_draft",

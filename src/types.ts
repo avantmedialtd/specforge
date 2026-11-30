@@ -699,6 +699,11 @@ export const EVENT_PR_CONTENT_LOADING_CHANGED = "pr-content-loading-changed"
 /// both transports, like `commit-history-enabled-changed` — never a cache
 /// event, and not a service notice.
 export const EVENT_REVIEW_SKIP_PATTERNS_CHANGED = "review-skip-patterns-changed"
+/// The review file groups were stored, the empty list included; carries
+/// `ReviewFileGroupsChangedPayload`. Every pull-request view reads its review
+/// progress again, which names each file's group, and an open Settings view
+/// shows the list. A direct emit on both transports, like the skip patterns'.
+export const EVENT_REVIEW_FILE_GROUPS_CHANGED = "review-file-groups-changed"
 /// A pull request's desktop review-action state moved: a draft revision or an
 /// operation phase. Carries `ActionInvalidation` and reaches only the main and
 /// detached pull-request windows — it is the desktop action broadcast, never a
@@ -742,6 +747,54 @@ export interface PullRequestProviderChangedPayload {
 export interface ReviewSkipPatternsChangedPayload {
     patterns: string[]
 }
+
+/// One review file group: its name and the patterns that put a file in it.
+/// Mirrors `ReviewFileGroup` in `crates/openspec-app/src/review_groups.rs`.
+export interface ReviewFileGroup {
+    name: string
+    patterns: string[]
+}
+
+/// The `review-file-groups-changed` payload: a repository, as
+/// `provider/owner/repo` in lower case, and the groups now stored for it,
+/// none once its last is removed. Mirrors `ReviewFileGroupsChangedPayload` in
+/// `crates/openspec-app/src/events.rs`.
+export interface ReviewFileGroupsChangedPayload {
+    repository: string
+    groups: ReviewFileGroup[]
+}
+
+/// What a list of groups would not be accepted with, and why: a group's name
+/// (`pattern` null) or one of its patterns, each by its place counted from
+/// zero. Mirrors `GroupError` in `crates/openspec-app/src/review_groups.rs`.
+export interface GroupError {
+    group: number
+    pattern: number | null
+    reason: string
+}
+
+/// One repository's groups: its name as the settings file holds it, its
+/// stored list, and everything of that list in error. Mirrors
+/// `RepositoryFileGroups` in `crates/openspec-app/src/review_groups.rs`.
+export interface RepositoryFileGroups {
+    repository: string
+    groups: ReviewFileGroup[]
+    errors: GroupError[]
+}
+
+/// What `get_review_file_groups` answers: every repository with stored
+/// groups, none until the reader stores some. Mirrors `ReviewFileGroups` in
+/// `crates/openspec-app/src/review_groups.rs`.
+export interface ReviewFileGroups {
+    repositories: RepositoryFileGroups[]
+}
+
+/// What `set_review_file_groups` answers: the list now stored once it is
+/// accepted, or everything refused, in which case nothing was stored. Mirrors
+/// `FileGroupsOutcome` in `crates/openspec-app/src/review_groups.rs`.
+export type FileGroupsOutcome =
+    | ({ kind: "stored" } & ReviewFileGroupsChangedPayload)
+    | { kind: "refused"; refused: GroupError[] }
 
 /// A pattern a list of skip patterns would not be accepted with, and why: one
 /// `set_review_skip_patterns` refused, or one a hand-edited settings file
@@ -1481,6 +1534,9 @@ export interface FileReviewProgress {
     matched: string | null
     /** The reader included the file's path in the review. */
     included: boolean
+    /** The name of the first review file group with a pattern that matches
+     *  the file, whatever its state; null when none does. Presentation only. */
+    group: string | null
 }
 
 /** What `get_review_progress` answers for one pull request, from the cached
@@ -1505,6 +1561,8 @@ export interface ReviewProgress {
      *  `hunks` belong to: a view applies them only to a detail with both. */
     headCommit: string
     baseCommit: string
+    /** The review file groups' names, in the order the reader listed them. */
+    groups: string[]
 }
 
 // -------------------------------------------------------------------------

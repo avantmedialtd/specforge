@@ -15,11 +15,11 @@ const file = (path: string): DiffFile => ({
 })
 const files = ["src/a.ts", "src/b.ts", "docs/c.md", "bun.lock"].map(file)
 const progress: ReviewProgress = {
-    headCommit: "head", baseCommit: "base", lastMarkedHead: "before",
+    headCommit: "head", baseCommit: "base", lastMarkedHead: "before", groups: [],
     viewed: 1, skipped: 1, total: 4, changedSinceViewed: 1,
     files: files.map((file, i) => ({
         path: file.newPath!, state: (["viewed", "changedSinceViewed", "unviewed", "skipped"] as const)[i],
-        keyedByHead: false, hunks: null, matched: null, included: false,
+        keyedByHead: false, hunks: null, matched: null, included: false, group: null,
     })),
 }
 const thread: ReviewThread = {
@@ -218,6 +218,16 @@ describe("review-aware file candidates", () => {
             { reviewState: null, discussionCount: 0, label: "Review progress unknown" },
         ])
         expect([...list.remaining]).toEqual(["src/0.ts", "src/2.ts", "src/3.ts"])
+    })
+    test("a badge names its file's group, and only where it has one", () => {
+        const grouped = {
+            ...progress,
+            groups: ["Docs"],
+            files: progress.files.map((entry) => entry.path === "docs/c.md" ? { ...entry, group: "Docs" } : entry),
+        }
+        const list = reviewFileList(files, grouped, [], "", "all")
+        expect(list.badges.get("docs/c.md")?.group).toBe("Docs")
+        expect("group" in list.badges.get("src/a.ts")!).toBe(false)
     })
     test("discussion counts remain exact without changing review state or candidates", () => {
         const list = reviewFileList(files, progress, [thread, { ...thread, id: "t2" }], "", "discussion")

@@ -17,6 +17,7 @@ import {
     isWeb,
     openImageWindow,
     onReviewProgressChanged,
+    onReviewFileGroupsChanged,
     onReviewSkipPatternsChanged,
     openPullRequest as openProviderPage,
     openPullRequestLink,
@@ -25,7 +26,7 @@ import {
     setFileViewed,
     setHunkViewed,
 } from "../api"
-import { fileKey, isImageFile, isLfsPointerFile } from "../diffFiles"
+import { fileKey, groupedFileOrder, isImageFile, isLfsPointerFile } from "../diffFiles"
 import { imageWindowAddress, imageWindowTitle, type ImageWindowSource } from "../imageWindow"
 import { hunkFirstLine } from "../diffLayout"
 import { pullRequestTitle } from "../pullRequestOpen"
@@ -901,6 +902,14 @@ function useReviewProgress(
         }
     }, [reload])
 
+    // New groups regroup the files of every pull request: read again.
+    useEffect(() => {
+        const unlisten = onReviewFileGroupsChanged(() => void reload())
+        return () => {
+            void unlisten.then((off) => off())
+        }
+    }, [reload])
+
     return [progress, reload]
 }
 
@@ -1427,6 +1436,8 @@ export function PullRequestFiles({
         ...reviewFileList(detail.files, currentProgress, detail.threads, fileQuery,
             !currentProgress && progressFilter(fileFilter) ? "all" : fileFilter),
         progressKnown: currentProgress !== null,
+        groups: fileQuery.trim() === "" && fileFilter === "all" && currentProgress
+            ? currentProgress.groups : undefined,
         controls: {
             search: <label className="pr-file-search"><span className="sr-only">Find file</span>
                 <input type="search" value={fileQuery} onChange={(event) => setFileQuery(event.currentTarget.value)}
@@ -1443,7 +1454,15 @@ export function PullRequestFiles({
                 onClick={() => { setFileQuery(""); setFileFilter("all") }}>Clear filters</button> : null,
         },
     }), [detail.files, detail.threads, currentProgress, fileQuery, fileFilter])
-    const fileOrder = useMemo(() => detail.files.map(fileKey), [detail.files])
+    // Previous and Next follow the navigator: the files of no group, then
+    // each group's, the skipped ones never being a target.
+    const fileOrder = useMemo(() => {
+        const keys = detail.files.map(fileKey)
+        const groups = navigation.groups
+        return groups
+            ? groupedFileOrder(keys, (key) => navigation.badges.get(key)?.group ?? null, groups)
+            : keys
+    }, [detail.files, navigation])
     const previousFile = nextCandidate(fileOrder, navigation.remaining, selectedPath, -1)
     const nextFile = nextCandidate(fileOrder, navigation.remaining, selectedPath)
     const navigationHint = !currentProgress ? "Review progress unavailable." :
@@ -1459,7 +1478,7 @@ export function PullRequestFiles({
                 onClick={() => { if (previousFile !== null) { chooseFile(previousFile) } }}>
                 ← Previous
             </button>
-            <span className="pr-file-position" role="status">File {selectedIndex + 1} of {detail.files.length}</span>
+            <span className="pr-file-position" role="status">File {Math.max(0, fileOrder.indexOf(selectedPath)) + 1} of {detail.files.length}</span>
             <button type="button" className="pull-request-view-action"
                 aria-label="Next unreviewed" disabled={nextFile === null}
                 title={navigationHint ?? "Next unreviewed file, skipping viewed and skipped files (J)"}

@@ -38,6 +38,7 @@ import {
     shownModes,
     statusLabel,
     statusLetter,
+    groupNavigatorTree,
     nameTruncationParts,
     type NavigatorNode,
     type NavigatorReviewBadge,
@@ -69,7 +70,9 @@ import {
     placeKey,
     pruneShown,
     readStoredLayout,
+    readClosedFileGroups,
     readStoredNavigatorWidth,
+    storeClosedFileGroups,
     storeNavigatorWidth,
     navigatorWidthForKey,
     clampNavigatorWidth,
@@ -229,6 +232,13 @@ export interface DiffNavigation {
     remaining: ReadonlySet<string>
     badges: ReadonlyMap<string, NavigatorReviewBadge>
     progressKnown: boolean
+    /// The review file groups' names, in order. When present, each group's
+    /// files (by their badge's `group`) leave the tree for a section of
+    /// their own below it, open until the reader closes it, and the files a
+    /// skip pattern matches for a last one, closed until the reader opens
+    /// it. The host leaves it out while a search or a filter narrows the
+    /// list, where every match belongs in view.
+    groups?: readonly string[]
 }
 
 export interface DiffFileSelection {
@@ -1590,6 +1600,33 @@ const Navigator = memo(function Navigator({
         })
         return prune(fullTree)
     }, [fullTree, navigation, marked])
+    const badges = navigation?.badges
+    const groupNames = navigation?.groups
+    const sectionOf = useCallback((path: string): string | null => {
+        const badge = badges?.get(path)
+        if (badge?.reviewState === "skipped") { return SKIPPED_SECTION }
+        return badge?.group ? `g:${badge.group}` : null
+    }, [badges])
+    const sections = useMemo(() => groupNames
+        ? groupNavigatorTree(tree, (file) => sectionOf(file.path),
+            [...groupNames.map((name) => `g:${name}`), SKIPPED_SECTION])
+        : { rest: tree, groups: [] }, [tree, groupNames, sectionOf])
+    // A section opens and closes by the reader's hand. Until they choose, a
+    // group is open, and the skipped files are closed except around the
+    // file being read: a current file is not hidden behind a closed row
+    // unasked. A group's choice is kept for this surface, by its name; the
+    // skipped section's lasts as long as the view.
+    const [sectionChoices, setSectionChoices] = useState<ReadonlyMap<string, boolean>>(
+        () => new Map(readClosedFileGroups().map((name) => [`g:${name}`, false])))
+    const markedSection = marked === null ? null : sectionOf(marked)
+    const sectionOpen = (key: string) =>
+        sectionChoices.get(key) ?? (key !== SKIPPED_SECTION || markedSection === SKIPPED_SECTION)
+    const toggleSection = (key: string) => {
+        const next = new Map(sectionChoices).set(key, !sectionOpen(key))
+        setSectionChoices(next)
+        storeClosedFileGroups([...next].flatMap(([section, open]) =>
+            !open && section.startsWith("g:") ? [section.slice(2)] : []))
+    }
     const treeRef = useRef<HTMLDivElement>(null)
     const currentRef = useRef<string | null>(null)
     // Set by an activation: the mark stays on the activated file until the
@@ -1733,15 +1770,44 @@ const Navigator = memo(function Navigator({
         rovingStop(tree, rows.find((r) => r.dataset.navId === currentRef.current) ?? rows[0])
     })
 
-    const entries = <NavigatorRows
-        nodes={tree}
-        level={1}
+    const rows = (nodes: readonly NavigatorNode[], level: number) => <NavigatorRows
+        nodes={nodes}
+        level={level}
         closed={closed}
         marked={marked}
         onToggle={toggleDirectory}
         onActivate={activate}
-        badges={navigation?.badges}
+        badges={badges}
     />
+    const entries = <>
+        {rows(sections.rest, 1)}
+        {sections.groups.map((section) => {
+            const skipped = section.key === SKIPPED_SECTION
+            const name = skipped ? "Skipped" : section.key.slice(2)
+            const open = sectionOpen(section.key)
+            return <div className="diff-nav-group" key={section.key} data-skipped={skipped ? "" : undefined}>
+                <div
+                    className="diff-nav-row diff-nav-row--directory diff-nav-row--group"
+                    role="treeitem"
+                    tabIndex={-1}
+                    aria-level={1}
+                    aria-expanded={open}
+                    aria-label={escapedLabel(`${name}, ${section.count} ${section.count === 1 ? "file" : "files"}`)}
+                    title={skipped ? "Files your skip patterns match, left out of the review" : undefined}
+                    data-nav-id={`s:${section.key}`}
+                    style={{ paddingLeft: 4 }}
+                    onClick={() => toggleSection(section.key)}
+                >
+                    <span className="chevron" aria-hidden="true">
+                        {open ? <ChevronDown /> : <ChevronRight />}
+                    </span>
+                    <span className="diff-nav-name"><EscapedText text={name} /></span>
+                    <span className="diff-nav-group-count" aria-hidden="true">{section.count}</span>
+                </div>
+                {open && <div role="group">{rows(section.nodes, 2)}</div>}
+            </div>
+        })}
+    </>
 
     return (
         // Chrome, like the workspace tree: its rows select no text, and a copy
@@ -1795,6 +1861,17 @@ interface NavigatorRowsProps {
     marked: string | null
     onToggle: (path: string) => void
     onActivate: (index: number, key: string) => void
+}
+
+/// The key of the navigator section holding the files a skip pattern
+/// matches; a review file group's is `g:` and its name.
+const SKIPPED_SECTION = "skipped"
+
+/// `text` with the characters that render as nothing named, for an
+/// attribute, as `EscapedText` shows them.
+function escapedLabel(text: string): string {
+    return escapeText(text).segments
+        .map((segment) => (segment.kind === "text" ? segment.text : segment.label)).join("")
 }
 
 const REVIEW_STATE_ICONS: Record<NonNullable<NavigatorReviewBadge["reviewState"]>, typeof Check> = {

@@ -558,6 +558,7 @@ function progressFor(files: FileReviewProgress[]): ReviewProgress {
         lastMarkedHead: null,
         headCommit: "head1",
         baseCommit: "base1",
+        groups: [],
     }
 }
 
@@ -568,7 +569,7 @@ function viewedHunk(path: string): FileReviewProgress {
         keyedByHead: false,
         hunks: [true],
         matched: null,
-        included: false,
+        included: false, group: null,
     }
 }
 
@@ -775,9 +776,44 @@ describe("review threads render where their line is", () => {
             // Direct selection remains available for files the buttons skip.
             await press(byClass(mounted.container, "diff-nav-row--file")[1])
             expect(current()).toEqual(["b.ts"])
-            await press(byClass(mounted.container, "diff-nav-row--file")[2])
+            // The skipped file waits in its group, closed until asked for.
+            expect(byClass(mounted.container, "diff-nav-row--file")).toHaveLength(4)
+            expect(byClass(mounted.container, "diff-nav-row--group")).toHaveLength(1)
+            await press(byClass(mounted.container, "diff-nav-row--group")[0])
+            await press(byClass(mounted.container, "diff-nav-row--file")[4])
             expect(current()).toEqual(["c.ts"])
             expect(calls).toEqual([])
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    test("a group's files sit in its section and are stepped through after the others", async () => {
+        const files = ["a.ts", "a.test.ts", "b.ts"].map((path) => changedFile(path))
+        const detail = detailWith([], files)
+        const progress = {
+            ...progressFor(files.map((entry) => ({
+                ...viewedHunk(entry.newPath!), state: "unviewed" as const, hunks: [false],
+                group: entry.newPath === "a.test.ts" ? "Tests" : null,
+            }))),
+            groups: ["Tests"],
+        }
+        const transport = installFakeTransport((command) => { throw Error(command) })
+        const mounted = await mountFiles(detail, progress)
+        const current = () => byClass(mounted.container, "diff-file")
+            .filter(section => !section.hidden).map(section => section.getAttribute("data-file-key"))
+        const next = async () => press(byClass(mounted.container, "pr-file-navigation")[0].findAll("button")
+            .find(button => button.getAttribute("aria-label") === "Next unreviewed")!)
+        try {
+            const group = byClass(mounted.container, "diff-nav-row--group")
+            expect(group.map((row) => row.getAttribute("aria-label"))).toEqual(["Tests, 1 file"])
+            expect(byClass(mounted.container, "diff-nav-row--file").map((row) => row.getAttribute("aria-label")!.split(";")[0]))
+                .toEqual(["a.ts", "b.ts", "a.test.ts"])
+            expect(current()).toEqual(["a.ts"])
+            await next()
+            expect(current()).toEqual(["b.ts"])
+            await next()
+            expect(current()).toEqual(["a.test.ts"])
+            await next()
+            expect(current()).toEqual(["a.ts"])
         } finally { await mounted.unmount(); transport.uninstall() }
     })
 
@@ -992,10 +1028,11 @@ describe("review threads render where their line is", () => {
         const progress: ReviewProgress = {
             files: detail.files.map((file) => ({
                 path: file.newPath ?? file.oldPath ?? "", state: "unviewed",
-                keyedByHead: false, hunks: [false], matched: null, included: false,
+                keyedByHead: false, hunks: [false], matched: null, included: false, group: null,
             })),
             viewed: 0, changedSinceViewed: 0, skipped: 0, total: detail.files.length,
             lastMarkedHead: null, headCommit: detail.headCommit, baseCommit: detail.baseCommit,
+            groups: [],
         }
         const mounted = await mountFiles(detail, progress)
         try {
