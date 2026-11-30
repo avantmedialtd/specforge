@@ -22,10 +22,7 @@ Package manager is **bun**. Tauri dev/build commands are invoked through bun scr
 | Lint the frontend (what CI gates on) | `bun run lint` — oxlint, type-aware; rules and the reason for each in `.oxlintrc.json` |
 | Lint + format-check Rust (what CI gates on) | `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all -- --check`; extra lints in `[workspace.lints.clippy]` |
 | Run Rust tests (workspace) | `bun install && bun run build` **once per fresh worktree**, then `cargo test` |
-| Run a single Rust integration test | `cargo test -p openspec-core --test <target>` — `ls crates/openspec-core/tests/` for the live set |
-| Run a single test by name | `cargo test -p openspec-core <name_substring>` |
 | Mutation-test your changes (what CI gates on) | `git fetch origin master && git diff $(git merge-base origin/master HEAD) HEAD > /tmp/sf.diff && cargo mutants --in-diff /tmp/sf.diff` (install: `cargo install --locked cargo-mutants`) |
-| List mutants in scope (instant, no build) | `cargo mutants --list` |
 | Run the marketing site in dev mode | `bun run site:dev` (see *The marketing site* below) |
 | Run the marketing site's e2e suite | `bun run site:test` |
 
@@ -41,8 +38,9 @@ State is **shared by design**: every instance resolves the same `config_dir()` (
 
 ### The marketing site
 
-`site/` is the Vike + React static site published at `specforge.avantmedia.uk`. It is deliberately isolated from the root workspace; its guidance lives in `site/CLAUDE.md`. One part bites from the root:
+`site/` is the Vike + React static site published at `specforge.avantmedia.uk`. It is deliberately isolated from the root workspace; its guidance lives in `site/CLAUDE.md`. Two parts bite from the root:
 
+- **A master push publishes.** `.github/workflows/site.yml` is live: a push to master touching `site/**` or `releases/**` — a release commit or a corrected release note included — deploys the public site within about a minute. Say so when reporting such a push; detail in `site/CLAUDE.md`.
 - **The root `bunfig.toml` is load-bearing.** `bun test` matches `*.spec.ts` as well as `*.test.ts`, so without `[test] pathIgnorePatterns` the root test job collects the site's Playwright specs and dies on the first `test.describe()`. Discovery grows with every new `*.test.ts(x)`, so a count proves nothing. If the root test job dies on `test.describe()`, or discovery suddenly picks up files under `site/`, check that file first.
 
 ## Architecture
