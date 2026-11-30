@@ -533,7 +533,7 @@ function precedes(a: CodePosition, b: CodePosition): boolean {
 /// The navigator's width beside the sections, which the reader drags: view
 /// state of this surface, like the layout above, and never a setting.
 export const NAVIGATOR_WIDTH_STORAGE_KEY = "specforge.diffNavigatorWidth"
-export const NAVIGATOR_WIDTH = { min: 180, initial: 240, max: 520, step: 16 } as const
+export const NAVIGATOR_WIDTH = { min: 180, initial: 280, max: 520, step: 16 } as const
 
 /// A width within the navigator's bounds, in whole pixels; the initial width
 /// for a value that is no number.

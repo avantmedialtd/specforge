@@ -4594,9 +4594,11 @@ body[data-platform="mac"] .split-pane-far {
        script reads both through a probe to decide the fold side by side
        needs, in `ch` of the code font, which a container query's condition
        cannot express (design D5). */
-    --diff-navigator-width: 240px;
+    --diff-navigator-width: 280px;
     --diff-navigator-gap: var(--space-4);
     --diff-code-size: var(--text-xs);
+    /* The height every control in the toolbar shares. */
+    --diff-control-height: 28px;
 }
 
 /* What the script measures: a hundred `ch` of the code font, and the
@@ -4643,12 +4645,42 @@ body[data-platform="mac"] .split-pane-far {
     margin-bottom: 0;
 }
 
-/* In the toolbar the layout choice takes the size of the controls beside it,
-   so the row reads as one set. */
+/* In the toolbar the layout choice is one segmented control: its options
+   joined on a shared rule, at the height of the controls beside it, so the
+   row reads as one set. The chosen option draws above its neighbour, so
+   its own outline is whole. */
+.diff-toolbar .settings-choice-row {
+    flex-wrap: nowrap;
+    gap: 0;
+}
+
 .diff-toolbar .settings-choice {
-    padding: 2px var(--space-2);
-    font-size: var(--text-xs);
+    position: relative;
+    min-height: var(--diff-control-height);
+    padding: 0 var(--space-3);
+    border-radius: 0;
+    font-size: var(--text-sm);
+    /* One weight chosen or not, so choosing never resizes a segment. */
+    font-weight: 600;
     line-height: 1.4;
+}
+
+.diff-toolbar .settings-choice + .settings-choice {
+    margin-left: calc(-1 * var(--border-width));
+}
+
+.diff-toolbar .settings-choice:first-child {
+    border-top-left-radius: var(--radius);
+    border-bottom-left-radius: var(--radius);
+}
+
+.diff-toolbar .settings-choice:last-child {
+    border-top-right-radius: var(--radius);
+    border-bottom-right-radius: var(--radius);
+}
+
+.diff-toolbar .settings-choice:is([aria-checked="true"], :focus-visible) {
+    z-index: 1;
 }
 
 /* A host's actions, carried to the trailing edge on the row's one auto
@@ -4879,8 +4911,8 @@ body[data-platform="mac"] .split-pane-far {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
-    padding: var(--space-1) var(--space-2);
+    gap: var(--space-1) var(--space-3);
+    padding: 6px var(--space-3);
     border-bottom: var(--border-width) solid var(--border);
     border-radius: var(--radius) var(--radius) 0 0;
     background: var(--surface-2);
@@ -4949,6 +4981,11 @@ body[data-platform="mac"] .split-pane-far {
     text-transform: var(--label-transform);
     color: var(--text-muted);
     white-space: nowrap;
+}
+
+/* Modified is the ordinary case: its chip takes the quiet rule. */
+.diff-chip.diff-status--modified {
+    border-color: var(--border);
 }
 
 .diff-chip.diff-status--added {
@@ -5907,7 +5944,40 @@ body[data-surface="image"] #root {
 .pull-request-view-identity .identity-trailing {
     flex-shrink: 1;
     flex-wrap: wrap;
+    align-items: center;
     max-width: 100%;
+}
+
+/* The header's controls are one set: a text action, an icon action and the
+   pop-out all take one height and one frame, and the pop-out is drawn at
+   rest here, since it sits in a row of controls that are. */
+.pull-request-view-identity .identity-trailing .pull-request-view-action {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 28px;
+    padding: 0 var(--space-3);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.pull-request-view-identity .identity-trailing .pull-request-view-action--icon {
+    width: 28px;
+    padding: 0;
+}
+
+.pull-request-view-identity .identity-open-reader {
+    width: 28px;
+    height: 28px;
+    border-color: var(--border-strong);
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text);
+    opacity: 1;
+}
+
+.pull-request-view-identity .identity-open-reader:hover {
+    background: var(--surface-2);
 }
 
 /* Only the tab bar stays pinned. The header sticks at minus the height of
@@ -5917,6 +5987,51 @@ body[data-surface="image"] #root {
    being read moves. */
 .pull-request-view-header {
     top: calc(-1 * var(--pr-header-pin, 0px));
+    /* Its own query container, so its rows fold by the width the pane has. */
+    container-type: inline-size;
+    container-name: pr-header;
+}
+
+/* A narrow header: each chip keeps to one line and cuts its long name
+   short, and the status items become one joined list the width of the
+   view, with the progress line under it at the same edge. */
+@container pr-header (max-width: 520px) {
+    .pr-branch-chip,
+    .pull-request-view-linked {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .pr-branch-head,
+    .pull-request-view-linked-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .pull-request-view-header .pr-workspace-status {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .pr-workspace-status .pr-status-item {
+        justify-content: flex-start;
+        width: 100%;
+    }
+
+    .pr-workspace-status .pr-status-item + .pr-status-item {
+        margin-top: calc(-1 * var(--border-width));
+    }
+
+    .pr-workspace-status .pr-status-item:is(:hover, :focus-visible) {
+        position: relative;
+    }
+
+    .pr-workspace-status .pull-request-view-progress {
+        margin: var(--space-2) 0 0;
+    }
 }
 
 .pr-workspace-bar {
@@ -5968,10 +6083,9 @@ body[data-surface="image"] #root {
 }
 
 .pr-workspace-tab-fraction {
-    font-family: var(--font-mono);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
+    color: var(--text-faint);
 }
 
 .pr-workspace-tabs button {
@@ -5979,7 +6093,7 @@ body[data-surface="image"] #root {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-3) var(--space-2);
+    padding: var(--space-2);
     border: 0;
     border-bottom: 2px solid transparent;
     background: none;
@@ -5995,7 +6109,6 @@ body[data-surface="image"] #root {
 }
 
 .pr-workspace-tabs button:focus-visible,
-.pr-workspace-status button:focus-visible,
 .pr-thread-jump:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
@@ -6004,9 +6117,7 @@ body[data-surface="image"] #root {
 .pr-workspace-tab-count {
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
-    padding: 0 var(--space-1);
-    background: var(--surface-2);
-    border-radius: var(--radius);
+    color: var(--text-muted);
 }
 
 .pr-section-count {
@@ -6038,18 +6149,27 @@ body[data-surface="image"] #root {
     color: var(--text-muted);
 }
 
+/* A status item is a button of the view's one family: the same frame,
+   fill and focus as its actions, at the compact height. */
 .pr-status-item {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
+    box-sizing: border-box;
+    align-content: center;
+    gap: 0 var(--space-2);
+    min-height: 24px;
     padding: 2px var(--space-2);
-    border: var(--border-width) solid var(--border);
+    border: var(--border-width) solid var(--border-strong);
     border-radius: var(--radius);
-    background: none;
+    background: transparent;
     color: var(--text);
     font: inherit;
     line-height: 1.4;
-    white-space: nowrap;
+    /* A long summary wraps inside its item on a narrow view, never past
+       the view's edge. */
+    flex-wrap: wrap;
+    max-width: 100%;
+    text-align: left;
     cursor: pointer;
 }
 
@@ -6063,8 +6183,9 @@ body[data-surface="image"] #root {
     background: var(--surface-2);
 }
 
-.pr-status-item:hover {
-    border-color: var(--border-strong);
+.pr-status-item:focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus);
 }
 
 .pr-status-caption {
@@ -6080,23 +6201,60 @@ body[data-surface="image"] #root {
     margin-bottom: var(--space-3);
 }
 
+/* Previous and Next are one joined pair; the position follows them as
+   plain text, since a frame there would read as a third button. It stays
+   between them in the document, for a reader's order. */
 .pr-file-navigation {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
+    display: inline-flex;
+    align-items: stretch;
+}
+
+.pr-file-navigation .pull-request-view-action {
+    min-height: var(--diff-control-height);
+    padding: 0 var(--space-3);
+    border-radius: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.pr-file-navigation .pull-request-view-action:first-child {
+    border-top-left-radius: var(--radius);
+    border-bottom-left-radius: var(--radius);
+}
+
+.pr-file-navigation .pull-request-view-action:last-child {
+    margin-left: calc(-1 * var(--border-width));
+    border-top-right-radius: var(--radius);
+    border-bottom-right-radius: var(--radius);
+}
+
+.pr-file-navigation .pull-request-view-action:focus-visible {
+    z-index: 1;
 }
 
 .pr-file-position {
+    order: 1;
+    align-self: center;
+    margin-left: var(--space-3);
     color: var(--text-muted);
-    font-family: var(--font-mono);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
-.pr-file-navigation button:disabled {
-    color: var(--text-muted);
+/* The review toolbar keeps its groups further apart than its controls. */
+.diff-view[data-review-navigation] .diff-toolbar {
+    gap: var(--space-3) var(--space-5);
+    /* Room under the pinned tab bar when a file is brought into view. */
+    padding-top: var(--space-2);
+    margin-bottom: var(--space-3);
+}
+
+.pr-file-navigation button:disabled,
+.pr-file-navigation button:disabled:hover {
+    border-color: var(--border);
+    background: transparent;
+    color: var(--text-faint);
     cursor: default;
 }
 
@@ -6216,9 +6374,24 @@ body[data-surface="image"] #root {
     min-width: 0;
 }
 
+/* Search and filter share one row; anything the block says below them
+   takes the full width. */
 .pr-file-controls {
     flex: none;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     padding: var(--space-2);
+}
+
+.pr-file-controls > * {
+    grid-column: 1 / -1;
+}
+
+.pr-file-controls > .pr-file-search {
+    grid-column: 1;
+}
+
+.pr-file-controls > .pr-file-toolbar {
+    grid-column: 2;
 }
 
 .pr-file-toolbar {
@@ -6233,7 +6406,7 @@ body[data-surface="image"] #root {
     align-self: center;
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
+    color: var(--text-faint);
     white-space: nowrap;
 }
 
@@ -6261,17 +6434,61 @@ body[data-surface="image"] #root {
 
 .pr-file-controls input,
 .pr-file-controls select {
-    min-height: 28px;
-    padding: var(--space-1) var(--space-2);
+    min-height: var(--diff-control-height);
+    padding: 0 var(--space-2);
+    border-color: var(--border);
+}
+
+.pr-file-controls :is(input, select):is(:hover, :focus-visible) {
+    border-color: var(--border-strong);
 }
 
 .pr-section-toolbar select {
     width: auto;
 }
 
+/* Review rows: one height, set in the interface's face so more of a name
+   fits, with the directories receding behind the files they hold. */
+.pr-file-tree {
+    font-family: var(--font-ui);
+}
+
 .diff-view[data-review-navigation] .diff-nav-row {
+    box-sizing: border-box;
     min-width: 0;
-    gap: var(--space-1);
+    min-height: 26px;
+    gap: var(--space-2);
+    padding-block: 0;
+    padding-right: var(--space-2);
+}
+
+.diff-view[data-review-navigation] .diff-nav-name {
+    font-family: inherit;
+}
+
+.diff-view[data-review-navigation] .diff-nav-row--directory {
+    color: var(--text-faint);
+}
+
+/* The file being read is a filled row, not only a rule at its edge. */
+.diff-view[data-review-navigation] .diff-nav-row[aria-current="true"] {
+    background: var(--surface-2);
+    font-weight: 600;
+}
+
+/* A viewed file recedes, so what is left to read leads; a file not yet
+   viewed carries only a faint, smaller ring, so the marks that say
+   something are the ones seen. */
+.diff-nav-row--file:has(.pr-file-review[data-review-state="viewed"]):not([aria-current="true"]) .diff-nav-name {
+    color: var(--text-faint);
+}
+
+.pr-file-review[data-review-state="unviewed"] {
+    color: var(--border-strong);
+}
+
+.pr-file-review[data-review-state="unviewed"] svg {
+    transform: scale(0.6);
 }
 
 .diff-view[data-review-navigation] .diff-nav-row--file {
@@ -6288,17 +6505,22 @@ body[data-surface="image"] #root {
     grid-column: 1;
 }
 
-/* The files a skip pattern matches, apart from the ones to review: a rule
-   above the group, its row quieter than a directory's, its count trailing. */
+/* A section of the tree: a rule above it and a header set as a label, so
+   it divides the list without outweighing the file being read. The
+   skipped files' header is quieter still. */
 .diff-nav-group {
-    margin-top: var(--space-2);
-    padding-top: var(--space-1);
+    margin-top: var(--space-3);
     border-top: var(--border-width) solid var(--border);
 }
 
 .diff-view[data-review-navigation] .diff-nav-row--group {
     grid-template-columns: 14px minmax(6ch, 1fr) max-content;
+    min-height: 28px;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
     font-weight: 600;
+    letter-spacing: var(--label-tracking-wide);
+    text-transform: var(--label-transform);
 }
 
 .diff-nav-group[data-skipped] .diff-nav-row--group {
@@ -6307,8 +6529,10 @@ body[data-surface="image"] #root {
 }
 
 .diff-nav-group-count {
-    font-family: var(--font-mono);
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
+    letter-spacing: normal;
+    color: var(--text-faint);
 }
 
 .diff-view[data-review-navigation] .diff-nav-row--file .diff-nav-name {
@@ -6437,6 +6661,22 @@ body[data-surface="image"] #root {
     .pull-request-panel-filter-toggle {
         min-width: 44px;
     }
+
+    /* The toolbar's controls keep one height under a finger too. */
+    .pr-file-navigation .pull-request-view-action,
+    .diff-view .diff-toolbar .diff-navigator-disclosure,
+    .diff-toolbar .settings-choice {
+        min-height: 44px;
+    }
+}
+
+/* The disclosure that opens the folded navigator is a toolbar control like
+   the ones beside it. */
+.diff-toolbar .diff-navigator-disclosure {
+    min-height: var(--diff-control-height);
+    padding: 0 var(--space-3);
+    font-size: var(--text-sm);
+    font-weight: 600;
 }
 
 .pull-request-view-title {
@@ -6485,7 +6725,7 @@ body[data-surface="image"] #root {
     padding: 2px var(--space-2);
     border: var(--border-width) solid var(--border-strong);
     border-radius: var(--radius);
-    background: var(--surface-2);
+    background: transparent;
     color: var(--text);
     font: inherit;
     font-size: var(--text-xs);
@@ -6496,7 +6736,7 @@ body[data-surface="image"] #root {
 }
 
 .pull-request-view-action:hover {
-    background: var(--surface-3);
+    background: var(--surface-2);
 }
 
 .pull-request-view-action:focus-visible {
@@ -6509,6 +6749,9 @@ body[data-surface="image"] #root {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    box-sizing: border-box;
+    min-width: 28px;
+    min-height: 28px;
     padding: var(--space-1);
 }
 
@@ -6542,11 +6785,15 @@ body[data-surface="image"] #root {
     overflow-wrap: anywhere;
 }
 
+/* The base is short and never breaks inside its name; a long head wraps
+   beside it. */
 .pr-branch-base {
-    overflow-wrap: anywhere;
+    flex: none;
+    white-space: nowrap;
 }
 
 .pr-branch-arrow {
+    flex: none;
     color: var(--text-faint);
 }
 
@@ -7355,14 +7602,30 @@ body[data-surface="image"] #root {
     justify-content: flex-end;
 }
 
+/* The one action taken on every file: framed as the control it is. */
 .pull-request-view-viewed {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
+    box-sizing: border-box;
+    gap: var(--space-2);
+    min-height: 24px;
+    padding: 0 var(--space-2);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius);
     color: var(--text);
+    font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
+}
+
+.pull-request-view-viewed:hover {
+    background: var(--surface-3);
+}
+
+.pull-request-view-viewed:has(input:checked) {
+    border-color: var(--border);
+    background: var(--surface-3);
 }
 
 .pull-request-view-viewed input {

@@ -328,6 +328,16 @@
     color: var(--bg);
 }
 
+/* In a diff toolbar the layout is a preference set once: its chosen
+   segment is a fill, so it never outweighs the file being read. */
+[data-theme="avant"] .diff-toolbar .settings-choice[aria-checked="true"],
+[data-theme="avant"] .diff-toolbar .settings-choice[aria-checked="true"]:hover {
+    border-color: var(--text);
+    background: var(--surface-3);
+    color: var(--text);
+    font-weight: 600;
+}
+
 /* The primary button: capitals on the pink, sitting on its block shadow; a
    press moves it onto the block. */
 [data-theme="avant"] .btn-primary {
