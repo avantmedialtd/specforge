@@ -151,6 +151,7 @@ import {
     PullRequestOpsContext,
     PullRequestStateActions,
     ThreadResolution,
+    useThreadFold,
     usePullRequestOps,
 } from "./PullRequestStateActions"
 import { CommentBlock } from "./PullRequestComment"
@@ -2612,52 +2613,83 @@ function ReviewThreads({
 }) {
     return (
         <div className="pull-request-view-threads">
-            {threads.map((thread) => {
-                const place = threadPlace(thread)
-                const replies = repliesByThread?.get(thread.id) ?? []
-                return (
-                    <section
-                        key={thread.id}
-                        data-review-thread={thread.id}
-                        tabIndex={-1}
-                        className={`pull-request-view-thread${thread.resolved ? " pull-request-view-thread--resolved" : ""}`}
-                        aria-label={`Review thread on ${thread.path}, ${place}`}
-                    >
-                        <div className="pull-request-view-thread-anchor">
-                            <span className="pull-request-view-thread-path">
-                                <EscapedText text={thread.path} />
-                            </span>
-                            <span className="pull-request-view-thread-place">{place}</span>
-                            {thread.outdated && <span className="diff-chip">outdated</span>}
-                            {thread.resolved && <span className="diff-chip">resolved</span>}
-                        </div>
-                        <ol className="pull-request-view-entries">
-                            {thread.comments.map((comment) => (
-                                <li key={comment.id}>
-                                    <CommentBlock
-                                        comment={comment}
-                                        review={null}
-                                        reference={reference}
-                                    />
-                                </li>
-                            ))}
-                            {replies.map((reply) => (
-                                <li key={reply.id}>
-                                    <DraftItemCard
-                                        item={reply}
-                                        reference={reference}
-                                        anchor="Your reply"
-                                    />
-                                </li>
-                            ))}
-                        </ol>
-                        <div className="pull-request-thread-actions">
-                            <ThreadReply thread={thread} />
-                            <ThreadResolution thread={thread} />
-                        </div>
-                    </section>
-                )
-            })}
+            {threads.map((thread) => (
+                <ReviewThreadSection
+                    key={thread.id}
+                    thread={thread}
+                    reference={reference}
+                    replies={repliesByThread?.get(thread.id) ?? NO_REPLIES}
+                />
+            ))}
         </div>
+    )
+}
+
+const NO_REPLIES: readonly PlacedReplyItem[] = []
+
+/// One thread in Files, folded to its heading while resolved. A jump
+/// focuses the section itself, which shows a folded conversation; focus
+/// arriving inside it, on the heading's toggle, does not.
+function ReviewThreadSection({
+    thread,
+    reference,
+    replies,
+}: {
+    thread: ReviewThread
+    reference: PullRequestReference
+    replies: readonly PlacedReplyItem[]
+}) {
+    const place = threadPlace(thread)
+    const fold = useThreadFold(thread, replies.length > 0)
+    const count = thread.comments.length
+    return (
+        <section
+            data-review-thread={thread.id}
+            tabIndex={-1}
+            className={`pull-request-view-thread${thread.resolved ? " pull-request-view-thread--resolved" : ""}`}
+            aria-label={`Review thread on ${thread.path}, ${place}`}
+            onFocus={(event) => { if (event.target === event.currentTarget && fold.folded) { fold.reveal() } }}
+        >
+            <div className="pull-request-view-thread-anchor">
+                <span className="pull-request-view-thread-path">
+                    <EscapedText text={thread.path} />
+                </span>
+                <span className="pull-request-view-thread-place">{place}</span>
+                {thread.outdated && <span className="diff-chip">outdated</span>}
+                {thread.resolved && <span className="diff-chip">resolved</span>}
+                {thread.resolved && (
+                    <span className="pull-request-view-thread-count">
+                        {count} {count === 1 ? "comment" : "comments"}
+                    </span>
+                )}
+                {fold.toggle}
+            </div>
+            <div {...fold.body}>
+                <ol className="pull-request-view-entries">
+                    {thread.comments.map((comment) => (
+                        <li key={comment.id}>
+                            <CommentBlock
+                                comment={comment}
+                                review={null}
+                                reference={reference}
+                            />
+                        </li>
+                    ))}
+                    {replies.map((reply) => (
+                        <li key={reply.id}>
+                            <DraftItemCard
+                                item={reply}
+                                reference={reference}
+                                anchor="Your reply"
+                            />
+                        </li>
+                    ))}
+                </ol>
+                <div className="pull-request-thread-actions">
+                    <ThreadReply thread={thread} />
+                    <ThreadResolution thread={thread} />
+                </div>
+            </div>
+        </section>
     )
 }

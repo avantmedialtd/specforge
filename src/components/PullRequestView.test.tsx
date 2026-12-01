@@ -41,6 +41,7 @@ import type {
 } from "../types"
 import { PullRequestAtAddress, PullRequestFiles, type PaneNavigation } from "./PullRequestView"
 import { PullRequestDiscussion } from "./PullRequestDiscussion"
+import { type PullRequestOps, PullRequestOpsContext } from "./PullRequestStateActions"
 
 // The view's presentations, server-rendered. Effects do not run on the server,
 // so nothing here sends a command: what is pinned is what each outcome renders
@@ -100,6 +101,47 @@ test("the discussion list shows every comment of a thread, replies included", ()
     expect(html).toContain("grace")
     expect(html).toContain("2 replies")
     expect(html).toContain("Jump to thread")
+})
+
+test("the discussion list offers Resolve conversation after a thread's last comment", () => {
+    const conversation = thread("talk", {
+        comments: [
+            comment("first", { body: "Why a mutex here?", author: "ada" }),
+            comment("second", { body: "Contention is low.", author: "grace" }),
+        ],
+    })
+    const ops: PullRequestOps = {
+        reference: REFERENCE, available: true, busy: null, failure: null, run: async () => true,
+    }
+    const render = (value: PullRequestOps | null) => renderToStaticMarkup(
+        <PullRequestOpsContext.Provider value={value}>
+            <PullRequestDiscussion threads={[conversation]}
+                reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+                <p>General conversation</p>
+            </PullRequestDiscussion>
+        </PullRequestOpsContext.Provider>)
+    const html = render(ops)
+    const resolve = html.indexOf("Resolve conversation")
+    expect(resolve).toBeGreaterThan(html.indexOf("Contention is low."))
+    expect(resolve).toBeGreaterThan(html.indexOf("Jump to thread"))
+    // An unresolved thread has nothing that hides it.
+    expect(html).not.toContain("pr-thread-toggle")
+    expect(html).not.toContain("hidden")
+    // Without the actions the row is still drawn, empty, and CSS hides it.
+    expect(render(null)).toContain('<div class="pull-request-thread-actions"></div>')
+})
+
+test("the discussion list folds a resolved thread to its heading", () => {
+    const html = renderToStaticMarkup(<PullRequestDiscussion
+        threads={[thread("done", { resolved: true, comments: [comment("only", { body: "Settled." })] })]}
+        reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+        <p>General conversation</p>
+    </PullRequestDiscussion>)
+    expect(html).toContain("Resolved")
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain(">Show conversation</button>")
+    expect(html).toContain("Jump to thread")
+    expect(html).toMatch(/<div class="pr-thread-body" id="[^"]+" hidden="">/)
 })
 
 test("the discussion list keeps minimized bodies collapsed and deleted bodies out", () => {
@@ -1712,6 +1754,79 @@ describe("draft comments and replies render where their anchor is", () => {
                     "Reply to thread on src/a.ts, new line 22",
             )
             expect(replies).toHaveLength(1)
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    /// A thread's section, its Show/Hide conversation control and the body
+    /// that control folds, as `pr-review-workspace`: *Resolved Threads Start
+    /// Collapsed* has them.
+    function threadParts(container: FakeElement, id: string) {
+        const section = allElements(container).find((element) => element.getAttribute("data-review-thread") === id)!
+        const toggle = byClass(section, "pr-thread-toggle")[0] ?? null
+        const controls = toggle?.getAttribute("aria-controls") ?? null
+        const body = allElements(section).find((element) => controls !== null && element.getAttribute("id") === controls) ?? null
+        const anyHidden = allElements(section).some((element) => element.hidden)
+        return { section, toggle, body, anyHidden }
+    }
+
+    async function focusOn(section: FakeElement, target: FakeElement): Promise<void> {
+        const onFocus = reactProps(section).onFocus as (event: unknown) => void
+        await act(async () => { onFocus({ target, currentTarget: section }) })
+    }
+
+    test("a resolved thread folds to its heading, and a read that changes its resolution starts it over", async () => {
+        const open = thread("t1")
+        const files = [changedFile("src/a.ts")]
+        const mounted = await mountFiles(detailWith([open], files))
+        const parts = () => threadParts(mounted.container, "t1")
+        try {
+            expect(parts().toggle).toBeNull()
+            expect(parts().anyHidden).toBe(false)
+            await mounted.rerender(detailWith([{ ...open, resolved: true }], files), null)
+            expect(parts().toggle?.textContent).toBe("Show conversation")
+            expect(parts().toggle?.getAttribute("aria-expanded")).toBe("false")
+            expect(parts().body?.hidden).toBe(true)
+            expect(parts().body?.textContent).toContain("Body of t1-1")
+            expect(parts().section.textContent).toContain("1 comment")
+            await press(parts().toggle!)
+            expect(parts().toggle?.textContent).toBe("Hide conversation")
+            expect(parts().toggle?.getAttribute("aria-expanded")).toBe("true")
+            expect(parts().body?.hidden).toBe(false)
+            await press(parts().toggle!)
+            expect(parts().body?.hidden).toBe(true)
+            // Focus arriving on the toggle leaves it folded; a jump focuses
+            // the section itself, which shows the conversation.
+            await focusOn(parts().section, parts().toggle!)
+            expect(parts().body?.hidden).toBe(true)
+            await focusOn(parts().section, parts().section)
+            expect(parts().body?.hidden).toBe(false)
+            await mounted.rerender(detailWith([open], files), null)
+            expect(parts().toggle).toBeNull()
+            expect(parts().anyHidden).toBe(false)
+            await mounted.rerender(detailWith([{ ...open, resolved: true }], files), null)
+            expect(parts().body?.hidden).toBe(true)
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("a resolved thread holding the reader's draft reply starts shown", async () => {
+        const editor = fakeEditor({
+            draft: draftWith([placedReplyItem("r1", "t1")]),
+            canInline: false,
+        })
+        const mounted = await mountFiles(
+            detailWith([thread("t1", { resolved: true }), thread("t2", { resolved: true })], [changedFile("src/a.ts")]),
+            null,
+            editor,
+        )
+        try {
+            expect(threadParts(mounted.container, "t1").toggle?.textContent).toBe("Hide conversation")
+            expect(threadParts(mounted.container, "t1").body?.hidden).toBe(false)
+            expect(threadParts(mounted.container, "t2").toggle?.textContent).toBe("Show conversation")
+            expect(threadParts(mounted.container, "t2").body?.hidden).toBe(true)
         } finally {
             await mounted.unmount()
         }

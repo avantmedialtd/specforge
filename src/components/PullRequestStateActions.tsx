@@ -1,4 +1,15 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react"
+import {
+    createContext,
+    type ReactNode,
+    type RefObject,
+    useCallback,
+    useContext,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react"
 import { actOnPullRequest } from "../api"
 import {
     actionFailureText,
@@ -100,6 +111,53 @@ export function ThreadResolution({ thread }: { thread: ReviewThread }) {
             <Failure ops={ops} id={key} />
         </span>
     )
+}
+
+/// One thread's fold, wherever the thread renders (`pr-review-workspace`:
+/// *Resolved Threads Start Collapsed*).
+export interface ThreadFold {
+    folded: boolean
+    /// Shows a resolved thread's conversation, as a jump to it does.
+    reveal: () => void
+    /// The heading's Show or Hide conversation control; null while the
+    /// thread is unresolved, since nothing hides an open conversation.
+    toggle: ReactNode
+    /// Spread on the element holding the comments and the thread's controls.
+    body: { id: string; hidden: boolean; ref: RefObject<HTMLDivElement | null> }
+}
+
+/// A resolved thread starts folded to its heading, as GitHub and BitBucket
+/// show one, unless it holds the reader's draft replies; an unresolved one
+/// is always open. A read that changes the thread's resolution starts it
+/// over, so resolving folds it and unresolving opens it.
+export function useThreadFold(thread: ReviewThread, holdsDrafts: boolean): ThreadFold {
+    const [stored, setStored] = useState({ resolved: thread.resolved, shown: holdsDrafts })
+    let fold = stored
+    if (stored.resolved !== thread.resolved) {
+        // React's adjust-on-prop-change: re-render now, never a frame late.
+        fold = { resolved: thread.resolved, shown: holdsDrafts }
+        setStored(fold)
+    }
+    const folded = thread.resolved && !fold.shown
+    const id = useId()
+    const bodyRef = useRef<HTMLDivElement>(null)
+    const toggleRef = useRef<HTMLButtonElement>(null)
+    // Folding hides whatever had focus inside, the reader's own Resolve
+    // conversation included; focus moves to the control that shows it again.
+    useLayoutEffect(() => {
+        if (folded && bodyRef.current?.contains(document.activeElement)) { toggleRef.current?.focus() }
+    }, [folded])
+    const resolved = thread.resolved
+    const reveal = useCallback(() => setStored({ resolved, shown: true }), [resolved])
+    const word = folded ? "Show conversation" : "Hide conversation"
+    const toggle = resolved
+        ? <button ref={toggleRef} type="button" className="pr-thread-toggle"
+            aria-expanded={!folded} aria-controls={id} aria-label={`${word}: ${thread.path}`}
+            onClick={() => setStored({ resolved, shown: folded })}>
+            {word}
+        </button>
+        : null
+    return { folded, reveal, toggle, body: { id, hidden: folded, ref: bodyRef } }
 }
 
 /// Merge, Close and Reopen, in Overview's side column. Merging and closing

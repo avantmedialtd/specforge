@@ -6180,7 +6180,9 @@ body[data-surface="image"] #root {
     padding: 0;
 }
 
-.pr-thread-index li + li {
+/* Between entries only: a descendant selector also ruled a line between
+   the comments of one thread and between the list items inside a body. */
+.pr-thread-index > li + li {
     border-top: var(--border-width) solid var(--border);
 }
 
@@ -6197,16 +6199,37 @@ body[data-surface="image"] #root {
     color: var(--text-muted);
 }
 
+/* The path takes a line of its own however long it is, so every entry's
+   state and controls share the second line, controls at its trailing edge. */
+.pr-thread-head .pr-thread-path {
+    flex: 1 1 100%;
+}
+
 .pr-thread-meta {
     flex: 1 1 auto;
 }
 
-/* Immediate actions (pull-request-actions: Immediate Pull-Request Actions). */
+.pr-thread-head-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    margin-left: auto;
+}
+
+/* Immediate actions (pull-request-actions: Immediate Pull-Request Actions).
+   A thread's Reply and Resolve conversation follow its last comment, in
+   Files and in the thread index alike; with neither offered, the row takes
+   no room. */
 .pull-request-thread-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--space-2);
+    margin-top: var(--space-2);
+}
+
+.pull-request-thread-actions:empty {
+    display: none;
 }
 
 .pull-request-thread-resolution {
@@ -6264,7 +6287,11 @@ body[data-surface="image"] #root {
     }
 }
 
-.pr-thread-jump {
+/* A thread heading's text controls: Jump to thread, and Show or Hide
+   conversation on a resolved thread (pr-review-workspace: Resolved Threads
+   Start Collapsed). */
+.pr-thread-jump,
+.pr-thread-toggle {
     padding: 0;
     border: 0;
     background: none;
@@ -6274,8 +6301,31 @@ body[data-surface="image"] #root {
     cursor: pointer;
 }
 
+.pr-thread-toggle:hover {
+    text-decoration: underline;
+}
+
+.pr-thread-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+/* In Files the toggle takes the heading's trailing edge. */
+.pull-request-view-thread-anchor .pr-thread-toggle {
+    margin-left: auto;
+}
+
+.pull-request-view-thread-count {
+    color: var(--text-muted);
+}
+
+.pr-thread-body {
+    margin-top: var(--space-2);
+}
+
 @media (pointer: coarse) {
-    .pr-thread-jump {
+    .pr-thread-jump,
+    .pr-thread-toggle {
         min-height: 44px;
     }
 }
