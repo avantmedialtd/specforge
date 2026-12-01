@@ -18,11 +18,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::bitbucket_review::pull_request_url;
+use crate::bitbucket_review::{pull_request_url, CommitRead};
 use crate::github_review::request;
 use crate::pull_request_detail::PullRequestReference;
 use crate::review_action_io::{permission_reason, ActionFlow, ActionVerdict, CredentialRefused};
 use crate::review_actions::BlockedReason;
+use crate::review_actions::CommitBasis;
 
 /// How a merge combines the pull request's commits. BitBucket names the
 /// third one fast-forward; GitHub names it rebase.
@@ -327,6 +328,39 @@ pub fn bitbucket_request(
             })
         }
     })
+}
+
+/// Whether a BitBucket merge may go ahead, from one read of the pull
+/// request's live commits made just before it. BitBucket's merge takes no
+/// expected head, so this read is what pins it to the commits last read: a
+/// push in between refuses as stale commits, and a read that proves nothing
+/// refuses too. Nothing is merged on any refusal.
+pub fn bitbucket_merge_guard(
+    read: &CommitRead,
+    basis: Option<&CommitBasis>,
+) -> Result<(), PullRequestActionRefusal> {
+    let Some(basis) = basis else {
+        return Err(PullRequestActionRefusal::Blocked {
+            reason: BlockedReason::DetailRequired,
+        });
+    };
+    match read {
+        CommitRead::Read { .. } if read.matches(basis) => Ok(()),
+        CommitRead::Read { .. } => Err(PullRequestActionRefusal::Blocked {
+            reason: BlockedReason::StaleCommits,
+        }),
+        CommitRead::RateLimited { .. } => {
+            Err(PullRequestActionRefusal::RateLimited { until_unix: None })
+        }
+        CommitRead::Permission(refused) => Err(PullRequestActionRefusal::Permission {
+            reason: permission_reason(*refused).to_string(),
+        }),
+        CommitRead::Refused(reason) => Err(PullRequestActionRefusal::Blocked { reason: *reason }),
+        CommitRead::Unresolved => Err(PullRequestActionRefusal::Provider {
+            message: "the pull request's current commits could not be read, so nothing was merged"
+                .to_string(),
+        }),
+    }
 }
 
 /// What one BitBucket reply to an action means: any whole 2xx took effect.
@@ -643,6 +677,68 @@ mod tests {
         assert!(matches!(
             bitbucket_request(&PullRequestAction::Reopen, &reference()),
             Err(PullRequestActionRefusal::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn a_bitbucket_merge_goes_ahead_only_on_the_commits_last_read() {
+        let basis = CommitBasis {
+            head: "h1".to_string(),
+            base: "b1".to_string(),
+        };
+        let read = |head: &str, base: &str| CommitRead::Read {
+            head: head.to_string(),
+            base: base.to_string(),
+        };
+        assert_eq!(
+            bitbucket_merge_guard(&read("h1", "b1"), Some(&basis)),
+            Ok(())
+        );
+        for moved in [read("h2", "b1"), read("h1", "b2")] {
+            assert_eq!(
+                bitbucket_merge_guard(&moved, Some(&basis)),
+                Err(PullRequestActionRefusal::Blocked {
+                    reason: BlockedReason::StaleCommits
+                })
+            );
+        }
+        assert_eq!(
+            bitbucket_merge_guard(&read("h1", "b1"), None),
+            Err(PullRequestActionRefusal::Blocked {
+                reason: BlockedReason::DetailRequired
+            })
+        );
+        assert_eq!(
+            bitbucket_merge_guard(
+                &CommitRead::RateLimited {
+                    delay_secs: None,
+                    secondary: false
+                },
+                Some(&basis)
+            ),
+            Err(PullRequestActionRefusal::RateLimited { until_unix: None })
+        );
+        assert_eq!(
+            bitbucket_merge_guard(
+                &CommitRead::Permission(CredentialRefused::NotPermitted),
+                Some(&basis)
+            ),
+            Err(PullRequestActionRefusal::Permission {
+                reason: permission_reason(CredentialRefused::NotPermitted).to_string()
+            })
+        );
+        assert_eq!(
+            bitbucket_merge_guard(
+                &CommitRead::Refused(BlockedReason::CredentialChanged),
+                Some(&basis)
+            ),
+            Err(PullRequestActionRefusal::Blocked {
+                reason: BlockedReason::CredentialChanged
+            })
+        );
+        assert!(matches!(
+            bitbucket_merge_guard(&CommitRead::Unresolved, Some(&basis)),
+            Err(PullRequestActionRefusal::Provider { .. })
         ));
     }
 

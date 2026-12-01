@@ -2144,6 +2144,18 @@ impl AppService {
                     &enabled,
                     &authority,
                 );
+                if matches!(action, pra::PullRequestAction::Merge { .. }) {
+                    // BitBucket's merge takes no expected head, so the live
+                    // commits are read first and must still be the ones the
+                    // view last read.
+                    let sender = crate::bitbucket_review::BitbucketReviewSender::new(
+                        &self.bitbucket_limits,
+                        &*io,
+                        &enabled,
+                        &authority,
+                    );
+                    pra::bitbucket_merge_guard(&sender.commits(reference), granted.basis.as_ref())?;
+                }
                 let flow = match method {
                     pra::BitbucketMethod::Post => transport.post(&url, json),
                     pra::BitbucketMethod::Delete => transport.delete(&url),
@@ -19585,24 +19597,31 @@ mod tests {
                 MergeMethod, PullRequestAction, PullRequestActionRefusal,
             };
 
-            /// One request's worth of provider: it records what was sent,
-            /// by method, and answers the one reply it was given.
+            /// A few requests' worth of provider: it records what was sent,
+            /// by method, and answers the replies it was given in order.
             #[derive(Default)]
             struct OneReply {
                 sent: Mutex<Vec<(String, String, String)>>,
-                reply: Mutex<Option<ActionReply>>,
+                replies: Mutex<std::collections::VecDeque<ActionReply>>,
             }
 
             impl OneReply {
                 fn answering(status: u16, body: Value) -> Arc<Self> {
+                    Self::answering_all(vec![(status, body)])
+                }
+
+                fn answering_all(replies: Vec<(u16, Value)>) -> Arc<Self> {
                     let io = Arc::new(Self::default());
-                    *io.reply.lock().unwrap() = Some(ActionReply {
-                        status,
-                        retry_after: None,
-                        remaining: None,
-                        reset: None,
-                        body: ActionBody::Complete(body.to_string().into_bytes()),
-                    });
+                    io.replies
+                        .lock()
+                        .unwrap()
+                        .extend(replies.into_iter().map(|(status, body)| ActionReply {
+                            status,
+                            retry_after: None,
+                            remaining: None,
+                            reset: None,
+                            body: ActionBody::Complete(body.to_string().into_bytes()),
+                        }));
                     io
                 }
 
@@ -19620,7 +19639,7 @@ mod tests {
                         url.to_string(),
                         body.to_string(),
                     ));
-                    self.reply.lock().unwrap().take()
+                    self.replies.lock().unwrap().pop_front()
                 }
             }
 
@@ -19873,7 +19892,10 @@ mod tests {
 
                 let again = tempfile::tempdir().unwrap();
                 let (svc, bitbucket) = seeded_bitbucket(again.path());
-                let io = OneReply::answering(200, json!({ "state": "MERGED" }));
+                let io = OneReply::answering_all(vec![
+                    (200, commits("head", "base")),
+                    (200, json!({ "state": "MERGED" })),
+                ]);
                 svc.set_action_io_for_tests(io.clone());
                 svc.act_on_pull_request(
                     &bitbucket,
@@ -19882,13 +19904,48 @@ mod tests {
                     },
                 )
                 .unwrap();
-                let (method, url, body) = io.sent()[0].clone();
+                let sent = io.sent();
+                assert_eq!(sent[0].0, "GET", "the live commits are read first");
+                assert_eq!(sent[0].1, BB);
+                let (method, url, body) = sent[1].clone();
                 assert_eq!(method, "POST");
                 assert_eq!(url, format!("{BB}/merge"));
                 assert_eq!(
                     serde_json::from_str::<Value>(&body).unwrap()["merge_strategy"],
                     "fast_forward"
                 );
+            }
+
+            fn commits(head: &str, base: &str) -> Value {
+                json!({
+                    "source": { "commit": { "hash": head } },
+                    "destination": { "commit": { "hash": base } },
+                })
+            }
+
+            /// BitBucket's merge takes no expected head: a push after the
+            /// last read is caught by the commit read, and nothing merges.
+            #[test]
+            fn a_bitbucket_merge_after_a_push_is_refused_before_merging() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                let io = OneReply::answering_all(vec![(200, commits("pushed", "base"))]);
+                svc.set_action_io_for_tests(io.clone());
+                assert_eq!(
+                    svc.act_on_pull_request(
+                        &bitbucket,
+                        &PullRequestAction::Merge {
+                            method: MergeMethod::Merge
+                        }
+                    ),
+                    Err(PullRequestActionRefusal::Blocked {
+                        reason: BlockedReason::StaleCommits
+                    })
+                );
+                let sent = io.sent();
+                assert_eq!(sent.len(), 1, "{sent:?}");
+                assert_eq!(sent[0].0, "GET");
+                assert!(cached(&svc, &bitbucket));
             }
 
             #[test]
