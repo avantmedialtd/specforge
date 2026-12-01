@@ -1903,6 +1903,11 @@ impl AppService {
     /// under the operation's released execution lock; a paused operation's
     /// uncertain writes are reconciled by bounded reads under that same
     /// lock, never by a mutation and never back to `running`.
+    ///
+    /// This read is also where a draft that holds nothing follows a push
+    /// (`pull-request-actions`: *An Empty Draft Follows the Commits*): a
+    /// local write of one new draft revision, announced like any other, and
+    /// never a provider request.
     pub fn review_action_state(
         &self,
         reference: &PullRequestReference,
@@ -1953,6 +1958,22 @@ impl AppService {
         }
 
         let (_, state) = self.review_resolution(reference);
+        // A draft that holds nothing follows the commits here, by the same
+        // recovery an explicit click runs: under the recovery gate, as a new
+        // revision of the same draft (`pull-request-actions`: *An Empty Draft
+        // Follows the Commits*). A recovery that is refused leaves the draft
+        // as stored, stale, for the reason the gate below then reports.
+        let stored = match stored {
+            Some(current)
+                if review_actions::empty_and_stale(&current.draft, state.commits.as_ref()) =>
+            {
+                match self.recover_review_draft_stale_basis(reference, current.draft.revision) {
+                    Ok(_) => self.action_store.draft(reference).map_err(draft_refusal)?,
+                    Err(_) => Some(current),
+                }
+            }
+            other => other,
+        };
         let capabilities = review_actions::current_capabilities(&state);
         let blocked_reason = match &stored {
             Some(stored) => review_actions::authorise_bound(
@@ -16147,6 +16168,8 @@ mod tests {
         /// Never Remaps an Inline Comment*).
         #[test]
         fn the_state_read_reports_a_stale_basis_only_after_a_push() {
+            use crate::review_actions::BlockedReason;
+
             let dir = tempfile::tempdir().unwrap();
             let (svc, context) =
                 seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
@@ -16154,7 +16177,97 @@ mod tests {
             assert!(!svc.review_action_state(&reference()).unwrap().stale_basis);
 
             push_landed(&svc, &context, Vec::new(), vec![thread("PRRT_1", true)]);
-            assert!(svc.review_action_state(&reference()).unwrap().stale_basis);
+            let state = svc.review_action_state(&reference()).unwrap();
+            assert!(state.stale_basis);
+            assert_eq!(state.blocked_reason, Some(BlockedReason::StaleCommits));
+            assert_eq!(
+                state.draft.unwrap().basis,
+                basis("head", "base"),
+                "a draft holding content waits for its reviewer's recovery"
+            );
+        }
+
+        /// A draft that holds nothing follows a push when its state is next
+        /// read: one new revision of the same draft on the current commits,
+        /// announced like any other draft write, and nothing left blocked.
+        /// The read after it finds nothing to move
+        /// (`pull-request-actions`: *An Empty Draft Follows the Commits*).
+        #[test]
+        fn an_empty_draft_follows_a_push_when_its_state_is_read() {
+            use crate::review_actions::ActionInvalidation;
+            use tokio::sync::broadcast::error::TryRecvError;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, context) =
+                seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            let created = svc.create_review_draft(&reference()).unwrap();
+            push_landed(&svc, &context, Vec::new(), vec![thread("PRRT_1", true)]);
+            let mut invalidations = svc.subscribe_action_notices();
+
+            let state = svc.review_action_state(&reference()).unwrap();
+            assert_eq!(state.blocked_reason, None);
+            assert!(!state.stale_basis);
+            let moved = state.draft.unwrap();
+            assert_eq!(moved.id, created.id);
+            assert_eq!(moved.revision, created.revision + 1);
+            assert_eq!(moved.basis, basis("head2", "base2"));
+            assert_eq!(moved, current_draft(&svc));
+            assert_eq!(
+                invalidations.try_recv().unwrap(),
+                ActionInvalidation::Draft {
+                    reference: reference(),
+                    revision: moved.revision,
+                }
+            );
+
+            let again = svc.review_action_state(&reference()).unwrap();
+            assert_eq!(again.draft.unwrap(), moved);
+            assert_eq!(invalidations.try_recv(), Err(TryRecvError::Empty));
+
+            // The moved draft takes a reply on the current detail at once.
+            svc.edit_review_draft(
+                &reference(),
+                moved.revision,
+                ReviewDecision::Comment,
+                None,
+                vec![reply_input("Agreed.", "PRRT_1")],
+            )
+            .unwrap();
+        }
+
+        /// An empty draft moves only under the recovery gate: with the pull
+        /// request off the provider's list the gate refuses, so the draft
+        /// stays as stored and the read reports why it is blocked.
+        #[test]
+        fn an_empty_draft_stays_put_when_the_recovery_gate_refuses() {
+            use crate::review_actions::BlockedReason;
+            use tokio::sync::broadcast::error::TryRecvError;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, context) =
+                seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            let created = svc.create_review_draft(&reference()).unwrap();
+            push_landed(&svc, &context, Vec::new(), vec![thread("PRRT_1", true)]);
+            svc.github.set_with_context(
+                GithubPullRequestsState {
+                    status: PullRequestsStatus::Ok,
+                    stale: false,
+                    fetched_at_unix: Some(2_000),
+                    authored: Vec::new(),
+                    review_requested: Vec::new(),
+                    withheld: 0,
+                },
+                Some(context),
+                None,
+            );
+            let mut invalidations = svc.subscribe_action_notices();
+
+            let state = svc.review_action_state(&reference()).unwrap();
+            assert_eq!(state.blocked_reason, Some(BlockedReason::NotListed));
+            assert!(state.stale_basis);
+            assert_eq!(state.draft.unwrap(), created);
+            assert_eq!(current_draft(&svc), created);
+            assert_eq!(invalidations.try_recv(), Err(TryRecvError::Empty));
         }
     }
     /// The review-operation runner (`pull-request-actions`: *Interrupted

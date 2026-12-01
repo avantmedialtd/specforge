@@ -594,6 +594,67 @@ describe("the review composer's commands", () => {
         }
     })
 
+    test("a draft moved onto new commits while a summary is typed keeps what was typed", async () => {
+        // The service moves an empty draft onto a push's commits as a new
+        // revision. Nothing the form holds changed, so saving is no conflict.
+        const stored = draft({ revision: 1, summary: "" })
+        const moved = draft({ revision: 2, summary: "", basis: { head: "head2", base: "base1" } })
+        const desktop = installDesktop({
+            edit_review_draft: (args) =>
+                draft({
+                    revision: Number(args.expectedRevision) + 1,
+                    summary: String(args.summary),
+                    basis: moved.basis,
+                }),
+        })
+        const mounted = await mountComposer(actions(actionState({ draft: stored })))
+        try {
+            const field = textareaOf(mounted.container)
+            await fire(field, "onChange", { currentTarget: { value: "my edit" } })
+            await mounted.rerender(actions(actionState({ draft: moved })))
+            expect(valueOf(textareaOf(mounted.container))).toBe("my edit")
+
+            await fire(textareaOf(mounted.container), "onBlur", {})
+            await settle()
+            expect(desktop.calls("edit_review_draft")[0]?.args).toEqual({
+                reference: REFERENCE,
+                expectedRevision: 2,
+                decision: "comment",
+                summary: "my edit",
+                items: [],
+            })
+            expect(valueOf(textareaOf(mounted.container))).toBe("my edit")
+            expect(byClass(mounted.container, "pull-request-composer-notice")).toHaveLength(0)
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("a summary changed elsewhere while one is typed is still a conflict", async () => {
+        const stored = draft({ revision: 1, summary: "" })
+        const theirs = draft({ revision: 2, summary: "theirs" })
+        const desktop = installDesktop({
+            edit_review_draft: () => {
+                throw { kind: "staleRevision", current: theirs }
+            },
+        })
+        const mounted = await mountComposer(actions(actionState({ draft: stored })))
+        try {
+            const field = textareaOf(mounted.container)
+            await fire(field, "onChange", { currentTarget: { value: "my edit" } })
+            await mounted.rerender(actions(actionState({ draft: theirs })))
+            await fire(textareaOf(mounted.container), "onBlur", {})
+            await settle()
+            // The edit still names the revision it started from.
+            expect(desktop.calls("edit_review_draft")[0]?.args.expectedRevision).toBe(1)
+            expect(valueOf(textareaOf(mounted.container))).toBe("theirs")
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
     test("an edit made during a save is saved in a second round against the new revision", async () => {
         const stored = draft({ revision: 1, summary: "one" })
         const pending: {

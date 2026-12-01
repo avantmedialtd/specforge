@@ -146,6 +146,7 @@ import { OpenReaderControl } from "./OpenReaderControl"
 import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals"
 import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
 import { PullRequestDiscussion, type ThreadFilter } from "./PullRequestDiscussion"
+import { PullRequestReviewBlocked } from "./PullRequestReviewBlocked"
 import { PullRequestReviewSheet } from "./PullRequestReviewSheet"
 import { RelativeTime } from "./RelativeTime"
 import {
@@ -631,6 +632,7 @@ export function PullRequestView({
                             </p>
                     )}
                     {jumpNotice && <p className="pull-request-view-banner" role="status">{jumpNotice}</p>}
+                    <PullRequestReviewBlocked />
                     <PullRequestLoadingScope visible={workspace.tab === "overview"}>
                     <div className="pr-overview-frame">
                     <div id="pr-panel-overview" role="tabpanel" aria-labelledby="pr-tab-overview"

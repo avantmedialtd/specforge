@@ -6998,6 +6998,35 @@ body[data-surface="image"] #root {
     color: var(--text-muted);
 }
 
+/* A blocked review, said above the content the reviewer would comment on:
+   the composer's own blocked treatment, with the stale draft's recovery
+   beside the words. The words wrap before the button leaves the row. */
+.pull-request-view-banner--blocked {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    border-left-color: var(--warn);
+    background: var(--warn-tint);
+    color: var(--text);
+}
+
+.pull-request-view-banner-text {
+    flex: 1 1 24ch;
+    min-width: 0;
+}
+
+.pull-request-view-banner--blocked .pull-request-view-action {
+    flex: none;
+}
+
+@media (pointer: coarse) {
+    .pull-request-view-banner--blocked .pull-request-view-action {
+        min-height: 44px;
+        padding-inline: var(--space-3);
+    }
+}
+
 /* The review composer: the draft's summary and one decision, then
    submission. It takes the body column like the sections around it. */
 

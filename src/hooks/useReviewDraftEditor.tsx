@@ -330,6 +330,9 @@ export function useReviewDraftEditor(
 
     const dirtyRef = useRef(false)
     const baseRevisionRef = useRef<number | null>(null)
+    // The stored summary and decision the form's unsaved edit started from:
+    // what a newer revision must still hold for that edit to move onto it.
+    const baseFormRef = useRef<Pick<ReviewDraft, "id" | "summary" | "decision"> | null>(null)
     const editRef = useRef(0)
     const savingRef = useRef(false)
     const pendingRef = useRef(false)
@@ -362,13 +365,33 @@ export function useReviewDraftEditor(
     // composer's own save — unless the form holds an edit of its own. A
     // revision conflict is then decided when that edit is attempted, from the
     // authoritative draft the refusal carries.
+    //
+    // A newer revision that still holds the summary and decision the form's
+    // edit started from conflicts with nothing the form holds: the service
+    // moved an empty draft onto new commits, or another window changed only
+    // the items, which every save carries from the latest draft. The edit
+    // moves onto that revision, so saving it is no conflict and what was
+    // typed is not replaced.
     useEffect(() => {
         latestDraftRef.current = draft
         if (!draft) { return }
         const key = `${draft.id}:${draft.revision}`
         if (adoptedRef.current === key) { return }
         adoptedRef.current = key
-        if (dirtyRef.current) { return }
+        if (dirtyRef.current) {
+            const base = baseFormRef.current
+            if (
+                base !== null &&
+                base.id === draft.id &&
+                base.summary === draft.summary &&
+                base.decision === draft.decision &&
+                draft.revision > (baseRevisionRef.current ?? 0)
+            ) {
+                baseRevisionRef.current = draft.revision
+                latestRevisionRef.current = draft.revision
+            }
+            return
+        }
         latestRevisionRef.current = draft.revision
         summaryRef.current = draft.summary
         setSummary(draft.summary)
@@ -388,6 +411,7 @@ export function useReviewDraftEditor(
             dirtyRef.current = true
             baseRevisionRef.current =
                 latestRevisionRef.current ?? stateRef.current?.draft?.revision ?? null
+            baseFormRef.current = latestDraftRef.current
         }
         if (savingRef.current) { pendingRef.current = true }
     }
@@ -417,6 +441,7 @@ export function useReviewDraftEditor(
             dirtyRef.current = true
             baseRevisionRef.current = updated.revision
             latestRevisionRef.current = updated.revision
+            baseFormRef.current = updated
         }
     }
 

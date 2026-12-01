@@ -68,6 +68,32 @@ export function blockedReasonText(reason: BlockedReason): string {
     }
 }
 
+/// What a pull-request view says, beside the content the reviewer comments
+/// on, while its review is blocked.
+export interface ReviewBlockNotice {
+    text: string
+    /// Whether the explicit stale recovery is the remedy, so the notice
+    /// offers it in place.
+    recoverable: boolean
+}
+
+/// The notice a blocked review shows above the view's content, or null when
+/// there is nothing to say (`pull-request-actions`: *A Blocked Review Says So
+/// Where the Reviewer Comments*). A blocked state removes every comment and
+/// reply control, so without these words the diff would only look read-only.
+///
+/// `detailRequired` says nothing: it is what the state reads on opening,
+/// before the pull request's own read lands, and that read is the view's to
+/// make and to report.
+export function reviewBlockNotice(state: ReviewActionState | null): ReviewBlockNotice | null {
+    const reason = state?.blockedReason ?? null
+    if (state === null || reason === null || reason === "detailRequired") { return null }
+    return {
+        text: `Commenting is off. ${blockedReasonText(reason)}`,
+        recoverable: reason === "staleCommits" && state.staleBasis && state.draft !== null,
+    }
+}
+
 /// Whether a phase is terminal: only `submitted` and `abandoned` are, so any
 /// other operation is unfinished and fences another submission.
 export function isTerminalPhase(phase: OperationPhase): boolean {

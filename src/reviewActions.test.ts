@@ -14,6 +14,7 @@ import {
     refusalText,
     REVIEW_DECISIONS,
     resumeEligible,
+    reviewBlockNotice,
     reviewCapability,
     submitEligibility,
     unplacedCount,
@@ -112,6 +113,63 @@ describe("the composer's wording", () => {
             "abandoned",
         ]
         expect(phases.filter(isTerminalPhase)).toEqual(["submitted", "abandoned"])
+    })
+})
+
+describe("the blocked notice", () => {
+    test("an unread or unblocked state says nothing", () => {
+        expect(reviewBlockNotice(null)).toBeNull()
+        expect(reviewBlockNotice(state())).toBeNull()
+    })
+
+    test("the opening read's missing detail says nothing", () => {
+        expect(reviewBlockNotice(state({ blockedReason: "detailRequired" }))).toBeNull()
+    })
+
+    test("a stale draft names the push and offers its recovery", () => {
+        const notice = reviewBlockNotice(
+            state({ blockedReason: "staleCommits", staleBasis: true }),
+        )
+        expect(notice).toEqual({
+            text: `Commenting is off. ${blockedReasonText("staleCommits")}`,
+            recoverable: true,
+        })
+    })
+
+    test("recovery is offered only for a stale draft that exists", () => {
+        // Stale commits with no stale basis reported, or no draft to move.
+        expect(
+            reviewBlockNotice(state({ blockedReason: "staleCommits", staleBasis: false }))
+                ?.recoverable,
+        ).toBe(false)
+        expect(
+            reviewBlockNotice(
+                state({ blockedReason: "staleCommits", staleBasis: true, draft: null }),
+            )?.recoverable,
+        ).toBe(false)
+        // A replaced credential fences the draft whatever its commits: the
+        // recovery gate would refuse, so the notice does not offer it.
+        expect(
+            reviewBlockNotice(state({ blockedReason: "credentialChanged", staleBasis: true })),
+        ).toEqual({
+            text: `Commenting is off. ${blockedReasonText("credentialChanged")}`,
+            recoverable: false,
+        })
+    })
+
+    test("every other reason is worded", () => {
+        const reasons: BlockedReason[] = [
+            "actionStoreCorrupt",
+            "notListed",
+            "legacyCredential",
+            "actorChanged",
+            "decisionUnavailable",
+        ]
+        for (const reason of reasons) {
+            expect(reviewBlockNotice(state({ blockedReason: reason }))?.text).toBe(
+                `Commenting is off. ${blockedReasonText(reason)}`,
+            )
+        }
     })
 })
 

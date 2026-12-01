@@ -1554,6 +1554,20 @@ pub(crate) fn fresh_draft(reference: PullRequestReference, basis: CommitBasis) -
     }
 }
 
+/// Whether `draft` moves onto `commits` without the reviewer asking
+/// (`pull-request-actions`: *An Empty Draft Follows the Commits*): it holds
+/// no summary and no item, and the pull request's current commits are known
+/// and are not its basis. Such a draft is what every submitted review leaves
+/// behind, and it has nothing a push could misplace, so a stale one must not
+/// block the next review round until its reviewer finds the recovery. A
+/// draft holding a summary or any item, placed or not, waits for the
+/// explicit recovery instead.
+pub(crate) fn empty_and_stale(draft: &ReviewDraft, commits: Option<&CommitBasis>) -> bool {
+    draft.summary.is_empty()
+        && draft.items.is_empty()
+        && commits.is_some_and(|current| *current != draft.basis)
+}
+
 /// The stored item one edit input becomes: a carried item comes back whole
 /// with its backend UUID, a new one is placed with a fresh backend UUID in
 /// the caller's list order.
@@ -2195,6 +2209,43 @@ mod submitted_draft_tests {
             summary: summary.to_string(),
             items,
         }
+    }
+
+    fn moved() -> CommitBasis {
+        CommitBasis {
+            head: "head2".to_string(),
+            base: "base".to_string(),
+        }
+    }
+
+    /// Only a draft that holds nothing follows a push by itself: one with a
+    /// summary, or with any item, waits for its reviewer's recovery
+    /// (`pull-request-actions`: *An Empty Draft Follows the Commits*).
+    #[test]
+    fn only_a_draft_holding_nothing_follows_the_commits() {
+        let empty = draft(3, ReviewDecision::Comment, "", Vec::new());
+        assert!(empty_and_stale(&empty, Some(&moved())));
+
+        let summarised = draft(3, ReviewDecision::Comment, "Looks good.", Vec::new());
+        assert!(!empty_and_stale(&summarised, Some(&moved())));
+
+        let replied = draft(
+            3,
+            ReviewDecision::Comment,
+            "",
+            vec![reply("i-1", "Agreed.")],
+        );
+        assert!(!empty_and_stale(&replied, Some(&moved())));
+    }
+
+    /// A draft on the current commits has nowhere to move, and with no
+    /// current commits known there is nothing to move it onto.
+    #[test]
+    fn an_empty_draft_moves_only_onto_different_known_commits() {
+        let empty = draft(3, ReviewDecision::Approve, "", Vec::new());
+        assert!(!empty_and_stale(&empty, Some(&empty.basis)));
+        assert!(!empty_and_stale(&empty, None));
+        assert!(empty_and_stale(&empty, Some(&moved())));
     }
 
     /// The draft submitted unchanged empties: no item, no summary, the
