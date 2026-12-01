@@ -2770,7 +2770,7 @@ fn document_width_matches_the_declared_union() {
     assert_wire_value("Full", DocumentWidth::Full, "full");
 }
 
-/// `Theme` — `src/types.ts`: `"forge" | "blueprint" | "folio" | "mycelium" | "avant"`.
+/// `Theme` — `src/types.ts`: `"forge" | "blueprint" | "folio" | "mycelium" | "avant" | "caribbean"`.
 #[test]
 fn theme_matches_the_declared_union() {
     assert_wire_value("Forge", Theme::Forge, "forge");
@@ -2778,6 +2778,7 @@ fn theme_matches_the_declared_union() {
     assert_wire_value("Folio", Theme::Folio, "folio");
     assert_wire_value("Mycelium", Theme::Mycelium, "mycelium");
     assert_wire_value("Avant", Theme::Avant, "avant");
+    assert_wire_value("Caribbean", Theme::Caribbean, "caribbean");
 }
 
 /// `ColorScheme` — `src/types.ts`: `"system" | "light" | "dark"`.

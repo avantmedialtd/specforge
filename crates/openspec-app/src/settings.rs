@@ -298,6 +298,9 @@ pub enum Theme {
     /// Avant Media's black-and-white editorial look: hot pink for actions,
     /// square corners, hard offset shadows, Archivo Black headings.
     Avant,
+    /// A beach at sunrise: sand neutrals, a lagoon-teal accent, leaf green
+    /// for done, rounded corners and soft shadows, Instrument Sans.
+    Caribbean,
 }
 
 impl Theme {
@@ -308,6 +311,7 @@ impl Theme {
             Some("folio") => Self::Folio,
             Some("mycelium") => Self::Mycelium,
             Some("avant") => Self::Avant,
+            Some("caribbean") => Self::Caribbean,
             _ => Self::Forge,
         }
     }
@@ -2509,6 +2513,7 @@ mod tests {
             (Theme::Folio, "folio"),
             (Theme::Mycelium, "mycelium"),
             (Theme::Avant, "avant"),
+            (Theme::Caribbean, "caribbean"),
         ] {
             let json = serde_json::to_string(&theme).unwrap();
             assert_eq!(

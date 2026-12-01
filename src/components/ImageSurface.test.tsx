@@ -44,7 +44,7 @@ test("image controls override the frame's zero line-height with a token every th
     )
     const leading = block?.body.match(/line-height:\s*([^;]+);/)?.[1]
     expect(leading).toBeDefined()
-    for (const id of ["forge", "blueprint", "folio", "mycelium", "avant"]) {
+    for (const id of ["forge", "blueprint", "folio", "mycelium", "avant", "caribbean"]) {
         const theme = themeTokens(readFileSync(new URL(`../styles/themes/${id}.css`, import.meta.url), "utf8"), id)
         for (const scheme of ["light", "dark"] as const) {
             expect(Number(resolveValue(leading!, theme[scheme]))).toBeGreaterThan(0)

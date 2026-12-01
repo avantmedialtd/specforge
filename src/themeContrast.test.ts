@@ -30,7 +30,7 @@ function sheet(relative: string): string {
     return readFileSync(fileURLToPath(new URL(`./styles/${relative}`, import.meta.url)), "utf8")
 }
 
-const THEME_IDS = ["forge", "blueprint", "folio", "mycelium", "avant"] as const
+const THEME_IDS = ["forge", "blueprint", "folio", "mycelium", "avant", "caribbean"] as const
 type ThemeId = (typeof THEME_IDS)[number]
 const THEMES = Object.fromEntries(
     THEME_IDS.map((id) => [id, themeTokens(sheet(`themes/${id}.css`), id)]),
@@ -373,6 +373,39 @@ describe("Avant keeps the reading scale and its pink apart from an error", () =>
     // theme leaves behind; the one transform it has is the button's press.
     test("nothing is rotated, skewed, text-shadowed or filled with a gradient", () => {
         expect(stripComments(sheet("themes/avant.css"))).not.toMatch(/rotate|skew|text-shadow|gradient/)
+    })
+})
+
+/// Caribbean is a sunrise beach at SpecForge's reading scale, whose lagoon
+/// teal, sea-grape green and brick or coral removal ink are all told apart by
+/// lightness (`theme-system`: *Caribbean stays at the reading scale*,
+/// *Caribbean's teal is not mistaken for done or an error*).
+describe("Caribbean keeps the reading scale and its three state inks apart", () => {
+    for (const scheme of SCHEMES) {
+        test(`every type-size, line-height and spacing token resolves to Forge's, ${scheme}`, () => {
+            const resolved = (theme: ThemeId) =>
+                SPACIOUS_TOKENS.map((name) => [name, resolveValue(THEMES[theme][scheme][name]!, THEMES[theme][scheme], SHARED)])
+            expect(resolved("caribbean")).toEqual(resolved("forge"))
+        })
+
+        test(`the accent, the done ink and the removal ink differ pairwise in lightness, ${scheme}`, () => {
+            const tokens = THEMES.caribbean[scheme]
+            const inks = ["--accent", "--ok-strong", "--diff-removed-ink"].map((name) =>
+                lightness(tokenColor(name, tokens, SHARED)),
+            )
+            for (const [a, b] of [[0, 1], [0, 2], [1, 2]] as const) {
+                expect(Math.abs(inks[a] - inks[b])).toBeGreaterThanOrEqual(LIGHTNESS_STEP)
+            }
+        })
+    }
+
+    test("sets the interface and prose in Instrument Sans and code in JetBrains Mono", () => {
+        for (const scheme of SCHEMES) {
+            const tokens = THEMES.caribbean[scheme]
+            expect(tokens["--font-ui"]).toStartWith('"Instrument Sans Variable",')
+            expect(tokens["--font-mono"]).toStartWith('"JetBrains Mono Variable",')
+            expect(resolveValue(tokens["--font-doc"]!, tokens, SHARED)).toBe(tokens["--font-ui"])
+        }
     })
 })
 

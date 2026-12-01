@@ -22,7 +22,7 @@ export default function Settings() {
                 <p>
                     Choose how SpecForge looks. A <strong>theme</strong> sets the colours, the
                     typefaces, the type sizes and how selection, labels, tabs and code are drawn;
-                    every theme comes in a light and a dark scheme. There are five:
+                    every theme comes in a light and a dark scheme. There are six:
                 </p>
                 <ul>
                     <li>
@@ -45,6 +45,11 @@ export default function Settings() {
                         <strong>Avant</strong> — Avant Media&rsquo;s black and white, with hot pink
                         kept for actions, square corners, hard offset shadows and Archivo Black
                         headings.
+                    </li>
+                    <li>
+                        <strong>Caribbean</strong> — a beach at sunrise: sand neutrals, a lagoon-teal
+                        accent, leaf green for done, rounded corners and soft shadows, in
+                        Instrument Sans.
                     </li>
                 </ul>
                 <p>

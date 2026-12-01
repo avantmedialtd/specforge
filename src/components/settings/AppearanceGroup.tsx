@@ -14,6 +14,7 @@ export const THEME_CARDS: ReadonlyArray<{ id: Theme; name: string; blurb: string
     { id: "folio", name: "Folio", blurb: "Serif documents, quiet chrome." },
     { id: "mycelium", name: "Mycelium", blurb: "Cool indigo, soft depth and glow." },
     { id: "avant", name: "Avant", blurb: "Black and white, hot pink actions, hard edges." },
+    { id: "caribbean", name: "Caribbean", blurb: "Sand and lagoon teal, rounded and sunlit." },
 ]
 
 export const SCHEME_OPTIONS: readonly ChoiceOption<ColorScheme>[] = [
