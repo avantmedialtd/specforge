@@ -92,8 +92,16 @@ function SubmissionConfirmation({
 
 /// One pull request's review composer, reading the action state and draft
 /// editor its pull-request view provides so the center pane and the detached
-/// window show one draft, one revision and one blocking reason.
-export function PullRequestReviewComposer({ reference }: { reference: PullRequestReference }) {
+/// window show one draft, one revision and one blocking reason. `onSubmitted`
+/// runs once a submission started here has ended with the review submitted,
+/// which is when the review sheet closes.
+export function PullRequestReviewComposer({
+    reference,
+    onSubmitted,
+}: {
+    reference: PullRequestReference
+    onSubmitted?: () => void
+}) {
     const editor = useReviewDraftEditorContext()
     // The question takes the Submit button's place, and hands focus back to
     // it on closing. A Submit button that is disabled or gone cannot hold
@@ -295,7 +303,11 @@ export function PullRequestReviewComposer({ reference }: { reference: PullReques
                                     actionBusy !== null
                                 }
                                 aria-describedby={!eligibility.eligible ? reasonId : undefined}
-                                onClick={submit}
+                                onClick={() => {
+                                    void submit().then((submitted) => {
+                                        if (submitted) { onSubmitted?.() }
+                                    })
+                                }}
                             >
                                 {submitting ? "Submitting…" : "Submit review"}
                             </button>

@@ -1,11 +1,11 @@
 import { useReviewDraftEditorContext } from "../hooks/useReviewDraftEditor"
 import {
     blockedReasonText,
-    decisionLabel,
     isTerminalPhase,
     ledgerOutcomeText,
     ledgerStepText,
     resumeEligible,
+    submittedReviewText,
 } from "../reviewActions"
 import type {
     LedgerEntry,
@@ -38,15 +38,6 @@ function phaseText(phase: OperationPhase): string {
         case "abandoned":
             return "Review abandoned."
     }
-}
-
-/// A submitted operation's one line: the decision the provider applied, when
-/// the receipt names one — BitBucket's Comment applies none.
-function submittedText(operation: ReviewOperationState): string {
-    const decision = operation.receipt?.decision ?? null
-    return decision === null
-        ? "Review submitted."
-        : `Review submitted: ${decisionLabel(decision)}.`
 }
 
 /// The ledger's three groups in write order within each group: what the
@@ -97,7 +88,7 @@ function PartialLedger({ partial }: { partial: PartialResult }) {
 }
 
 /// A terminal operation's receipt. A submitted review says so with its
-/// decision, on the phase line itself (`submittedText`), so it renders nothing
+/// decision, on the phase line itself (`submittedReviewText`), so it renders nothing
 /// here: the provider's review id is an opaque node id that tells a reviewer
 /// nothing, and it stays in the journal. An abandoned one keeps every
 /// confirmed or uncertain effect and names a pending review that may need
@@ -193,7 +184,7 @@ export function PullRequestReviewStatus() {
                 <div className="pull-request-review-status-operation">
                     <p className="pull-request-review-status-phase" role="status">
                         {operation.phase === "submitted"
-                            ? submittedText(operation)
+                            ? submittedReviewText(operation)
                             : phaseText(operation.phase)}
                     </p>
                     {!isTerminalPhase(operation.phase) && operation.partial && (

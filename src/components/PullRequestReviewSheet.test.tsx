@@ -51,7 +51,7 @@ function baseEditor(): ReviewDraftEditor {
     return {
         state, draft, error: null, reload: async () => state,
         summary: draft.summary, decision: "comment", setSummary() {}, setDecision() {}, saveForm() {},
-        notice: null, saving: false, submitting: false, submit() {},
+        notice: null, saving: false, submitting: false, submit: async () => false,
         confirmation: null, answerConfirmation() {}, formLocked: false, editable: true,
         canInline: true, canReply: true, inlineUnavailable: null, replyUnavailable: null, atItemLimit: false,
         placing: null, beginPlacing() {}, cancelPlacing() {}, composing: null,
@@ -143,7 +143,7 @@ test("dismissal saves the shared editor and retains failed edits", async () => {
         const editor = {
             ...baseEditor(), summary, setSummary, notice,
             saveForm: () => { saves++; setNotice({ text: "Couldn't save — offline", failed: true }) },
-            submit: () => { submissions++ },
+            submit: async () => { submissions++; return false },
         }
         return <ReviewDraftEditorContext.Provider value={editor}>
             <PullRequestReviewSheet reference={reference} detail={null} progress={null} onJump={() => {}} />
@@ -183,7 +183,7 @@ test("eligible submission delegates to the existing editor confirmation path", a
     let submissions = 0
     try {
         const editor = { ...baseEditor(), draft: clean, state: { ...state, draft: clean },
-            submit: () => { submissions++ } }
+            submit: async () => { submissions++; return false } }
         await act(async () => root.render(
             <ReviewDraftEditorContext.Provider value={editor}>
                 <PullRequestReviewSheet reference={reference} detail={null} progress={null} onJump={() => {}} />
@@ -194,6 +194,87 @@ test("eligible submission delegates to the existing editor confirmation path", a
         expect(button(dialog, "Submit review").hasAttribute("disabled")).toBe(false)
         await fire(button(dialog, "Submit review"), "onClick")
         expect(submissions).toBe(1)
+    } finally {
+        await act(async () => root.unmount())
+        delete (g.window as Record<string, unknown>).__TAURI_INTERNALS__
+    }
+})
+
+// `pr-review-workspace`: *A Submitted Review Closes Its Sheet*.
+function status(root: FakeElement) {
+    const found = root.findAll("span").find((element) => element.getAttribute("role") === "status")
+    if (!found) { throw Error("Missing status region") }
+    return found
+}
+
+test("a submitted review closes the sheet, returns focus to Finish review and announces the review", async () => {
+    ;(g.window as Record<string, unknown>).__TAURI_INTERNALS__ = {}
+    const container = dom.document.createElement("div")
+    const root = createRoot(container as unknown as Element)
+    const clean = { ...draft, items: [] }
+    let saves = 0
+    let declines = 0
+    try {
+        const editor: ReviewDraftEditor = {
+            ...baseEditor(), draft: clean,
+            state: {
+                ...state, draft: clean,
+                operation: { id: "operation-1", phase: "submitted", ledger: [], partial: null,
+                    receipt: { reviewId: null, decision: "approve", remainingPendingReview: null } },
+            },
+            submit: async () => true,
+            saveForm: () => { saves++ },
+            answerConfirmation: () => { declines++ },
+        }
+        await act(async () => root.render(
+            <ReviewDraftEditorContext.Provider value={editor}>
+                <PullRequestReviewSheet reference={reference} detail={null} progress={null} onJump={() => {}} />
+            </ReviewDraftEditorContext.Provider>,
+        ))
+        const trigger = button(container, "Finish review")
+        await fire(trigger, "onClick")
+        expect(status(container).textContent).toBe("")
+        await fire(button(dom.document.body.findAll("dialog")[0]!, "Submit review"), "onClick")
+        await act(async () => { await Promise.resolve() })
+        expect(dom.document.body.findAll("dialog")).toHaveLength(0)
+        expect(dom.document.activeElement).toBe(trigger)
+        expect(status(container).textContent).toBe("Review submitted: Approve.")
+        // The submission saved the draft and asked its question already.
+        expect(saves).toBe(0)
+        expect(declines).toBe(0)
+
+        // Opening again ends the announcement, and a plain close says nothing.
+        await fire(trigger, "onClick")
+        expect(status(container).textContent).toBe("")
+        await fire(button(dom.document.body.findAll("dialog")[0]!, "Close"), "onClick")
+        expect(status(container).textContent).toBe("")
+    } finally {
+        await act(async () => root.unmount())
+        delete (g.window as Record<string, unknown>).__TAURI_INTERNALS__
+    }
+})
+
+test("a submission that does not end submitted keeps the sheet open", async () => {
+    ;(g.window as Record<string, unknown>).__TAURI_INTERNALS__ = {}
+    const container = dom.document.createElement("div")
+    const root = createRoot(container as unknown as Element)
+    const clean = { ...draft, items: [] }
+    let submissions = 0
+    try {
+        const editor = { ...baseEditor(), draft: clean, state: { ...state, draft: clean },
+            submit: async () => { submissions++; return false } }
+        await act(async () => root.render(
+            <ReviewDraftEditorContext.Provider value={editor}>
+                <PullRequestReviewSheet reference={reference} detail={null} progress={null} onJump={() => {}} />
+            </ReviewDraftEditorContext.Provider>,
+        ))
+        await fire(button(container, "Finish review"), "onClick")
+        await fire(button(dom.document.body.findAll("dialog")[0]!, "Submit review"), "onClick")
+        await act(async () => { await Promise.resolve() })
+        expect(submissions).toBe(1)
+        expect(dom.document.body.findAll("dialog")).toHaveLength(1)
+        expect(dom.document.body.findAll("dialog")[0]!.open).toBe(true)
+        expect(status(container).textContent).toBe("")
     } finally {
         await act(async () => root.unmount())
         delete (g.window as Record<string, unknown>).__TAURI_INTERNALS__

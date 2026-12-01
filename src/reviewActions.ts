@@ -100,6 +100,17 @@ export function isTerminalPhase(phase: OperationPhase): boolean {
     return phase === "submitted" || phase === "abandoned"
 }
 
+/// A submitted operation's one line: the decision the provider applied, when
+/// the receipt names one — BitBucket's Comment applies none. The review
+/// status shows it, and the Finish review control announces it once a
+/// submission from its sheet has closed the sheet.
+export function submittedReviewText(operation: ReviewOperationState): string {
+    const decision = operation.receipt?.decision ?? null
+    return decision === null
+        ? "Review submitted."
+        : `Review submitted: ${decisionLabel(decision)}.`
+}
+
 /// One ledger step's visible text, provider-neutral like the composer's verbs.
 export function ledgerStepText(step: LedgerStep): string {
     switch (step.kind) {

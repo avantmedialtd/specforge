@@ -13,6 +13,7 @@ import { MAX_BODY_BYTES, MAX_DRAFT_ITEMS } from "../reviewActions"
 import type {
     DraftItem,
     DraftItemInput,
+    OperationPhase,
     PlacedInlineItem,
     PlacedReplyItem,
     PullRequestReference,
@@ -20,6 +21,7 @@ import type {
     ReviewCapability,
     ReviewDecision,
     ReviewDraft,
+    ReviewOperationState,
     ReviewThread,
     UnplacedInlineItem,
     UnplacedReplyItem,
@@ -138,6 +140,19 @@ function thread(overrides: Partial<ReviewThread> = {}): ReviewThread {
         replyable: true,
         comments: [],
         ...overrides,
+    }
+}
+
+/// The operation a state read shows after a submission's run.
+function operation(phase: OperationPhase): ReviewOperationState {
+    return {
+        id: "operation-1",
+        phase,
+        ledger: [],
+        partial: phase === "submitted" ? null : { succeeded: [], unresolved: [], failed: [] },
+        receipt: phase === "submitted"
+            ? { reviewId: null, decision: "approve", remainingPendingReview: null }
+            : null,
     }
 }
 
@@ -676,7 +691,7 @@ describe("the editor's confirmation, in a browser tab", () => {
             await settle()
             expect(browser.sent).toEqual([])
 
-            await act(async () => mounted.get().submit())
+            await act(async () => { void mounted.get().submit() })
             await settle()
             expect(browser.sent).toEqual([
                 {
@@ -709,9 +724,9 @@ describe("the editor's confirmation, in a browser tab", () => {
             actions(state(draft([], { revision: 4, decision: "approve" }), { staleBasis: true })),
         )
         try {
-            await act(async () => mounted.get().submit())
+            await act(async () => { void mounted.get().submit() })
             await settle()
-            await act(async () => mounted.get().submit())
+            await act(async () => { void mounted.get().submit() })
             expect(await run(() => mounted.get().startOver())).toBe(false)
             expect(await run(() => mounted.get().recover())).toBe(false)
             await settle()
@@ -762,7 +777,7 @@ describe("the editor's confirmation, in a browser tab", () => {
         )
         try {
             await act(async () => mounted.get().setSummary("Typed"))
-            await act(async () => mounted.get().submit())
+            await act(async () => { void mounted.get().submit() })
             await settle()
             expect(commands()).toEqual(["edit_review_draft"])
             expect(mounted.get().submitting).toBe(true)
@@ -815,7 +830,7 @@ describe("the editor's confirmation, in a browser tab", () => {
             },
         )
         try {
-            await act(async () => mounted.get().submit())
+            await act(async () => { void mounted.get().submit() })
             await settle()
             expect(commands()).toEqual(["prepare_review_submission"])
 
@@ -838,7 +853,7 @@ describe("the editor's confirmation, in a browser tab", () => {
             expect(commands().at(-1)).toBe("edit_review_draft")
 
             // The decline was that submission's alone: the next one asks.
-            await act(async () => mounted.get().submit())
+            await act(async () => { void mounted.get().submit() })
             await settle()
             expect(commands().at(-1)).toBe("prepare_review_submission")
             expect(mounted.get().confirmation).toEqual({ text: REQUEST.text })
@@ -865,7 +880,7 @@ describe("the editor's confirmation, in a browser tab", () => {
         const mounted = await mount(actions(state(draft([], { revision: 4, decision: "approve" }))))
         try {
             await act(async () => mounted.get().setSummary("Typed"))
-            await act(async () => mounted.get().submit())
+            await act(async () => { void mounted.get().submit() })
             await settle()
             expect(sent).toEqual(["edit_review_draft"])
         } finally {
@@ -882,6 +897,39 @@ describe("the editor's confirmation, in a browser tab", () => {
         }
     })
 
+    test("answers false when the question is cancelled, and true once accepted and read submitted", async () => {
+        const browser = installBrowser()
+        const after = state(null, { operation: operation("submitted") })
+        const mounted = await mount(
+            actions(state(draft([], { revision: 4, decision: "approve" })), {
+                reload: () => Promise.resolve(after),
+            }),
+        )
+        try {
+            let answer!: Promise<boolean>
+            await act(async () => { answer = mounted.get().submit() })
+            await settle()
+            await act(async () => mounted.get().answerConfirmation(false))
+            await settle()
+            expect(await answer).toBe(false)
+
+            await act(async () => { answer = mounted.get().submit() })
+            await settle()
+            await act(async () => mounted.get().answerConfirmation(true))
+            await settle()
+            expect(await answer).toBe(true)
+            expect(browser.commands()).toEqual([
+                "prepare_review_submission",
+                "cancel_review_submission",
+                "prepare_review_submission",
+                "confirm_review_submission",
+            ])
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
     test("a view that unmounts before prepare answers shows no question and drops the freeze", async () => {
         let answer!: (request: typeof REQUEST) => void
         const sent: string[] = []
@@ -894,7 +942,7 @@ describe("the editor's confirmation, in a browser tab", () => {
         })
         const mounted = await mount(actions(state(draft([], { revision: 4, decision: "approve" }))))
         try {
-            await act(async () => mounted.get().submit())
+            await act(async () => { void mounted.get().submit() })
             await settle()
             expect(sent).toEqual(["prepare_review_submission"])
         } finally {
@@ -906,6 +954,106 @@ describe("the editor's confirmation, in a browser tab", () => {
             expect(sent).toEqual(["prepare_review_submission", "cancel_review_submission"])
         } finally {
             transport.uninstall()
+        }
+    })
+})
+
+// `pr-review-workspace`: *A Submitted Review Closes Its Sheet*. What a
+// desktop submission answers: whether the review ended submitted, read from
+// the state after its run, since acceptance only means the run began.
+describe("what a desktop submission answers", () => {
+    const ready = draft([], { revision: 4, decision: "approve" })
+    const submittedState = state(null, { operation: operation("submitted") })
+
+    test("true once the state read after the run shows the review submitted", async () => {
+        const desktop = installDesktop({ submit_review: () => "accepted" })
+        const mounted = await mount(
+            actions(state(ready), { reload: () => Promise.resolve(submittedState) }),
+        )
+        try {
+            expect(await run(() => mounted.get().submit())).toBe(true)
+            expect(desktop.sent).toEqual([
+                { command: "submit_review", args: { reference: REFERENCE, expectedRevision: 4 } },
+            ])
+            expect(mounted.get().submitting).toBe(false)
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("false for a run that stops paused, a refusal, and a draft that cannot be submitted", async () => {
+        const desktop = installDesktop({ submit_review: () => "accepted" })
+        const paused = await mount(
+            actions(state(ready), {
+                reload: () => Promise.resolve(state(ready, { operation: operation("paused") })),
+            }),
+        )
+        try {
+            expect(await run(() => paused.get().submit())).toBe(false)
+        } finally {
+            await paused.unmount()
+            desktop.uninstall()
+        }
+
+        const refusing = installDesktop({
+            submit_review: () => {
+                throw { kind: "blocked", reason: "notListed" }
+            },
+        })
+        const refused = await mount(
+            actions(state(ready), { reload: () => Promise.resolve(submittedState) }),
+        )
+        try {
+            expect(await run(() => refused.get().submit())).toBe(false)
+            expect(refused.get().notice?.failed).toBe(true)
+        } finally {
+            await refused.unmount()
+            refusing.uninstall()
+        }
+
+        const idle = installDesktop({ submit_review: () => "accepted" })
+        const unplaced = await mount(
+            actions(state(draft([unplacedInline("u1", "Where?")], { decision: "approve" }))),
+        )
+        try {
+            expect(await run(() => unplaced.get().submit())).toBe(false)
+            expect(idle.sent).toEqual([])
+        } finally {
+            await unplaced.unmount()
+            idle.uninstall()
+        }
+    })
+
+    test("a read another read supersedes asks the service once more, and a failed one answers false", async () => {
+        const desktop = installDesktop({
+            submit_review: () => "accepted",
+            get_review_action_state: () => submittedState,
+        })
+        const superseded = await mount(
+            actions(state(ready), { reload: () => Promise.resolve(null) }),
+        )
+        try {
+            expect(await run(() => superseded.get().submit())).toBe(true)
+            expect(desktop.calls("get_review_action_state")).toHaveLength(1)
+        } finally {
+            await superseded.unmount()
+            desktop.uninstall()
+        }
+
+        const failing = installDesktop({
+            submit_review: () => "accepted",
+            get_review_action_state: () => {
+                throw new Error("offline")
+            },
+        })
+        const unread = await mount(actions(state(ready), { reload: () => Promise.resolve(null) }))
+        try {
+            expect(await run(() => unread.get().submit())).toBe(false)
+            expect(failing.calls("get_review_action_state")).toHaveLength(1)
+        } finally {
+            await unread.unmount()
+            failing.uninstall()
         }
     })
 })

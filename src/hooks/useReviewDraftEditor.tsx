@@ -14,6 +14,7 @@ import {
     confirmReviewSubmission,
     createReviewDraft,
     editReviewDraft,
+    getReviewActionState,
     isTauri,
     prepareReviewSubmission,
     recoverReviewDraft,
@@ -108,7 +109,13 @@ export interface ReviewDraftEditor {
     /// True from the click on Submit until the whole submission has ended:
     /// the saves, the confirmation however it is answered, and the run.
     submitting: boolean
-    submit: () => void
+    /// Submits the draft as stored, once any pending form edit is saved.
+    /// Resolves, once the submission has ended, to whether it ended with the
+    /// review submitted: the state read after it shows the operation
+    /// submitted. A paused run, a refusal, a cancelled confirmation, a
+    /// submission that could not start and a read that failed all answer
+    /// false.
+    submit: () => Promise<boolean>
     /// The confirmation open in the page, or null. Only a browser tab ever
     /// holds one: the desktop submits without asking.
     confirmation: ReviewConfirmation | null
@@ -581,9 +588,13 @@ export function useReviewDraftEditor(
 
     /// Saves any pending form edit, then freezes exactly the stored
     /// revision: the desktop submits it at once, and a browser tab asks in
-    /// the page first. A cancel there writes nothing.
-    const submit = () => {
-        if (submittingRef.current || actionBusyRef.current !== null) { return }
+    /// the page first. A cancel there writes nothing. Resolves to whether the
+    /// review ended submitted: acceptance only means the run began, and a run
+    /// can stop paused, so the state read after it decides.
+    const submit = (): Promise<boolean> => {
+        if (submittingRef.current || actionBusyRef.current !== null) {
+            return Promise.resolve(false)
+        }
         const current = stateRef.current
         const eligibility = submitEligibility(
             current,
@@ -592,30 +603,36 @@ export function useReviewDraftEditor(
             current?.draft?.items.length ?? 0,
             unplacedCount(current?.draft?.items),
         )
-        if (!eligibility.eligible) { return }
+        if (!eligibility.eligible) { return Promise.resolve(false) }
         declinedRef.current = false
         submittingRef.current = true
         setSubmitting(true)
-        void runExclusive(async () => {
+        return runExclusive(async () => {
             try {
                 let saved = await saveNow()
-                if (!saved) { return }
+                if (!saved) { return false }
                 // An edit that landed after the save loop closed is saved too,
                 // so the frozen revision is the form the reviewer saw.
                 while (dirtyRef.current) {
                     const next = await saveNow()
-                    if (!next) { return }
+                    if (!next) { return false }
                     saved = next
                 }
                 const outcome = isTauri()
                     ? await submitReview(reference, saved.revision)
                     : await confirmInPage(saved.revision)
-                if (outcome === "accepted") {
-                    setNotice(null)
-                    await reload()
-                }
+                if (outcome !== "accepted") { return false }
+                setNotice(null)
+                // A read started after this one, such as the one the run's
+                // own notice starts, supersedes it and it answers null; that
+                // read updates the view, and this asks the service once more
+                // for the answer it supersedes.
+                const after = (await reload()) ??
+                    (await getReviewActionState(reference).catch(() => null))
+                return after?.operation?.phase === "submitted"
             } catch (err) {
                 fail(err)
+                return false
             } finally {
                 answerRef.current = null
                 setConfirmation(null)

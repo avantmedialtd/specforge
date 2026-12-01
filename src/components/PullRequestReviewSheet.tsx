@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useReviewDraftEditorContext } from "../hooks/useReviewDraftEditor"
 import type { ReviewJump } from "../pullRequestWorkspace"
+import { submittedReviewText } from "../reviewActions"
 import type { PullRequestDetail, PullRequestReference, ReviewProgress } from "../types"
 import { PullRequestReviewComposer } from "./PullRequestReviewComposer"
 import { EscapedText } from "./DiffView"
@@ -17,6 +18,9 @@ export function PullRequestReviewSheet({
 }) {
     const editor = useReviewDraftEditorContext()
     const [open, setOpen] = useState(false)
+    // Set when a submission from the sheet closed it, until it opens again:
+    // the closed sheet's control then announces the submitted review.
+    const [submitted, setSubmitted] = useState(false)
     const trigger = useRef<HTMLButtonElement>(null)
     const dialog = useRef<HTMLDialogElement>(null)
     const jumpRef = useRef(false)
@@ -39,13 +43,29 @@ export function PullRequestReviewSheet({
         editor.saveForm()
         setOpen(false)
     }
+    // A submitted review closes the sheet as GitHub and BitBucket close
+    // theirs. It saves nothing more: the submission saved the draft before
+    // freezing it, and there is no question left to decline.
+    const finish = () => {
+        setSubmitted(true)
+        setOpen(false)
+    }
     const items = editor.draft?.items ?? []
     const knownProgress = detail && progress?.headCommit === detail.headCommit &&
         progress.baseCommit === detail.baseCommit ? progress : null
     const failed = editor.notice?.failed === true
+    const operation = editor.state?.operation ?? null
+    // Said only while the sheet is closed; open, the sheet says it itself.
+    const announcement = open ? null
+        : failed ? editor.notice?.text
+        : submitted && operation?.phase === "submitted" ? submittedReviewText(operation)
+        : null
     return <>
         <button type="button" className="pull-request-view-action pr-finish-review"
-            ref={trigger} aria-haspopup="dialog" onClick={() => setOpen(true)}
+            ref={trigger} aria-haspopup="dialog" onClick={() => {
+                setSubmitted(false)
+                setOpen(true)
+            }}
             onPointerDown={(event) => {
                 event.preventDefault()
                 event.currentTarget.focus({ preventScroll: true })
@@ -53,7 +73,8 @@ export function PullRequestReviewSheet({
             title={failed ? editor.notice?.text : undefined}>
             Finish review ({items.length}){editor.saving ? " · Saving…" : failed ? " · Save needs attention" : ""}
         </button>
-        {failed && !open && <span className="sr-only" role="status">{editor.notice?.text}</span>}
+        {/* Mounted throughout, so a message that appears in it is announced. */}
+        <span className="sr-only" role="status">{announcement}</span>
         {open && createPortal(
             <dialog className="pr-review-sheet" ref={dialog} aria-labelledby="pr-review-sheet-title"
                 onCancel={(event) => { event.preventDefault(); close() }}
@@ -106,7 +127,7 @@ export function PullRequestReviewSheet({
                         </li>
                     })}
                 </ol>
-                <PullRequestReviewComposer reference={reference} />
+                <PullRequestReviewComposer reference={reference} onSubmitted={finish} />
             </dialog>, document.body,
         )}
     </>

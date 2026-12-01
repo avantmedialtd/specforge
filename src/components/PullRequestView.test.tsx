@@ -561,7 +561,7 @@ function fakeEditor(overrides: Partial<ReviewDraftEditor> = {}): ReviewDraftEdit
         notice: null,
         saving: false,
         submitting: false,
-        submit: () => {},
+        submit: async () => false,
         confirmation: null,
         answerConfirmation: () => {},
         formLocked: false,

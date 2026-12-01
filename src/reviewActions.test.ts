@@ -17,6 +17,7 @@ import {
     reviewBlockNotice,
     reviewCapability,
     submitEligibility,
+    submittedReviewText,
     unplacedCount,
 } from "./reviewActions"
 import type {
@@ -370,6 +371,21 @@ describe("the review status's rules", () => {
         )
         expect(ledgerOutcomeText({ kind: "failed", reason: "forbidden" })).toBe(
             "failed — forbidden",
+        )
+    })
+
+    test("a submitted review names the decision the provider applied, when it applied one", () => {
+        const receipt = { reviewId: "r1", decision: "requestChanges" as const, remainingPendingReview: null }
+        expect(submittedReviewText(operation({ phase: "submitted", partial: null, receipt }))).toBe(
+            "Review submitted: Request changes.",
+        )
+        expect(
+            submittedReviewText(
+                operation({ phase: "submitted", partial: null, receipt: { ...receipt, decision: null } }),
+            ),
+        ).toBe("Review submitted.")
+        expect(submittedReviewText(operation({ phase: "submitted", partial: null }))).toBe(
+            "Review submitted.",
         )
     })
 
