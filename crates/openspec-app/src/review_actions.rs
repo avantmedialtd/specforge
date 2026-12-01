@@ -1875,12 +1875,12 @@ pub enum ActionInvalidation {
     },
 }
 
-// --------------------------------------------------------- native confirmation
+// --------------------------------------------------------- the freeze
 //
 // The freeze between the composer and the provider
-// (`pull-request-actions`: *Native Confirmation Freezes One Exact Draft
-// Revision*, design D4): an operating-system confirmation freezes one exact
-// draft revision as a private native value before anything else may write.
+// (`pull-request-actions`: *A Submission Freezes One Exact Draft Revision*):
+// a submission freezes one exact draft revision as a private native value
+// before anything else may write.
 
 /// The complete frozen draft revision, held as a private native value
 /// between freezing and acceptance. Deliberately **not**
@@ -1898,7 +1898,7 @@ pub struct ReviewFreeze {
     pub(crate) stamp: ActionAuthorisationStamp,
 }
 
-/// What the operating-system confirmation names: the provider, repository,
+/// What a freeze summarises for the browser's question: the provider, repository,
 /// pull-request number, exact decision, whether a summary is present, the
 /// number of inline comments and replies, and the frozen revision. The
 /// frozen bodies never ride it — the reviewer confirms what the composer
@@ -1981,8 +1981,8 @@ pub(crate) fn freeze(
 }
 
 /// The words a confirmation shows the reviewer before the first provider
-/// write, the same on every surface that asks: the desktop's operating-system
-/// dialog and the browser skin's in-page confirmation. It names the provider,
+/// write, as the browser skin's in-page confirmation asks it (the desktop
+/// asks nothing after Submit). It names the provider,
 /// repository and pull-request number, the exact decision, whether a summary
 /// is present, the inline-comment and reply counts, and that edits made after
 /// this point are left out: the operation posts only the revision frozen when

@@ -1380,11 +1380,12 @@ export type DraftMutationRefusal =
     | { kind: "emptyContent"; at: number | null }
     | { kind: "noContent" }
 
-/** What `submit_review` answers (`ReviewConfirmationOutcome` in
- *  `crates/specforge/src/review_confirmation.rs`): the native confirmation
- *  was cancelled — the frozen value was dropped, nothing was persisted and
- *  no provider request was sent — or accepted, which durably persisted the
- *  operation and began its run (it may have submitted or paused). */
+/** What a submission answers (`ReviewConfirmationOutcome` in
+ *  `crates/specforge/src/review_confirmation.rs`): the browser's in-page
+ *  question was cancelled — the frozen value was dropped, nothing was
+ *  persisted and no provider request was sent — or the submission was
+ *  accepted, which durably persisted the operation and began its run (it may
+ *  have submitted or paused). The desktop always answers `accepted`. */
 export type ReviewConfirmationOutcome = "cancelled" | "accepted"
 
 /** What the web-only `prepare_review_submission` answers: the confirmation

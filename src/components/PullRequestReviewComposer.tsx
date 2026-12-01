@@ -19,9 +19,8 @@ import { PullRequestReviewStatus } from "./PullRequestReviewStatus"
 // the current capabilities, and a submission that freezes the revision the
 // reviewer read. Mounted from `PullRequestView`'s review sheet, inside the one
 // draft editor the diff's line and thread affordances also write through, in
-// the desktop app and in the browser skin. The desktop confirms a submission
-// in the operating system's dialog; a browser tab has none to borrow, so the
-// composer asks in the page, in place of its Submit button.
+// the desktop app and in the browser skin. The desktop submits on Submit;
+// a browser tab still asks in the page, in place of its Submit button.
 
 /// The browser's confirmation of one submission: the words the server gave
 /// for the revision it froze, and the two answers. `text` is rendered as text,

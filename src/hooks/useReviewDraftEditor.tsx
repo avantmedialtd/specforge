@@ -108,7 +108,7 @@ export interface ReviewDraftEditor {
     submitting: boolean
     submit: () => void
     /// The confirmation open in the page, or null. Only a browser tab ever
-    /// holds one: the desktop asks through the operating system's dialog.
+    /// holds one: the desktop submits without asking.
     confirmation: ReviewConfirmation | null
     /// Answers the open confirmation: `true` submits the frozen revision and
     /// `false` drops it. Once answered it does nothing. With no question open
@@ -577,10 +577,9 @@ export function useReviewDraftEditor(
         return "accepted"
     }
 
-    /// Saves any pending form edit, then asks for a confirmation that freezes
-    /// exactly the stored revision: the operating system's dialog on the
-    /// desktop, the page's own in a browser tab. Only an accepted
-    /// confirmation starts an operation; a cancel writes nothing.
+    /// Saves any pending form edit, then freezes exactly the stored
+    /// revision: the desktop submits it at once, and a browser tab asks in
+    /// the page first. A cancel there writes nothing.
     const submit = () => {
         if (submittingRef.current || actionBusyRef.current !== null) { return }
         const current = stateRef.current

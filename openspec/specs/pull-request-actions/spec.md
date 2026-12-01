@@ -1,7 +1,7 @@
 # pull-request-actions Specification
 
 ## Purpose
-Lets a reviewer prepare and submit a pull-request review — a summary, single-line inline comments, replies to existing threads and a Comment, Approve or Request changes decision — to GitHub or BitBucket from the native desktop application or the browser skin. A durable draft holds the review until one exact revision is frozen and confirmed, by an operating-system confirmation on the desktop and by a confirmation in the page in the browser; its submission runs as a journalled operation that writes each step once, reconciles any write it cannot prove, and resumes or abandons only on the reviewer's explicit action. Every boundary re-checks the current credential, actor, listing and commits, the browser skin's review actions hold to the server's trusted boundary, and the terminal stays unable to write to a provider.
+Lets a reviewer prepare and submit a pull-request review — a summary, single-line inline comments, replies to existing threads and a Comment, Approve or Request changes decision — to GitHub or BitBucket from the native desktop application or the browser skin. A durable draft holds the review until one exact revision is frozen and submitted, at once on the desktop and after a confirmation in the page in the browser; its submission runs as a journalled operation that writes each step once, reconciles any write it cannot prove, and resumes or abandons only on the reviewer's explicit action. Every boundary re-checks the current credential, actor, listing and commits, the browser skin's review actions hold to the server's trusted boundary, and the terminal stays unable to write to a provider.
 
 ## Requirements
 
@@ -171,21 +171,21 @@ A fenced draft SHALL remain readable but SHALL NOT adopt a new credential or act
 - **THEN** an inline draft edit is refused as requiring a current detail
 - **AND** no guessed commit or line is accepted
 
-### Requirement: Native Confirmation Freezes One Exact Draft Revision
+### Requirement: A Submission Freezes One Exact Draft Revision
 
-In the desktop app the initial submission path SHALL exist only as a native Tauri command. It SHALL validate and freeze the caller's expected draft revision as a private native value before showing an operating-system confirmation. The confirmation SHALL name the provider, repository, pull-request number, decision, whether a summary is present, the number of inline comments and replies, and that edits made to the draft after it opened will not be included. It SHALL NOT show the revision number, which belongs to the operation journal rather than the reviewer.
+In the desktop app the initial submission path SHALL exist only as a native Tauri command. It SHALL validate and freeze the caller's expected draft revision as a private native value and SHALL then accept that freeze at once: the reviewer's Submit in the Finish-review sheet is the decision, and the desktop SHALL show no operating-system dialog or other prompt between it and the acceptance below.
 
-In the browser skin the initial submission path SHALL be three commands that exist on the web transport alone. `prepare_review_submission` SHALL validate and freeze the caller's expected draft revision as the native command does, hold the frozen value in the web server's memory under a fresh random id, and answer that id and the confirmation's text and nothing else. The text SHALL be the words the operating-system confirmation shows, produced by one function in the application layer that both transports call. The page SHALL show that text in place of its Submit control, with a Submit review action and a Cancel action, and SHALL keep the draft form locked until the reviewer answers. `confirm_review_submission` SHALL take the freeze held under its id out of the server, so that an id is accepted at most once, and SHALL run the acceptance below on it; an unknown, used or expired id SHALL be refused with a plain error and SHALL send nothing. `cancel_review_submission` SHALL drop the freeze held under its id and SHALL succeed whether or not one was held. The frozen draft and its prose SHALL NOT cross the wire in either direction.
+In the browser skin the initial submission path SHALL be three commands that exist on the web transport alone. `prepare_review_submission` SHALL validate and freeze the caller's expected draft revision as the native command does, hold the frozen value in the web server's memory under a fresh random id, and answer that id and the confirmation's text and nothing else. The text SHALL name the provider, repository, pull-request number, decision, whether a summary is present, the number of inline comments and replies, and that edits made to the draft after it was frozen will not be included, and SHALL NOT show the revision number, which belongs to the operation journal rather than the reviewer; one function in the application layer SHALL produce it. The page SHALL show that text in place of its Submit control, with a Submit review action and a Cancel action, and SHALL keep the draft form locked until the reviewer answers. `confirm_review_submission` SHALL take the freeze held under its id out of the server, so that an id is accepted at most once, and SHALL run the acceptance below on it; an unknown, used or expired id SHALL be refused with a plain error and SHALL send nothing. `cancel_review_submission` SHALL drop the freeze held under its id and SHALL succeed whether or not one was held. The frozen draft and its prose SHALL NOT cross the wire in either direction.
 
 The web server SHALL hold at most one freeze per canonical pull request, a later prepare for the same pull request replacing the earlier one; at most 32 freezes in all, the oldest being dropped for a new one; and each freeze for at most 10 minutes. A held freeze is transport state: it SHALL NOT be persisted and SHALL NOT outlive the server process.
 
-Cancelling or dismissing the confirmation, or letting a browser confirmation expire or be replaced, SHALL create no operation journal and send no provider mutation. Accepting it, natively or through `confirm_review_submission`, SHALL allocate the operation id and acquire that operation's execution lock first. While holding it, acceptance SHALL repeat current authorisation, releasing any settings lock before it takes the action-store lock. It SHALL then atomically verify that the current draft still has the frozen draft's UUID, that the frozen revision has not already been confirmed, and that the canonical pull request has no other unfinished operation. A later revision of that same draft UUID SHALL not invalidate the frozen value, but a Start over replacement SHALL. Acceptance SHALL durably persist an operation in its `running` phase containing the complete frozen revision before the first provider mutation; the mandatory pre-request gate SHALL catch a credential or provider-state change that occurs after acceptance's authorisation read. At most one unfinished operation SHALL exist for a canonical pull request, and a draft revision SHALL belong to at most one operation. Every mutation in that operation SHALL use the frozen content and order; a later draft revision SHALL NOT alter it. Draft edits MAY continue while the frozen operation runs, but submitting their newer revision SHALL wait until the older operation is submitted or abandoned and SHALL require a new freeze and confirmation.
+Closing the Finish-review sheet without Submit, cancelling the browser confirmation, or letting it expire or be replaced, SHALL create no operation journal and send no provider mutation. Accepting a freeze, natively or through `confirm_review_submission`, SHALL allocate the operation id and acquire that operation's execution lock first. While holding it, acceptance SHALL repeat current authorisation, releasing any settings lock before it takes the action-store lock. It SHALL then atomically verify that the current draft still has the frozen draft's UUID, that the frozen revision has not already been confirmed, and that the canonical pull request has no other unfinished operation. A later revision of that same draft UUID SHALL not invalidate the frozen value, but a Start over replacement SHALL. Acceptance SHALL durably persist an operation in its `running` phase containing the complete frozen revision before the first provider mutation; the mandatory pre-request gate SHALL catch a credential or provider-state change that occurs after acceptance's authorisation read. At most one unfinished operation SHALL exist for a canonical pull request, and a draft revision SHALL belong to at most one operation. Every mutation in that operation SHALL use the frozen content and order; a later draft revision SHALL NOT alter it. Draft edits MAY continue while the frozen operation runs, but submitting their newer revision SHALL wait until the older operation is submitted or abandoned and SHALL require a new freeze and confirmation.
 
 An interrupted operation that was already confirmed SHALL require an explicit Resume action, in the desktop app or the browser skin, before another mutation. Resume SHALL re-authorise the unchanged frozen operation but SHALL NOT silently substitute the current draft or create a new confirmation for different content.
 
 #### Scenario: Cancelling writes nothing
 
-- **WHEN** the reviewer reaches native confirmation and cancels it
+- **WHEN** the reviewer closes the Finish-review sheet without pressing Submit
 - **THEN** no operation journal is created
 - **AND** no provider mutation is sent
 
@@ -203,13 +203,13 @@ An interrupted operation that was already confirmed SHALL require an explicit Re
 
 #### Scenario: Two confirmations cannot submit the same revision
 
-- **WHEN** two native windows open confirmation for revision 12 and both accept
+- **WHEN** two native windows both submit revision 12
 - **THEN** exactly one acceptance persists an operation and may begin provider work
 - **AND** the other is refused before any second journal or provider mutation is created
 
 #### Scenario: Start over invalidates an older open confirmation
 
-- **WHEN** confirmation is open for one draft UUID and another window replaces that draft through Start over before acceptance
+- **WHEN** one draft UUID is frozen and another window replaces that draft through Start over before acceptance
 - **THEN** accepting the old confirmation is refused before an operation is persisted
 - **AND** only the fresh empty draft remains current
 
@@ -228,7 +228,7 @@ An interrupted operation that was already confirmed SHALL require an explicit Re
 #### Scenario: Preparing answers an id and the confirmation's words only
 
 - **WHEN** `prepare_review_submission` freezes a draft holding a summary and two inline comments
-- **THEN** its answer holds the confirmation id and the text the operating-system confirmation would show
+- **THEN** its answer holds the confirmation id and the text the page shows as its question
 - **AND** it holds no summary, comment or reply body, and no revision number
 
 #### Scenario: Cancelling or letting a browser confirmation expire writes nothing
@@ -254,6 +254,12 @@ An interrupted operation that was already confirmed SHALL require an explicit Re
 - **WHEN** a second `prepare_review_submission` for the same pull request is answered before the first confirmation was accepted
 - **THEN** the first confirmation's id is refused
 - **AND** only the second freeze can be confirmed
+
+#### Scenario: The desktop asks nothing after Submit
+
+- **WHEN** a desktop reviewer presses Submit in the Finish-review sheet on an eligible draft
+- **THEN** the stored revision is frozen and its operation persisted and started without any operating-system dialog
+- **AND** the composer reports the run as it does any accepted submission
 
 ### Requirement: GitHub Submission Owns a Commit-Pinned Pending Review
 

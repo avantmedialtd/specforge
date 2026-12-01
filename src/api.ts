@@ -770,9 +770,9 @@ export async function setReviewSkipPatterns(patterns: string[]): Promise<SkipPat
 // draft writes, Resume and Abandon carry the same names and camelCase
 // arguments on both transports (the web arms live in
 // `crates/specforge-web/src/review.rs`). Submission is the one step that
-// differs by host, because its confirmation does. The desktop's
-// `submitReview` shows the operating-system dialog and has no web arm, so it
-// rejects in a browser tab before a request is built. A tab uses the three
+// differs by host. The desktop's `submitReview` freezes and submits at
+// once, with no prompt, and has no web arm, so it rejects in a browser tab
+// before a request is built. A tab uses the three
 // web-only commands instead: `prepareReviewSubmission` freezes one revision on
 // the server and answers the words to confirm, and `confirmReviewSubmission`
 // or `cancelReviewSubmission` settles that freeze by its id. The desktop
@@ -837,12 +837,12 @@ export async function startReviewDraftOver(reference: PullRequestReference): Pro
     return invokeLogged<ReviewDraft>("start_review_draft_over", { reference })
 }
 
-/// Freeze `expectedRevision`, ask for the operating-system confirmation, and —
-/// only when the reviewer accepts — persist and run the frozen operation. The
-/// frozen draft never crosses IPC; a cancel answers `cancelled` and sends
-/// nothing (`pull-request-actions`: *Native Confirmation Freezes One Exact
-/// Draft Revision*). Desktop-only: the web transport has no such command, and
-/// a browser tab confirms in the page through the three wrappers below.
+/// Freeze `expectedRevision`, then persist and run exactly that frozen
+/// operation, answering `accepted`; nothing asks again after the reviewer's
+/// Submit. The frozen draft never crosses IPC (`pull-request-actions`: *A
+/// Submission Freezes One Exact Draft Revision*). Desktop-only: the web
+/// transport has no such command, and a browser tab confirms in the page
+/// through the three wrappers below.
 export async function submitReview(
     reference: PullRequestReference,
     expectedRevision: number,

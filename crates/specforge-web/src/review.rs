@@ -15,14 +15,13 @@
 //! `AppService` method on the blocking pool.
 //!
 //! Three are this transport's own and stand where the desktop's native
-//! `submit_review` does, which has no arm here: it takes a window and shows an
-//! operating-system dialog. A browser has neither, so the page asks instead,
-//! against a freeze this server holds:
+//! `submit_review` does, which has no arm here. The page asks before it
+//! submits, against a freeze this server holds:
 //!
 //! - `prepare_review_submission { reference, expectedRevision }` freezes one
 //!   exact draft revision, keeps the private frozen value in server memory
-//!   under a fresh random id, and answers `{ id, text }`. `text` is the block
-//!   the native dialog shows (`openspec_app::review_actions::confirmation_text`).
+//!   under a fresh random id, and answers `{ id, text }`. `text` is the page's
+//!   question (`openspec_app::review_actions::confirmation_text`).
 //! - `confirm_review_submission { id }` takes that frozen value out, once, and
 //!   submits exactly it. An unknown, used or expired id is refused with a plain
 //!   error and reaches no service method.

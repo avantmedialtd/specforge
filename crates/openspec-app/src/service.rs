@@ -1629,9 +1629,9 @@ impl AppService {
             })
     }
 
-    /// The native confirmation's freeze of one canonical pull request's
-    /// current draft (`pull-request-actions`: *Native Confirmation Freezes
-    /// One Exact Draft Revision*): only the caller's current
+    /// A submission's freeze of one canonical pull request's current draft
+    /// (`pull-request-actions`: *A Submission Freezes One Exact Draft
+    /// Revision*): only the caller's current
     /// `expected_revision` freezes, and only after the full re-authorisation
     /// — the gate repeats the stamp's fingerprint, actor and commits against
     /// current state, exactly as every ordinary edit does. The frozen value

@@ -986,8 +986,8 @@ pub fn open_pull_request_link(
 // the same name and arguments on the web transport
 // (`crates/specforge-web/src/review.rs`), where the browser skin's composer
 // drives the same `AppService` methods; `submit_review` is native-only,
-// because it takes a window and shows the operating-system dialog, and the
-// web transport confirms in the page against a freeze it holds instead. The
+// and the web transport confirms in the page against a freeze it holds
+// instead. The
 // terminal starts no action client (`pull-request-actions`: *Pull-Request
 // Reviews in the Desktop App and the Browser Skin*). Every one runs
 // its filesystem, credential-store or provider work on the blocking pool; the
@@ -1080,26 +1080,20 @@ pub async fn start_review_draft_over(
     review_blocking(move || svc.start_review_draft_over(&reference)).await
 }
 
-/// The initial submission path: freeze the expected revision, show the
-/// operating-system confirmation, and — only when the reviewer accepts —
-/// persist and run the frozen operation. Cancelling creates no journal and
-/// sends nothing. The frozen draft never crosses IPC. Native-only: the web
-/// transport has no arm for it.
+/// The initial submission path: freeze the expected revision, then persist
+/// and run exactly that frozen operation. The reviewer's Submit in the
+/// Finish-review sheet is the decision; no operating-system prompt asks it
+/// again. The frozen draft never crosses IPC. Native-only: the web transport
+/// has no arm for it.
 #[tauri::command]
 pub async fn submit_review(
     reference: PullRequestReference,
     expected_revision: u64,
     svc: State<'_, AppService>,
-    window: tauri::WebviewWindow,
 ) -> Result<ReviewConfirmationOutcome, DraftMutationRefusal> {
     let svc = svc.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        review_confirmation::confirm_and_submit(
-            &svc,
-            &reference,
-            expected_revision,
-            |confirmation| review_confirmation::ask_natively(&window, confirmation),
-        )
+        review_confirmation::freeze_and_submit(&svc, &reference, expected_revision)
     })
     .await
     .map_err(|error| DraftMutationRefusal::StoreFailure {
