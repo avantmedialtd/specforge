@@ -16235,6 +16235,34 @@ mod tests {
             .unwrap();
         }
 
+        /// An empty draft on which the reviewer selected Approve stays on
+        /// its commits after a push: the state reports it stale, and only
+        /// the explicit recovery moves it.
+        #[test]
+        fn an_empty_draft_with_a_selected_approval_waits_for_recovery() {
+            use crate::review_actions::BlockedReason;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, context) =
+                seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            svc.create_review_draft(&reference()).unwrap();
+            let approving = svc
+                .edit_review_draft(&reference(), 1, ReviewDecision::Approve, None, Vec::new())
+                .unwrap();
+            push_landed(&svc, &context, Vec::new(), vec![thread("PRRT_1", true)]);
+
+            let state = svc.review_action_state(&reference()).unwrap();
+            assert_eq!(state.blocked_reason, Some(BlockedReason::StaleCommits));
+            assert!(state.stale_basis);
+            assert_eq!(state.draft.unwrap(), approving);
+
+            let recovered = svc
+                .recover_review_draft_stale_basis(&reference(), approving.revision)
+                .unwrap();
+            assert_eq!(recovered.basis, basis("head2", "base2"));
+            assert_eq!(recovered.decision, ReviewDecision::Approve);
+        }
+
         /// An empty draft moves only under the recovery gate: with the pull
         /// request off the provider's list the gate refuses, so the draft
         /// stays as stored and the read reports why it is blocked.

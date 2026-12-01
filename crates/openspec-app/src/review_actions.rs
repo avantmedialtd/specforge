@@ -1556,15 +1556,19 @@ pub(crate) fn fresh_draft(reference: PullRequestReference, basis: CommitBasis) -
 
 /// Whether `draft` moves onto `commits` without the reviewer asking
 /// (`pull-request-actions`: *An Empty Draft Follows the Commits*): it holds
-/// no summary and no item, and the pull request's current commits are known
-/// and are not its basis. Such a draft is what every submitted review leaves
-/// behind, and it has nothing a push could misplace, so a stale one must not
-/// block the next review round until its reviewer finds the recovery. A
-/// draft holding a summary or any item, placed or not, waits for the
-/// explicit recovery instead.
+/// no summary and no item, its decision is the Comment every draft starts
+/// with, and the pull request's current commits are known and are not its
+/// basis. Such a draft is what every submitted review leaves behind, and it
+/// has nothing a push could misplace, so a stale one must not block the next
+/// review round until its reviewer finds the recovery. A draft holding a
+/// summary or any item, placed or not, waits for the explicit recovery
+/// instead, and so does one whose reviewer selected Approve or Request
+/// changes: that choice was made about the old commits, and carrying it
+/// silently would leave it preselected for commits it was never made about.
 pub(crate) fn empty_and_stale(draft: &ReviewDraft, commits: Option<&CommitBasis>) -> bool {
     draft.summary.is_empty()
         && draft.items.is_empty()
+        && draft.decision == ReviewDecision::Comment
         && commits.is_some_and(|current| *current != draft.basis)
 }
 
@@ -2242,10 +2246,21 @@ mod submitted_draft_tests {
     /// current commits known there is nothing to move it onto.
     #[test]
     fn an_empty_draft_moves_only_onto_different_known_commits() {
-        let empty = draft(3, ReviewDecision::Approve, "", Vec::new());
+        let empty = draft(3, ReviewDecision::Comment, "", Vec::new());
         assert!(!empty_and_stale(&empty, Some(&empty.basis)));
         assert!(!empty_and_stale(&empty, None));
         assert!(empty_and_stale(&empty, Some(&moved())));
+    }
+
+    /// A decision the reviewer selected was selected about the old commits:
+    /// a draft holding only that waits for the explicit recovery, so an
+    /// approval is never left preselected for commits it was not made about.
+    #[test]
+    fn a_selected_decision_waits_for_its_reviewer() {
+        for decision in [ReviewDecision::Approve, ReviewDecision::RequestChanges] {
+            let chosen = draft(3, decision, "", Vec::new());
+            assert!(!empty_and_stale(&chosen, Some(&moved())), "{decision:?}");
+        }
     }
 
     /// The draft submitted unchanged empties: no item, no summary, the
