@@ -314,8 +314,9 @@ mod tests {
     const PULL_REQUEST_CAPABILITY: &str = include_str!("../capabilities/pull-request.json");
     const IMAGE_CAPABILITY: &str = include_str!("../capabilities/image.json");
 
-    /// The eight desktop review-action commands, in `build.rs` spelling.
-    const REVIEW_COMMANDS: [&str; 8] = [
+    /// The nine desktop review-action commands, in `build.rs` spelling.
+    const REVIEW_COMMANDS: [&str; 9] = [
+        "act_on_pull_request",
         "get_review_action_state",
         "create_review_draft",
         "edit_review_draft",
@@ -336,8 +337,9 @@ mod tests {
     /// never calls the pop-out command — the window is already detached — nor
     /// any settings writer, provider-writer, document-read or reader-window
     /// command.
-    const PULL_REQUEST_COMMANDS: [&str; 30] = [
+    const PULL_REQUEST_COMMANDS: [&str; 31] = [
         "abandon_review_operation",
+        "act_on_pull_request",
         "create_review_draft",
         "edit_review_draft",
         "get_appearance",
@@ -461,12 +463,13 @@ mod tests {
 
         assert_eq!(
             handlers.len(),
-            96,
+            97,
             "the 81 handlers that predate the capability and outlived the pull-request panels, \
-             its eight review-action handlers, the appearance pair plus three PR loading \
+             its nine review-action handlers, the appearance pair plus three PR loading \
              commands, and the file-groups pair"
         );
         for review_command in [
+            "act_on_pull_request",
             "get_review_action_state",
             "create_review_draft",
             "edit_review_draft",
@@ -601,7 +604,7 @@ mod tests {
         }
         assert_eq!(
             commands.len(),
-            92,
+            93,
             "src/api.ts's command wrappers changed shape"
         );
         commands.into_iter().collect()

@@ -3,6 +3,7 @@ import { threadPlace } from "../pullRequestView"
 import type { PullRequestReference, ReviewThread } from "../types"
 import { EscapedText } from "./DiffView"
 import { CommentBlock } from "./PullRequestComment"
+import { ThreadResolution } from "./PullRequestStateActions"
 
 export type ThreadFilter = "all" | "unresolved" | "outdated"
 
@@ -49,6 +50,7 @@ export function PullRequestDiscussion({
                             <span className="pr-thread-path"><EscapedText text={thread.path} /> · {threadPlace(thread)}</span>
                             <span className="pr-thread-meta">{thread.resolved ? "Resolved" : "Unresolved"}
                                 {thread.outdated ? " · Outdated" : ""} · {replies} {replies === 1 ? "reply" : "replies"}</span>
+                            <ThreadResolution thread={thread} />
                             <button type="button" className="pr-thread-jump" onClick={() => onJump(thread)}>
                                 Jump to thread →
                             </button>

@@ -248,6 +248,15 @@ pub(crate) fn get_without_redirects(url: &str, auth: Auth<'_>) -> RequestBuilder
         .header("Authorization", auth.header_value())
 }
 
+/// A DELETE builder from the [`NO_REDIRECT`] agent, with the same posture as
+/// [`get_without_redirects`]: its credential only ever goes to the one URL
+/// the caller passed. Reopening a BitBucket review thread is its one use.
+pub(crate) fn delete(url: &str, auth: Auth<'_>) -> RequestBuilder<WithoutBody> {
+    NO_REDIRECT
+        .delete(url)
+        .header("Authorization", auth.header_value())
+}
+
 /// A POST builder with the same posture as [`get`], plus redirects turned off,
 /// from the [`NO_REDIRECT`] agent.
 ///

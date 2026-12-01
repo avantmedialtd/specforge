@@ -39,6 +39,7 @@ import type {
     PullRequestDetailOutcome,
     PullRequestFileOutcome,
     PullRequestImageOutcome,
+    PullRequestAction,
     PullRequestLinks,
     PullRequestProviderChangedPayload,
     PullRequestReference,
@@ -164,6 +165,7 @@ async function webInvoke<T>(
 /// Every review-action command. Any of them can be refused, and a refusal can
 /// carry the current draft, so none of their errors is logged.
 const REVIEW_ACTION_COMMANDS: readonly string[] = [
+    "act_on_pull_request",
     "get_review_action_state",
     "create_review_draft",
     "edit_review_draft",
@@ -835,6 +837,18 @@ export async function recoverReviewDraft(
 /// confirmation for the replaced UUID is refused at acceptance.
 export async function startReviewDraftOver(reference: PullRequestReference): Promise<ReviewDraft> {
     return invokeLogged<ReviewDraft>("start_review_draft_over", { reference })
+}
+
+/// One immediate pull-request action, sent at once: resolve or reopen a
+/// review thread, merge, close or reopen the pull request
+/// (`pull-request-actions`: *Immediate Pull-Request Actions*). Rejects with a
+/// `PullRequestActionRefusal`; on success the view reads the pull request
+/// again to show what the provider now holds.
+export async function actOnPullRequest(
+    reference: PullRequestReference,
+    action: PullRequestAction,
+): Promise<void> {
+    await invokeLogged<null>("act_on_pull_request", { reference, action })
 }
 
 /// Freeze `expectedRevision`, then persist and run exactly that frozen

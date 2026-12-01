@@ -8,11 +8,12 @@
 //! table, so `dispatch.rs` has no arm for any name below and still answers
 //! `unknown command` for them if it is ever called directly.
 //!
-//! Seven commands are the desktop's, with the same names, camelCase arguments
+//! Eight commands are the desktop's, with the same names, camelCase arguments
 //! and results: `get_review_action_state`, `create_review_draft`,
 //! `edit_review_draft`, `recover_review_draft`, `start_review_draft_over`,
-//! `resume_review_operation` and `abandon_review_operation`. Each runs its
-//! `AppService` method on the blocking pool.
+//! `resume_review_operation`, `abandon_review_operation` and
+//! `act_on_pull_request` (an immediate thread or pull-request action). Each
+//! runs its `AppService` method on the blocking pool.
 //!
 //! Three are this transport's own and stand where the desktop's native
 //! `submit_review` does, which has no arm here. The page asks before it
@@ -54,6 +55,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use openspec_app::pull_request_actions::{PullRequestAction, PullRequestActionRefusal};
 use openspec_app::review_action_store::new_record_id;
 use openspec_app::review_actions::{
     confirmation_text, DraftItemInput, DraftMutationRefusal, NativeConfirmation, ReviewFreeze,
@@ -63,7 +65,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// The review-action commands the desktop app has too, under the same names.
-pub(crate) const SHARED_COMMANDS: [&str; 7] = [
+pub(crate) const SHARED_COMMANDS: [&str; 8] = [
+    "act_on_pull_request",
     "get_review_action_state",
     "create_review_draft",
     "edit_review_draft",
@@ -213,6 +216,9 @@ pub(crate) enum ReviewError {
     Plain(String),
     /// The service refused: 422 with `{ error, refusal }`.
     Refusal(DraftMutationRefusal),
+    /// An immediate action was refused or may not have taken effect: 422
+    /// with `{ error, refusal }`, the refusal as the desktop rejects with it.
+    Action(PullRequestActionRefusal),
 }
 
 impl IntoResponse for ReviewError {
@@ -235,6 +241,19 @@ impl IntoResponse for ReviewError {
                     Ok(refusal) => json!({ "error": error, "refusal": refusal }),
                     Err(_) => json!({ "error": error }),
                 };
+                (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
+            }
+            ReviewError::Action(refusal) => {
+                let refusal = serde_json::to_value(&refusal).unwrap_or(Value::Null);
+                let kind = refusal
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("refused")
+                    .to_string();
+                let body = json!({
+                    "error": format!("the pull-request action was refused: {kind}"),
+                    "refusal": refusal,
+                });
                 (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
             }
         }
@@ -392,6 +411,19 @@ async fn run(
             let svc = svc.clone();
             to_val(blocking(move || svc.start_review_draft_over(&a.reference)).await?)
         }
+        "act_on_pull_request" => {
+            let a: ActionArg = parse(args)?;
+            let svc = svc.clone();
+            match tokio::task::spawn_blocking(move || {
+                svc.act_on_pull_request(&a.reference, &a.action)
+            })
+            .await
+            {
+                Ok(Ok(())) => Ok(Value::Null),
+                Ok(Err(refusal)) => Err(ReviewError::Action(refusal)),
+                Err(_) => Err(ReviewError::Action(PullRequestActionRefusal::Uncertain)),
+            }
+        }
         "resume_review_operation" => {
             let a: ReferenceArg = parse(args)?;
             let svc = svc.clone();
@@ -545,6 +577,14 @@ fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, ReviewError> 
 }
 
 // Argument shapes. camelCase, the keys the desktop commands take.
+
+/// An immediate action's arguments.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionArg {
+    reference: PullRequestReference,
+    action: PullRequestAction,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -738,11 +778,11 @@ mod tests {
     /// answer it, so it reaches the command table and is unknown there. The
     /// credential setters are not review actions at all.
     #[test]
-    fn the_module_answers_exactly_its_ten_commands() {
+    fn the_module_answers_exactly_its_eleven_commands() {
         for command in SHARED_COMMANDS.iter().chain(&SUBMISSION_COMMANDS) {
             assert!(is_review_command(command), "{command}");
         }
-        assert_eq!(SHARED_COMMANDS.len() + SUBMISSION_COMMANDS.len(), 10);
+        assert_eq!(SHARED_COMMANDS.len() + SUBMISSION_COMMANDS.len(), 11);
         for command in [
             "submit_review",
             "set_github_token",

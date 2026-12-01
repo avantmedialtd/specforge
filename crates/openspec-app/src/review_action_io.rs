@@ -96,6 +96,13 @@ pub trait ActionIo: Send + Sync {
         url: &str,
         json: String,
     ) -> Option<ActionReply>;
+    /// One DELETE of the BitBucket URL given, already vetted to the official
+    /// host and path: reopening a review thread. A transport error is no
+    /// reply. Test doubles that never reopen a thread keep this default,
+    /// which sends nothing and answers no reply.
+    fn bitbucket_delete(&self, _username: &str, _token: &str, _url: &str) -> Option<ActionReply> {
+        None
+    }
 }
 
 /// The real I/O: the wall clock and HTTPS, over the agents no redirect and
@@ -138,6 +145,15 @@ impl ActionIo for LiveActionIo {
             .header("Accept", "application/json")
             .header("User-Agent", crate::bitbucket::USER_AGENT)
             .send(json)
+            .ok()?;
+        reply_of(response)
+    }
+
+    fn bitbucket_delete(&self, username: &str, token: &str, url: &str) -> Option<ActionReply> {
+        let response = usage_http::delete(url, Auth::Basic { username, token })
+            .header("Accept", "application/json")
+            .header("User-Agent", crate::bitbucket::USER_AGENT)
+            .call()
             .ok()?;
         reply_of(response)
     }
@@ -555,6 +571,13 @@ impl<'a> BitbucketTransport<'a> {
     pub fn post(&self, url: &str, json: String) -> ActionFlow {
         self.send(url, |username, token, url| {
             self.io.bitbucket_post(username, token, url, json)
+        })
+    }
+
+    /// One DELETE of `url`: reopening a review thread.
+    pub fn delete(&self, url: &str) -> ActionFlow {
+        self.send(url, |username, token, url| {
+            self.io.bitbucket_delete(username, token, url)
         })
     }
 
@@ -1393,5 +1416,31 @@ mod tests {
         assert_eq!(header(&head, "content-type"), Some("application/json"));
         assert_eq!(header(&head, "accept"), Some("application/json"));
         assert_eq!(sent, b"{\"content\":{\"raw\":\"c\"}}");
+    }
+
+    #[test]
+    fn the_live_bitbucket_delete_sends_the_url_given_and_answers_its_reply() {
+        let (base, server) =
+            serve_once("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_string());
+        let answered = LiveActionIo.bitbucket_delete(
+            "user",
+            "tok",
+            &format!("{base}/2.0/repositories/ws/repo/pullrequests/7/comments/11/resolve"),
+        );
+        let answered = answered.expect("a reply");
+        assert_eq!(answered.status, 204);
+        let (head, sent) = server.join().unwrap();
+        assert!(
+            head.starts_with(
+                "DELETE /2.0/repositories/ws/repo/pullrequests/7/comments/11/resolve HTTP/1.1\r\n"
+            ),
+            "{head}"
+        );
+        assert_eq!(
+            header(&head, "authorization"),
+            Some(basic("user", "tok").as_str())
+        );
+        assert_eq!(header(&head, "accept"), Some("application/json"));
+        assert!(sent.is_empty());
     }
 }

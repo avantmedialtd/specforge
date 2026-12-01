@@ -10,6 +10,7 @@
         "core:event:allow-unlisten",
         "core:window:allow-close",
         "allow-abandon-review-operation",
+        "allow-act-on-pull-request",
         "allow-create-review-draft",
         "allow-edit-review-draft",
         "allow-get-appearance",

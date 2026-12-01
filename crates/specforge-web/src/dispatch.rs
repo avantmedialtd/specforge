@@ -1840,6 +1840,10 @@ mod tests {
                 json!({ "username": "ada", "apiToken": "s3cret-token" }),
             ),
             (
+                "act_on_pull_request",
+                json!({ "reference": reference.clone(), "action": { "kind": "close" } }),
+            ),
+            (
                 "get_review_action_state",
                 json!({ "reference": reference.clone() }),
             ),

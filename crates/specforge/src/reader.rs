@@ -485,6 +485,7 @@ mod tests {
             .map(|permission| permission.as_str().unwrap())
             .collect();
         for command in [
+            "act_on_pull_request",
             "get_review_action_state",
             "create_review_draft",
             "edit_review_draft",

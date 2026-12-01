@@ -514,7 +514,7 @@ The native desktop application and the browser skin SHALL let a reviewer prepare
 - zero or more replies to existing review threads; and
 - one explicit decision: Comment, Approve or Request changes, subject to the current pull request's capabilities.
 
-The center-pane and detached-window presentations of a pull request SHALL offer the same review actions, and so SHALL the browser skin, inside the boundary of *Browser Review Actions Hold to the Trusted Boundary*. The desktop app and the browser skin SHALL work on the one current draft of a pull request, through the shared application service and its action store. The terminal frontend SHALL offer no review composer and no operation that writes to a provider. SpecForge SHALL expose no review action that merges, closes or declines a pull request, resolves or reopens a thread, creates a multiline range or first-class structured suggestion item, or changes repository content or git state. User-authored comment Markdown remains opaque prose and SHALL NOT be rewritten or censored merely because a provider may render some Markdown sequence specially.
+The center-pane and detached-window presentations of a pull request SHALL offer the same review actions, and so SHALL the browser skin, inside the boundary of *Browser Review Actions Hold to the Trusted Boundary*. The desktop app and the browser skin SHALL work on the one current draft of a pull request, through the shared application service and its action store. The terminal frontend SHALL offer no review composer and no operation that writes to a provider. A review SHALL NOT merge, close, decline or reopen a pull request, or resolve or reopen a thread; those happen only through *Immediate Pull-Request Actions*. SpecForge SHALL expose no action that creates a multiline range or first-class structured suggestion item, or changes repository content or local git state. User-authored comment Markdown remains opaque prose and SHALL NOT be rewritten or censored merely because a provider may render some Markdown sequence specially.
 
 #### Scenario: Both native pull-request presentations can review
 
@@ -537,7 +537,8 @@ The center-pane and detached-window presentations of a pull request SHALL offer 
 #### Scenario: No merge action exists
 
 - **WHEN** every pull-request review action is inspected
-- **THEN** none can merge, decline or close the pull request, change a branch, resolve or reopen a thread, or modify local work
+- **THEN** none merges, declines, closes or reopens the pull request, or resolves or reopens a thread, as part of submitting a review
+- **AND** no action changes a branch's content or modifies local work
 
 ### Requirement: Review Action State Synchronises Every Review Surface
 
@@ -571,7 +572,7 @@ The main and detached pull-request windows, and every browser tab showing the pu
 
 ### Requirement: Browser Review Actions Hold to the Trusted Boundary
 
-The web server SHALL answer a review-action command, meaning any of the seven it shares with the desktop and the three submission commands of its own (see the *Command Transport Mirrors the In-Process Command Surface* requirement in the `web-ui` capability), only when both of the following hold:
+The web server SHALL answer a review-action command, meaning any of the eight it shares with the desktop and the three submission commands of its own (see the *Command Transport Mirrors the In-Process Command Surface* requirement in the `web-ui` capability), only when both of the following hold:
 
 - the server is bound to the loopback interface, so that it validates request authorities against its allowlist (see the *Localhost Trust Boundary* requirement in the `web-ui` capability); and
 - the request carries an `Origin` header, which that validation has by then accepted.
@@ -680,3 +681,51 @@ The statement SHALL NOT appear while the state has not been read, while it repor
 
 - **WHEN** a view's state read answers that a current read of the pull request is required, before the view's own read lands
 - **THEN** no statement is shown
+
+### Requirement: Immediate Pull-Request Actions
+
+The desktop app and the browser skin SHALL offer five actions that take effect at once, outside any review draft: resolve one review thread, reopen (unresolve) one resolved thread, merge the pull request with a merge commit, squashed or rebased (BitBucket: fast-forward), close it without merging (BitBucket: decline), and reopen a closed pull request on GitHub. BitBucket offers no reopen of a declined pull request, and SpecForge SHALL refuse it as unsupported before anything is authorised or sent.
+
+Each action SHALL pass the same authorisation a new draft's creation passes, with the Comment capability, and SHALL be offered exactly while that capability is available. A thread action SHALL name a thread of the cached detail read under the current credential; a BitBucket thread is named by its root comment's number. Each action SHALL send exactly one provider request through the cleared review-action transport (fresh credential resolution and the identity gate before the header, the provider's shared deadlines, and the official BitBucket host guard). A GitHub merge SHALL carry the cached detail's head commit as the expected head, so a push after the last read makes GitHub refuse it.
+
+A merge and a close SHALL ask once more in the page before sending. No action SHALL be journalled or repeated by itself. Success SHALL drop the pull request's cached detail, and the view SHALL then read the pull request again. A refusal SHALL be shown beside the control that sent it: the gate's reason, a permission refusal, a rate limit, the provider's own message as text (at most 300 characters, control characters removed), or, when no readable answer arrived, that the outcome is unknown, after which the view reads the pull request again.
+
+#### Scenario: Resolving a thread
+
+- **WHEN** a reviewer who may comment on a pull request activates Resolve conversation on an unresolved thread
+- **THEN** one request resolves that thread on the provider
+- **AND** the view reads the pull request again and shows the thread resolved
+
+#### Scenario: Unresolving a thread
+
+- **WHEN** the reviewer activates Unresolve conversation on a resolved thread
+- **THEN** one request reopens that thread, on BitBucket as a DELETE of the root comment's resolution
+
+#### Scenario: A merge after a push is refused
+
+- **WHEN** the reviewer confirms a GitHub merge and the branch received a push after the view's last read
+- **THEN** the request names the head commit last read and GitHub refuses it
+- **AND** the refusal is shown in GitHub's words and the cached detail is kept
+
+#### Scenario: Merging asks once more in the page
+
+- **WHEN** the reviewer activates Merge with Squash selected
+- **THEN** the page asks to confirm the squash merge before any request is sent
+- **AND** Cancel sends nothing
+
+#### Scenario: BitBucket declines and cannot reopen
+
+- **WHEN** a BitBucket pull request is closed from SpecForge
+- **THEN** the request is BitBucket's decline
+- **AND** no Reopen is offered for a BitBucket pull request that is no longer listed
+
+#### Scenario: No answer is uncertain
+
+- **WHEN** an action's request ends without a readable answer
+- **THEN** the control says the outcome is unknown and nothing is sent again
+- **AND** the view reads the pull request again
+
+#### Scenario: Actions follow the review gate
+
+- **WHEN** the provider is disabled or the credential changed since the pull request was listed
+- **THEN** no action is offered, and one already requested is refused by the gate before anything is sent

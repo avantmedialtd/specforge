@@ -21,6 +21,7 @@ pub mod file_lock;
 pub mod github;
 pub(crate) mod github_detail;
 pub mod github_review;
+pub mod pull_request_actions;
 pub mod pull_request_cache;
 pub mod pull_request_content_images;
 pub mod pull_request_detail;

@@ -1,0 +1,80 @@
+import { expect, test } from "bun:test"
+import {
+    actionFailureText,
+    actionRefusal,
+    actionRefusalText,
+    actionsAvailable,
+    canReopen,
+    closeLabel,
+    mergeMethods,
+    threadResolution,
+} from "./pullRequestActions"
+import { blockedReasonText } from "./reviewActions"
+import type { ReviewActionState, ReviewCapability } from "./types"
+
+function state(comment: boolean): ReviewActionState {
+    const capability = (name: ReviewCapability["name"], available: boolean): ReviewCapability =>
+        ({ name, available, reason: available ? null : "no" })
+    return {
+        reference: { provider: "github", owner: "acme", repo: "api", number: 7 },
+        draft: null,
+        capabilities: [capability("comment", comment), capability("approve", false)],
+        blockedReason: null,
+        operation: null,
+        staleBasis: false,
+    }
+}
+
+test("a structured refusal is recognised and anything else is not", () => {
+    expect(actionRefusal({ kind: "uncertain" })).toEqual({ kind: "uncertain" })
+    expect(actionRefusal({ kind: "noDraft" })).toBeNull()
+    expect(actionRefusal(new Error("x"))).toBeNull()
+    expect(actionRefusal(null)).toBeNull()
+})
+
+test("each refusal reads as a sentence naming the provider where it matters", () => {
+    expect(actionRefusalText({ kind: "blocked", reason: "staleCommits" }, "github"))
+        .toBe(blockedReasonText("staleCommits"))
+    expect(actionRefusalText({ kind: "provider", message: "Pull request is not mergeable" }, "github"))
+        .toBe("GitHub refused: Pull request is not mergeable.")
+    expect(actionRefusalText({ kind: "uncertain" }, "bitbucket"))
+        .toBe("No answer arrived from BitBucket. Refresh to see whether it took effect.")
+    expect(actionRefusalText({ kind: "permission", reason: "the review credential may not perform this review action" }, "github"))
+        .toBe("The review credential may not perform this review action.")
+    expect(actionRefusalText({ kind: "unsupported", reason: "BitBucket cannot reopen a declined pull request" }, "bitbucket"))
+        .toBe("BitBucket cannot reopen a declined pull request.")
+    expect(actionRefusalText({ kind: "rateLimited", untilUnix: null }, "github"))
+        .toBe("GitHub is limiting requests. Try again shortly.")
+    expect(actionRefusalText({ kind: "rateLimited", untilUnix: 0 }, "github")).toContain("Try again after")
+    expect(actionRefusalText({ kind: "unknownThread" }, "github")).toContain("Refresh")
+})
+
+test("a rejection that is no refusal keeps its own words", () => {
+    expect(actionFailureText(new Error("socket closed"), "github")).toBe("socket closed")
+    expect(actionFailureText("plain", "github")).toBe("plain")
+    expect(actionFailureText({ kind: "uncertain" }, "github")).toContain("GitHub")
+})
+
+test("actions are offered exactly while the Comment capability is", () => {
+    expect(actionsAvailable(state(true))).toBe(true)
+    expect(actionsAvailable(state(false))).toBe(false)
+    expect(actionsAvailable(null)).toBe(false)
+})
+
+test("a thread offers the opposite of its state", () => {
+    expect(threadResolution("T", false)).toEqual({
+        label: "Resolve conversation", action: { kind: "resolveThread", threadId: "T" },
+    })
+    expect(threadResolution("T", true)).toEqual({
+        label: "Unresolve conversation", action: { kind: "unresolveThread", threadId: "T" },
+    })
+})
+
+test("each provider names its merge methods, closing and reopening its own way", () => {
+    expect(mergeMethods("github").map((entry) => entry.method)).toEqual(["merge", "squash", "rebase"])
+    expect(mergeMethods("bitbucket").map((entry) => entry.label)).toEqual(["Merge commit", "Squash", "Fast-forward"])
+    expect(closeLabel("github")).toBe("Close pull request")
+    expect(closeLabel("bitbucket")).toBe("Decline pull request")
+    expect(canReopen("github")).toBe(true)
+    expect(canReopen("bitbucket")).toBe(false)
+})

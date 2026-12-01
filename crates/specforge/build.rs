@@ -100,6 +100,7 @@ const APP_COMMANDS: &[&str] = &[
     "create_review_draft",
     "edit_review_draft",
     "recover_review_draft",
+    "act_on_pull_request",
     "start_review_draft_over",
     "submit_review",
     "resume_review_operation",

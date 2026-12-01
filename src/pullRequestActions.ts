@@ -1,0 +1,107 @@
+// `pull-request-actions`: *Immediate Pull-Request Actions*. The decisions and
+// words behind the thread and pull-request controls: whether they are offered,
+// what they are called on each provider, and how a refusal reads. Pure, and
+// tested in `pullRequestActions.test.ts`.
+
+import { blockedReasonText } from "./reviewActions"
+import type {
+    MergeMethod,
+    PullRequestAction,
+    PullRequestActionRefusal,
+    PullRequestProvider,
+    ReviewActionState,
+} from "./types"
+
+const PROVIDER: Record<PullRequestProvider, string> = { github: "GitHub", bitbucket: "BitBucket" }
+
+const REFUSAL_KINDS = new Set([
+    "blocked", "unknownThread", "unsupported", "permission", "rateLimited", "provider", "uncertain",
+])
+
+/// The structured refusal an immediate action rejected with, or null for any
+/// other rejection.
+export function actionRefusal(err: unknown): PullRequestActionRefusal | null {
+    if (typeof err !== "object" || err === null) { return null }
+    const kind = (err as { kind?: unknown }).kind
+    if (typeof kind !== "string" || !REFUSAL_KINDS.has(kind)) { return null }
+    return err as PullRequestActionRefusal
+}
+
+function sentence(text: string): string {
+    const trimmed = text.trim()
+    if (trimmed === "") { return trimmed }
+    const capital = trimmed[0].toUpperCase() + trimmed.slice(1)
+    return /[.!?]$/.test(capital) ? capital : `${capital}.`
+}
+
+/// A refusal in words.
+export function actionRefusalText(
+    refusal: PullRequestActionRefusal,
+    provider: PullRequestProvider,
+): string {
+    const name = PROVIDER[provider]
+    switch (refusal.kind) {
+        case "blocked":
+            return blockedReasonText(refusal.reason)
+        case "unknownThread":
+            return "This thread is not in the pull request as last read. Refresh and try again."
+        case "unsupported":
+        case "permission":
+            return sentence(refusal.reason)
+        case "rateLimited":
+            return refusal.untilUnix === null
+                ? `${name} is limiting requests. Try again shortly.`
+                : `${name} is limiting requests. Try again after ${new Date(refusal.untilUnix * 1000).toLocaleTimeString()}.`
+        case "provider":
+            return `${name} refused: ${sentence(refusal.message)}`
+        case "uncertain":
+            return `No answer arrived from ${name}. Refresh to see whether it took effect.`
+    }
+}
+
+/// Any rejection of an immediate action in words.
+export function actionFailureText(err: unknown, provider: PullRequestProvider): string {
+    const refusal = actionRefusal(err)
+    if (refusal) { return actionRefusalText(refusal, provider) }
+    if (err instanceof Error) { return err.message }
+    return String(err)
+}
+
+/// Whether the reviewer may act on the pull request now: the same gate a new
+/// draft passes, which the action state reports as the Comment capability.
+export function actionsAvailable(state: ReviewActionState | null): boolean {
+    return state?.capabilities.some((capability) => capability.name === "comment" && capability.available) ?? false
+}
+
+/// The thread control's label and the action it sends.
+export function threadResolution(threadId: string, resolved: boolean): { label: string; action: PullRequestAction } {
+    return resolved
+        ? { label: "Unresolve conversation", action: { kind: "unresolveThread", threadId } }
+        : { label: "Resolve conversation", action: { kind: "resolveThread", threadId } }
+}
+
+/// The merge methods in the order offered, with each provider's own names.
+export function mergeMethods(provider: PullRequestProvider): { method: MergeMethod; label: string }[] {
+    return provider === "github"
+        ? [
+            { method: "merge", label: "Create a merge commit" },
+            { method: "squash", label: "Squash and merge" },
+            { method: "rebase", label: "Rebase and merge" },
+        ]
+        : [
+            { method: "merge", label: "Merge commit" },
+            { method: "squash", label: "Squash" },
+            { method: "rebase", label: "Fast-forward" },
+        ]
+}
+
+/// What closing without merging is called: BitBucket declines.
+export function closeLabel(provider: PullRequestProvider): string {
+    return provider === "github" ? "Close pull request" : "Decline pull request"
+}
+
+/// Whether the provider can reopen a closed pull request: BitBucket cannot
+/// reopen a declined one.
+export function canReopen(provider: PullRequestProvider): boolean {
+    return provider === "github"
+}

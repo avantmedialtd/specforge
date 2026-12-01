@@ -145,6 +145,12 @@ import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
 import { PullRequestDiscussion, type ThreadFilter } from "./PullRequestDiscussion"
 import { PullRequestReviewBlocked } from "./PullRequestReviewBlocked"
 import { PullRequestReviewSheet } from "./PullRequestReviewSheet"
+import {
+    PullRequestOpsContext,
+    PullRequestStateActions,
+    ThreadResolution,
+    usePullRequestOps,
+} from "./PullRequestStateActions"
 import { CommentBlock } from "./PullRequestComment"
 import {
     PullRequestLoadingProvider, PullRequestLoadingScope, usePullRequestLoading,
@@ -282,6 +288,10 @@ export function PullRequestView({
     // the value from here, in the desktop app and in a browser tab alike
     // (`pull-request-actions`).
     const actions = usePullRequestActions(reference)
+    // Resolving a thread, merging, closing and reopening act at once and
+    // read the pull request again after (`pull-request-actions`:
+    // *Immediate Pull-Request Actions*).
+    const ops = usePullRequestOps(reference, actions.state, refresh)
 
     // The action state answers from the service's cached detail, which every
     // detail read replaces: on opening the action read can beat the detail
@@ -416,9 +426,11 @@ export function PullRequestView({
         // Nothing to head the view with: not listed, and nothing cached.
         return (
             <PullRequestActionsContext.Provider value={actions}>
+            <PullRequestOpsContext.Provider value={ops}>
                 <div className="detail-pane pull-request-view" ref={rootRef}>
                     {placeholder}
                 </div>
+            </PullRequestOpsContext.Provider>
             </PullRequestActionsContext.Provider>
         )
     }
@@ -675,6 +687,7 @@ export function PullRequestView({
                                     </ul>
                                 </details>}
                             </section>
+                            <PullRequestStateActions listed={row !== null && !detail.noLongerListed} />
                         </aside>
                         <PullRequestDiscussion threads={detail.threads} reference={reference} filter={threadFilter}
                             onFilter={setThreadFilter} onJump={jumpThread}>
@@ -724,9 +737,11 @@ export function PullRequestView({
     return (
         <PullRequestLoadingProvider bodies={publishedBodies}>
         <PullRequestActionsContext.Provider value={actions}>
+        <PullRequestOpsContext.Provider value={ops}>
             <ReviewDraftEditorProvider reference={reference} actions={actions}>
                 {view}
             </ReviewDraftEditorProvider>
+        </PullRequestOpsContext.Provider>
         </PullRequestActionsContext.Provider>
         </PullRequestLoadingProvider>
     )
@@ -2587,7 +2602,10 @@ function ReviewThreads({
                                 </li>
                             ))}
                         </ol>
-                        <ThreadReply thread={thread} />
+                        <div className="pull-request-thread-actions">
+                            <ThreadReply thread={thread} />
+                            <ThreadResolution thread={thread} />
+                        </div>
                     </section>
                 )
             })}

@@ -6201,6 +6201,60 @@ body[data-surface="image"] #root {
     flex: 1 1 auto;
 }
 
+/* Immediate actions (pull-request-actions: Immediate Pull-Request Actions). */
+.pull-request-thread-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-2);
+}
+
+.pull-request-thread-resolution {
+    display: inline-flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.pull-request-action-failure {
+    margin: 0;
+    color: var(--warn);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}
+
+.pr-state-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.pr-state-actions-method select {
+    max-width: 100%;
+}
+
+.pr-state-actions-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: var(--border-width) solid var(--warn);
+    border-radius: var(--radius);
+    background: var(--warn-tint);
+}
+
+.pr-state-actions-confirm p {
+    margin: 0;
+}
+
+@media (pointer: coarse) {
+    .pr-state-actions-row button,
+    .pr-state-actions-row select,
+    .pull-request-thread-resolution button {
+        min-height: 44px;
+    }
+}
+
 .pr-thread-jump {
     padding: 0;
     border: 0;

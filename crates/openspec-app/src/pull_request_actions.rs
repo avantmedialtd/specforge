@@ -1,0 +1,710 @@
+//! Immediate pull-request actions (`pull-request-actions`: *Immediate
+//! Pull-Request Actions*): resolving or reopening one review thread, and
+//! merging, closing or reopening the pull request itself.
+//!
+//! Unlike a review, none of these is drafted, frozen or journalled. One
+//! action is one provider request, sent at once through the same cleared
+//! transports a review's steps use (`crate::review_action_io`): a fresh
+//! credential resolution and the identity gate before the header is
+//! written, the provider's shared deadlines, and on BitBucket the official
+//! host guard. A request that ends without a readable answer is reported as
+//! uncertain and never repeated by itself; the reviewer refreshes and sees
+//! what the provider holds.
+//!
+//! This module is the protocol half and is pure: which fixed GraphQL
+//! document or BitBucket path an action sends, and what one reply means.
+//! The service composes it with the gate and the transports.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::bitbucket_review::pull_request_url;
+use crate::github_review::request;
+use crate::pull_request_detail::PullRequestReference;
+use crate::review_action_io::{permission_reason, ActionFlow, ActionVerdict, CredentialRefused};
+use crate::review_actions::BlockedReason;
+
+/// How a merge combines the pull request's commits. BitBucket names the
+/// third one fast-forward; GitHub names it rebase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MergeMethod {
+    /// A merge commit.
+    Merge,
+    /// One squashed commit.
+    Squash,
+    /// The commits replayed on the base: GitHub's rebase, BitBucket's
+    /// fast-forward.
+    Rebase,
+}
+
+/// One immediate action, as the frontend asks for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PullRequestAction {
+    /// Mark one review thread resolved.
+    ResolveThread { thread_id: String },
+    /// Reopen one resolved review thread.
+    UnresolveThread { thread_id: String },
+    /// Merge the pull request.
+    Merge { method: MergeMethod },
+    /// Close the pull request without merging: BitBucket's decline.
+    Close,
+    /// Reopen a closed pull request. GitHub only.
+    Reopen,
+}
+
+impl PullRequestAction {
+    /// The thread this action is about, when it is about one.
+    pub fn thread_id(&self) -> Option<&str> {
+        match self {
+            Self::ResolveThread { thread_id } | Self::UnresolveThread { thread_id } => {
+                Some(thread_id)
+            }
+            Self::Merge { .. } | Self::Close | Self::Reopen => None,
+        }
+    }
+}
+
+/// Why an immediate action did not take effect, or may not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PullRequestActionRefusal {
+    /// The authorisation gate refused before anything was sent.
+    Blocked { reason: BlockedReason },
+    /// The thread is not in the pull request as last read.
+    UnknownThread,
+    /// The provider offers no such action; nothing was sent.
+    Unsupported { reason: String },
+    /// The provider refused the credential, or its permission.
+    Permission { reason: String },
+    /// A rate limit holds requests back; nothing was sent, or the reply
+    /// asked to wait. `until_unix` is when one may be sent again, when
+    /// known.
+    RateLimited { until_unix: Option<u64> },
+    /// The provider answered and refused, in its own words.
+    Provider { message: String },
+    /// No readable answer arrived: the action may or may not have taken
+    /// effect.
+    Uncertain,
+}
+
+/// The most characters of a provider's message a refusal carries.
+pub const PROVIDER_MESSAGE_CHARS: usize = 300;
+
+/// A provider's message as a refusal carries it: control characters
+/// dropped, whitespace runs folded, at most [`PROVIDER_MESSAGE_CHARS`].
+/// The frontend renders it as text, never markup.
+pub fn provider_message(raw: &str) -> String {
+    let folded = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    folded.chars().take(PROVIDER_MESSAGE_CHARS).collect()
+}
+
+/// The body of a flow that produced an answer to read, or the refusal a
+/// flow without one stands for.
+fn unread_refusal(flow: ActionFlow) -> Result<Vec<u8>, PullRequestActionRefusal> {
+    match flow {
+        ActionFlow::Sent(ActionVerdict::Read { body }) => Ok(body),
+        ActionFlow::Refused { reason } => Err(PullRequestActionRefusal::Blocked { reason }),
+        ActionFlow::Deferred { until } => Err(PullRequestActionRefusal::RateLimited {
+            until_unix: Some(until),
+        }),
+        ActionFlow::Sent(ActionVerdict::RateLimited { .. }) => {
+            Err(PullRequestActionRefusal::RateLimited { until_unix: None })
+        }
+        ActionFlow::Sent(ActionVerdict::Permission { insufficient }) => {
+            Err(PullRequestActionRefusal::Permission {
+                reason: permission_reason(insufficient).to_string(),
+            })
+        }
+        ActionFlow::Sent(ActionVerdict::Stale) => Err(PullRequestActionRefusal::Provider {
+            message: "the provider could not process the request".to_string(),
+        }),
+        ActionFlow::Sent(ActionVerdict::Unresolved) | ActionFlow::OffHost => {
+            Err(PullRequestActionRefusal::Uncertain)
+        }
+    }
+}
+
+// ---- GitHub ----
+
+/// Resolves one review thread by its node id.
+pub const RESOLVE_THREAD_MUTATION: &str = r#"mutation SpecForgeResolveThread($input: ResolveReviewThreadInput!) {
+  resolveReviewThread(input: $input) { thread { id isResolved } }
+}"#;
+
+/// Reopens one resolved review thread by its node id.
+pub const UNRESOLVE_THREAD_MUTATION: &str = r#"mutation SpecForgeUnresolveThread($input: UnresolveReviewThreadInput!) {
+  unresolveReviewThread(input: $input) { thread { id isResolved } }
+}"#;
+
+/// Merges the pull request, only while its head is the commit the reviewer
+/// saw.
+pub const MERGE_MUTATION: &str = r#"mutation SpecForgeMerge($input: MergePullRequestInput!) {
+  mergePullRequest(input: $input) { pullRequest { id state } }
+}"#;
+
+/// Closes the pull request without merging.
+pub const CLOSE_MUTATION: &str = r#"mutation SpecForgeClose($input: ClosePullRequestInput!) {
+  closePullRequest(input: $input) { pullRequest { id state } }
+}"#;
+
+/// Reopens a closed pull request.
+pub const REOPEN_MUTATION: &str = r#"mutation SpecForgeReopen($input: ReopenPullRequestInput!) {
+  reopenPullRequest(input: $input) { pullRequest { id state } }
+}"#;
+
+/// One GitHub action's wire body and the `data` field its answer sits
+/// under. `pull_request_node` is the snapshot's trusted node id and `head`
+/// the cached detail's head commit; a thread action needs neither.
+pub fn github_request(
+    action: &PullRequestAction,
+    pull_request_node: Option<&str>,
+    head: &str,
+) -> Result<(String, &'static str), PullRequestActionRefusal> {
+    let node = || {
+        pull_request_node.ok_or(PullRequestActionRefusal::Blocked {
+            reason: BlockedReason::NotListed,
+        })
+    };
+    Ok(match action {
+        PullRequestAction::ResolveThread { thread_id } => (
+            request(
+                RESOLVE_THREAD_MUTATION,
+                json!({ "input": { "threadId": thread_id } }),
+            ),
+            "resolveReviewThread",
+        ),
+        PullRequestAction::UnresolveThread { thread_id } => (
+            request(
+                UNRESOLVE_THREAD_MUTATION,
+                json!({ "input": { "threadId": thread_id } }),
+            ),
+            "unresolveReviewThread",
+        ),
+        PullRequestAction::Merge { method } => (
+            request(
+                MERGE_MUTATION,
+                json!({ "input": {
+                    "pullRequestId": node()?,
+                    "mergeMethod": match method {
+                        MergeMethod::Merge => "MERGE",
+                        MergeMethod::Squash => "SQUASH",
+                        MergeMethod::Rebase => "REBASE",
+                    },
+                    "expectedHeadOid": head,
+                } }),
+            ),
+            "mergePullRequest",
+        ),
+        PullRequestAction::Close => (
+            request(
+                CLOSE_MUTATION,
+                json!({ "input": { "pullRequestId": node()? } }),
+            ),
+            "closePullRequest",
+        ),
+        PullRequestAction::Reopen => (
+            request(
+                REOPEN_MUTATION,
+                json!({ "input": { "pullRequestId": node()? } }),
+            ),
+            "reopenPullRequest",
+        ),
+    })
+}
+
+/// What one GitHub reply to an action means. A reply whose `errors` name a
+/// rate limit or a permission refusal is that; any other error is the
+/// provider's refusal in its first error's words; a reply whose `data`
+/// holds the action's `field` as an object took effect; anything else is
+/// uncertain.
+pub fn read_github(flow: ActionFlow, field: &str) -> Result<(), PullRequestActionRefusal> {
+    let body = unread_refusal(flow)?;
+    let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+        return Err(PullRequestActionRefusal::Uncertain);
+    };
+    if let Some(errors) = value.get("errors").and_then(Value::as_array) {
+        if let Some(first) = errors.first() {
+            let kind = first
+                .get("type")
+                .or_else(|| first.pointer("/extensions/code"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            return Err(match kind {
+                "RATE_LIMITED" => PullRequestActionRefusal::RateLimited { until_unix: None },
+                "UNAUTHENTICATED" | "UNAUTHORIZED" => PullRequestActionRefusal::Permission {
+                    reason: permission_reason(CredentialRefused::CredentialRefused).to_string(),
+                },
+                "FORBIDDEN" | "INSUFFICIENT_SCOPES" | "INSUFFICIENT_SCOPE" => {
+                    PullRequestActionRefusal::Permission {
+                        reason: permission_reason(CredentialRefused::NotPermitted).to_string(),
+                    }
+                }
+                _ => PullRequestActionRefusal::Provider {
+                    message: provider_message(
+                        first
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("GitHub refused the request"),
+                    ),
+                },
+            });
+        }
+    }
+    match value.pointer(&format!("/data/{field}")) {
+        Some(Value::Object(_)) => Ok(()),
+        _ => Err(PullRequestActionRefusal::Uncertain),
+    }
+}
+
+// ---- BitBucket ----
+
+/// The HTTP method one BitBucket action sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BitbucketMethod {
+    Post,
+    Delete,
+}
+
+/// One BitBucket action's method, URL beneath the pull request's own
+/// resource, and JSON body for a POST. A thread's id is its root comment's
+/// number; anything else is refused before a URL is built.
+pub fn bitbucket_request(
+    action: &PullRequestAction,
+    reference: &PullRequestReference,
+) -> Result<(BitbucketMethod, String, String), PullRequestActionRefusal> {
+    let base = pull_request_url(reference);
+    let thread_url = |thread_id: &str| {
+        if thread_id.is_empty() || !thread_id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(PullRequestActionRefusal::UnknownThread);
+        }
+        Ok(format!("{base}/comments/{thread_id}/resolve"))
+    };
+    Ok(match action {
+        PullRequestAction::ResolveThread { thread_id } => (
+            BitbucketMethod::Post,
+            thread_url(thread_id)?,
+            "{}".to_string(),
+        ),
+        PullRequestAction::UnresolveThread { thread_id } => (
+            BitbucketMethod::Delete,
+            thread_url(thread_id)?,
+            String::new(),
+        ),
+        PullRequestAction::Merge { method } => (
+            BitbucketMethod::Post,
+            format!("{base}/merge"),
+            json!({ "merge_strategy": match method {
+                MergeMethod::Merge => "merge_commit",
+                MergeMethod::Squash => "squash",
+                MergeMethod::Rebase => "fast_forward",
+            } })
+            .to_string(),
+        ),
+        PullRequestAction::Close => (
+            BitbucketMethod::Post,
+            format!("{base}/decline"),
+            "{}".to_string(),
+        ),
+        PullRequestAction::Reopen => {
+            return Err(PullRequestActionRefusal::Unsupported {
+                reason: "BitBucket cannot reopen a declined pull request".to_string(),
+            })
+        }
+    })
+}
+
+/// What one BitBucket reply to an action means: any whole 2xx took effect.
+/// A refusal BitBucket words in a 4xx body is not read, so it is reported
+/// as uncertain with the pull request's page as the place to look.
+pub fn read_bitbucket(flow: ActionFlow) -> Result<(), PullRequestActionRefusal> {
+    unread_refusal(flow).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::PullRequestProvider;
+
+    fn reference() -> PullRequestReference {
+        PullRequestReference {
+            provider: PullRequestProvider::Bitbucket,
+            owner: "acme".to_string(),
+            repo: "api".to_string(),
+            number: 7,
+        }
+    }
+
+    fn read(body: Value) -> ActionFlow {
+        ActionFlow::Sent(ActionVerdict::Read {
+            body: body.to_string().into_bytes(),
+        })
+    }
+
+    fn wire(body: &str) -> Value {
+        serde_json::from_str(body).unwrap()
+    }
+
+    #[test]
+    fn a_thread_action_names_the_thread_and_its_document() {
+        let (body, field) = github_request(
+            &PullRequestAction::ResolveThread {
+                thread_id: "PRRT_1".to_string(),
+            },
+            None,
+            "",
+        )
+        .unwrap();
+        let body = wire(&body);
+        assert_eq!(field, "resolveReviewThread");
+        assert_eq!(body["query"], RESOLVE_THREAD_MUTATION);
+        assert_eq!(body["variables"]["input"]["threadId"], "PRRT_1");
+
+        let (body, field) = github_request(
+            &PullRequestAction::UnresolveThread {
+                thread_id: "PRRT_2".to_string(),
+            },
+            None,
+            "",
+        )
+        .unwrap();
+        let body = wire(&body);
+        assert_eq!(field, "unresolveReviewThread");
+        assert_eq!(body["query"], UNRESOLVE_THREAD_MUTATION);
+        assert_eq!(body["variables"]["input"]["threadId"], "PRRT_2");
+    }
+
+    #[test]
+    fn a_merge_is_pinned_to_the_head_the_reviewer_saw() {
+        for (method, wire_method) in [
+            (MergeMethod::Merge, "MERGE"),
+            (MergeMethod::Squash, "SQUASH"),
+            (MergeMethod::Rebase, "REBASE"),
+        ] {
+            let (body, field) =
+                github_request(&PullRequestAction::Merge { method }, Some("PR_9"), "abc123")
+                    .unwrap();
+            let body = wire(&body);
+            assert_eq!(field, "mergePullRequest");
+            assert_eq!(body["query"], MERGE_MUTATION);
+            let input = &body["variables"]["input"];
+            assert_eq!(input["pullRequestId"], "PR_9");
+            assert_eq!(input["mergeMethod"], wire_method);
+            assert_eq!(input["expectedHeadOid"], "abc123");
+        }
+    }
+
+    #[test]
+    fn close_and_reopen_name_the_pull_request() {
+        for (action, document, field) in [
+            (PullRequestAction::Close, CLOSE_MUTATION, "closePullRequest"),
+            (
+                PullRequestAction::Reopen,
+                REOPEN_MUTATION,
+                "reopenPullRequest",
+            ),
+        ] {
+            let (body, its_field) = github_request(&action, Some("PR_9"), "h").unwrap();
+            let body = wire(&body);
+            assert_eq!(its_field, field);
+            assert_eq!(body["query"], document);
+            assert_eq!(body["variables"]["input"]["pullRequestId"], "PR_9");
+        }
+    }
+
+    #[test]
+    fn a_pull_request_action_without_a_trusted_node_sends_nothing() {
+        for action in [
+            PullRequestAction::Merge {
+                method: MergeMethod::Merge,
+            },
+            PullRequestAction::Close,
+            PullRequestAction::Reopen,
+        ] {
+            assert_eq!(
+                github_request(&action, None, "h"),
+                Err(PullRequestActionRefusal::Blocked {
+                    reason: BlockedReason::NotListed
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_github_answer_under_the_field_took_effect() {
+        let flow = read(
+            json!({ "data": { "resolveReviewThread": { "thread": { "id": "T", "isResolved": true } } } }),
+        );
+        assert_eq!(read_github(flow, "resolveReviewThread"), Ok(()));
+    }
+
+    #[test]
+    fn a_github_answer_without_the_field_is_uncertain() {
+        for body in [
+            json!({ "data": { "resolveReviewThread": null } }),
+            json!({ "data": { "other": {} } }),
+            json!({}),
+        ] {
+            assert_eq!(
+                read_github(read(body), "resolveReviewThread"),
+                Err(PullRequestActionRefusal::Uncertain)
+            );
+        }
+        let garbled = ActionFlow::Sent(ActionVerdict::Read {
+            body: b"not json".to_vec(),
+        });
+        assert_eq!(
+            read_github(garbled, "x"),
+            Err(PullRequestActionRefusal::Uncertain)
+        );
+    }
+
+    #[test]
+    fn a_github_error_is_refused_in_its_own_words_or_by_its_kind() {
+        let refused = read(json!({ "errors": [{ "type": "UNPROCESSABLE",
+            "message": "Pull request is not mergeable\n\u{7}" }] }));
+        assert_eq!(
+            read_github(refused, "mergePullRequest"),
+            Err(PullRequestActionRefusal::Provider {
+                message: "Pull request is not mergeable".to_string()
+            })
+        );
+        let limited = read(json!({ "errors": [{ "type": "RATE_LIMITED", "message": "x" }] }));
+        assert_eq!(
+            read_github(limited, "f"),
+            Err(PullRequestActionRefusal::RateLimited { until_unix: None })
+        );
+        let forbidden = read(json!({ "errors": [{ "type": "FORBIDDEN", "message": "x" }] }));
+        assert_eq!(
+            read_github(forbidden, "f"),
+            Err(PullRequestActionRefusal::Permission {
+                reason: permission_reason(CredentialRefused::NotPermitted).to_string()
+            })
+        );
+        let scopes =
+            read(json!({ "errors": [{ "extensions": { "code": "INSUFFICIENT_SCOPES" } }] }));
+        assert_eq!(
+            read_github(scopes, "f"),
+            Err(PullRequestActionRefusal::Permission {
+                reason: permission_reason(CredentialRefused::NotPermitted).to_string()
+            })
+        );
+        let unauthenticated = read(json!({ "errors": [{ "type": "UNAUTHENTICATED" }] }));
+        assert_eq!(
+            read_github(unauthenticated, "f"),
+            Err(PullRequestActionRefusal::Permission {
+                reason: permission_reason(CredentialRefused::CredentialRefused).to_string()
+            })
+        );
+        let wordless = read(json!({ "errors": [{ "type": "NOT_FOUND" }] }));
+        assert_eq!(
+            read_github(wordless, "f"),
+            Err(PullRequestActionRefusal::Provider {
+                message: "GitHub refused the request".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn an_empty_error_list_reads_the_data() {
+        let flow =
+            read(json!({ "errors": [], "data": { "closePullRequest": { "pullRequest": {} } } }));
+        assert_eq!(read_github(flow, "closePullRequest"), Ok(()));
+    }
+
+    #[test]
+    fn flows_without_an_answer_map_to_their_refusals() {
+        assert_eq!(
+            read_bitbucket(ActionFlow::Refused {
+                reason: BlockedReason::CredentialChanged
+            }),
+            Err(PullRequestActionRefusal::Blocked {
+                reason: BlockedReason::CredentialChanged
+            })
+        );
+        assert_eq!(
+            read_bitbucket(ActionFlow::Deferred { until: 42 }),
+            Err(PullRequestActionRefusal::RateLimited {
+                until_unix: Some(42)
+            })
+        );
+        assert_eq!(
+            read_bitbucket(ActionFlow::Sent(ActionVerdict::RateLimited {
+                delay_secs: Some(3),
+                secondary: false
+            })),
+            Err(PullRequestActionRefusal::RateLimited { until_unix: None })
+        );
+        assert_eq!(
+            read_bitbucket(ActionFlow::Sent(ActionVerdict::Permission {
+                insufficient: CredentialRefused::CredentialRefused
+            })),
+            Err(PullRequestActionRefusal::Permission {
+                reason: permission_reason(CredentialRefused::CredentialRefused).to_string()
+            })
+        );
+        assert!(matches!(
+            read_bitbucket(ActionFlow::Sent(ActionVerdict::Stale)),
+            Err(PullRequestActionRefusal::Provider { .. })
+        ));
+        assert_eq!(
+            read_bitbucket(ActionFlow::Sent(ActionVerdict::Unresolved)),
+            Err(PullRequestActionRefusal::Uncertain)
+        );
+        assert_eq!(
+            read_bitbucket(ActionFlow::OffHost),
+            Err(PullRequestActionRefusal::Uncertain)
+        );
+        assert_eq!(
+            read_bitbucket(ActionFlow::Sent(ActionVerdict::Read { body: Vec::new() })),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn bitbucket_actions_send_their_own_paths() {
+        let base = "https://api.bitbucket.org/2.0/repositories/acme/api/pullrequests/7";
+        let resolve = PullRequestAction::ResolveThread {
+            thread_id: "123".to_string(),
+        };
+        assert_eq!(
+            bitbucket_request(&resolve, &reference()).unwrap(),
+            (
+                BitbucketMethod::Post,
+                format!("{base}/comments/123/resolve"),
+                "{}".to_string()
+            )
+        );
+        let reopen_thread = PullRequestAction::UnresolveThread {
+            thread_id: "123".to_string(),
+        };
+        assert_eq!(
+            bitbucket_request(&reopen_thread, &reference()).unwrap(),
+            (
+                BitbucketMethod::Delete,
+                format!("{base}/comments/123/resolve"),
+                String::new()
+            )
+        );
+        for (method, strategy) in [
+            (MergeMethod::Merge, "merge_commit"),
+            (MergeMethod::Squash, "squash"),
+            (MergeMethod::Rebase, "fast_forward"),
+        ] {
+            let (verb, url, body) =
+                bitbucket_request(&PullRequestAction::Merge { method }, &reference()).unwrap();
+            assert_eq!(verb, BitbucketMethod::Post);
+            assert_eq!(url, format!("{base}/merge"));
+            assert_eq!(wire(&body)["merge_strategy"], strategy);
+        }
+        assert_eq!(
+            bitbucket_request(&PullRequestAction::Close, &reference()).unwrap(),
+            (
+                BitbucketMethod::Post,
+                format!("{base}/decline"),
+                "{}".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_bitbucket_thread_id_must_be_a_comment_number() {
+        for id in ["", "12a", "../1", "1/2", "PRRT_1"] {
+            assert_eq!(
+                bitbucket_request(
+                    &PullRequestAction::ResolveThread {
+                        thread_id: id.to_string()
+                    },
+                    &reference()
+                ),
+                Err(PullRequestActionRefusal::UnknownThread),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn bitbucket_cannot_reopen_a_pull_request() {
+        assert!(matches!(
+            bitbucket_request(&PullRequestAction::Reopen, &reference()),
+            Err(PullRequestActionRefusal::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn a_provider_message_is_folded_and_bounded() {
+        assert_eq!(provider_message("  a\tb\n\nc\u{0}d  "), "a b c d");
+        let long = "x".repeat(PROVIDER_MESSAGE_CHARS + 50);
+        assert_eq!(
+            provider_message(&long).chars().count(),
+            PROVIDER_MESSAGE_CHARS
+        );
+    }
+
+    #[test]
+    fn only_thread_actions_name_a_thread() {
+        assert_eq!(
+            PullRequestAction::ResolveThread {
+                thread_id: "a".to_string()
+            }
+            .thread_id(),
+            Some("a")
+        );
+        assert_eq!(
+            PullRequestAction::UnresolveThread {
+                thread_id: "b".to_string()
+            }
+            .thread_id(),
+            Some("b")
+        );
+        assert_eq!(PullRequestAction::Close.thread_id(), None);
+        assert_eq!(PullRequestAction::Reopen.thread_id(), None);
+        assert_eq!(
+            PullRequestAction::Merge {
+                method: MergeMethod::Squash
+            }
+            .thread_id(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_wire_spells_camel_case() {
+        let action: PullRequestAction =
+            serde_json::from_value(json!({ "kind": "resolveThread", "threadId": "T" })).unwrap();
+        assert_eq!(
+            action,
+            PullRequestAction::ResolveThread {
+                thread_id: "T".to_string()
+            }
+        );
+        let merge: PullRequestAction =
+            serde_json::from_value(json!({ "kind": "merge", "method": "squash" })).unwrap();
+        assert_eq!(
+            merge,
+            PullRequestAction::Merge {
+                method: MergeMethod::Squash
+            }
+        );
+        let refusal = serde_json::to_value(PullRequestActionRefusal::RateLimited {
+            until_unix: Some(1),
+        })
+        .unwrap();
+        assert_eq!(refusal, json!({ "kind": "rateLimited", "untilUnix": 1 }));
+    }
+}

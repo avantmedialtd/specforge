@@ -11,6 +11,7 @@ use crate::events::{
     EVENT_WORKSPACE_PRESENTATION_UPDATED,
 };
 use crate::review_confirmation::{self, ReviewConfirmationOutcome};
+use openspec_app::pull_request_actions::{PullRequestAction, PullRequestActionRefusal};
 use openspec_app::review_actions::{
     DraftItemInput, DraftMutationRefusal, ReviewActionState, ReviewDecision, ReviewDraft,
 };
@@ -1066,6 +1067,21 @@ pub async fn recover_review_draft(
     let svc = svc.inner().clone();
     review_blocking(move || svc.recover_review_draft_stale_basis(&reference, expected_revision))
         .await
+}
+
+/// One immediate pull-request action: resolve or reopen a review thread,
+/// merge, close or reopen the pull request. One cleared provider request,
+/// sent at once; nothing is drafted or journalled.
+#[tauri::command]
+pub async fn act_on_pull_request(
+    reference: PullRequestReference,
+    action: PullRequestAction,
+    svc: State<'_, AppService>,
+) -> Result<(), PullRequestActionRefusal> {
+    let svc = svc.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || svc.act_on_pull_request(&reference, &action))
+        .await
+        .map_err(|_| PullRequestActionRefusal::Uncertain)?
 }
 
 /// Start over: replace the current draft with a fresh empty one — a new UUID,

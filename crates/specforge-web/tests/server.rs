@@ -38,13 +38,18 @@ const DESKTOP_ONLY_COMMANDS: [(&str, &str); 3] = [
     ),
 ];
 
-/// The seven review-action commands the web transport shares with the
+/// The eight review-action commands the web transport shares with the
 /// desktop, with the argument shapes the frontend sends, and what a server
 /// that has never listed the pull request answers each: the state read
 /// succeeds, and each mutation reaches the service and is refused by it with
 /// this structured kind. A refusal by the service is the proof the command
 /// ran; an unknown command or a boundary refusal would mean it did not.
-const SHARED_REVIEW_COMMANDS: [(&str, &str, Option<&str>); 7] = [
+const SHARED_REVIEW_COMMANDS: [(&str, &str, Option<&str>); 8] = [
+    (
+        "act_on_pull_request",
+        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"action":{"kind":"close"}}"#,
+        Some("blocked"),
+    ),
     (
         "get_review_action_state",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
@@ -1793,7 +1798,7 @@ async fn invoke_as(
     (status, value)
 }
 
-/// Each of the seven shared review commands reaches the service through this
+/// Each of the eight shared review commands reaches the service through this
 /// authority: the state read answers the state, and each mutation is refused
 /// by the service itself, as a 422 whose envelope carries the structured
 /// refusal beside its words.
@@ -1842,7 +1847,7 @@ async fn assert_shared_review_commands_answered(
 /// `pull-request-actions`: *Pull-Request Reviews in the Desktop App and the
 /// Browser Skin*; `web-ui`: the review-action commands on the web transport.
 /// On a loopback bind, a request from the served page (it carries the page's
-/// `Origin`) is answered by every one of the seven shared commands.
+/// `Origin`) is answered by every one of the eight shared commands.
 #[tokio::test]
 async fn a_loopback_server_answers_the_shared_review_commands() {
     let (app, _svc, _dir) = router_and_service();
@@ -2262,7 +2267,8 @@ async fn starting_the_web_server_opens_and_normalises_no_action_journal() {
 /// module.
 #[test]
 fn review_action_service_calls_live_in_the_review_module_alone() {
-    const SERVICE_CALLS: [&str; 10] = [
+    const SERVICE_CALLS: [&str; 11] = [
+        ".act_on_pull_request(",
         ".review_action_state(",
         ".create_review_draft(",
         ".edit_review_draft(",

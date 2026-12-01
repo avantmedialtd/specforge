@@ -1358,6 +1358,32 @@ export type DraftItemInput =
     | { kind: "newInline"; body: string; path: string; side: DiffSide; line: number }
     | { kind: "newReply"; body: string; target: string }
 
+/** How a merge combines the pull request's commits (`MergeMethod` in
+ *  `crates/openspec-app/src/pull_request_actions.rs`). `rebase` is
+ *  BitBucket's fast-forward. */
+export type MergeMethod = "merge" | "squash" | "rebase"
+
+/** One immediate pull-request action, sent at once (`PullRequestAction`).
+ *  `reopen` is GitHub only. */
+export type PullRequestAction =
+    | { kind: "resolveThread"; threadId: string }
+    | { kind: "unresolveThread"; threadId: string }
+    | { kind: "merge"; method: MergeMethod }
+    | { kind: "close" }
+    | { kind: "reopen" }
+
+/** Why an immediate action did not take effect, or may not have
+ *  (`PullRequestActionRefusal`). `uncertain` means no readable answer
+ *  arrived; `provider` carries the provider's own words, rendered as text. */
+export type PullRequestActionRefusal =
+    | { kind: "blocked"; reason: BlockedReason }
+    | { kind: "unknownThread" }
+    | { kind: "unsupported"; reason: string }
+    | { kind: "permission"; reason: string }
+    | { kind: "rateLimited"; untilUnix: number | null }
+    | { kind: "provider"; message: string }
+    | { kind: "uncertain" }
+
 /** Why a draft mutation — create, edit or Start over — refused. Every kind
  *  leaves the persisted draft exactly as it was; the caller decides again
  *  from the refusal. `storeCorrupt` is the damaged action file, `blocked`

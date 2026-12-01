@@ -372,6 +372,7 @@ pub fn run() {
             commands::create_review_draft,
             commands::edit_review_draft,
             commands::recover_review_draft,
+            commands::act_on_pull_request,
             commands::start_review_draft_over,
             commands::submit_review,
             commands::resume_review_operation,

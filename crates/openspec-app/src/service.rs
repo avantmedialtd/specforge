@@ -2060,6 +2060,101 @@ impl AppService {
         self.resume_operation(&current)
     }
 
+    /// One immediate pull-request action — resolving or reopening a review
+    /// thread, merging, closing or reopening the pull request
+    /// (`pull-request-actions`: *Immediate Pull-Request Actions*). The
+    /// creation gate runs first, exactly as a new draft's would, and its
+    /// stamp clears the one request through the cleared transport. A thread
+    /// action names a thread of the cached detail read under the same
+    /// credential; a merge carries that detail's head commit, so GitHub
+    /// refuses it once the branch has moved. On success the cached detail
+    /// is dropped, so the view's next read shows what the provider holds.
+    /// Nothing is journalled and nothing is retried.
+    pub fn act_on_pull_request(
+        &self,
+        reference: &PullRequestReference,
+        action: &crate::pull_request_actions::PullRequestAction,
+    ) -> Result<(), crate::pull_request_actions::PullRequestActionRefusal> {
+        use crate::pull_request_actions as pra;
+        use pra::PullRequestActionRefusal as Refusal;
+
+        // An action BitBucket does not offer, or a thread id that is no
+        // comment number, is refused before anything is authorised.
+        if reference.provider == PullRequestProvider::Bitbucket {
+            pra::bitbucket_request(action, reference)?;
+        }
+        let (resolved, state) = self.review_resolution(reference);
+        let granted = review_actions::authorise_creation(
+            &state,
+            &[review_actions::ReviewCapabilityName::Comment],
+        )
+        .map_err(|reason| Refusal::Blocked { reason })?;
+        let Some(credential) = resolved else {
+            return Err(Refusal::Blocked {
+                reason: review_actions::BlockedReason::LegacyCredential,
+            });
+        };
+        let key = reference.key();
+        let head = granted
+            .basis
+            .as_ref()
+            .map(|basis| basis.head.clone())
+            .unwrap_or_default();
+        if let Some(thread_id) = action.thread_id() {
+            let known = self
+                .pull_request_details
+                .with_fingerprinted_entry(&key, credential.context().fingerprint(), |detail, _| {
+                    detail.threads.iter().any(|thread| thread.id == thread_id)
+                })
+                .unwrap_or(false);
+            if !known {
+                return Err(Refusal::UnknownThread);
+            }
+        }
+        let io = self.review_action_io();
+        match reference.provider {
+            PullRequestProvider::Github => {
+                let node = self.github.trusted_pr_node_id(&key);
+                let (body, field) = pra::github_request(action, node.as_deref(), &head)?;
+                let enabled = || provider_enabled(&self.settings, PullRequestProvider::Github);
+                let authority = GithubRequestAuthority {
+                    service: self,
+                    reference: reference.clone(),
+                    stamp: granted.stamp,
+                };
+                let transport = crate::review_action_io::GithubTransport::new(
+                    &self.github_limits,
+                    &*io,
+                    &enabled,
+                    &authority,
+                );
+                pra::read_github(transport.graphql(body), field)?;
+            }
+            PullRequestProvider::Bitbucket => {
+                let (method, url, json) = pra::bitbucket_request(action, reference)?;
+                let enabled = || provider_enabled(&self.settings, PullRequestProvider::Bitbucket);
+                let authority = BitbucketRequestAuthority {
+                    service: self,
+                    reference: reference.clone(),
+                    stamp: granted.stamp,
+                };
+                let transport = crate::review_action_io::BitbucketTransport::new(
+                    &self.bitbucket_limits,
+                    &*io,
+                    &enabled,
+                    &authority,
+                );
+                let flow = match method {
+                    pra::BitbucketMethod::Post => transport.post(&url, json),
+                    pra::BitbucketMethod::Delete => transport.delete(&url),
+                };
+                pra::read_bitbucket(flow)?;
+            }
+        }
+        self.pull_request_details.invalidate(&key);
+        Ok(())
+    }
+
     /// Explicit Abandon of one unfinished operation, under its execution
     /// lock: preserve every confirmed or uncertain ledger effect, attempt
     /// GitHub cleanup only when current authorisation permits it and the
@@ -19479,6 +19574,337 @@ mod tests {
                 paused.last_error.as_deref(),
                 Some("the decision was proven absent; Resume may attempt it again")
             );
+        }
+
+        /// Immediate pull-request actions (`pull-request-actions`:
+        /// *Immediate Pull-Request Actions*): one cleared request each, its
+        /// answer read once, the cached detail dropped only on success.
+        mod immediate_actions {
+            use super::*;
+            use crate::pull_request_actions::{
+                MergeMethod, PullRequestAction, PullRequestActionRefusal,
+            };
+
+            /// One request's worth of provider: it records what was sent,
+            /// by method, and answers the one reply it was given.
+            #[derive(Default)]
+            struct OneReply {
+                sent: Mutex<Vec<(String, String, String)>>,
+                reply: Mutex<Option<ActionReply>>,
+            }
+
+            impl OneReply {
+                fn answering(status: u16, body: Value) -> Arc<Self> {
+                    let io = Arc::new(Self::default());
+                    *io.reply.lock().unwrap() = Some(ActionReply {
+                        status,
+                        retry_after: None,
+                        remaining: None,
+                        reset: None,
+                        body: ActionBody::Complete(body.to_string().into_bytes()),
+                    });
+                    io
+                }
+
+                fn silent() -> Arc<Self> {
+                    Arc::new(Self::default())
+                }
+
+                fn sent(&self) -> Vec<(String, String, String)> {
+                    self.sent.lock().unwrap().clone()
+                }
+
+                fn record(&self, method: &str, url: &str, body: &str) -> Option<ActionReply> {
+                    self.sent.lock().unwrap().push((
+                        method.to_string(),
+                        url.to_string(),
+                        body.to_string(),
+                    ));
+                    self.reply.lock().unwrap().take()
+                }
+            }
+
+            impl ActionIo for OneReply {
+                fn now(&self) -> u64 {
+                    1_000
+                }
+                fn github_post(&self, _token: &str, body: String) -> Option<ActionReply> {
+                    self.record("POST", "graphql", &body)
+                }
+                fn bitbucket_get(&self, _u: &str, _t: &str, url: &str) -> Option<ActionReply> {
+                    self.record("GET", url, "")
+                }
+                fn bitbucket_post(
+                    &self,
+                    _u: &str,
+                    _t: &str,
+                    url: &str,
+                    json: String,
+                ) -> Option<ActionReply> {
+                    self.record("POST", url, &json)
+                }
+                fn bitbucket_delete(&self, _u: &str, _t: &str, url: &str) -> Option<ActionReply> {
+                    self.record("DELETE", url, "")
+                }
+            }
+
+            fn resolve(thread: &str) -> PullRequestAction {
+                PullRequestAction::ResolveThread {
+                    thread_id: thread.to_string(),
+                }
+            }
+
+            fn variables(body: &str) -> Value {
+                serde_json::from_str::<Value>(body).unwrap()["variables"].clone()
+            }
+
+            fn cached(svc: &AppService, reference: &PullRequestReference) -> bool {
+                svc.pull_request_details
+                    .cached(&reference.key(), false)
+                    .is_some()
+            }
+
+            const BB: &str = "https://api.bitbucket.org/2.0/repositories/acme/api/pullrequests/7";
+
+            #[test]
+            fn resolving_a_github_thread_sends_one_request_and_drops_the_detail() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", false)], false);
+                let io = OneReply::answering(
+                    200,
+                    json!({ "data": { "resolveReviewThread": { "thread": { "id": "PRRT_1", "isResolved": true } } } }),
+                );
+                svc.set_action_io_for_tests(io.clone());
+
+                svc.act_on_pull_request(&reference(), &resolve("PRRT_1"))
+                    .unwrap();
+
+                let sent = io.sent();
+                assert_eq!(sent.len(), 1, "{sent:?}");
+                assert_eq!(variables(&sent[0].2)["input"]["threadId"], "PRRT_1");
+                assert!(!cached(&svc, &reference()), "the detail is read again");
+            }
+
+            #[test]
+            fn reopening_a_github_thread_sends_the_unresolve_document() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+                let io = OneReply::answering(
+                    200,
+                    json!({ "data": { "unresolveReviewThread": { "thread": {} } } }),
+                );
+                svc.set_action_io_for_tests(io.clone());
+
+                svc.act_on_pull_request(
+                    &reference(),
+                    &PullRequestAction::UnresolveThread {
+                        thread_id: "PRRT_1".to_string(),
+                    },
+                )
+                .unwrap();
+
+                let sent = io.sent();
+                assert!(sent[0].2.contains("SpecForgeUnresolveThread"), "{sent:?}");
+            }
+
+            #[test]
+            fn an_unknown_thread_sends_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+                let io = OneReply::silent();
+                svc.set_action_io_for_tests(io.clone());
+
+                assert_eq!(
+                    svc.act_on_pull_request(&reference(), &resolve("PRRT_9")),
+                    Err(PullRequestActionRefusal::UnknownThread)
+                );
+                assert!(io.sent().is_empty());
+                assert!(cached(&svc, &reference()));
+            }
+
+            #[test]
+            fn a_github_merge_names_the_trusted_node_and_the_head_read() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), Vec::new(), false);
+                let head = svc
+                    .pull_request_details
+                    .cached(&reference().key(), false)
+                    .unwrap()
+                    .head_commit;
+                let io = OneReply::answering(
+                    200,
+                    json!({ "data": { "mergePullRequest": { "pullRequest": { "state": "MERGED" } } } }),
+                );
+                svc.set_action_io_for_tests(io.clone());
+
+                svc.act_on_pull_request(
+                    &reference(),
+                    &PullRequestAction::Merge {
+                        method: MergeMethod::Squash,
+                    },
+                )
+                .unwrap();
+
+                let input = variables(&io.sent()[0].2)["input"].clone();
+                assert_eq!(input["pullRequestId"], "PR_node7");
+                assert_eq!(input["mergeMethod"], "SQUASH");
+                assert_eq!(input["expectedHeadOid"], head.as_str());
+                assert!(!head.is_empty());
+            }
+
+            #[test]
+            fn an_authored_pull_request_can_be_closed() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), Vec::new(), true);
+                let io = OneReply::answering(
+                    200,
+                    json!({ "data": { "closePullRequest": { "pullRequest": {} } } }),
+                );
+                svc.set_action_io_for_tests(io.clone());
+
+                svc.act_on_pull_request(&reference(), &PullRequestAction::Close)
+                    .unwrap();
+                assert_eq!(io.sent().len(), 1);
+            }
+
+            #[test]
+            fn a_github_refusal_keeps_the_detail_and_names_the_reason() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), Vec::new(), false);
+                let io = OneReply::answering(
+                    200,
+                    json!({ "errors": [{ "type": "UNPROCESSABLE", "message": "Head branch was modified" }] }),
+                );
+                svc.set_action_io_for_tests(io.clone());
+
+                assert_eq!(
+                    svc.act_on_pull_request(
+                        &reference(),
+                        &PullRequestAction::Merge {
+                            method: MergeMethod::Merge
+                        }
+                    ),
+                    Err(PullRequestActionRefusal::Provider {
+                        message: "Head branch was modified".to_string()
+                    })
+                );
+                assert!(cached(&svc, &reference()));
+            }
+
+            #[test]
+            fn no_answer_is_uncertain_and_keeps_the_detail() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+                let io = OneReply::silent();
+                svc.set_action_io_for_tests(io.clone());
+
+                assert_eq!(
+                    svc.act_on_pull_request(&reference(), &resolve("PRRT_1")),
+                    Err(PullRequestActionRefusal::Uncertain)
+                );
+                assert_eq!(io.sent().len(), 1, "sent once, never repeated");
+                assert!(cached(&svc, &reference()));
+            }
+
+            #[test]
+            fn a_disabled_provider_is_refused_before_anything_is_sent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+                let io = OneReply::silent();
+                svc.set_action_io_for_tests(io.clone());
+                svc.set_github_enabled(false).unwrap();
+
+                assert_eq!(
+                    svc.act_on_pull_request(&reference(), &resolve("PRRT_1")),
+                    Err(PullRequestActionRefusal::Blocked {
+                        reason: BlockedReason::NotListed
+                    })
+                );
+                assert!(io.sent().is_empty());
+            }
+
+            #[test]
+            fn bitbucket_resolves_and_reopens_a_thread_on_its_root_comment() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                let io = OneReply::answering(200, json!({ "type": "comment_resolution" }));
+                svc.set_action_io_for_tests(io.clone());
+                svc.act_on_pull_request(&bitbucket, &resolve("11")).unwrap();
+                assert_eq!(
+                    io.sent(),
+                    [(
+                        "POST".to_string(),
+                        format!("{BB}/comments/11/resolve"),
+                        "{}".to_string()
+                    )]
+                );
+                assert!(!cached(&svc, &bitbucket));
+
+                let again = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(again.path());
+                let io = OneReply::answering(204, json!(null));
+                svc.set_action_io_for_tests(io.clone());
+                svc.act_on_pull_request(
+                    &bitbucket,
+                    &PullRequestAction::UnresolveThread {
+                        thread_id: "12".to_string(),
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    io.sent(),
+                    [(
+                        "DELETE".to_string(),
+                        format!("{BB}/comments/12/resolve"),
+                        String::new()
+                    )]
+                );
+            }
+
+            #[test]
+            fn bitbucket_declines_and_merges_on_the_pull_request() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                let io = OneReply::answering(200, json!({ "state": "DECLINED" }));
+                svc.set_action_io_for_tests(io.clone());
+                svc.act_on_pull_request(&bitbucket, &PullRequestAction::Close)
+                    .unwrap();
+                assert_eq!(io.sent()[0].1, format!("{BB}/decline"));
+
+                let again = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(again.path());
+                let io = OneReply::answering(200, json!({ "state": "MERGED" }));
+                svc.set_action_io_for_tests(io.clone());
+                svc.act_on_pull_request(
+                    &bitbucket,
+                    &PullRequestAction::Merge {
+                        method: MergeMethod::Rebase,
+                    },
+                )
+                .unwrap();
+                let (method, url, body) = io.sent()[0].clone();
+                assert_eq!(method, "POST");
+                assert_eq!(url, format!("{BB}/merge"));
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap()["merge_strategy"],
+                    "fast_forward"
+                );
+            }
+
+            #[test]
+            fn bitbucket_cannot_reopen_and_asks_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                let io = OneReply::silent();
+                svc.set_action_io_for_tests(io.clone());
+                // Unsupported outranks the gate: disabled, it still says why.
+                svc.set_bitbucket_enabled(false).unwrap();
+                assert!(matches!(
+                    svc.act_on_pull_request(&bitbucket, &PullRequestAction::Reopen),
+                    Err(PullRequestActionRefusal::Unsupported { .. })
+                ));
+                assert!(io.sent().is_empty());
+            }
         }
     }
 }
