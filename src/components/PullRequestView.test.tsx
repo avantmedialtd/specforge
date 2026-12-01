@@ -82,7 +82,27 @@ test("concurrent automatic file loads reconcile progress once more after the fin
     expect(reads).toBe(2)
 })
 
-test("the discussion index never leaks minimized or deleted bodies into excerpts", () => {
+test("the discussion list shows every comment of a thread, replies included", () => {
+    const conversation = thread("talk", {
+        comments: [
+            comment("first", { body: "Why a mutex here?", author: "ada" }),
+            comment("second", { body: "Contention is low.", author: "grace" }),
+            comment("third", { body: "Fair, resolving.", author: "ada" }),
+        ],
+    })
+    const html = renderToStaticMarkup(<PullRequestDiscussion threads={[conversation]}
+        reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+        <p>General conversation</p>
+    </PullRequestDiscussion>)
+    expect(html).toContain("Why a mutex here?")
+    expect(html).toContain("Contention is low.")
+    expect(html).toContain("Fair, resolving.")
+    expect(html).toContain("grace")
+    expect(html).toContain("2 replies")
+    expect(html).toContain("Jump to thread")
+})
+
+test("the discussion list keeps minimized bodies collapsed and deleted bodies out", () => {
     const minimized = thread("minimized", {
         comments: [comment("hidden", { body: "SECRET BODY", minimizedReason: "outdated" })],
     })
@@ -90,12 +110,11 @@ test("the discussion index never leaks minimized or deleted bodies into excerpts
         comments: [comment("gone", { body: "DELETED BODY", deleted: true })],
     })
     const html = renderToStaticMarkup(<PullRequestDiscussion threads={[minimized, deleted]}
-        filter="all" onFilter={() => {}} onJump={() => {}}>
+        reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
         <p>General conversation</p>
     </PullRequestDiscussion>)
-    expect(html).not.toContain("SECRET BODY")
+    expect(html).toContain(`<details class="pull-request-view-minimised"><summary>${minimisedText("outdated")}</summary>`)
     expect(html).not.toContain("DELETED BODY")
-    expect(html).toContain(minimisedText("outdated"))
     expect(html).toContain("This comment was deleted.")
     expect(html).toContain("General conversation")
 })

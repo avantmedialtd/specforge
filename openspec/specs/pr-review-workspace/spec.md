@@ -204,7 +204,7 @@ Checks SHALL retain all states and safe provider links, order failure and pendin
 
 ### Requirement: Discussion Index and Contextual Jumps
 
-Overview SHALL preserve general conversation submission order and provide, below the conversation, a separate thread index filtered by All, Unresolved or Outdated. Each entry SHALL identify path, available location, author, excerpt, reply count and resolved/outdated state. Minimized and deleted comment content SHALL retain existing hiding/deletion behavior in excerpts. Thread filtering SHALL NOT filter general conversation.
+Overview SHALL preserve general conversation submission order and provide, below the conversation, a separate thread index filtered by All, Unresolved or Outdated. Each entry SHALL identify path, available location, reply count and resolved/outdated state, and SHALL show the thread's whole conversation (see *The Thread Index Shows Whole Conversations*). Thread filtering SHALL NOT filter general conversation.
 
 Thread jumps SHALL switch to Files and reveal the existing side-qualified anchor, expanding the necessary file/hunk. Outdated, ranged or unavailable line locations SHALL use the existing file preamble; unlisted paths SHALL use the unlisted-thread section. Jumps SHALL reveal out-of-filter targets without changing filter settings. If a refresh removes the target, the UI SHALL explain its absence and reveal the thread index in Overview. Next unresolved SHALL follow file order then unlisted-thread order and wrap once. Its control SHALL sit at the trailing edge of the Files toolbar and SHALL be offered only while at least one thread is unresolved.
 
@@ -219,7 +219,8 @@ Thread jumps SHALL switch to Files and reveal the existing side-qualified anchor
 
 #### Scenario: Minimized content in the index
 - **WHEN** a thread's initial comment is minimized by the provider
-- **THEN** its index entry retains the minimized reason without exposing the hidden body as an excerpt
+- **THEN** its index entry shows the minimized reason with the body collapsed behind it, as Files does
+- **AND** the thread's other comments show in full
 
 ### Requirement: Accessible and Responsive Review Workspace
 
@@ -398,3 +399,12 @@ While a query or another filter is in effect, the navigator SHALL list every mat
 
 - **WHEN** every listed file falls in one part, or review progress is unavailable
 - **THEN** the tree lists every file with no section
+
+### Requirement: The Thread Index Shows Whole Conversations
+
+Each thread index entry SHALL show every comment the thread holds, in order, each with its author, time and body rendered as untrusted pull-request content, as a thread renders in Files. A minimized comment SHALL stay collapsed behind its reason, and a deleted comment SHALL be named as deleted without its body.
+
+#### Scenario: A whole conversation in the index
+- **WHEN** a thread holds a comment and two replies
+- **THEN** its index entry shows all three comments in order, with their authors
+- **AND** it names two replies and offers Jump to thread

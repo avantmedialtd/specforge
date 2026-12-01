@@ -6184,19 +6184,37 @@ body[data-surface="image"] #root {
     border-top: var(--border-width) solid var(--border);
 }
 
-.pr-thread-jump {
-    width: 100%;
+.pr-thread-entry {
+    padding: var(--space-3) 0;
+}
+
+.pr-thread-head {
     display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3);
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
+.pr-thread-meta {
+    flex: 1 1 auto;
+}
+
+.pr-thread-jump {
+    padding: 0;
     border: 0;
     background: none;
-    color: var(--text-muted);
-    text-align: left;
+    color: var(--accent);
     font: inherit;
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     cursor: pointer;
+}
+
+@media (pointer: coarse) {
+    .pr-thread-jump {
+        min-height: 44px;
+    }
 }
 
 .pr-thread-path {
@@ -6205,16 +6223,6 @@ body[data-surface="image"] #root {
     overflow-wrap: anywhere;
 }
 
-.pr-thread-excerpt {
-    color: var(--text);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-
-.pr-thread-jump-label {
-    color: var(--accent);
-    font-size: var(--text-xs);
-}
 
 .pr-passing-checks {
     margin-top: var(--space-3);
