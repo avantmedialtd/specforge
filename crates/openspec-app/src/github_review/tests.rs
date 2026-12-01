@@ -1511,6 +1511,7 @@ fn the_item_writes_carry_their_exact_input_values() {
             pull_request_review_id: "RV_7".to_string(),
             path: "src/lib.rs".to_string(),
             line: 42,
+            start_line: None,
             side,
             body: provisional_body(&item_marker(OP, ITEM_A), "the comment"),
         });
@@ -2217,6 +2218,7 @@ fn the_sender_writes_cleans_submits_and_deletes_over_its_documents() {
             pull_request_review_id: "RV_7".to_string(),
             path: "src/lib.rs".to_string(),
             line: 42,
+            start_line: None,
             side: DiffSide::New,
             body: provisional_body(&marker, "the frozen comment"),
         }),
@@ -2481,6 +2483,7 @@ fn every_item_write_stands_behind_the_same_clearance() {
             pull_request_review_id: "RV_7".to_string(),
             path: "a.rs".to_string(),
             line: 1,
+            start_line: None,
             side: DiffSide::Old,
             body: "body".to_string(),
         }),
@@ -2967,6 +2970,7 @@ fn every_sender_step_holds_the_provider_over_a_protocol_rate_limit() {
                     pull_request_review_id: "RV_7".to_string(),
                     path: "src/lib.rs".to_string(),
                     line: 3,
+                    start_line: None,
                     side: DiffSide::New,
                     body: provisional_body(&item_marker(OP, ITEM_A), "the comment"),
                 })
@@ -3047,5 +3051,25 @@ fn every_sender_step_holds_the_provider_over_a_protocol_rate_limit() {
             },
             Removal::Unresolved,
         );
+    }
+}
+
+/// A ranged comment names its first line and that line's side, the same
+/// side as its last; a single-line one names neither.
+#[test]
+fn a_ranged_thread_names_its_start_on_the_same_side() {
+    for (side, spelled) in [(DiffSide::Old, "LEFT"), (DiffSide::New, "RIGHT")] {
+        let variables = Value::from(&AddThreadVariables {
+            pull_request_review_id: "RV_7".to_string(),
+            path: "src/lib.rs".to_string(),
+            line: 42,
+            start_line: Some(40),
+            side,
+            body: "b".to_string(),
+        });
+        assert_eq!(variables.pointer("/input/startLine"), Some(&json!(40)));
+        assert_eq!(variables.pointer("/input/startSide"), Some(&json!(spelled)));
+        assert_eq!(variables.pointer("/input/line"), Some(&json!(42)));
+        assert_eq!(variables.pointer("/input/side"), Some(&json!(spelled)));
     }
 }

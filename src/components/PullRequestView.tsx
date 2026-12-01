@@ -85,6 +85,8 @@ import {
     commentableLines,
     renderedLines,
     type DraftAnchors,
+    rangeLines,
+    suggestionBlock,
 } from "../reviewAnchors"
 import { bodyBytes, MAX_BODY_BYTES } from "../reviewActions"
 import { createSlotCache, lineSlotLookup, type LineSlotEntry } from "../slotCache"
@@ -1865,7 +1867,9 @@ function buildFileSlots(
                             ))}
                         </div>
                     )}
-                    {open && <LineComposer path={key} side={slot.side} line={slot.line} />}
+                    {open && <LineComposer path={key} side={slot.side} line={slot.line}
+                        choices={rangeLines(file, slot.side, slot.line)}
+                        suggest={reference.provider === "github" && slot.side === "new"} />}
                     {slot.threads}
                 </>,
             ])
@@ -1926,30 +1930,68 @@ function LineCommentAction({
     )
 }
 
-/// The open new-comment editor beneath the one line it was opened on. It
-/// lives in the draft editor's state, not here, so it survives this slot
+/// The open new-comment editor beneath the line it was opened on. It lives
+/// in the draft editor's state, not here, so it survives this slot
 /// re-rendering or the affordances turning off while the reviewer types.
-function LineComposer({ path, side, line }: { path: string; side: DiffSide; line: number }) {
+/// "From line" widens the comment to a range of earlier lines of the same
+/// hunk and side; on GitHub's new side, Suggest change quotes the range in a
+/// suggested-change block the author can apply.
+function LineComposer({
+    path,
+    side,
+    line,
+    choices,
+    suggest,
+}: {
+    path: string
+    side: DiffSide
+    line: number
+    choices: readonly { line: number; text: string }[]
+    suggest: boolean
+}) {
     const editor = useDraftItemsEditorContext()
+    const [start, setStart] = useState(line)
     if (!editor) { return null }
+    const first = choices.some((choice) => choice.line === start) ? start : line
+    const range = first < line ? first : null
+    const label = range === null
+        ? `Comment on ${side} line ${line} of ${path}`
+        : `Comment on ${side} lines ${range}–${line} of ${path}`
+    const quoted = choices.filter((choice) => choice.line >= first)
     return (
         <div className="pull-request-composer-line">
+            {choices.length > 1 && (
+                <label className="pull-request-composer-range">
+                    From line{" "}
+                    <select value={first} onChange={(event) => setStart(Number(event.currentTarget.value))}>
+                        {choices.map((choice) => (
+                            <option key={choice.line} value={choice.line}>{choice.line}</option>
+                        ))}
+                    </select>
+                    {" "}to {line}
+                </label>
+            )}
             <DraftItemEditor
-                label={`Comment on ${side} line ${line} of ${path}`}
+                label={label}
                 submitLabel="Add comment"
                 errorId="new"
-                onSubmit={(body) => editor.addInline({ path, side, line }, body)}
+                tools={suggest && quoted.length > 0 ? (append) => (
+                    <button type="button" className="pull-request-view-action"
+                        onClick={() => append(suggestionBlock(quoted))}>
+                        Suggest change
+                    </button>
+                ) : undefined}
+                onSubmit={(body) => editor.addInline(
+                    range === null ? { path, side, line } : { path, side, line, startLine: range }, body)}
                 onCancel={editor.cancelComposing}
             />
         </div>
     )
 }
 
-/// One draft item's prose, anchor and controls. A placed item states the line
-/// or thread it is on; an unplaced one states its former anchor and offers the
-/// explicit conversion the stale-recovery rule requires. Nothing here offers a
-/// range, a structured suggestion, resolution, reopening, merge, close or
-/// decline.
+/// One draft item's prose, anchor and controls. A placed item states the line,
+/// range or thread it is on; an unplaced one states its former anchor and
+/// offers the explicit conversion the stale-recovery rule requires.
 function DraftItemCard({
     item,
     reference,
@@ -1968,7 +2010,7 @@ function DraftItemCard({
     const placing = editor.placing?.itemId === item.id ? editor.placing : null
     const place =
         item.kind === "placedInline" || item.kind === "unplacedInline"
-            ? `${sideWord(item.side)} line ${item.line} of ${item.path}`
+            ? `${sideWord(item.side)} ${item.startLine ? `lines ${item.startLine}–${item.line}` : `line ${item.line}`} of ${item.path}`
             : "a reply"
     const label =
         anchor ??
@@ -2082,6 +2124,7 @@ function DraftItemEditor({
     initial = "",
     submitLabel,
     errorId,
+    tools,
     onSubmit,
     onCancel,
 }: {
@@ -2089,11 +2132,16 @@ function DraftItemEditor({
     initial?: string
     submitLabel: string
     errorId: string
+    /// Extra controls beside Cancel, handed a function that appends text to
+    /// the body as a paragraph of its own.
+    tools?: (append: (text: string) => void) => ReactNode
     onSubmit: (body: string) => Promise<boolean>
     onCancel: () => void
 }) {
     const editor = useDraftItemsEditorContext()
     const [body, setBody] = useState(initial)
+    const append = (text: string) =>
+        setBody((current) => current.trim() === "" ? text : `${current.replace(/\s+$/, "")}\n\n${text}`)
     const [working, setWorking] = useState(false)
     const bytes = bodyBytes(body)
     const tooLarge = bytes > MAX_BODY_BYTES
@@ -2145,6 +2193,7 @@ function DraftItemEditor({
                 <button type="button" className="pull-request-view-action" onClick={onCancel}>
                     Cancel
                 </button>
+                {tools?.(append)}
             </div>
         </div>
     )

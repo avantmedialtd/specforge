@@ -5,7 +5,9 @@ import {
     anchorThreads,
     commentableLines,
     fileKeysByPath,
+    rangeLines,
     renderedLines,
+    suggestionBlock,
 } from "./reviewAnchors"
 import type {
     DiffFile,
@@ -515,5 +517,44 @@ describe("anchorDraftItems", () => {
         const anchors = anchorDraftItems([first, other, second], [renamed, deleted], [])
         expect(anchors.inlineByFile.get("src/new.ts")).toEqual([first, second])
         expect(anchors.inlineByFile.get("src/gone.ts")).toEqual([other])
+    })
+})
+
+describe("rangeLines", () => {
+    test("the new side offers every line of the hunk up to the chosen one", () => {
+        expect(rangeLines(file(), "new", 22)).toEqual([
+            { line: 20, text: "context line" },
+            { line: 22, text: "added line" },
+        ])
+        expect(rangeLines(file(), "new", 20)).toEqual([{ line: 20, text: "context line" }])
+    })
+
+    test("the old side offers the run of removed lines ending at the chosen one", () => {
+        const removedRun: Hunk = {
+            oldStart: 1, oldLines: 4, newStart: 1, newLines: 1, section: null,
+            lines: [line("removed", 1, null), line("context", 2, 2), line("removed", 3, null), line("removed", 4, null)],
+        }
+        expect(rangeLines(file({ content: { kind: "hunks", hunks: [removedRun] } }), "old", 4).map((entry) => entry.line))
+            .toEqual([3, 4])
+    })
+
+    test("a line no hunk shows offers nothing, and nor does a file without hunks", () => {
+        expect(rangeLines(file(), "new", 99)).toEqual([])
+        expect(rangeLines(file({ content: { kind: "binary" } }), "new", 20)).toEqual([])
+    })
+
+    test("a range stays within the second hunk when the line is there", () => {
+        const both = file({ content: { kind: "hunks", hunks: [hunk(), laterHunk()] } })
+        expect(rangeLines(both, "new", 100)).toEqual([{ line: 100, text: "context line" }])
+    })
+})
+
+describe("suggestionBlock", () => {
+    test("quotes the lines in a suggestion fence", () => {
+        expect(suggestionBlock([{ text: "a" }, { text: "b" }])).toBe("```suggestion\na\nb\n```")
+    })
+
+    test("fences longer than any backtick run inside", () => {
+        expect(suggestionBlock([{ text: "x ```` y" }])).toBe("`````suggestion\nx ```` y\n`````")
     })
 })

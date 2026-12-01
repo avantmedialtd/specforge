@@ -1298,6 +1298,8 @@ export interface PlacedInlineItem {
     path: string
     side: DiffSide
     line: number
+    /** A range's first line on the same side, absent for one line. */
+    startLine?: number
 }
 
 /** An inline comment stale recovery turned unplaced: its former path, side
@@ -1310,6 +1312,7 @@ export interface UnplacedInlineItem {
     path: string
     side: DiffSide
     line: number
+    startLine?: number
     basis: CommitBasis
 }
 
@@ -1355,7 +1358,7 @@ export interface ReviewDraft {
  *  exactly as the reviewer entered it. */
 export type DraftItemInput =
     | { kind: "carried"; item: DraftItem }
-    | { kind: "newInline"; body: string; path: string; side: DiffSide; line: number }
+    | { kind: "newInline"; body: string; path: string; side: DiffSide; line: number; startLine?: number | null }
     | { kind: "newReply"; body: string; target: string }
 
 /** How a merge combines the pull request's commits (`MergeMethod` in

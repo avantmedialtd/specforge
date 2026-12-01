@@ -2867,12 +2867,17 @@ impl AppService {
 
         let outcome = match item {
             review_actions::DraftItem::PlacedInline {
-                path, side, line, ..
+                path,
+                side,
+                line,
+                start_line,
+                ..
             } => sender.add_thread(&gh::AddThreadVariables {
                 pull_request_review_id: review_id.to_string(),
                 path: path.clone(),
                 line: *line,
                 side: *side,
+                start_line: *start_line,
                 body: provisional,
             }),
             review_actions::DraftItem::PlacedReply { target, .. } => {
@@ -3631,7 +3636,11 @@ impl AppService {
                 };
                 match item {
                     review_actions::DraftItem::PlacedInline {
-                        path, side, line, ..
+                        path,
+                        side,
+                        line,
+                        start_line,
+                        ..
                     } => sender.write_inline(
                         reference,
                         basis,
@@ -3639,6 +3648,7 @@ impl AppService {
                             path: path.clone(),
                             line: *line,
                             side: *side,
+                            start_line: *start_line,
                             body: provisional,
                         },
                     ),
@@ -14172,6 +14182,7 @@ mod tests {
                 path: path.to_string(),
                 side,
                 line,
+                start_line: None,
             }
         }
 
@@ -15243,6 +15254,7 @@ mod tests {
                         path: "src/added.rs".to_string(),
                         side: DiffSide::New,
                         line: 9,
+                        start_line: None,
                         basis: basis("head", "base"),
                     },
                     DraftItem::PlacedReply {
@@ -15391,6 +15403,7 @@ mod tests {
                     path: "src/added.rs".to_string(),
                     side: DiffSide::New,
                     line: 9,
+                    start_line: None,
                     basis: basis("head", "base"),
                 }
             );
@@ -15410,6 +15423,7 @@ mod tests {
                             path: "src/added.rs".to_string(),
                             side: DiffSide::New,
                             line: 9,
+                            start_line: None,
                         },
                     }],
                 )
@@ -15423,6 +15437,7 @@ mod tests {
                     path: "src/added.rs".to_string(),
                     side: DiffSide::New,
                     line: 9,
+                    start_line: None,
                 }],
                 "the conversion kept the item's identity"
             );

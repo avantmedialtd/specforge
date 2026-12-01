@@ -92,14 +92,20 @@ pub struct CommitBasis {
     rename_all_fields = "camelCase"
 )]
 pub enum DraftItem {
-    /// A single-line inline comment, placed on one line of both the
-    /// diff-file's identity and its current line, in the draft's basis.
+    /// An inline comment placed on one current line of the diff-file's
+    /// identity, or on a range of lines of one side within one hunk ending
+    /// at that line, in the draft's basis.
     PlacedInline {
         id: String,
         body: String,
         path: String,
         side: DiffSide,
         line: u32,
+        /// The range's first line, on the same side, when the comment spans
+        /// lines up to `line`; `None` for a single line. Drafts stored before
+        /// ranges existed read as single-line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_line: Option<u32>,
     },
     /// An inline comment that stale recovery turned unplaced: its body, the
     /// path, side and line it was placed at, and the commits that placement
@@ -111,6 +117,11 @@ pub enum DraftItem {
         path: String,
         side: DiffSide,
         line: u32,
+        /// The range's first line, on the same side, when the comment spans
+        /// lines up to `line`; `None` for a single line. Drafts stored before
+        /// ranges existed read as single-line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_line: Option<u32>,
         /// The commits the placement was made under, which stay with the
         /// item while the draft's basis moves on.
         basis: CommitBasis,
@@ -1455,14 +1466,17 @@ pub enum DraftItemInput {
     /// a placed one is re-validated against the current detail exactly as
     /// a new one is.
     Carried { item: DraftItem },
-    /// A new single-line inline comment on one current line of one current
-    /// diff-file identity — its new path, or its old path when deleted —
-    /// in the draft's basis.
+    /// A new inline comment on one current line of one current diff-file
+    /// identity — its new path, or its old path when deleted — in the
+    /// draft's basis, or on the range from `start_line` to `line` of one
+    /// side within one hunk.
     NewInline {
         body: String,
         path: String,
         side: DiffSide,
         line: u32,
+        #[serde(default)]
+        start_line: Option<u32>,
     },
     /// A new reply to one thread the current detail reports replyable, by
     /// its stable provider target.
@@ -1583,12 +1597,14 @@ pub(crate) fn stored_item(input: DraftItemInput, fresh_id: String) -> DraftItem 
             path,
             side,
             line,
+            start_line,
         } => DraftItem::PlacedInline {
             id: fresh_id,
             body,
             path,
             side,
             line,
+            start_line,
         },
         DraftItemInput::NewReply { body, target } => DraftItem::PlacedReply {
             id: fresh_id,
@@ -1606,18 +1622,24 @@ fn file_identity(file: &DiffFile, path: &str) -> bool {
     file_path(file) == Some(path)
 }
 
-/// Whether the current file can show `side` line `line`, using the same
-/// content as `PullRequestDetails::file`: eager hunks, budget-withheld hunks
-/// within the per-file ceiling, or a kept file read. The budgeted wire
-/// detail stays unchanged; unread patchless, binary and oversized files
-/// supply no anchor.
+/// Whether the current file can show `side` line `line` — or, with a
+/// `start_line`, every line of that side from it to `line` within one hunk,
+/// the start strictly before the end — using the same content as
+/// `PullRequestDetails::file`: eager hunks, budget-withheld hunks within the
+/// per-file ceiling, or a kept file read. The budgeted wire detail stays
+/// unchanged; unread patchless, binary and oversized files supply no anchor.
 fn line_shown(
     detail: &PullRequestDetail,
     files: &[CachedFile],
     path: &str,
     side: DiffSide,
+    start_line: Option<u32>,
     line: u32,
 ) -> bool {
+    let first = start_line.unwrap_or(line);
+    if start_line.is_some() && first >= line {
+        return false;
+    }
     let Some((index, file)) = detail
         .files
         .iter()
@@ -1642,13 +1664,18 @@ fn line_shown(
         _ => None,
     };
     let Some(hunks) = hunks else { return false };
+    // Each number is looked for in turn and the walk stops at the first one
+    // the hunk lacks, so a range wider than the hunk ends within it.
     hunks.iter().any(|hunk| {
-        hunk.lines
-            .iter()
-            .any(|shown| match side {
-                DiffSide::Old => shown.old_no,
-                DiffSide::New => shown.new_no,
-            } == Some(line))
+        (first..=line).all(|wanted| {
+            hunk.lines.iter().any(|shown| {
+                let number = match side {
+                    DiffSide::Old => shown.old_no,
+                    DiffSide::New => shown.new_no,
+                };
+                number == Some(wanted)
+            })
+        })
     })
 }
 
@@ -1747,12 +1774,14 @@ pub(crate) fn recovered_items(
                 path,
                 side,
                 line,
+                start_line,
             } => DraftItem::UnplacedInline {
                 id: id.clone(),
                 body: body.clone(),
                 path: path.clone(),
                 side: *side,
                 line: *line,
+                start_line: *start_line,
                 basis: former_basis.clone(),
             },
             DraftItem::PlacedReply { id, body, target } => {
@@ -1778,8 +1807,12 @@ pub(crate) fn recovered_items(
 fn anchored(item: &DraftItem, detail: &PullRequestDetail, files: &[CachedFile]) -> bool {
     match item {
         DraftItem::PlacedInline {
-            path, side, line, ..
-        } => line_shown(detail, files, path, *side, *line),
+            path,
+            side,
+            line,
+            start_line,
+            ..
+        } => line_shown(detail, files, path, *side, *start_line, *line),
         DraftItem::PlacedReply { target, .. } => replyable_thread(detail, target),
         DraftItem::UnplacedInline { .. } | DraftItem::UnplacedReply { .. } => true,
     }
@@ -1821,7 +1854,11 @@ pub(crate) fn validate_draft_content(
                 path,
                 side,
                 line,
-            } => (body.as_str(), line_shown(detail, files, path, *side, *line)),
+                start_line,
+            } => (
+                body.as_str(),
+                line_shown(detail, files, path, *side, *start_line, *line),
+            ),
             DraftItemInput::NewReply { body, target } => {
                 (body.as_str(), replyable_thread(detail, target))
             }
@@ -2418,6 +2455,108 @@ mod draft_content_tests {
         }
     }
 
+    /// A range is shown only when every line of its side from its start to
+    /// its end is in one hunk, and its start comes strictly first.
+    #[test]
+    fn a_range_must_lie_within_one_hunk_of_its_side() {
+        use openspec_core::diff::parse_hunks;
+
+        let path = "src/range.rs";
+        let mut hunks = parse_hunks(b"@@ -1,3 +1,4 @@\n a\n-b\n+B\n+C\n c\n");
+        hunks.extend(parse_hunks(b"@@ -20,2 +21,2 @@\n x\n y\n"));
+        let mut detail = detail();
+        detail.files = vec![DiffFile {
+            old_path: Some(path.to_string()),
+            new_path: Some(path.to_string()),
+            old_mode: None,
+            new_mode: None,
+            status: openspec_core::FileStatus::Modified,
+            additions: Some(2),
+            deletions: Some(1),
+            content: DiffContent::Hunks { hunks },
+        }];
+        let shown = |side, start, line| line_shown(&detail, &[], path, side, start, line);
+        assert!(shown(DiffSide::New, Some(1), 4), "the whole first hunk");
+        assert!(shown(DiffSide::New, Some(2), 3), "the two added lines");
+        assert!(
+            shown(DiffSide::Old, Some(1), 3),
+            "the old side of the first hunk"
+        );
+        assert!(shown(DiffSide::New, Some(21), 22), "the second hunk");
+        assert!(!shown(DiffSide::New, Some(4), 21), "across two hunks");
+        assert!(
+            !shown(DiffSide::New, Some(3), 3),
+            "a start that is not before the end"
+        );
+        assert!(!shown(DiffSide::New, Some(4), 3), "a start after the end");
+        assert!(!shown(DiffSide::Old, Some(1), 4), "past the old side");
+        assert!(shown(DiffSide::New, None, 4), "one line");
+    }
+
+    #[test]
+    fn a_new_range_is_stored_and_recovery_keeps_it() {
+        let stored = stored_item(
+            DraftItemInput::NewInline {
+                body: "b".to_string(),
+                path: "p".to_string(),
+                side: DiffSide::New,
+                line: 9,
+                start_line: Some(7),
+            },
+            "id".to_string(),
+        );
+        assert!(matches!(
+            stored,
+            DraftItem::PlacedInline {
+                start_line: Some(7),
+                line: 9,
+                ..
+            }
+        ));
+        let former = CommitBasis {
+            head: "h".to_string(),
+            base: "b".to_string(),
+        };
+        let recovered = recovered_items(&[stored], &former, &detail());
+        assert!(matches!(
+            recovered[0],
+            DraftItem::UnplacedInline {
+                start_line: Some(7),
+                ..
+            }
+        ));
+    }
+
+    /// A draft stored before ranges existed reads as single-line, and a
+    /// single-line item is stored without the key.
+    #[test]
+    fn a_stored_item_without_a_start_reads_as_one_line() {
+        let item: DraftItem = serde_json::from_value(serde_json::json!({
+            "kind": "placedInline", "id": "i", "body": "b", "path": "p", "side": "new", "line": 3
+        }))
+        .unwrap();
+        assert!(matches!(
+            item,
+            DraftItem::PlacedInline {
+                start_line: None,
+                ..
+            }
+        ));
+        let written = serde_json::to_value(&item).unwrap();
+        assert!(written.get("startLine").is_none(), "{written}");
+        let ranged: DraftItemInput = serde_json::from_value(serde_json::json!({
+            "kind": "newInline", "body": "b", "path": "p", "side": "new", "line": 3, "startLine": 1
+        }))
+        .unwrap();
+        assert!(matches!(
+            ranged,
+            DraftItemInput::NewInline {
+                start_line: Some(1),
+                ..
+            }
+        ));
+    }
+
     #[test]
     fn cached_inline_anchors_obey_the_preview_ceiling_and_side() {
         use crate::pull_request_detail::{FetchPaths, PatchDigest};
@@ -2440,16 +2579,23 @@ mod draft_content_tests {
         let check = |cached: CachedFile, expected: bool| {
             let files = [cached];
             assert_eq!(
-                line_shown(&detail, &files, path, DiffSide::Old, 9),
+                line_shown(&detail, &files, path, DiffSide::Old, None, 9),
                 expected
             );
             assert_eq!(
-                line_shown(&detail, &files, path, DiffSide::New, 10),
+                line_shown(&detail, &files, path, DiffSide::New, None, 10),
                 expected
             );
-            assert!(!line_shown(&detail, &files, path, DiffSide::New, 9));
-            assert!(!line_shown(&detail, &files, path, DiffSide::Old, 10));
-            assert!(!line_shown(&detail, &files, "other.rs", DiffSide::New, 10));
+            assert!(!line_shown(&detail, &files, path, DiffSide::New, None, 9));
+            assert!(!line_shown(&detail, &files, path, DiffSide::Old, None, 10));
+            assert!(!line_shown(
+                &detail,
+                &files,
+                "other.rs",
+                DiffSide::New,
+                None,
+                10
+            ));
         };
         for len in [
             0,
@@ -2507,7 +2653,7 @@ mod draft_content_tests {
             },
             false,
         );
-        assert!(!line_shown(&detail, &[], path, DiffSide::New, 10));
+        assert!(!line_shown(&detail, &[], path, DiffSide::New, None, 10));
     }
 
     /// A carried placed item is re-validated against the current detail
@@ -2612,6 +2758,7 @@ mod operation_order_tests {
                 path: "src/api.ts".to_string(),
                 side: DiffSide::New,
                 line: 27,
+                start_line: None,
             },
             DraftItem::UnplacedReply {
                 id: "i2".to_string(),

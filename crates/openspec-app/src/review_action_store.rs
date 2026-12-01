@@ -865,6 +865,7 @@ mod tests {
                 path: "src/api.ts".to_string(),
                 side: DiffSide::New,
                 line: 27,
+                start_line: None,
             }],
         }
     }

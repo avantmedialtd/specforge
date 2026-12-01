@@ -271,10 +271,12 @@ fn parse_comments_data(body: &[u8]) -> CommentsRead {
 pub struct InlineVariables {
     /// The file path, as the frozen draft named it.
     pub path: String,
-    /// The one line the comment rides.
+    /// The line the comment rides, the last of a range.
     pub line: u32,
     /// Which side of the diff the line is on.
     pub side: DiffSide,
+    /// A range's first line, on the same side; `None` for one line.
+    pub start_line: Option<u32>,
     /// The provisional body the write carries.
     pub body: String,
 }
@@ -283,13 +285,13 @@ impl From<&InlineVariables> for Value {
     fn from(variables: &InlineVariables) -> Self {
         let mut inline = serde_json::Map::new();
         inline.insert("path".to_string(), json!(variables.path));
-        match variables.side {
-            DiffSide::Old => {
-                inline.insert("from".to_string(), json!(variables.line));
-            }
-            DiffSide::New => {
-                inline.insert("to".to_string(), json!(variables.line));
-            }
+        let (end, start) = match variables.side {
+            DiffSide::Old => ("from", "start_from"),
+            DiffSide::New => ("to", "start_to"),
+        };
+        inline.insert(end.to_string(), json!(variables.line));
+        if let Some(first) = variables.start_line {
+            inline.insert(start.to_string(), json!(first));
         }
         json!({ "content": { "raw": variables.body }, "inline": inline })
     }

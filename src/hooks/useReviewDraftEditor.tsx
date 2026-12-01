@@ -63,6 +63,8 @@ export interface DraftAnchor {
     path: string
     side: DiffSide
     line: number
+    /// A range's first line on the same side; absent or null for one line.
+    startLine?: number | null
 }
 
 /// The unplaced item a reviewer is choosing a current line or thread for.
@@ -711,6 +713,7 @@ export function useReviewDraftEditor(
                 path: anchor.path,
                 side: anchor.side,
                 line: anchor.line,
+                ...(anchor.startLine ? { startLine: anchor.startLine } : {}),
             },
         ])
     }

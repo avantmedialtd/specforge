@@ -6222,6 +6222,15 @@ body[data-surface="image"] #root {
     overflow-wrap: anywhere;
 }
 
+.pull-request-composer-range {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-bottom: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
 .pr-state-actions-row {
     display: flex;
     flex-wrap: wrap;

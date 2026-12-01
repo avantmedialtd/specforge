@@ -1836,6 +1836,7 @@ fn review_action_state() -> ReviewActionState {
                     path: "src/api.ts".to_string(),
                     side: DiffSide::New,
                     line: 27,
+                    start_line: Some(24),
                 },
                 DraftItem::UnplacedInline {
                     id: "i2".to_string(),
@@ -1843,6 +1844,7 @@ fn review_action_state() -> ReviewActionState {
                     path: "src/api.ts".to_string(),
                     side: DiffSide::Old,
                     line: 9,
+                    start_line: Some(7),
                     basis: former_basis,
                 },
                 DraftItem::PlacedReply {
@@ -2087,11 +2089,20 @@ fn review_action_keys_match_the_declared_mirror() {
     let item_keys = |at: usize| keys(&wire["draft"]["items"][at]);
     assert_eq!(
         item_keys(0),
-        sorted(&["kind", "id", "body", "path", "side", "line"])
+        sorted(&["kind", "id", "body", "path", "side", "line", "startLine"])
     );
     assert_eq!(
         item_keys(1),
-        sorted(&["kind", "id", "body", "path", "side", "line", "basis"])
+        sorted(&[
+            "kind",
+            "id",
+            "body",
+            "path",
+            "side",
+            "line",
+            "startLine",
+            "basis"
+        ])
     );
     assert_eq!(item_keys(2), sorted(&["kind", "id", "body", "target"]));
     assert_eq!(item_keys(3), sorted(&["kind", "id", "body", "target"]));
@@ -2187,6 +2198,7 @@ fn draft_mutation_wire_matches_the_declared_mirror() {
             path: "src/api.ts".to_string(),
             side: DiffSide::New,
             line: 9,
+            start_line: Some(8),
         },
         DraftItemInput::NewReply {
             body: "Agreed.".to_string(),
@@ -2211,7 +2223,7 @@ fn draft_mutation_wire_matches_the_declared_mirror() {
     );
     assert_eq!(
         keys(&wire[1]),
-        sorted(&["kind", "body", "path", "side", "line"]),
+        sorted(&["kind", "body", "path", "side", "line", "startLine"]),
         "a new inline item has no id: the service generates one"
     );
     assert_eq!(

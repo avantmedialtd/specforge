@@ -286,6 +286,41 @@ export function renderedLines(
 /// each, but it is one row in unified layout, and two "Comment" controls on one
 /// row would make the reviewer pick a side for a line seen once. A thread or
 /// draft already on a context line's old side keeps its own slot.
+/// The most lines a range offers to start from.
+export const MAX_RANGE_LINES = 100
+
+/// The lines a comment ending at `side` line `line` may start from, in order
+/// and ending with `line` itself: on the new side every line of its hunk up to
+/// it, on the old side the run of removed lines that ends at it. Each carries
+/// its text, which a suggested change quotes. Empty when no hunk shows the
+/// line; at most `MAX_RANGE_LINES`.
+export function rangeLines(file: DiffFile, side: DiffSide, line: number): { line: number; text: string }[] {
+    if (file.content.kind !== "hunks") { return [] }
+    for (const hunk of file.content.hunks) {
+        const run: { line: number; text: string }[] = []
+        for (const shown of hunk.lines) {
+            const number = side === "new" ? shown.newNo : shown.newNo === null ? shown.oldNo : null
+            if (number === null) {
+                // A context line breaks an old-side run of removed lines.
+                if (side === "old" && shown.kind === "context") { run.length = 0 }
+                continue
+            }
+            run.push({ line: number, text: shown.text })
+            if (number === line) { return run.slice(-MAX_RANGE_LINES) }
+        }
+    }
+    return []
+}
+
+/// A GitHub suggested-change block quoting `lines`, fenced longer than any
+/// backtick run inside them so the block always closes where it should.
+export function suggestionBlock(lines: readonly { text: string }[]): string {
+    const body = lines.map((entry) => entry.text).join("\n")
+    const longest = Math.max(2, ...(body.match(/`+/g) ?? []).map((run) => run.length))
+    const fence = "`".repeat(longest + 1)
+    return `${fence}suggestion\n${body}\n${fence}`
+}
+
 export function commentableLines(
     file: DiffFile,
     folded: ReadonlySet<number> = NO_FOLDED,

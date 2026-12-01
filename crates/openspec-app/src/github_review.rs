@@ -996,25 +996,30 @@ pub struct AddThreadVariables {
     pub pull_request_review_id: String,
     /// The file path, as the frozen draft named it.
     pub path: String,
-    /// The one line the comment rides.
+    /// The line the comment rides, the last of a range.
     pub line: u32,
     /// Which side of the diff the line is on.
     pub side: DiffSide,
+    /// A range's first line, on the same side; `None` for one line.
+    pub start_line: Option<u32>,
     /// The provisional body the write carries.
     pub body: String,
 }
 
 impl From<&AddThreadVariables> for Value {
     fn from(variables: &AddThreadVariables) -> Self {
-        json!({
-            "input": {
-                "pullRequestReviewId": variables.pull_request_review_id,
-                "path": variables.path,
-                "line": variables.line,
-                "side": side_field(variables.side),
-                "body": variables.body,
-            }
-        })
+        let mut input = json!({
+            "pullRequestReviewId": variables.pull_request_review_id,
+            "path": variables.path,
+            "line": variables.line,
+            "side": side_field(variables.side),
+            "body": variables.body,
+        });
+        if let Some(start) = variables.start_line {
+            input["startLine"] = json!(start);
+            input["startSide"] = json!(side_field(variables.side));
+        }
+        json!({ "input": input })
     }
 }
 

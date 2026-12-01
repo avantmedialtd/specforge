@@ -456,6 +456,7 @@ fn an_inline_write_names_its_path_side_and_provisional_body() {
         let value = Value::from(&InlineVariables {
             path: "src/lib.rs".to_string(),
             line: 42,
+            start_line: None,
             side,
             body: body.clone(),
         });
@@ -630,6 +631,7 @@ fn every_content_write_reads_the_basis_before_and_after_its_post() {
             &InlineVariables {
                 path: "src/lib.rs".to_string(),
                 line: 42,
+                start_line: None,
                 side: DiffSide::New,
                 body: provisional_body(&marker, "the comment"),
             },
@@ -768,6 +770,7 @@ fn a_push_across_a_write_keeps_it_a_partial_effect() {
             &InlineVariables {
                 path: "a.rs".to_string(),
                 line: 1,
+                start_line: None,
                 side: DiffSide::Old,
                 body: "body".to_string(),
             },
@@ -905,6 +908,7 @@ fn a_non_retryable_write_answer_ends_the_step() {
             &InlineVariables {
                 path: "a.rs".to_string(),
                 line: 1,
+                start_line: None,
                 side: DiffSide::New,
                 body: "body".to_string(),
             },
@@ -1408,6 +1412,7 @@ fn the_decision_follows_every_content_write() {
         &InlineVariables {
             path: "src/lib.rs".to_string(),
             line: 42,
+            start_line: None,
             side: DiffSide::New,
             body: provisional_body(&marker, "first"),
         },
@@ -1789,4 +1794,32 @@ fn a_refused_clearance_sends_no_decision_request() {
         DecisionRun::NotSent(CommitRead::Refused(BlockedReason::CredentialChanged))
     );
     assert!(io.sents().is_empty());
+}
+
+/// A ranged comment names its first line on its own side's start key; a
+/// single-line one names no start.
+#[test]
+fn a_ranged_inline_comment_names_its_start_on_its_side() {
+    for (side, end, start) in [
+        (DiffSide::New, "to", "start_to"),
+        (DiffSide::Old, "from", "start_from"),
+    ] {
+        let value = Value::from(&InlineVariables {
+            path: "src/lib.rs".to_string(),
+            line: 42,
+            start_line: Some(40),
+            side,
+            body: "b".to_string(),
+        });
+        assert_eq!(value.pointer(&format!("/inline/{end}")), Some(&json!(42)));
+        assert_eq!(value.pointer(&format!("/inline/{start}")), Some(&json!(40)));
+        let single = Value::from(&InlineVariables {
+            path: "src/lib.rs".to_string(),
+            line: 42,
+            start_line: None,
+            side,
+            body: "b".to_string(),
+        });
+        assert!(single.pointer(&format!("/inline/{start}")).is_none());
+    }
 }

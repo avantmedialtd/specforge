@@ -1,7 +1,7 @@
 # pull-request-actions Specification
 
 ## Purpose
-Lets a reviewer prepare and submit a pull-request review — a summary, single-line inline comments, replies to existing threads and a Comment, Approve or Request changes decision — to GitHub or BitBucket from the native desktop application or the browser skin. A durable draft holds the review until one exact revision is frozen and submitted, at once on the desktop and after a confirmation in the page in the browser; its submission runs as a journalled operation that writes each step once, reconciles any write it cannot prove, and resumes or abandons only on the reviewer's explicit action. Every boundary re-checks the current credential, actor, listing and commits, the browser skin's review actions hold to the server's trusted boundary, and the terminal stays unable to write to a provider.
+Lets a reviewer prepare and submit a pull-request review — a summary, inline comments on one line or a range of lines, replies to existing threads and a Comment, Approve or Request changes decision — to GitHub or BitBucket from the native desktop application or the browser skin. A durable draft holds the review until one exact revision is frozen and submitted, at once on the desktop and after a confirmation in the page in the browser; its submission runs as a journalled operation that writes each step once, reconciles any write it cannot prove, and resumes or abandons only on the reviewer's explicit action. Every boundary re-checks the current credential, actor, listing and commits, the browser skin's review actions hold to the server's trusted boundary, and the terminal stays unable to write to a provider.
 
 ## Requirements
 
@@ -74,7 +74,7 @@ Each operation SHALL also have an execution lock that serialises work within one
 
 ### Requirement: Draft Items and Decisions Are Explicit and Valid
 
-A present summary and every inline-comment or reply body SHALL be stored exactly as the reviewer entered it and SHALL be rejected when it is empty after whitespace is ignored. Each body SHALL be at most 30 KiB (30 × 1024 bytes) when UTF-8 encoded, excluding SpecForge's temporary reconciliation marker, and one draft SHALL contain at most 100 comment/reply items in total. An inline comment SHALL identify exactly one current diff-file identity (its new path, or its old path when deleted), old/new side and current line in the draft's cached commit basis. A reply SHALL identify an existing provider thread/comment that the current detail reports as replyable. This slice SHALL accept no start line, multiline range or structured suggestion item; bodies remain opaque Markdown as *Pull-Request Reviews in the Desktop App and the Browser Skin* requires.
+A present summary and every inline-comment or reply body SHALL be stored exactly as the reviewer entered it and SHALL be rejected when it is empty after whitespace is ignored. Each body SHALL be at most 30 KiB (30 × 1024 bytes) when UTF-8 encoded, excluding SpecForge's temporary reconciliation marker, and one draft SHALL contain at most 100 comment/reply items in total. An inline comment SHALL identify exactly one current diff-file identity (its new path, or its old path when deleted), old/new side and current line in the draft's cached commit basis, and MAY name a start line on the same side: the start SHALL come strictly before the line, and every line of that side from the start to the line SHALL be shown within one hunk of the cached detail. A draft stored without a start line SHALL read as a single-line comment. A reply SHALL identify an existing provider thread/comment that the current detail reports as replyable. There SHALL be no structured suggestion item: a suggested change is Markdown in the body, and bodies remain opaque Markdown as *Pull-Request Reviews in the Desktop App and the Browser Skin* requires.
 
 The service SHALL return provider-neutral capabilities for Comment, Approve, Request changes, inline comment and reply, each either available or unavailable with a reason, and SHALL validate the selected operation against them rather than trusting hidden or disabled controls. Comment SHALL require at least one non-empty summary or item. Approve SHALL permit an otherwise empty review. Request changes SHALL require at least one non-empty summary or item.
 
@@ -84,7 +84,7 @@ For current GitHub discovery, a review-requested pull request whose authenticate
 
 - **WHEN** the reviewer adds a comment to new line 27 of `src/api.ts`
 - **THEN** the draft item records `src/api.ts`, the new side and line 27 under the current head/base basis
-- **AND** it records no range or suggestion
+- **AND** it records no start line
 
 #### Scenario: Whitespace is not review content
 
@@ -113,6 +113,23 @@ For current GitHub discovery, a review-requested pull request whose authenticate
 - **WHEN** an actionable BitBucket row comes from the current authored-pull-request snapshot
 - **THEN** Comment is the only available decision
 - **AND** the implemented approval and request-changes protocols remain capability-gated
+
+#### Scenario: A comment spans lines of one hunk
+
+- **WHEN** the reviewer opens a comment on new line 27 and chooses to start it from line 24 of the same hunk
+- **THEN** the draft item records the new side, line 27 and start line 24
+- **AND** the submission writes one comment over lines 24 to 27: GitHub's `startLine` and `startSide` beside `line` and `side`, BitBucket's `start_to` beside `to`
+
+#### Scenario: A range across hunks is refused
+
+- **WHEN** an edit names a start line whose range leaves the hunk of its line, or a start line that is not before the line
+- **THEN** the edit is refused as a stale anchor and the draft is unchanged
+
+#### Scenario: Suggesting a change on GitHub
+
+- **WHEN** a GitHub reviewer composing a comment on new lines 24 to 27 activates Suggest change
+- **THEN** the body gains a `suggestion` fenced block quoting those four lines, fenced longer than any backtick run inside them
+- **AND** the block is ordinary body text the reviewer may edit before adding the comment
 
 ### Requirement: Current State Authorises Every Draft and Submission Boundary
 
@@ -510,11 +527,11 @@ The main window SHALL receive the commands its complete application surface uses
 The native desktop application and the browser skin SHALL let a reviewer prepare and submit a pull-request review, with the same contents and the same decisions. One review SHALL contain:
 
 - an optional summary;
-- zero or more comments on one current diff line;
+- zero or more comments on one current diff line or on a range of lines of one side within one hunk;
 - zero or more replies to existing review threads; and
 - one explicit decision: Comment, Approve or Request changes, subject to the current pull request's capabilities.
 
-The center-pane and detached-window presentations of a pull request SHALL offer the same review actions, and so SHALL the browser skin, inside the boundary of *Browser Review Actions Hold to the Trusted Boundary*. The desktop app and the browser skin SHALL work on the one current draft of a pull request, through the shared application service and its action store. The terminal frontend SHALL offer no review composer and no operation that writes to a provider. A review SHALL NOT merge, close, decline or reopen a pull request, or resolve or reopen a thread; those happen only through *Immediate Pull-Request Actions*. SpecForge SHALL expose no action that creates a multiline range or first-class structured suggestion item, or changes repository content or local git state. User-authored comment Markdown remains opaque prose and SHALL NOT be rewritten or censored merely because a provider may render some Markdown sequence specially.
+The center-pane and detached-window presentations of a pull request SHALL offer the same review actions, and so SHALL the browser skin, inside the boundary of *Browser Review Actions Hold to the Trusted Boundary*. The desktop app and the browser skin SHALL work on the one current draft of a pull request, through the shared application service and its action store. The terminal frontend SHALL offer no review composer and no operation that writes to a provider. A review SHALL NOT merge, close, decline or reopen a pull request, or resolve or reopen a thread; those happen only through *Immediate Pull-Request Actions*. SpecForge SHALL expose no action that creates a first-class structured suggestion item, or changes repository content or local git state. User-authored comment Markdown remains opaque prose and SHALL NOT be rewritten or censored merely because a provider may render some Markdown sequence specially.
 
 #### Scenario: Both native pull-request presentations can review
 
@@ -686,7 +703,7 @@ The statement SHALL NOT appear while the state has not been read, while it repor
 
 The desktop app and the browser skin SHALL offer five actions that take effect at once, outside any review draft: resolve one review thread, reopen (unresolve) one resolved thread, merge the pull request with a merge commit, squashed or rebased (BitBucket: fast-forward), close it without merging (BitBucket: decline), and reopen a closed pull request on GitHub. BitBucket offers no reopen of a declined pull request, and SpecForge SHALL refuse it as unsupported before anything is authorised or sent.
 
-Each action SHALL pass the same authorisation a new draft's creation passes, with the Comment capability, and SHALL be offered exactly while that capability is available. A thread action SHALL name a thread of the cached detail read under the current credential; a BitBucket thread is named by its root comment's number. Each action SHALL send exactly one provider request through the cleared review-action transport (fresh credential resolution and the identity gate before the header, the provider's shared deadlines, and the official BitBucket host guard). A GitHub merge SHALL carry the cached detail's head commit as the expected head, so a push after the last read makes GitHub refuse it.
+Each action SHALL pass the same authorisation a new draft's creation passes, with the Comment capability, and SHALL be offered exactly while that capability is available. A thread action SHALL name a thread of the cached detail read under the current credential; a BitBucket thread is named by its root comment's number. Each action SHALL send exactly one provider request through the cleared review-action transport (fresh credential resolution and the identity gate before the header, the provider's shared deadlines, and the official BitBucket host guard). A GitHub merge SHALL carry the cached detail's head commit as the expected head, so a push after the last read makes GitHub refuse it. BitBucket's merge takes no expected head, so before it SpecForge SHALL read the pull request's current commits through the same cleared transport and SHALL send the merge only when they equal the cached detail's; any other answer SHALL refuse with nothing merged.
 
 A merge and a close SHALL ask once more in the page before sending. No action SHALL be journalled or repeated by itself. Success SHALL drop the pull request's cached detail, and the view SHALL then read the pull request again. A refusal SHALL be shown beside the control that sent it: the gate's reason, a permission refusal, a rate limit, the provider's own message as text (at most 300 characters, control characters removed), or, when no readable answer arrived, that the outcome is unknown, after which the view reads the pull request again.
 
@@ -729,3 +746,9 @@ A merge and a close SHALL ask once more in the page before sending. No action SH
 
 - **WHEN** the provider is disabled or the credential changed since the pull request was listed
 - **THEN** no action is offered, and one already requested is refused by the gate before anything is sent
+
+#### Scenario: A BitBucket merge after a push is refused
+
+- **WHEN** the reviewer confirms a BitBucket merge and the source branch received a push after the view's last read
+- **THEN** the commit read before the merge names a different head and the merge is refused as stale commits
+- **AND** no merge request is sent
