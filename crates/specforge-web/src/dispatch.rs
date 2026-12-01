@@ -37,7 +37,7 @@ use openspec_app::events::{
     EVENT_WORKSPACE_PRESENTATION_UPDATED,
 };
 use openspec_app::{
-    AppService, Appearance, DocumentWidth, FileGroupsOutcome, PullRequestReference,
+    AppService, Appearance, DocumentWidth, FileFilter, FileGroupsOutcome, PullRequestReference,
     ReviewFileGroup, SkipPatternsOutcome,
 };
 use openspec_core::{ArchiveScope, Author, FileScope, PaletteColor};
@@ -441,6 +441,16 @@ pub async fn dispatch(
             Value::Null
         }
 
+        // ---- Settings: default file filter --------------------------------
+        "get_default_file_filter" => to_val(svc.settings.default_file_filter())?,
+        // Announced by the service's notice once stored, as `set_appearance`.
+        "set_default_file_filter" => {
+            let a: FileFilterArg = parse(args)?;
+            svc.set_default_file_filter(a.filter)
+                .map_err(|e| e.to_string())?;
+            Value::Null
+        }
+
         // ---- Settings: commit history ------------------------------------
         "get_commit_history_enabled" => to_val(svc.settings.commit_history_enabled())?,
         "set_commit_history_enabled" => {
@@ -686,6 +696,12 @@ struct AppearanceArg {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct FileFilterArg {
+    filter: FileFilter,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PrContentLoadingArg {
     preference: openspec_app::PrContentPreference,
     enabled: bool,
@@ -918,6 +934,58 @@ mod tests {
             "the getter reads back what was stored"
         );
         assert!(notices.try_recv().is_err(), "and a read announces nothing");
+    }
+
+    #[tokio::test]
+    async fn default_file_filter_commands_store_and_raise_the_service_notice() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let (tx, mut rx) = broadcast::channel(8);
+        let mut notices = svc.subscribe_notices();
+
+        let initial = dispatch(&svc, &tx, "get_default_file_filter", json!({}))
+            .await
+            .expect("get_default_file_filter should succeed");
+        assert_eq!(initial, json!("all"));
+        assert!(notices.try_recv().is_err(), "a read announces nothing");
+
+        dispatch(
+            &svc,
+            &tx,
+            "set_default_file_filter",
+            json!({ "filter": "unreviewed" }),
+        )
+        .await
+        .expect("set_default_file_filter should succeed");
+
+        let notice = notices.try_recv().expect("the service announced it");
+        assert_eq!(
+            notice_envelope(&notice),
+            (
+                openspec_app::events::EVENT_DEFAULT_FILE_FILTER_CHANGED,
+                json!("unreviewed")
+            )
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "nothing on this transport's channel"
+        );
+        let read = dispatch(&svc, &tx, "get_default_file_filter", json!({}))
+            .await
+            .expect("get_default_file_filter should succeed");
+        assert_eq!(
+            read,
+            json!("unreviewed"),
+            "the getter reads back what was stored"
+        );
+
+        assert!(
+            dispatch(&svc, &tx, "set_default_file_filter", json!({}))
+                .await
+                .is_err(),
+            "a write without a filter is refused"
+        );
+        assert!(notices.try_recv().is_err(), "and announces nothing");
     }
 
     #[tokio::test]

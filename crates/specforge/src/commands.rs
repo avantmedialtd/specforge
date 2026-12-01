@@ -17,11 +17,11 @@ use openspec_app::review_actions::{
 };
 use openspec_app::{
     AppService, Appearance, ArtifactRead, BitbucketConfigView, BitbucketPullRequestsState,
-    ChatGptQuotaState, ClaudeQuotaState, DocumentWidth, GithubConfigView, GithubPullRequestsState,
-    IdentityInfo, ImageVersions, LinkResolution, PrContentLoading, PrContentPreference,
-    PullRequestContentImageOutcome, PullRequestDetailOutcome, PullRequestFileOutcome,
-    PullRequestImageOutcome, PullRequestLinks, PullRequestReference, ReviewProgress,
-    ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
+    ChatGptQuotaState, ClaudeQuotaState, DocumentWidth, FileFilter, GithubConfigView,
+    GithubPullRequestsState, IdentityInfo, ImageVersions, LinkResolution, PrContentLoading,
+    PrContentPreference, PullRequestContentImageOutcome, PullRequestDetailOutcome,
+    PullRequestFileOutcome, PullRequestImageOutcome, PullRequestLinks, PullRequestReference,
+    ReviewProgress, ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
 };
 use openspec_app::{FileGroupsOutcome, ReviewFileGroup, ReviewFileGroups};
 use openspec_core::{
@@ -603,6 +603,25 @@ pub fn get_appearance(settings: State<'_, SharedSettings>) -> Result<Appearance,
 #[tauri::command]
 pub fn set_appearance(appearance: Appearance, svc: State<'_, AppService>) -> Result<(), String> {
     svc.set_appearance(appearance).map_err(|e| e.to_string())
+}
+
+/// The filter a pull request's Files tab starts on (`pr-review-workspace`: *A
+/// Default File Filter*). Granted to the main and pull-request windows.
+#[tauri::command]
+pub fn get_default_file_filter(settings: State<'_, SharedSettings>) -> Result<FileFilter, String> {
+    Ok(settings.default_file_filter())
+}
+
+/// Persist the default file filter. Announced, as [`set_appearance`] is, by
+/// the service's `default-file-filter-changed` notice once stored, so every
+/// window and every served tab hears it. Main window only.
+#[tauri::command]
+pub fn set_default_file_filter(
+    filter: FileFilter,
+    svc: State<'_, AppService>,
+) -> Result<(), String> {
+    svc.set_default_file_filter(filter)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

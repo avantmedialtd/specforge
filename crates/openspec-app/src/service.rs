@@ -58,7 +58,7 @@ use crate::review_groups::{self, FileGroupsOutcome, ReviewFileGroup};
 use crate::review_progress::{self, Lists, ReviewProgress, ReviewProgressStore, ReviewWrite};
 use crate::review_skip::{ReviewSkipPatterns, SkipPatternsOutcome, SkipRule};
 use crate::settings::{
-    Appearance, PrContentLoading, PrContentPreference, SettingsLoad, SettingsStore,
+    Appearance, FileFilter, PrContentLoading, PrContentPreference, SettingsLoad, SettingsStore,
 };
 use openspec_core::config_file::preserve_corrupt_config;
 
@@ -5271,6 +5271,16 @@ impl AppService {
     pub fn set_appearance(&self, appearance: Appearance) -> std::io::Result<()> {
         self.settings.set_appearance(appearance)?;
         self.notify(ServiceNotice::AppearanceChanged(appearance));
+        Ok(())
+    }
+
+    /// Stores the default file filter and announces it, once stored, to every
+    /// window and every served tab, as [`Self::set_appearance`] does
+    /// (`pr-review-workspace`: *A Default File Filter*). A filter that cannot
+    /// be saved does not change and nothing is announced.
+    pub fn set_default_file_filter(&self, filter: FileFilter) -> std::io::Result<()> {
+        self.settings.set_default_file_filter(filter)?;
+        self.notify(ServiceNotice::DefaultFileFilterChanged(filter));
         Ok(())
     }
 
@@ -10814,6 +10824,38 @@ mod tests {
                 io,
             )
             .await
+        }
+
+        #[tokio::test]
+        async fn default_file_filter_notifies_only_after_it_is_stored() {
+            let cfg = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().into());
+            let mut notices = svc.subscribe_notices();
+            assert_eq!(svc.settings.default_file_filter(), FileFilter::All);
+
+            svc.set_default_file_filter(FileFilter::Discussion).unwrap();
+            assert_eq!(
+                heard(&mut notices),
+                [ServiceNotice::DefaultFileFilterChanged(
+                    FileFilter::Discussion
+                )]
+            );
+            assert_eq!(svc.settings.default_file_filter(), FileFilter::Discussion);
+            assert_eq!(
+                AppService::bootstrap(cfg.path().into())
+                    .settings
+                    .default_file_filter(),
+                FileFilter::Discussion,
+                "stored, not only held"
+            );
+
+            std::fs::write(cfg.path().join("settings.json"), b"damaged now").unwrap();
+            assert!(svc.set_default_file_filter(FileFilter::Skipped).is_err());
+            assert!(
+                heard(&mut notices).is_empty(),
+                "a failed store announces nothing"
+            );
+            assert_eq!(svc.settings.default_file_filter(), FileFilter::Discussion);
         }
 
         #[tokio::test]

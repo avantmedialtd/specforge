@@ -116,7 +116,7 @@ use openspec_app::review_progress::{FileReviewProgress, FileReviewState, ReviewP
 use openspec_app::review_skip::{PatternError, ReviewSkipPatterns, SkipPatternsOutcome};
 use openspec_app::service::{ArtifactRead, IdentityInfo};
 use openspec_app::settings::{
-    Appearance, BitbucketConfigView, ColorScheme, DocumentWidth, GithubConfigView,
+    Appearance, BitbucketConfigView, ColorScheme, DocumentWidth, FileFilter, GithubConfigView,
     PrContentLoading, PrContentPreference, StoredCredentialSource, TailscaleConfig, Theme,
     WebServerConfig,
 };
@@ -227,6 +227,26 @@ fn pr_content_loading_matches_its_typescript_mirror() {
         );
     }
     assert!(serde_json::from_value::<PrContentPreference>(serde_json::json!("other")).is_err());
+}
+
+/// `FileFilter` is `src/types.ts`'s `FileFilter` union, value for value: the
+/// navigator's own filter names. A string enum, so the underscore walker
+/// cannot see it; asserted by exact wire value instead.
+#[test]
+fn file_filter_matches_its_typescript_mirror() {
+    for (filter, name) in [
+        (FileFilter::All, "all"),
+        (FileFilter::Unreviewed, "unreviewed"),
+        (FileFilter::Changed, "changed"),
+        (FileFilter::Discussion, "discussion"),
+        (FileFilter::Skipped, "skipped"),
+    ] {
+        assert_eq!(serde_json::to_value(filter).unwrap(), name);
+        assert_eq!(
+            serde_json::from_value::<FileFilter>(serde_json::json!(name)).unwrap(),
+            filter
+        );
+    }
 }
 
 // ---------------------------------------------------------------- the walker

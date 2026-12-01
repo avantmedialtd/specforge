@@ -22,6 +22,7 @@ import type {
     ChangeInstance,
     DiffFile,
     DraftItem,
+    FileFilter,
     FileReviewProgress,
     Hunk,
     Line,
@@ -654,12 +655,17 @@ async function mountFiles(
         /// What a progress read after a mark answers, in place of the
         /// progress the view was rendered with.
         reloadProgress?: () => Promise<ReviewProgress | null>
+        /// The stored default file filter the view passes down.
+        defaultFilter?: FileFilter
     } = {},
 ) {
     const container = dom.document.createElement("div")
     const root = createRoot(container as unknown as Element)
     let currentEditor = editor
+    let currentDefault = options.defaultFilter
+    let last = { detail, progress }
     const view = (nextDetail: PullRequestDetail, nextProgress: ReviewProgress | null) => {
+        last = { detail: nextDetail, progress: nextProgress }
         const files = (
             <PullRequestFiles
                 detail={nextDetail}
@@ -668,6 +674,7 @@ async function mountFiles(
                 reloadProgress={options.reloadProgress ?? (() => Promise.resolve(nextProgress))}
                 onFileRefused={onFileRefused}
                 initialPath={options.initialPath}
+                defaultFilter={currentDefault}
                 jump={options.jump}
                 onJumpFinished={options.onJumpFinished}
             />
@@ -691,6 +698,12 @@ async function mountFiles(
         async setEditor(next: ReviewDraftEditor) {
             currentEditor = next
             await act(async () => root.render(view(detail, progress)))
+        },
+        /// Renders the last detail and progress under another stored default,
+        /// as its notice would.
+        async setDefault(next: FileFilter) {
+            currentDefault = next
+            await act(async () => root.render(view(last.detail, last.progress)))
         },
         async unmount() {
             await act(async () => root.unmount())
@@ -1217,6 +1230,79 @@ describe("review threads render where their line is", () => {
         } finally {
             await mounted.unmount()
         }
+    })
+
+    describe("the default file filter", () => {
+        // src/a.ts is viewed with a thread; src/b.ts is unreviewed.
+        const detail = detailWith([thread("one")])
+        const progress = progressFor(detail.files.map((file) => file.newPath === "src/a.ts"
+            ? { ...viewedHunk(file.newPath), state: "viewed" as const }
+            : { ...viewedHunk(file.newPath!), state: "unviewed" as const, hunks: [false] }))
+        const shown = (mounted: { container: FakeElement }) => {
+            const controls = byClass(mounted.container, "pr-file-controls")[0]
+            return {
+                filter: reactProps(controls.findAll("select")[0]).value,
+                matches: byClass(controls, "pr-file-matches")[0].getAttribute("title"),
+                clear: controls.findAll("button").find((button) => button.textContent === "Clear filters"),
+            }
+        }
+        const pick = async (mounted: { container: FakeElement }, value: string) => {
+            const select = byClass(mounted.container, "pr-file-controls")[0].findAll("select")[0]
+            await act(async () => {
+                ;(reactProps(select).onChange as (event: unknown) => void)({ currentTarget: { value } })
+            })
+        }
+
+        test("Files starts on the default, keeping the saved place selected", async () => {
+            const mounted = await mountFiles(detail, progress, null, () => {}, {
+                defaultFilter: "unreviewed", initialPath: "src/a.ts",
+            })
+            try {
+                expect(shown(mounted).filter).toBe("unreviewed")
+                expect(shown(mounted).matches).toBe("1 matching file")
+                expect(shown(mounted).clear).toBeDefined()
+                expect(sectionOf(mounted.container, "src/a.ts").getAttribute("hidden")).toBeNull()
+                expect(sectionOf(mounted.container, "src/b.ts").getAttribute("hidden")).not.toBeNull()
+            } finally { await mounted.unmount() }
+        })
+
+        test("an untouched view follows a new default without moving the selection", async () => {
+            const mounted = await mountFiles(detail, progress, null, () => {}, { initialPath: "src/a.ts" })
+            try {
+                expect(shown(mounted).filter).toBe("all")
+                await mounted.setDefault("discussion")
+                expect(shown(mounted).filter).toBe("discussion")
+                expect(shown(mounted).matches).toBe("1 matching file")
+                expect(sectionOf(mounted.container, "src/a.ts").getAttribute("hidden")).toBeNull()
+            } finally { await mounted.unmount() }
+        })
+
+        test("the reader's pick holds against a later default, and Clear filters picks All", async () => {
+            const mounted = await mountFiles(detail, progress, null, () => {}, { defaultFilter: "unreviewed" })
+            try {
+                await pick(mounted, "discussion")
+                await mounted.setDefault("skipped")
+                expect(shown(mounted).filter).toBe("discussion")
+                await press(shown(mounted).clear!)
+                expect(shown(mounted).filter).toBe("all")
+                expect(shown(mounted).matches).toBe("2 matching files")
+                await mounted.setDefault("unreviewed")
+                expect(shown(mounted).filter).toBe("all")
+                expect(shown(mounted).clear).toBeUndefined()
+            } finally { await mounted.unmount() }
+        })
+
+        test("a progress default lists as All until progress is known, offering nothing to clear", async () => {
+            const mounted = await mountFiles(detail, null, null, () => {}, { defaultFilter: "unreviewed" })
+            try {
+                expect(shown(mounted).filter).toBe("all")
+                expect(shown(mounted).matches).toBe("2 matching files")
+                expect(shown(mounted).clear).toBeUndefined()
+                await mounted.rerender(detail, progress)
+                expect(shown(mounted).filter).toBe("unreviewed")
+                expect(shown(mounted).matches).toBe("1 matching file")
+            } finally { await mounted.unmount() }
+        })
     })
 
     test("missing and stale progress keep honest icons, usable non-progress filters and an explained Next", async () => {

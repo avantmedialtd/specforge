@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use crate::pull_request_detail::PullRequestReference;
 use crate::review_actions::ActionInvalidation;
-use crate::settings::{Appearance, PrContentLoading};
+use crate::settings::{Appearance, FileFilter, PrContentLoading};
 
 /// Emitted whenever a debounced batch of filesystem events caused the cache for
 /// a workspace to be refreshed.
@@ -178,6 +178,11 @@ pub const EVENT_APPEARANCE_CHANGED: &str = "appearance-changed";
 /// The effective loading pair after a successful stored preference update.
 /// Service-owned so desktop and served clients hear the same update.
 pub const EVENT_PR_CONTENT_LOADING_CHANGED: &str = "pr-content-loading-changed";
+/// The default file filter after a successful store, carrying the bare filter
+/// (`pr-review-workspace`: *A Default File Filter*). A [`ServiceNotice`] for
+/// the reason [`EVENT_APPEARANCE_CHANGED`] gives: a filter chosen in a served
+/// tab must reach every desktop window's open pull request, and the reverse.
+pub const EVENT_DEFAULT_FILE_FILTER_CHANGED: &str = "default-file-filter-changed";
 
 /// Which pull-request provider a row, a snapshot or a notice belongs to. The
 /// two providers are independent twins (`github-pull-requests`: *Opt-in GitHub
@@ -212,6 +217,8 @@ pub enum ServiceNotice {
     /// The appearance — theme and scheme together — was stored.
     AppearanceChanged(Appearance),
     PrContentLoadingChanged(PrContentLoading),
+    /// The default file filter was stored.
+    DefaultFileFilterChanged(FileFilter),
 }
 
 /// The payload of [`EVENT_REVIEW_SKIP_PATTERNS_CHANGED`]: the skip patterns now
@@ -322,6 +329,9 @@ pub fn notice_envelope(notice: &ServiceNotice) -> (&'static str, Value) {
         }
         ServiceNotice::PrContentLoadingChanged(preferences) => {
             (EVENT_PR_CONTENT_LOADING_CHANGED, to_value(preferences))
+        }
+        ServiceNotice::DefaultFileFilterChanged(filter) => {
+            (EVENT_DEFAULT_FILE_FILTER_CHANGED, to_value(filter))
         }
     }
 }
@@ -604,6 +614,7 @@ mod tests {
             }),
             ServiceNotice::AppearanceChanged(Appearance::default()),
             ServiceNotice::PrContentLoadingChanged(PrContentLoading::default()),
+            ServiceNotice::DefaultFileFilterChanged(FileFilter::default()),
         ] {
             assert_ne!(notice_envelope(&notice).0, EVENT_REVIEW_ACTION_CHANGED);
         }
@@ -759,6 +770,26 @@ mod tests {
             payload,
             serde_json::json!({"autoShowImages": true, "autoLoadLargeDiffs": false})
         );
+    }
+
+    /// The literal `src/types.ts` mirrors, carrying the bare wire name of the
+    /// filter, and no other event's name.
+    #[test]
+    fn default_file_filter_notice_carries_the_bare_filter() {
+        let (name, payload) = notice_envelope(&ServiceNotice::DefaultFileFilterChanged(
+            FileFilter::Unreviewed,
+        ));
+        assert_eq!(name, "default-file-filter-changed");
+        assert_eq!(payload, serde_json::json!("unreviewed"));
+        assert!(!CACHE_EVENT_NAMES.contains(&name));
+        for other in [
+            EVENT_PR_CONTENT_LOADING_CHANGED,
+            EVENT_APPEARANCE_CHANGED,
+            EVENT_REVIEW_PROGRESS_CHANGED,
+            EVENT_DOCUMENT_WIDTH_CHANGED,
+        ] {
+            assert_ne!(name, other);
+        }
     }
 
     /// The skip patterns' event is the literal `src/types.ts` mirrors by hand,

@@ -689,6 +689,8 @@ export const EVENT_PULL_REQUEST_PROVIDER_CHANGED = "pull-request-provider-change
 export const EVENT_APPEARANCE_CHANGED = "appearance-changed"
 /// Service notice carrying only the effective `PrContentLoading` pair.
 export const EVENT_PR_CONTENT_LOADING_CHANGED = "pr-content-loading-changed"
+/// Service notice carrying the bare `FileFilter` just stored as the default.
+export const EVENT_DEFAULT_FILE_FILTER_CHANGED = "default-file-filter-changed"
 /// The review skip patterns were stored, the empty list included; carries
 /// `ReviewSkipPatternsChangedPayload`. Every pull-request view reads its review
 /// progress again, and an open Settings view shows the list. A direct emit on
@@ -850,6 +852,11 @@ export interface PrContentLoading {
 
 /// A transaction changes one preference without replacing its neighbour.
 export type PrContentPreference = "autoShowImages" | "autoLoadLargeDiffs"
+
+/// A pull request's Files navigator filter, and the stored default it starts
+/// on (`FileFilter` in `crates/openspec-app/src/settings.rs`; `wire_shape.rs`
+/// pins each value).
+export type FileFilter = "all" | "unreviewed" | "changed" | "discussion" | "skipped"
 
 // Opt-in BitBucket and GitHub pull requests (mirrors
 // `openspec_app::settings`'s `BitbucketConfigView` / `GithubConfigView`,

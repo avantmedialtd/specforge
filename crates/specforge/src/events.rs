@@ -296,6 +296,7 @@ mod tests {
             }),
             ServiceNotice::AppearanceChanged(openspec_app::Appearance::default()),
             ServiceNotice::PrContentLoadingChanged(openspec_app::PrContentLoading::default()),
+            ServiceNotice::DefaultFileFilterChanged(openspec_app::FileFilter::default()),
         ];
         for notice in &notices {
             assert_ne!(

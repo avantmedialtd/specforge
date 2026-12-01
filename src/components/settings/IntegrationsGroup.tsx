@@ -65,6 +65,8 @@ import {
 import { useSettingSwitch } from "./useSettingSwitch"
 import { Switch } from "./Switch"
 import { usePrContentLoading } from "../../hooks/usePrContentLoading"
+import { useDefaultFileFilter } from "../../hooks/useDefaultFileFilter"
+import { FILE_FILTERS, normalizeFileFilter } from "../../pullRequestWorkspace"
 
 /// Where a BitBucket API token is created.
 const BITBUCKET_TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens"
@@ -116,7 +118,7 @@ export function IntegrationsGroup({ desktop }: IntegrationsGroupProps) {
                 <h3 className="settings-subheading">Pull requests</h3>
                 <GithubCard provider={github} desktop={desktop} />
                 <BitbucketCard provider={bitbucket} desktop={desktop} />
-                {anyOn && <><PrContentLoadingRows /><SkipPatternsRow /><FileGroupsRow /></>}
+                {anyOn && <><PrContentLoadingRows /><DefaultFileFilterRow /><SkipPatternsRow /><FileGroupsRow /></>}
             </section>
             <section className="settings-section">
                 <h3 className="settings-subheading">Usage</h3>
@@ -163,6 +165,35 @@ function PrContentLoadingRows() {
                 onChange={enabled => { void choose("autoLoadLargeDiffs", enabled) }} />}
         />
     </>
+}
+
+/// The filter a pull request's Files tab starts on (`settings-view`: *The
+/// Default File Filter Row*): a choice that persists on change, unavailable
+/// until the stored value is read, showing the pick while it saves and the
+/// stored value again if the save fails.
+function DefaultFileFilterRow() {
+    const { shown, saving, error, saveError, choose } = useDefaultFileFilter()
+    return (
+        <SettingsRow
+            title="Default file filter"
+            controlId="settings-default-file-filter"
+            description="Which files a pull request's Files tab lists when it opens. Picking another filter there changes that pull request only."
+            error={saveError ?? error}
+            control={
+                <select
+                    id="settings-default-file-filter"
+                    className="settings-text-input"
+                    value={shown ?? "all"}
+                    disabled={shown === null || saving}
+                    onChange={(event) => { void choose(normalizeFileFilter(event.currentTarget.value)) }}
+                >
+                    {FILE_FILTERS.map((filter) => (
+                        <option key={filter.value} value={filter.value}>{filter.label}</option>
+                    ))}
+                </select>
+            }
+        />
+    )
 }
 
 /// A switch for a card whose writes go through the provider configuration

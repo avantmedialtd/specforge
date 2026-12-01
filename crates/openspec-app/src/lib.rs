@@ -92,7 +92,7 @@ pub use service::{
 };
 pub use settings::{
     AppSettings, Appearance, BitbucketConfig, BitbucketConfigView, ColorScheme, DocumentWidth,
-    GithubConfig, GithubConfigView, PrContentLoading, PrContentPreference,
+    FileFilter, GithubConfig, GithubConfigView, PrContentLoading, PrContentPreference,
     PullRequestWindowGeometry, ReaderWindowGeometry, SettingsStore, StoredCredentialSource,
     TailscaleConfig, Theme, WebServerConfig, PULL_REQUEST_WINDOW_MIN_HEIGHT,
     PULL_REQUEST_WINDOW_MIN_WIDTH,

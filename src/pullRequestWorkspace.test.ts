@@ -2,7 +2,17 @@ import { describe, expect, test } from "bun:test"
 import {
     reviewShortcut, checkSummary, groupedChecks, nextCandidate, orderedReviewThreads, progressFilter,
     fileTabStatus, readWorkspace, restoredOffset, reviewFileList, workspaceKey, workspaceScrollPort, writeWorkspace, WORKSPACE_TABS,
+    FILE_FILTERS, normalizeFileFilter,
 } from "./pullRequestWorkspace"
+
+test("a filter read off the wire is one this build offers, else All", () => {
+    for (const { value } of FILE_FILTERS) { expect(normalizeFileFilter(value)).toBe(value) }
+    for (const other of ["flagged", "", "ALL", 3, null, undefined, { value: "unreviewed" }]) {
+        expect(normalizeFileFilter(other)).toBe("all")
+    }
+    expect(FILE_FILTERS.map((filter) => filter.value))
+        .toEqual(["all", "unreviewed", "changed", "discussion", "skipped"])
+})
 import type {
     DiffFile, PullRequestCheck, PullRequestReference, ReviewProgress, ReviewThread,
 } from "./types"

@@ -1,5 +1,5 @@
 import type {
-    DiffFile, FileReviewState, PullRequestCheck, PullRequestDetail, PullRequestReference,
+    DiffFile, FileFilter, FileReviewState, PullRequestCheck, PullRequestDetail, PullRequestReference,
     ReviewProgress, ReviewThread,
 } from "./types"
 import { fileKey, type NavigatorReviewBadge } from "./diffFiles"
@@ -110,14 +110,22 @@ export function workspaceScrollPort(element: HTMLElement | null): HTMLElement | 
     return null
 }
 
-export const FILE_FILTERS = [
+/// The navigator's filters in the order they are offered, the Files tab's and
+/// the Settings default's alike. The values are the stored default's wire
+/// names (`FileFilter` in `src/types.ts`).
+export const FILE_FILTERS: readonly { readonly value: FileFilter; readonly label: string }[] = [
     { value: "all", label: "All" },
     { value: "unreviewed", label: "Unreviewed" },
     { value: "changed", label: "Changed since review" },
     { value: "discussion", label: "Has discussion" },
     { value: "skipped", label: "Skipped" },
-] as const
-export type FileFilter = (typeof FILE_FILTERS)[number]["value"]
+]
+export type { FileFilter }
+/// A filter read off the wire: anything this build does not offer is All,
+/// as the service reads an unknown stored value.
+export function normalizeFileFilter(value: unknown): FileFilter {
+    return FILE_FILTERS.find((filter) => filter.value === value)?.value ?? "all"
+}
 export const REVIEW_LABELS: Record<FileReviewState, string> = {
     viewed: "Viewed", changedSinceViewed: "Changed since review",
     partlyViewed: "Partly viewed", skipped: "Skipped", unviewed: "Unreviewed",

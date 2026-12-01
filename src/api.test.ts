@@ -38,7 +38,7 @@ import {
 import { shortHash } from "./routing/slug"
 import {
     apiDiagnostic, getPrContentLoading, setPrContentLoading, getPullRequestContentImage,
-    onPrContentLoadingChanged,
+    onPrContentLoadingChanged, getDefaultFileFilter, setDefaultFileFilter, onDefaultFileFilterChanged,
 } from "./api"
 import { installFakeTransport, FakeEventSource } from "./testing/fakeTransport"
 import type { Appearance, DraftItemInput, PullRequestReference } from "./types"
@@ -76,6 +76,30 @@ describe("PR content loading transport contract and privacy", () => {
             unlisten = await onPrContentLoadingChanged(p => heard.push(p))
             FakeEventSource.current!.emit("pr-content-loading-changed", pair)
             expect(heard).toEqual([pair])
+        } finally {
+            unlisten?.()
+            transport.uninstall()
+        }
+    })
+
+    test("the default file filter reads, writes under `filter` and is heard as a bare value", async () => {
+        const args: unknown[] = []
+        const transport = installFakeTransport((command, arguments_) => {
+            args.push([command, arguments_])
+            return command === "get_default_file_filter" ? "unreviewed" : null
+        })
+        let unlisten: (() => void) | undefined
+        try {
+            expect(await getDefaultFileFilter()).toBe("unreviewed")
+            await setDefaultFileFilter("skipped")
+            expect(args).toEqual([
+                ["get_default_file_filter", {}],
+                ["set_default_file_filter", { filter: "skipped" }],
+            ])
+            const heard: unknown[] = []
+            unlisten = await onDefaultFileFilterChanged((filter) => heard.push(filter))
+            FakeEventSource.current!.emit("default-file-filter-changed", "discussion")
+            expect(heard).toEqual(["discussion"])
         } finally {
             unlisten?.()
             transport.uninstall()

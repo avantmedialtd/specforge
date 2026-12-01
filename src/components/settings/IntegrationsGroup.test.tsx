@@ -251,6 +251,67 @@ describe("automatic PR loading settings", () => {
     })
 })
 
+describe("the default file filter", () => {
+    const selectOf = (container: FakeElement) =>
+        container.findAll("select").find((select) => select.getAttribute("id") === "settings-default-file-filter")
+
+    for (const desktop of [false, true]) {
+        test(`sits after the loading switches and before the skip patterns while a provider is on (${desktop ? "desktop" : "web"})`, async () => {
+            for (const [githubOn, bitbucketOn] of [[false, false], [true, false], [false, true]]) {
+                const transport = (desktop ? installDesktop : installBrowser)({
+                    ...baseAnswers(() => githubConfig({ enabled: githubOn }), () => bitbucketConfig({ enabled: bitbucketOn })),
+                    get_pr_content_loading: () => ({ autoShowImages: false, autoLoadLargeDiffs: false }),
+                    get_default_file_filter: () => "unreviewed",
+                })
+                const mounted = await mount(desktop)
+                try {
+                    const select = selectOf(mounted.container)
+                    expect(!!select).toBe(githubOn || bitbucketOn)
+                    if (select) {
+                        const text = mounted.container.textContent
+                        expect(text.indexOf("Automatically load large diffs")).toBeLessThan(text.indexOf("Default file filter"))
+                        expect(text.indexOf("Default file filter")).toBeLessThan(text.indexOf("Skip in review"))
+                        expect(reactProps(select).value).toBe("unreviewed")
+                        expect(reactProps(select).disabled).toBe(false)
+                        expect(select.findAll("option").map((option) => option.textContent)).toEqual([
+                            "All", "Unreviewed", "Changed since review", "Has discussion", "Skipped",
+                        ])
+                    }
+                } finally { await mounted.unmount(); transport.uninstall() }
+            }
+        })
+    }
+
+    test("a choice is stored at once, and a failed save stays on its row showing the stored filter", async () => {
+        let stored = "all"
+        let fail = false
+        const transport = installBrowser({
+            ...baseAnswers(() => githubConfig({ enabled: true }), () => bitbucketConfig()),
+            get_pr_content_loading: () => ({ autoShowImages: false, autoLoadLargeDiffs: false }),
+            get_default_file_filter: () => stored,
+            set_default_file_filter: (args) => {
+                if (fail) { throw new Error("disk unavailable") }
+                stored = args.filter as string
+                return null
+            },
+        })
+        const mounted = await mount(false)
+        try {
+            await fire(selectOf(mounted.container)!, "onChange", { currentTarget: { value: "discussion" } })
+            await settle(1)
+            expect(transport.calls("set_default_file_filter").map((call) => call.args)).toEqual([{ filter: "discussion" }])
+            expect(reactProps(selectOf(mounted.container)!).value).toBe("discussion")
+            expect(mounted.container.textContent).not.toContain("Couldn't save this setting.")
+            fail = true
+            await fire(selectOf(mounted.container)!, "onChange", { currentTarget: { value: "skipped" } })
+            await settle(1)
+            expect(stored).toBe("discussion")
+            expect(reactProps(selectOf(mounted.container)!).value).toBe("discussion")
+            expect(mounted.container.textContent).toContain("Couldn't save this setting.")
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+})
+
 describe("the review file groups", () => {
     test("show each repository's groups and stored errors, and remove by sending its whole list", async () => {
         let groups = [

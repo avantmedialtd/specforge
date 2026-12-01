@@ -160,6 +160,12 @@ pub struct AppSettings {
     /// invalidating unrelated identity, credential and review configuration.
     #[serde(default)]
     pub pr_content_loading: PrContentLoading,
+    /// The filter every pull request's Files navigator starts on
+    /// (`pr-review-workspace`: *A Default File Filter*). An absent key — every
+    /// file written before the setting existed — reads as All, so upgrading
+    /// lists every file as before.
+    #[serde(default)]
+    pub default_file_filter: FileFilter,
 }
 
 /// The two application-wide automatic PR loading preferences. Neither a stale
@@ -189,6 +195,46 @@ impl<'de> Deserialize<'de> for PrContentLoading {
 pub enum PrContentPreference {
     AutoShowImages,
     AutoLoadLargeDiffs,
+}
+
+/// The filter a pull request's Files navigator starts on, until the reader
+/// picks one in that view (`pr-review-workspace`: *A Default File Filter*).
+/// The wire names are the navigator's own filter values.
+///
+/// [`Deserialize`] is hand-written for the reason [`DocumentWidth`] gives: an
+/// unrecognised value — a filter a newer version added, a hand edit, or a value
+/// that is not a string at all — lands on All instead of failing the whole
+/// settings file. As there, the tolerance is read-side only: the next write
+/// replaces the unknown value with All.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileFilter {
+    /// Every file: what the navigator showed before the setting existed.
+    #[default]
+    All,
+    /// Included files not viewed at the current patch.
+    Unreviewed,
+    /// Files changed since the reader marked them viewed.
+    Changed,
+    /// Files with a listed review thread.
+    Discussion,
+    /// Files the skip patterns leave out of review.
+    Skipped,
+}
+
+impl<'de> Deserialize<'de> for FileFilter {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Any JSON value is accepted and anything unrecognised becomes All;
+        // see `DocumentWidth` for why this cannot be an error.
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("unreviewed") => Self::Unreviewed,
+            Some("changed") => Self::Changed,
+            Some("discussion") => Self::Discussion,
+            Some("skipped") => Self::Skipped,
+            _ => Self::All,
+        })
+    }
 }
 
 /// The reading width of the markdown content column, as a rung on a fixed
@@ -730,6 +776,7 @@ impl Default for AppSettings {
             review_skip_patterns: Vec::new(),
             review_file_groups: BTreeMap::new(),
             pr_content_loading: PrContentLoading::default(),
+            default_file_filter: FileFilter::default(),
         }
     }
 }
@@ -1087,6 +1134,20 @@ impl SettingsStore {
                 }
             }
             settings.pr_content_loading
+        })
+    }
+
+    /// The filter every pull request's Files navigator starts on.
+    pub fn default_file_filter(&self) -> FileFilter {
+        self.settings.lock().unwrap().default_file_filter
+    }
+
+    /// Record the default file filter. Nothing to clamp: an unrecognised
+    /// value has already become All at deserialization. Announcing the change
+    /// is the service's job (`AppService::set_default_file_filter`).
+    pub fn set_default_file_filter(&self, value: FileFilter) -> io::Result<()> {
+        self.update(|settings| {
+            settings.default_file_filter = value;
         })
     }
 
@@ -2383,6 +2444,95 @@ mod tests {
         assert!(
             !raw.contains("ultrawide"),
             "and the original value is gone: {raw}"
+        );
+    }
+
+    #[test]
+    fn default_file_filter_defaults_to_all() {
+        assert_eq!(FileFilter::default(), FileFilter::All);
+        assert_eq!(AppSettings::default().default_file_filter, FileFilter::All);
+    }
+
+    #[test]
+    fn default_file_filter_round_trips_through_disk_and_keeps_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let store = SettingsStore::load(path.clone());
+        store.set_document_width(DocumentWidth::Wide).unwrap();
+        assert_eq!(store.default_file_filter(), FileFilter::All);
+
+        store
+            .set_default_file_filter(FileFilter::Unreviewed)
+            .unwrap();
+        assert_eq!(store.default_file_filter(), FileFilter::Unreviewed);
+
+        let reloaded = SettingsStore::load(path);
+        assert_eq!(reloaded.default_file_filter(), FileFilter::Unreviewed);
+        assert_eq!(reloaded.document_width(), DocumentWidth::Wide);
+    }
+
+    /// Every filter survives the round trip under the name the navigator
+    /// uses; a typo on either side would otherwise land silently on All.
+    #[test]
+    fn every_file_filter_round_trips_under_its_wire_name() {
+        for (filter, wire) in [
+            (FileFilter::All, "all"),
+            (FileFilter::Unreviewed, "unreviewed"),
+            (FileFilter::Changed, "changed"),
+            (FileFilter::Discussion, "discussion"),
+            (FileFilter::Skipped, "skipped"),
+        ] {
+            let json = serde_json::to_string(&filter).unwrap();
+            assert_eq!(
+                json,
+                format!("\"{wire}\""),
+                "{filter:?} serializes to {wire}"
+            );
+            assert_eq!(
+                serde_json::from_str::<FileFilter>(&json).unwrap(),
+                filter,
+                "{wire} deserializes back to {filter:?}"
+            );
+        }
+    }
+
+    /// An unknown filter, or a value that is not a string, must not cost the
+    /// rest of the file (see `DocumentWidth`); and a file without the key reads
+    /// as All.
+    #[test]
+    fn unrecognised_default_file_filter_loads_as_all_and_keeps_its_neighbours() {
+        for stored in [r#""flagged""#, "3", "null", r#"{"name":"unreviewed"}"#] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(
+                &path,
+                format!(
+                    r#"{{
+                        "notificationsEnabled": false,
+                        "defaultFileFilter": {stored},
+                        "documentWidth": "full",
+                        "identity": {{ "displayName": "Ada" }}
+                    }}"#
+                ),
+            )
+            .unwrap();
+
+            let settings = SettingsStore::load(path).snapshot();
+
+            assert_eq!(settings.default_file_filter, FileFilter::All, "{stored}");
+            assert!(
+                !settings.notifications_enabled,
+                "notifications kept: {stored}"
+            );
+            assert_eq!(settings.document_width, DocumentWidth::Full, "{stored}");
+            assert_eq!(settings.identity.display_name.as_deref(), Some("Ada"));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"notificationsEnabled": false}"#).unwrap();
+        assert_eq!(
+            SettingsStore::load(path).default_file_filter(),
+            FileFilter::All
         );
     }
 

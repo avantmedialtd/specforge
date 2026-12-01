@@ -332,12 +332,13 @@ mod tests {
     /// detail/file/image reads, local review-progress operations, its checked
     /// link and zoom-window operations, its remembered-size setter, and the
     /// desktop review actions (`pull-request-actions`: *Application Commands
-    /// Are Granted Per Window Kind*), and the stored appearance it paints in
-    /// (`theme-system`: *The Appearance Persists and Reaches Every Window*). It
-    /// never calls the pop-out command — the window is already detached — nor
-    /// any settings writer, provider-writer, document-read or reader-window
-    /// command.
-    const PULL_REQUEST_COMMANDS: [&str; 31] = [
+    /// Are Granted Per Window Kind*), the stored appearance it paints in
+    /// (`theme-system`: *The Appearance Persists and Reaches Every Window*),
+    /// and the default file filter its Files tab starts on
+    /// (`pr-review-workspace`: *A Default File Filter*). It never calls the
+    /// pop-out command — the window is already detached — nor any settings
+    /// writer, provider-writer, document-read or reader-window command.
+    const PULL_REQUEST_COMMANDS: [&str; 32] = [
         "abandon_review_operation",
         "act_on_pull_request",
         "create_review_draft",
@@ -345,6 +346,7 @@ mod tests {
         "get_appearance",
         "get_bitbucket_config",
         "get_bitbucket_pull_requests",
+        "get_default_file_filter",
         "get_document_width",
         "get_github_config",
         "get_github_pull_requests",
@@ -463,10 +465,10 @@ mod tests {
 
         assert_eq!(
             handlers.len(),
-            97,
+            99,
             "the 81 handlers that predate the capability and outlived the pull-request panels, \
              its nine review-action handlers, the appearance pair plus three PR loading \
-             commands, and the file-groups pair"
+             commands, the file-groups pair, and the default-file-filter pair"
         );
         for review_command in [
             "act_on_pull_request",
@@ -604,7 +606,7 @@ mod tests {
         }
         assert_eq!(
             commands.len(),
-            93,
+            95,
             "src/api.ts's command wrappers changed shape"
         );
         commands.into_iter().collect()
@@ -711,6 +713,30 @@ mod tests {
                     "{kind}/{command}"
                 );
             }
+        }
+    }
+
+    /// The pull-request window reads the default file filter and never
+    /// writes it; only the main window, which holds Settings, writes it.
+    #[test]
+    fn default_file_filter_is_read_by_pull_request_windows_and_written_by_main() {
+        for (kind, source) in [
+            ("main", MAIN_CAPABILITY),
+            ("pull-request", PULL_REQUEST_CAPABILITY),
+            ("reader", READER_CAPABILITY),
+            ("image", IMAGE_CAPABILITY),
+        ] {
+            let app = app_permissions(&parse(source));
+            assert_eq!(
+                app.contains(&"allow-get-default-file-filter".to_string()),
+                kind == "main" || kind == "pull-request",
+                "{kind} read"
+            );
+            assert_eq!(
+                app.contains(&"allow-set-default-file-filter".to_string()),
+                kind == "main",
+                "{kind} write"
+            );
         }
     }
 

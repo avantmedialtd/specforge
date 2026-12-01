@@ -14,6 +14,7 @@ import type {
     CacheUpdatedPayload,
     DocumentChangedPayload,
     DocumentWidth,
+    FileFilter,
     ChangeAddedPayload,
     ChangeArchivedPayload,
     ChangeData,
@@ -66,6 +67,7 @@ import type {
 import {
     EVENT_APPEARANCE_CHANGED,
     EVENT_PR_CONTENT_LOADING_CHANGED,
+    EVENT_DEFAULT_FILE_FILTER_CHANGED,
     EVENT_BITBUCKET_PULL_REQUESTS_UPDATED,
     EVENT_CACHE_UPDATED,
     EVENT_COMMIT_HISTORY_ENABLED_CHANGED,
@@ -670,6 +672,18 @@ export async function getPrContentLoading(): Promise<PrContentLoading> {
 
 export async function setPrContentLoading(preference: PrContentPreference, enabled: boolean): Promise<PrContentLoading> {
     return invokeLogged<PrContentLoading>("set_pr_content_loading", { preference, enabled })
+}
+
+/// The filter a pull request's Files tab starts on (`pr-review-workspace`: *A
+/// Default File Filter*). Read by the main and pull-request windows.
+export async function getDefaultFileFilter(): Promise<FileFilter> {
+    return invokeLogged<FileFilter>("get_default_file_filter")
+}
+
+/// Store the default file filter. The service announces it on
+/// `default-file-filter-changed` once stored, to every window and tab.
+export async function setDefaultFileFilter(filter: FileFilter): Promise<void> {
+    return invokeLogged<void>("set_default_file_filter", { filter })
 }
 
 /// A pull request's review progress on this machine, for the files of its
@@ -1293,6 +1307,10 @@ export function onAppearanceChanged(
 
 export function onPrContentLoadingChanged(handler: (preferences: PrContentLoading) => void): Promise<UnlistenFn> {
     return listenLogged<PrContentLoading>(EVENT_PR_CONTENT_LOADING_CHANGED, handler)
+}
+
+export function onDefaultFileFilterChanged(handler: (filter: FileFilter) => void): Promise<UnlistenFn> {
+    return listenLogged<FileFilter>(EVENT_DEFAULT_FILE_FILTER_CHANGED, handler)
 }
 
 /// Fires when the Commit history switch changes anywhere — another window of

@@ -116,6 +116,7 @@ import type {
     WorkspaceView,
 } from "../types"
 import { useLatest } from "../hooks/useLatest"
+import { useDefaultFileFilter } from "../hooks/useDefaultFileFilter"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import {
     WORKSPACE_TABS, FILE_FILTERS, progressFilter, reviewFileList,
@@ -339,6 +340,9 @@ export function PullRequestView({
     const headerRef = useRef<HTMLDivElement>(null)
     const barRef = useRef<HTMLDivElement>(null)
     const workspace = usePullRequestWorkspace(reference, pane ? "main" : "detached", rootRef, detail)
+    // Read with the view rather than in Files, which mounts on its first
+    // visit: by then the default has landed, so Files starts on it.
+    const defaultFileFilter = useDefaultFileFilter().filter ?? "all"
     const [threadFilter, setThreadFilter] = useState<ThreadFilter>("all")
     const [jump, setJump] = useState<ReviewJump | null>(null)
     const [jumpNotice, setJumpNotice] = useState<string | null>(null)
@@ -727,6 +731,7 @@ export function PullRequestView({
                         jump={jump}
                         onJumpFinished={jumpFinished}
                         initialPath={workspace.initialPath}
+                        defaultFilter={defaultFileFilter}
                         actions={nextThreadControl || null}
                         onNextThread={goNextThread}
                     />}
@@ -1209,6 +1214,7 @@ export function PullRequestFiles({
     jump = null,
     onJumpFinished,
     initialPath = null,
+    defaultFilter = "all",
     actions = null,
     onNextThread,
 }: {
@@ -1221,6 +1227,10 @@ export function PullRequestFiles({
     jump?: ReviewJump | null
     onJumpFinished?: (found: boolean) => void
     initialPath?: string | null
+    /// The stored default file filter: the navigator follows it until the
+    /// reader picks a filter here (`pr-review-workspace`: *Files Start on the
+    /// Default Filter*).
+    defaultFilter?: FileFilter
     /// Host actions for the files toolbar's trailing edge.
     actions?: ReactNode
     /// Goes to the next unresolved thread, for the `n` shortcut.
@@ -1370,7 +1380,10 @@ export function PullRequestFiles({
     const diffRef = useRef<DiffViewHandle>(null)
     const filesRoot = useRef<HTMLElement>(null)
     const [fileQuery, setFileQuery] = useState("")
-    const [fileFilter, setFileFilter] = useState<FileFilter>("all")
+    // Null until the reader picks a filter here; until then the filter is the
+    // stored default, followed as it changes. Clear filters picks All.
+    const [pickedFilter, setFileFilter] = useState<FileFilter | null>(null)
+    const fileFilter = pickedFilter ?? defaultFilter
     const [selected, setSelected] = useState(initialPath)
     const selectedIndex = Math.max(0, detail.files.findIndex((file) => fileKey(file) === selected))
     const selectedPath = detail.files[selectedIndex] ? fileKey(detail.files[selectedIndex]) : ""
@@ -1405,12 +1418,14 @@ export function PullRequestFiles({
         const file = filesRef.current.find((item) => fileKey(item) === path)
         if (file) { markFile(file, viewed) }
     }, [filesRef, markFile])
+    // A progress filter lists as All while progress is unknown, whether the
+    // reader picked it or it is the default, and applies once progress lands.
+    const appliedFilter = !currentProgress && progressFilter(fileFilter) ? "all" : fileFilter
     const navigation = useMemo(() => ({
-        ...reviewFileList(detail.files, currentProgress, detail.threads, fileQuery,
-            !currentProgress && progressFilter(fileFilter) ? "all" : fileFilter, pending),
+        ...reviewFileList(detail.files, currentProgress, detail.threads, fileQuery, appliedFilter, pending),
         progressKnown: currentProgress !== null,
         onMark: markPath,
-        groups: fileQuery.trim() === "" && fileFilter === "all" && currentProgress
+        groups: fileQuery.trim() === "" && appliedFilter === "all" && currentProgress
             ? currentProgress.groups : undefined,
         controls: {
             search: <label className="pr-file-search"><span className="sr-only">Find file</span>
@@ -1418,16 +1433,16 @@ export function PullRequestFiles({
                     placeholder="Path or filename…" />
             </label>,
             filter: <label className="pr-file-filter"><span className="sr-only">Show files</span>
-                <select value={!currentProgress && progressFilter(fileFilter) ? "all" : fileFilter}
+                <select value={appliedFilter}
                     onChange={(event) => setFileFilter(event.currentTarget.value as FileFilter)}>
                     {FILE_FILTERS.map((filter) => <option key={filter.value} value={filter.value}
                         disabled={!currentProgress && progressFilter(filter.value)}>{filter.label}</option>)}
                 </select>
             </label>,
-            clear: (fileQuery || fileFilter !== "all") ? <button type="button" className="pull-request-view-action"
+            clear: (fileQuery || appliedFilter !== "all") ? <button type="button" className="pull-request-view-action"
                 onClick={() => { setFileQuery(""); setFileFilter("all") }}>Clear filters</button> : null,
         },
-    }), [detail.files, detail.threads, currentProgress, fileQuery, fileFilter, pending, markPath])
+    }), [detail.files, detail.threads, currentProgress, fileQuery, appliedFilter, pending, markPath])
     // Previous and Next follow the navigator: the files of no group, then
     // each group's, the skipped ones never being a target.
     const fileOrder = useMemo(() => {

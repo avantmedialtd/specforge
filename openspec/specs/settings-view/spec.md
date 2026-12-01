@@ -27,13 +27,13 @@ Each setting SHALL belong to exactly one group:
 | Workspaces | the registered-workspaces list with its per-workspace controls, the add-workspace control, and, where offered, the WSL poll interval |
 | Appearance | the theme, the scheme, and their sample (see the *The Appearance Group Offers Theme and Scheme* requirement) |
 | Layout | the reading width with its sample, and the Commit history switch |
-| Integrations | the GitHub and BitBucket pull-request features, their desktop-only credential editors, the two automatic PR loading preferences (see the *Pull-Request Loading Preferences* requirement in the `pr-content-loading` capability), the review skip patterns (see the *Review Skip Patterns* requirement in the `pull-request-viewer` capability), and the Claude and ChatGPT usage-quota opt-ins |
+| Integrations | the GitHub and BitBucket pull-request features, their desktop-only credential editors, the two automatic PR loading preferences (see the *Pull-Request Loading Preferences* requirement in the `pr-content-loading` capability), the default file filter (see the *A Default File Filter* requirement in the `pr-review-workspace` capability), the review skip patterns (see the *Review Skip Patterns* requirement in the `pull-request-viewer` capability), and the Claude and ChatGPT usage-quota opt-ins |
 | Identity | the display name, the identities folded onto the developer, and the detected git identities |
 | Desktop app | launch at login, notifications, and the embedded web server with its Tailscale options |
 
 While either PR provider is enabled, Integrations SHALL show **Automatically show images** and **Automatically load large diffs** after the provider cards and before “Skip in review”. The image row SHALL explain that it covers changed-file comparisons and supported images in descriptions/comments; that embedded-image hosts can observe read timing and the IP of the machine running SpecForge; that embedded-image requests carry no credentials while changed-file previews use the configured provider API; and that protected/unsupported embedded images remain links. The large-diff row SHALL explain near-viewport withheld-file loading, possible provider API requests and unchanged preview/rate limits. Both rows SHALL use the existing switch, immediate persistence and row-local failure behaviour. With both providers off, their rows SHALL be omitted without clearing their saved choices.
 
-The Workspaces group SHALL be the default group. A host-inapplicable control within a group SHALL be omitted under *Groups With Nothing to Offer Are Omitted*; provider credential editors therefore remain in Integrations on desktop and appear in no browser group. The Appearance group and both PR loading preferences SHALL apply in both hosts.
+The Workspaces group SHALL be the default group. A host-inapplicable control within a group SHALL be omitted under *Groups With Nothing to Offer Are Omitted*; provider credential editors therefore remain in Integrations on desktop and appear in no browser group. The Appearance group, both PR loading preferences and the default file filter SHALL apply in both hosts.
 
 The terminal frontend's Settings screen is not this view. It is specified by the *Terminal Settings Screen* requirement in the `terminal-ui` capability and is unaffected by this capability.
 
@@ -533,3 +533,25 @@ The Claude and ChatGPT usage opt-ins take no credential in Settings. Their cards
 - **WHEN** the GitHub pull-request integration is on
 - **THEN** its card names no slot and no position
 - **AND** it offers no way to the Layout group
+
+### Requirement: The Default File Filter Row
+
+While either PR provider is enabled, Integrations SHALL show **Default file filter** after the two loading switches and before “Skip in review” (see the *A Default File Filter* requirement in the `pr-review-workspace` capability). It SHALL offer one choice among the five filters, persist on change, stay unavailable until the stored value is read, and report a failed read or write on its own row. With both providers off it SHALL be omitted without clearing the stored value.
+
+#### Scenario: The default file filter sits between the loading switches and the skip patterns
+
+- **WHEN** either PR provider is enabled and Integrations is opened on desktop or browser
+- **THEN** the Default file filter choice appears after both loading switches and before review skip patterns, showing the stored filter
+- **AND** choosing another filter stores it at once, with no Save control
+
+#### Scenario: A failed default file filter write stays on its row
+
+- **WHEN** storing a new default file filter fails
+- **THEN** the row reports the failure beside its control
+- **AND** the choice shows the stored filter, not the one that failed to save
+
+#### Scenario: Hidden with both providers off
+
+- **WHEN** both providers are disabled after Unreviewed was chosen as the default file filter
+- **THEN** the row disappears without clearing that choice
+- **AND** re-enabling either provider shows Unreviewed

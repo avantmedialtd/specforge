@@ -51,6 +51,8 @@ const APP_COMMANDS: &[&str] = &[
     "set_document_width",
     "get_appearance",
     "set_appearance",
+    "get_default_file_filter",
+    "set_default_file_filter",
     "get_commit_history_enabled",
     "set_commit_history_enabled",
     "get_collapsed_tree_node_ids",

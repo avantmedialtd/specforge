@@ -323,6 +323,8 @@ pub fn run() {
             commands::set_document_width,
             commands::get_appearance,
             commands::set_appearance,
+            commands::get_default_file_filter,
+            commands::set_default_file_filter,
             commands::get_commit_history_enabled,
             commands::set_commit_history_enabled,
             commands::get_collapsed_tree_node_ids,
