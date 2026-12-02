@@ -5,6 +5,7 @@ import {
     decisionCapability,
     decisionLabel,
     MAX_BODY_BYTES,
+    nearByteLimit,
     REVIEW_DECISIONS,
     submitEligibility,
     unplacedCount,
@@ -229,7 +230,7 @@ export function PullRequestReviewComposer({
                             onChange={(event) => setSummary(event.currentTarget.value)}
                             onBlur={saveForm}
                         />
-                        {bodyBytes(summary) >= MAX_BODY_BYTES * 0.9 && <span className="pull-request-composer-count">
+                        {nearByteLimit(bodyBytes(summary)) && <span className="pull-request-composer-count">
                             {bodyBytes(summary)} / {MAX_BODY_BYTES} bytes
                         </span>}
                     </div>

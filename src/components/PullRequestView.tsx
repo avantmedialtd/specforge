@@ -88,7 +88,7 @@ import {
     rangeLines,
     suggestionBlock,
 } from "../reviewAnchors"
-import { bodyBytes, MAX_BODY_BYTES } from "../reviewActions"
+import { bodyBytes, MAX_BODY_BYTES, nearByteLimit } from "../reviewActions"
 import { createSlotCache, lineSlotLookup, type LineSlotEntry } from "../slotCache"
 import { shareStructure } from "../structuralShare"
 import { sha256Hex } from "../sha256"
@@ -1808,6 +1808,7 @@ function buildFileSlots(
                         threads={anchors.preamble}
                         reference={reference}
                         repliesByThread={inputs.repliesByThread}
+                        inFile
                     />
                 )}
             </>
@@ -1827,6 +1828,7 @@ function buildFileSlots(
                         threads={slot.threads}
                         reference={reference}
                         repliesByThread={inputs.repliesByThread}
+                        inFile
                     />,
                 ],
                 items: [],
@@ -2182,21 +2184,25 @@ function DraftItemEditor({
                 value={body}
                 onChange={(event) => setBody(event.currentTarget.value)}
             />
-            <div className="pull-request-composer-item-meta">
-                <span className="pull-request-composer-count">
-                    {bytes} / {MAX_BODY_BYTES} bytes
-                </span>
-                {tooLarge && (
-                    <span className="pull-request-composer-item-error" role="alert">
-                        A comment can be at most 30 KiB.
-                    </span>
-                )}
-                {error && (
-                    <span className="pull-request-composer-item-error" role="alert">
-                        {error}
-                    </span>
-                )}
-            </div>
+            {(nearByteLimit(bytes) || error) && (
+                <div className="pull-request-composer-item-meta">
+                    {nearByteLimit(bytes) && (
+                        <span className="pull-request-composer-count">
+                            {bytes} / {MAX_BODY_BYTES} bytes
+                        </span>
+                    )}
+                    {tooLarge && (
+                        <span className="pull-request-composer-item-error" role="alert">
+                            A comment can be at most 30 KiB.
+                        </span>
+                    )}
+                    {error && (
+                        <span className="pull-request-composer-item-error" role="alert">
+                            {error}
+                        </span>
+                    )}
+                </div>
+            )}
             <div className="pull-request-composer-item-actions">
                 <button
                     type="button"
@@ -2616,15 +2622,19 @@ function SkipControl({
 /// comments under it (`pull-request-viewer`: *A thread names its file, side
 /// and line*). Above a file's diff in its preamble, across the section's full
 /// width and the same in either layout; or after the files for a file the
-/// detail does not list.
+/// detail does not list. `inFile` marks threads drawn inside their own file's
+/// section, whose header already names the path, so their headings leave it
+/// out (`pr-review-workspace`: *A Thread in Its File Names No Path*).
 function ReviewThreads({
     threads,
     reference,
     repliesByThread,
+    inFile = false,
 }: {
     threads: readonly ReviewThread[]
     reference: PullRequestReference
     repliesByThread?: ReadonlyMap<string, readonly PlacedReplyItem[]>
+    inFile?: boolean
 }) {
     return (
         <div className="pull-request-view-threads">
@@ -2634,6 +2644,7 @@ function ReviewThreads({
                     thread={thread}
                     reference={reference}
                     replies={repliesByThread?.get(thread.id) ?? NO_REPLIES}
+                    inFile={inFile}
                 />
             ))}
         </div>
@@ -2644,15 +2655,18 @@ const NO_REPLIES: readonly PlacedReplyItem[] = []
 
 /// One thread in Files, folded to its heading while resolved. A jump
 /// focuses the section itself, which shows a folded conversation; focus
-/// arriving inside it, on the heading's toggle, does not.
+/// arriving inside it, on the heading's toggle, does not. Inside its own
+/// file's section the heading shows no path; the section's name keeps it.
 function ReviewThreadSection({
     thread,
     reference,
     replies,
+    inFile,
 }: {
     thread: ReviewThread
     reference: PullRequestReference
     replies: readonly PlacedReplyItem[]
+    inFile: boolean
 }) {
     const place = threadPlace(thread)
     const fold = useThreadFold(thread, replies.length > 0)
@@ -2666,9 +2680,11 @@ function ReviewThreadSection({
             onFocus={(event) => { if (event.target === event.currentTarget && fold.folded) { fold.reveal() } }}
         >
             <div className="pull-request-view-thread-anchor">
-                <span className="pull-request-view-thread-path">
-                    <EscapedText text={thread.path} />
-                </span>
+                {!inFile && (
+                    <span className="pull-request-view-thread-path">
+                        <EscapedText text={thread.path} />
+                    </span>
+                )}
                 <span className="pull-request-view-thread-place">{place}</span>
                 {thread.outdated && <span className="diff-chip">outdated</span>}
                 {thread.resolved && <span className="diff-chip">resolved</span>}

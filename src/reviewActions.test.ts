@@ -5,12 +5,14 @@ import {
     conflictingDraft,
     decisionCapability,
     decisionLabel,
+    draftHoldsContent,
     draftRefusal,
     isTerminalPhase,
     ledgerOutcomeText,
     ledgerStepText,
     MAX_BODY_BYTES,
     MAX_DRAFT_ITEMS,
+    nearByteLimit,
     refusalText,
     REVIEW_DECISIONS,
     resumeEligible,
@@ -202,6 +204,45 @@ describe("body sizes", () => {
     test("mirrors the service's 30 KiB and 100-item bounds", () => {
         expect(MAX_BODY_BYTES).toBe(30 * 1024)
         expect(MAX_DRAFT_ITEMS).toBe(100)
+    })
+
+    // `pr-review-workspace`: *Persistent Finish-Review Sheet*, the indicator
+    // "shown at 90% of the limit", for every body editor alike.
+    test("a byte count shows from 90% of the limit", () => {
+        expect(nearByteLimit(0)).toBe(false)
+        expect(nearByteLimit(27647)).toBe(false)
+        expect(nearByteLimit(27648)).toBe(true)
+        expect(nearByteLimit(MAX_BODY_BYTES + 1)).toBe(true)
+    })
+})
+
+// `pr-review-workspace`: *Start Over Is Offered When It Changes Something*.
+describe("what Start over would discard", () => {
+    const empty: ReviewDraft = {
+        id: "d1",
+        reference: { provider: "github", owner: "acme", repo: "api", number: 1 },
+        revision: 1,
+        basis: { head: "h", base: "b" },
+        decision: "comment",
+        summary: "",
+        items: [],
+    }
+
+    test("an empty Comment draft holds nothing, blank prose included", () => {
+        expect(draftHoldsContent(empty)).toBe(false)
+        expect(draftHoldsContent({ ...empty, summary: " \n\t" })).toBe(false)
+    })
+
+    test("an item, prose or a chosen decision is something to discard", () => {
+        expect(draftHoldsContent({ ...empty, summary: "Nice." })).toBe(true)
+        expect(draftHoldsContent({ ...empty, decision: "approve" })).toBe(true)
+        expect(draftHoldsContent({ ...empty, decision: "requestChanges" })).toBe(true)
+        expect(
+            draftHoldsContent({
+                ...empty,
+                items: [{ kind: "placedReply", id: "r1", body: "Agreed", target: "t1" }],
+            }),
+        ).toBe(true)
     })
 })
 

@@ -1409,7 +1409,15 @@ describe("review threads render where their line is", () => {
             expect(slotLabels(a)).toEqual(["old line 21", "new line 22"])
             expect(byClass(a, "diff-file-preamble")).toHaveLength(0)
             const [oldSlot, newSlot] = slotTexts(a)
-            expect(oldSlot).toContain("src/a.ts")
+            // The file's header names the path; a thread inside the file says
+            // only where on it, and keeps the path in its accessible name
+            // (`pr-review-workspace`: *A Thread in Its File Names No Path*).
+            expect(oldSlot).not.toContain("src/a.ts")
+            expect(
+                byClass(a, "pull-request-view-thread").every((section) =>
+                    (section.getAttribute("aria-label") ?? "").startsWith("Review thread on src/a.ts, "),
+                ),
+            ).toBe(true)
             expect(oldSlot).toContain("old line 21")
             expect(oldSlot).toContain("Body of old-1")
             expect(newSlot).toContain("new line 22")
@@ -1434,6 +1442,7 @@ describe("review threads render where their line is", () => {
             expect(preamble!.textContent).toContain("new lines 20–22")
             expect(preamble!.textContent).toContain("originally new line 22")
             expect(preamble!.textContent).toContain("new line 99")
+            expect(preamble!.textContent).not.toContain("src/a.ts")
             expect(byClass(preamble!, "pull-request-view-thread")).toHaveLength(3)
         } finally {
             await mounted.unmount()
@@ -1752,6 +1761,8 @@ describe("draft comments and replies render where their anchor is", () => {
             await mounted.setEditor(fakeEditor({ composing: opened.anchor }))
             expect(editorOpen()).toBe(true)
             expect(slotLabels(sectionOf(mounted.container, "src/a.ts"))).toEqual(["new line 22"])
+            // Far from the limit, the editor shows no byte count.
+            expect(sectionOf(mounted.container, "src/a.ts").textContent).not.toContain("bytes")
 
             await mounted.setEditor(fakeEditor({ composing: opened.anchor, atItemLimit: true }))
             expect(editorOpen()).toBe(true)

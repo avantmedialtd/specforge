@@ -1,6 +1,8 @@
+import { useEffect, useRef, useState } from "react"
 import { useReviewDraftEditorContext } from "../hooks/useReviewDraftEditor"
 import {
     blockedReasonText,
+    draftHoldsContent,
     isTerminalPhase,
     ledgerOutcomeText,
     ledgerStepText,
@@ -222,22 +224,113 @@ export function PullRequestReviewStatus() {
                     )}
                 </div>
             )}
-            {startable && (
-                <div className="pull-request-review-status-start-over">
+            {startable && (draftHoldsContent(draft) || blocked !== null) && (
+                <StartOver
+                    itemCount={draft.items.length}
+                    ask={draftHoldsContent(draft)}
+                    busy={busy}
+                    starting={actionBusy === "startOver"}
+                    startOver={startOver}
+                />
+            )}
+        </div>
+    )
+}
+
+/// Start over, offered while it would change something: over a draft that
+/// holds something it asks in place first, with focus on Keep draft, which
+/// gives focus back to Start over; over a blocked draft that holds nothing
+/// it runs at once, there being nothing to lose (`pr-review-workspace`:
+/// *Start Over Is Offered When It Changes Something*, *Start Over Asks
+/// Before Discarding*). After a discard the empty draft offers no Start
+/// over, so focus moves to the summary it can now be written in.
+function StartOver({
+    itemCount,
+    ask,
+    busy,
+    starting,
+    startOver,
+}: {
+    itemCount: number
+    ask: boolean
+    busy: boolean
+    starting: boolean
+    startOver: () => Promise<boolean>
+}) {
+    const [asking, setAsking] = useState(false)
+    const startRef = useRef<HTMLButtonElement>(null)
+    const keepRef = useRef<HTMLButtonElement>(null)
+    const refocusStart = useRef(false)
+    // A draft emptied elsewhere while asking has nothing left to ask about.
+    const question = asking && ask
+    useEffect(() => {
+        if (question) {
+            keepRef.current?.focus()
+        } else if (refocusStart.current) {
+            refocusStart.current = false
+            startRef.current?.focus()
+        }
+    }, [question])
+    const discard = async () => {
+        setAsking(false)
+        if (await startOver()) {
+            document.getElementById("pull-request-composer-summary")?.focus()
+        }
+    }
+    if (question) {
+        const items = itemCount === 1 ? "1 pending comment or reply" : `${itemCount} pending comments and replies`
+        return (
+            <div
+                className="pull-request-review-status-start-over"
+                role="group"
+                aria-labelledby="pull-request-review-status-start-over-question"
+            >
+                <p
+                    className="pull-request-review-status-note"
+                    id="pull-request-review-status-start-over-question"
+                >
+                    Discard this draft and start an empty one? Its summary, its decision and{" "}
+                    {items} are deleted. Nothing is sent to the provider.
+                </p>
+                <div className="pull-request-review-status-actions">
                     <button
                         type="button"
                         className="pull-request-view-action pull-request-review-status-restart"
                         disabled={busy}
-                        onClick={() => void startOver()}
+                        onClick={() => void discard()}
                     >
-                        {actionBusy === "startOver" ? "Starting over…" : "Start over"}
+                        Discard draft
                     </button>
-                    <p className="pull-request-review-status-note">
-                        Discards this draft and starts an empty one. Nothing is sent to the
-                        provider.
-                    </p>
+                    <button
+                        ref={keepRef}
+                        type="button"
+                        className="pull-request-view-action"
+                        onClick={() => {
+                            refocusStart.current = true
+                            setAsking(false)
+                        }}
+                    >
+                        Keep draft
+                    </button>
                 </div>
-            )}
+            </div>
+        )
+    }
+    return (
+        <div className="pull-request-review-status-start-over">
+            <button
+                ref={startRef}
+                type="button"
+                className="pull-request-view-action pull-request-review-status-restart"
+                disabled={busy}
+                onClick={() => (ask ? setAsking(true) : void startOver())}
+            >
+                {starting ? "Starting over…" : "Start over"}
+            </button>
+            <p className="pull-request-review-status-note">
+                Discards this draft and starts an empty one. Nothing is sent to the
+                provider.
+            </p>
         </div>
     )
 }

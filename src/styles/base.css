@@ -5438,17 +5438,22 @@ body[data-surface="image"] #root {
 
 /* A host's line action sits over the edge between the gutter and the code,
    hidden until its row is hovered — side by side, its own half — or it
-   holds keyboard focus, so a line offers it without a row of its own. */
+   holds keyboard focus, so a line offers it without a row of its own. It
+   starts in the cell's trailing padding, which the right-aligned number
+   never reaches, and runs over the marker beside it: never over a digit
+   (`diff-view`: *Line Actions Cover No Line Number*). */
 .diff-num--action {
     position: relative;
 }
 
+/* No `z-index`: positioned, it already paints over the code cells, which are
+   not; raised, it would also paint over the sticky file heading as its row
+   scrolls beneath it, which an action shown at rest makes visible. */
 .diff-line-action {
     position: absolute;
     top: 0;
     bottom: 0;
-    right: calc(-1 * var(--space-2));
-    z-index: 1;
+    left: calc(100% - var(--space-2) + 2px);
     display: flex;
     align-items: center;
     opacity: 0;
@@ -5548,6 +5553,13 @@ body[data-surface="image"] #root {
     padding: 0 var(--space-2);
 }
 
+/* The gutter beside the code, which holds a row's line action. It widens by
+   `--diff-action-room` where line actions show at rest (see the hover-less
+   block), on every row, so the code column stays aligned. */
+.diff-unified .diff-num + .diff-num {
+    padding-right: calc(var(--space-2) + var(--diff-action-room, 0px));
+}
+
 .diff-unified .diff-code {
     display: flex;
     flex: 1 0 auto;
@@ -5559,9 +5571,10 @@ body[data-surface="image"] #root {
     white-space: pre;
 }
 
-/* The heading starts where the code does: past both gutters and the marker. */
+/* The heading starts where the code does: past both gutters, any room made
+   for a line action, and the marker. */
 .diff-unified .diff-hunk {
-    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2));
+    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2) + var(--diff-action-room, 0px));
 }
 
 /* ---- Side by side: one grid per file, two fixed and equal halves ------- */
@@ -5591,11 +5604,11 @@ body[data-surface="image"] #root {
 }
 
 .diff-split col.diff-split-num {
-    width: calc(var(--diff-num-ch, 3) * 1ch + 2 * var(--space-2));
+    width: calc(var(--diff-num-ch, 3) * 1ch + 2 * var(--space-2) + var(--diff-action-room, 0px));
 }
 
 .diff-split .diff-num {
-    padding: 0 var(--space-2);
+    padding: 0 calc(var(--space-2) + var(--diff-action-room, 0px)) 0 var(--space-2);
 }
 
 .diff-split .diff-hunk {
@@ -5626,7 +5639,7 @@ body[data-surface="image"] #root {
 }
 
 .diff-split .diff-hunk:has(> .diff-hunk-gutter) {
-    padding-left: calc(var(--diff-num-ch, 3) * 1ch + 2 * var(--space-2) + var(--space-3));
+    padding-left: calc(var(--diff-num-ch, 3) * 1ch + 2 * var(--space-2) + var(--diff-action-room, 0px) + var(--space-3));
 }
 
 /* A folded hunk is its heading row alone. */
@@ -5644,7 +5657,7 @@ body[data-surface="image"] #root {
 }
 
 .diff-unified .diff-hunk-end {
-    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2));
+    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2) + var(--diff-action-room, 0px));
 }
 
 /* ---- Line slots (`diff-view`: *Provider-Neutral Diff Line Slots*) -------- */
@@ -5680,9 +5693,30 @@ body[data-surface="image"] #root {
     overflow-wrap: anywhere;
 }
 
+/* In unified a slot lives among the lines, inside the sideways scroller that
+   is as wide as the file's longest line. It takes the section's visible width
+   instead and pins to the scroller's left edge, so a thread, its controls and
+   an open editor wrap in view however far the lines run or the reader scrolls
+   them (`diff-view`: *Unified Line Slots Keep the Visible Width*). That width
+   is the diff view's container width less the section's two borders, and
+   less the navigator and its gap where they sit beside the sections (below).
+   No container of the scroller's own: its layout containment would make the
+   clipped scroller the containing block of a fixed descendant, such as a
+   comment's link-failure notice. `100%` stands in without container units. */
 .diff-unified .diff-line-slot {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    width: 100%;
+    width: calc(100cqw - 2 * var(--border-width));
     border-top: var(--border-width) solid var(--border);
-    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2));
+    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2) + var(--diff-action-room, 0px));
+}
+
+@container diff-view (min-width: 720px) {
+    .diff-view:not([data-navigator-folded]) .diff-unified .diff-line-slot {
+        width: calc(100cqw - var(--diff-navigator-width) - var(--diff-navigator-gap) - 2 * var(--border-width));
+    }
 }
 
 /* Side by side's cell already draws the rule above the slot. */
@@ -6310,9 +6344,11 @@ body[data-surface="image"] #root {
     outline-offset: 2px;
 }
 
-/* In Files the toggle takes the heading's trailing edge. */
+/* In Files the toggle follows the comment count. Unified gives a thread's row
+   the width of the file's longest line, so a toggle carried to the trailing
+   edge sat off-screen wherever a line ran past the pane. */
 .pull-request-view-thread-anchor .pr-thread-toggle {
-    margin-left: auto;
+    margin-left: 0;
 }
 
 .pull-request-view-thread-count {
@@ -6371,7 +6407,11 @@ body[data-surface="image"] #root {
     font-size: var(--text-lg);
 }
 
-.pr-finish-review {
+/* The review's primary action, framed in the accent. Qualified by the shared
+   header-action class it also carries: that rule comes later in the sheet and
+   its `border` shorthand would otherwise reset the colour to the neutral
+   frame every other header control wears. */
+.pull-request-view-action.pr-finish-review {
     border-color: var(--accent);
 }
 
@@ -6511,10 +6551,16 @@ body[data-surface="image"] #root {
     font-weight: 600;
 }
 
-/* A viewed file recedes, so what is left to read leads; a file not yet
-   viewed carries only a faint, smaller ring, so the marks that say
+/* What is left to read leads: a file not yet viewed is named in the text's
+   own ink, a viewed or skipped one recedes below it (the base row's muted
+   ink is a step too close to the faint one to tell them apart). A file not
+   yet viewed carries only a faint, smaller ring, so the marks that say
    something are the ones seen. */
-.diff-nav-row--file:has(.pr-file-review[data-review-state="viewed"]):not([aria-current="true"]) .diff-nav-name {
+.diff-view[data-review-navigation] .diff-nav-row--file {
+    color: var(--text);
+}
+
+.diff-nav-row--file:has(.pr-file-review:is([data-review-state="viewed"], [data-review-state="skipped"])):not([aria-current="true"]) .diff-nav-name {
     color: var(--text-faint);
 }
 
@@ -6615,7 +6661,8 @@ body[data-surface="image"] #root {
     line-height: 0;
 }
 
-.pr-file-legend-mark[data-review-state="viewed"] {
+.pr-file-legend-mark[data-review-state="viewed"],
+.pr-file-legend-mark[data-review-state="partlyViewed"] {
     color: var(--ok);
 }
 
@@ -6645,7 +6692,10 @@ body[data-surface="image"] #root {
     grid-column: 5;
 }
 
-.pr-file-review[data-review-state="viewed"] {
+/* Partly viewed is the viewed ink in a half-filled shape: the shape says how
+   much, the ink says it is progress. */
+.pr-file-review[data-review-state="viewed"],
+.pr-file-review[data-review-state="partlyViewed"] {
     color: var(--ok);
 }
 
@@ -6654,7 +6704,10 @@ body[data-surface="image"] #root {
 }
 
 /* The mark as a control: the icon as it was, with a target as tall as its
-   row and wider than its column, and a ring that says it can be pressed. */
+   row and wider than its column, and a ring that says it can be pressed.
+   A `<button>` takes the engine's button ink unless told otherwise, so a
+   state without its own colour above would fall out of the theme: it
+   inherits its row's instead. */
 .pr-file-review--action {
     position: relative;
     appearance: none;
@@ -6663,6 +6716,7 @@ body[data-surface="image"] #root {
     border: 0;
     border-radius: var(--radius-sm);
     background: none;
+    color: inherit;
     font: inherit;
     cursor: pointer;
 }
@@ -7467,7 +7521,10 @@ body[data-surface="image"] #root {
     width: 100%;
 }
 
+/* Border-box, so its padding and border stay inside the slot it fills: a
+   slot is exactly the visible width of the section, with nothing to spare. */
 .pull-request-composer-item-body {
+    box-sizing: border-box;
     width: 100%;
     min-height: 4.5rem;
     resize: vertical;
@@ -7635,6 +7692,31 @@ body[data-surface="image"] #root {
     padding: var(--space-3) var(--space-6) var(--space-5);
 }
 
+/* The toolbar scrolls away under the pinned tab bar, and a short file can
+   leave the page too short for the navigator and the file heading to reach
+   their pinned place, which left a strip of the toolbar showing between them
+   and the bar. A strip of the pane's own ground pins beneath the bar instead
+   (`pr-review-workspace`: *Nothing Shows Beneath the Pinned Bar*). At rest it
+   sits in the panel's top padding and takes no space; it paints over the
+   toolbar's positioned controls, and under the file headings (later, at the
+   same level) and the pinned navigator (lifted below). */
+.pull-request-view-files::before {
+    content: "";
+    position: sticky;
+    top: var(--diff-sticky-top, 0px);
+    z-index: 1;
+    display: block;
+    height: var(--space-3);
+    margin-top: calc(-1 * var(--space-3));
+    background: var(--bg);
+}
+
+/* The toolbar raises its chosen and focused segments over their neighbours'
+   shared borders; kept inside the toolbar, so they pass under that strip. */
+.pull-request-view .diff-toolbar {
+    isolation: isolate;
+}
+
 /* Review threads, in a file's preamble or after the files. */
 .pull-request-view-threads {
     display: flex;
@@ -7762,6 +7844,15 @@ body[data-surface="image"] #root {
     background: var(--surface-3);
 }
 
+/* The file's and each hunk's Viewed box: native, so they keep the platform's
+   shape, focus and mixed state, but checked in the ink of the tree's viewed
+   mark rather than the engine's own blue, and drawn for the resolved scheme
+   (the root's `color-scheme`) like every other control. */
+.pull-request-view-viewed input,
+.pull-request-view-hunk-mark {
+    accent-color: var(--ok);
+}
+
 .pull-request-view-viewed input {
     margin: 0;
     cursor: pointer;
@@ -7813,9 +7904,11 @@ body[data-surface="image"] #root {
 
 @container diff-view (min-width: 720px) {
     /* Beside the sections, the navigator pins below the view's sticky header
-       as the file headers do, rather than sliding behind it. */
+       as the file headers do, rather than sliding behind it, and above the
+       strip of ground that pins under the bar (`.pull-request-view-files`). */
     .pull-request-view .diff-view:not([data-navigator-folded]) .diff-navigator {
         top: var(--diff-sticky-top, 0px);
+        z-index: 1;
         max-height: calc(100vh - var(--diff-sticky-top, 0px) - var(--space-7));
     }
 }
@@ -8808,6 +8901,32 @@ body[data-surface="image"] #root {
     .identity-open-reader {
         opacity: 1;
     }
+
+    /* A line's action, the only way to start a comment on that line. Shown
+       at rest, it needs room of its own or it would cover the number or the
+       marker on every line: the gutter beside the code widens by the room,
+       in a file that offers an action only, and every offset that starts at
+       the code column adds the same (`diff-view`: *Line Actions Without
+       Hover*). The action sits in that room, clear of the right-aligned
+       number and of the code. */
+    .diff-file:has(.diff-line-action) {
+        --diff-action-room: 24px;
+    }
+
+    .diff-line-action {
+        left: auto;
+        right: var(--space-1);
+        opacity: 1;
+    }
+
+    /* At rest on every line, the accent frame would be a second column of
+       colour beside the code: the comment action rests in the strong border
+       ink the tree's unviewed mark uses (above the 3:1 non-text floor on
+       every line tint), and takes the accent only when pressed. */
+    .diff-line-action .pull-request-line-comment:not(:active) {
+        border-color: var(--border-strong);
+        color: var(--text-muted);
+    }
 }
 
 /* --- Coarse pointer: grow what the browser hit-tests, never what it paints.
@@ -9012,6 +9131,23 @@ body[data-surface="image"] #root {
         bottom: -4px;
         left: -4px;
         right: -4px;
+    }
+
+    /* A line's comment action: bounded by its row, so one line's target
+       never takes a tap meant for the next, and widened leftwards over the
+       line's number, which has no handler of its own (`diff-view`: *Line
+       Actions Under a Coarse Pointer*). */
+    .diff-line-action .pull-request-line-comment {
+        position: relative;
+    }
+
+    .diff-line-action .pull-request-line-comment::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: calc(-1 * (var(--diff-num-ch, 3) * 1ch + var(--space-2)));
+        right: calc(-1 * var(--space-1));
     }
 }
 

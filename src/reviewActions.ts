@@ -180,6 +180,20 @@ export function bodyBytes(body: string): number {
     return new TextEncoder().encode(body).length
 }
 
+/// Whether a draft holds anything Start over would discard: an item, a
+/// summary that is not blank, or a decision other than Comment. The same
+/// "holds nothing" the service moves a stale draft by itself for.
+export function draftHoldsContent(draft: ReviewDraft): boolean {
+    return draft.items.length > 0 || draft.summary.trim() !== "" || draft.decision !== "comment"
+}
+
+/// Whether an editor shows its byte count: from 90% of the limit, so the
+/// count appears only when it starts to matter (`pr-review-workspace`:
+/// *Persistent Finish-Review Sheet*). Every body editor asks this one rule.
+export function nearByteLimit(bytes: number): boolean {
+    return bytes >= MAX_BODY_BYTES * 0.9
+}
+
 /// What the composer says about submitting the review it currently holds.
 export interface SubmitEligibility {
     eligible: boolean

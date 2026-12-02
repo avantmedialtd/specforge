@@ -214,7 +214,8 @@ describe("the review status's states", () => {
         expect(html).not.toContain("review-9")
         expect(html).not.toContain("Resume review")
         expect(html).not.toContain("Abandon review")
-        expect(html).toContain("Start over")
+        // The submission took everything out of the draft: nothing to start over.
+        expect(html).not.toContain("Start over")
     })
 
     test("a submission that applied no decision says only that it was submitted", () => {
@@ -253,18 +254,46 @@ describe("the review status's states", () => {
     })
 
     test("Start over is offered only with a draft and no unfinished operation", () => {
-        expect(renderStatus(actionState())).toContain("Start over")
+        const held = draft({ summary: "Follow-up" })
+        expect(renderStatus(actionState({ draft: held }))).toContain("Start over")
         expect(renderStatus(actionState({ draft: null }))).not.toContain("Start over")
         expect(
-            renderStatus(actionState({ operation: operation({ phase: "paused" }) })),
+            renderStatus(actionState({ draft: held, operation: operation({ phase: "paused" }) })),
         ).not.toContain("Start over")
         expect(
             renderStatus(
                 actionState({
+                    draft: held,
                     operation: operation({ phase: "submitted", receipt: null }),
                 }),
             ),
         ).toContain("Start over")
+    })
+
+    // `pr-review-workspace`: *Start Over Is Offered When It Changes Something*.
+    test("Start over is offered only while it would change something", () => {
+        // Empty and unblocked: starting over would leave it as it is.
+        expect(renderStatus(actionState())).not.toContain("Start over")
+        expect(renderStatus(actionState({ draft: draft({ summary: "   " }) }))).not.toContain(
+            "Start over",
+        )
+        // Any content counts: an item, prose, or a decision other than Comment.
+        expect(renderStatus(actionState({ draft: draft({ decision: "approve" }) }))).toContain(
+            "Start over",
+        )
+        expect(
+            renderStatus(
+                actionState({
+                    draft: draft({
+                        items: [{ kind: "placedReply", id: "r1", body: "Agreed", target: "t1" }],
+                    }),
+                }),
+            ),
+        ).toContain("Start over")
+        // A fenced draft is left by Start over alone, empty or not.
+        expect(renderStatus(actionState({ blockedReason: "credentialChanged" }))).toContain(
+            "Start over",
+        )
     })
 })
 
@@ -602,6 +631,56 @@ describe("the review status's commands", () => {
         }
     })
 
+    // `pr-review-workspace`: *Start Over Asks Before Discarding*.
+    test("Start over asks before discarding, and Keep draft leaves it as it was", async () => {
+        const held = draft({
+            summary: "Two notes",
+            items: [
+                { kind: "placedInline", id: "i1", body: "One", path: "src/a.ts", side: "new", line: 3 },
+                { kind: "placedInline", id: "i2", body: "Two", path: "src/a.ts", side: "new", line: 9 },
+            ],
+        })
+        const desktop = installDesktop({ start_review_draft_over: () => draft() })
+        const mounted = await mountComposer(actions(actionState({ draft: held })))
+        try {
+            await fire(buttonNamed(mounted.container, "Start over"), "onClick", {})
+            await settle()
+            expect(mounted.container.textContent).toContain(
+                "Discard this draft and start an empty one? Its summary, its decision and 2 pending comments and replies are deleted. Nothing is sent to the provider.",
+            )
+            const keep = buttonNamed(mounted.container, "Keep draft")
+            expect(dom.document.activeElement).toBe(keep)
+
+            await fire(keep, "onClick", {})
+            await settle()
+            expect(mounted.container.textContent).not.toContain("Discard this draft")
+            expect(dom.document.activeElement).toBe(buttonNamed(mounted.container, "Start over"))
+            expect(desktop.calls("start_review_draft_over")).toHaveLength(0)
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("a fenced draft that holds nothing starts over without asking", async () => {
+        const fresh = draft({ id: "draft-2" })
+        const desktop = installDesktop({ start_review_draft_over: () => fresh })
+        const mounted = await mountComposer(
+            actions(actionState({ blockedReason: "credentialChanged" }), {
+                reload: () => Promise.resolve(actionState({ draft: fresh })),
+            }),
+        )
+        try {
+            await fire(buttonNamed(mounted.container, "Start over"), "onClick", {})
+            await settle()
+            expect(mounted.container.textContent).not.toContain("Discard this draft")
+            expect(desktop.calls("start_review_draft_over")).toHaveLength(1)
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
     test("Start over replaces the draft with a visibly empty one and sends nothing else", async () => {
         const before = draft({
             revision: 4,
@@ -634,6 +713,10 @@ describe("the review status's commands", () => {
         )
         try {
             await fire(buttonNamed(mounted.container, "Start over"), "onClick", {})
+            await settle()
+            // It asks first; nothing has been discarded yet.
+            expect(desktop.calls("start_review_draft_over")).toHaveLength(0)
+            await fire(buttonNamed(mounted.container, "Discard draft"), "onClick", {})
             await settle()
             expect(desktop.calls("start_review_draft_over")[0]?.args).toEqual({
                 reference: REFERENCE,
