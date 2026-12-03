@@ -109,80 +109,191 @@ test.describe('SpecForge landing page', () => {
                 // deliberately inset by the well's padding, so measuring the <img>
                 // would report the page's left edge as 3px further right than it is.
                 const mark = document.querySelector('header a[href="/"] > span > span')!;
-                const h1 = document.querySelector('h1')!;
+                // The hero's headline is centred now, so its left edge is wherever
+                // its text happens to wrap. The capture below it spans the whole
+                // content column, which makes its frame the page's left edge.
+                const body = document.querySelector('.hero picture.shot')!;
                 return {
                     mark: mark.getBoundingClientRect().left,
-                    body: h1.getBoundingClientRect().left,
+                    body: body.getBoundingClientRect().left,
                 };
             });
-            expect(edges.mark, `header mark vs h1 at ${width}px`).toBeCloseTo(edges.body, 0);
+            expect(edges.mark, `header mark vs page edge at ${width}px`).toBeCloseTo(
+                edges.body,
+                0,
+            );
         }
     });
 
-    test('leads with spec-driven development and names OpenSpec as current support', async ({
-        page,
-    }) => {
+    test('leads with the whole change and names OpenSpec as current support', async ({ page }) => {
         const headline = page.locator('h1');
-        await expect(headline).toHaveText('Spec-driven work, from proposal to pull request.');
+        await expect(headline).toHaveText('See the whole change, from proposal to pull request.');
+        // The format is named in the summary, never in the headline: SpecForge is
+        // the product and OpenSpec is what it reads today, and a headline that
+        // named the format would collapse the two.
         await expect(headline).not.toContainText('OpenSpec');
-        await expect(page.locator('.hero-kicker')).toContainText('spec-driven development');
         await expect(page.locator('.hero-summary')).toContainText('supports OpenSpec today');
-
-        const sourceStory = page.locator('#worktrees');
-        await expect(sourceStory).toContainText('No second source of truth');
-        await expect(sourceStory).toContainText('3 worktrees resolve to');
-    });
-
-    test('keeps the landing page to five focused parts', async ({ page }) => {
-        await expect(page.locator('main > section')).toHaveCount(5);
-        await expect(page.locator('main h2')).toHaveText([
-            'Specs give work structure. SpecForge gives it a view.',
-            'Follow the thinking all the way to the pull request.',
-            'A companion, not another system of record.',
-            'Open your first workspace.',
-        ]);
-    });
-
-    test('shows the product workflow from navigation to Git evidence', async ({ page }) => {
-        const questions = page.locator('.question-grid article');
-        await expect(questions).toHaveCount(3);
-        await expect(questions.nth(0)).toContainText('Find the work in context.');
-        await expect(questions.nth(1)).toContainText('Read artifacts as documents.');
-        await expect(questions.nth(2)).toContainText('Connect intent to evidence.');
     });
 
     test('carries the proposal-to-pull-request positioning in the title, meta and kicker', async ({
         page,
     }) => {
         await expect(page).toHaveTitle(
-            'SpecForge — Spec-driven work, from proposal to pull request',
+            'SpecForge — See the whole change, from proposal to pull request',
         );
         const description = page.locator('meta[name="description"]');
         await expect(description).toHaveAttribute('content', /proposal/);
         await expect(description).toHaveAttribute('content', /pull request/);
         await expect(page.locator('.hero-kicker')).toHaveText(
-            'A companion for spec-driven development',
+            'Free, MIT licensed, runs on your machine',
         );
-        // No blanket read-only claim in the hero: the desktop app and the
-        // browser skin can post a review, so the product as a whole is not
-        // read-only.
+        // The hero must not claim the product is read-only: a confirmed review
+        // and an immediate action are provider writes.
         await expect(page.locator('.hero-summary')).not.toContainText('read-only', {
             ignoreCase: true,
         });
     });
 
-    test('takes one change from the Dashboard to the pull request', async ({ page }) => {
-        const questions = page.locator('.question-grid article');
-        await expect(questions.nth(0)).toContainText('01 / Navigate');
-        await expect(questions.nth(0)).toContainText('Dashboard');
-        await expect(questions.nth(1)).toContainText('02 / Read');
+    test('keeps the landing page to its nine parts, in order', async ({ page }) => {
+        // The order is the argument: what it is, the change followed through four
+        // steps, how it can look, where it runs, what it will not do, how to get
+        // it. A section added between them should be a decision, not a drift.
+        const ids = await page
+            .locator('main > section')
+            .evaluateAll(nodes => nodes.map(n => n.id || n.className.split(' ')[0]));
+        expect(ids).toEqual([
+            'hero',
+            'read',
+            'trace',
+            'review',
+            'track',
+            'themes',
+            'surfaces',
+            'boundaries',
+            'get-started',
+        ]);
+    });
 
-        const verify = questions.nth(2);
-        await expect(verify).toContainText('03 / Verify');
-        await expect(verify).toContainText('commit');
-        await expect(verify).toContainText('diff');
-        await expect(verify).toContainText('pull request');
-        await expect(verify).toContainText('hunks you have viewed');
+    test('follows one change through four numbered steps to the pull request', async ({ page }) => {
+        const labels = page.locator('main > section.feature:not(#themes) .step-label');
+        await expect(labels).toHaveText(['01 Read', '02 Trace', '03 Review', '04 Track']);
+
+        const trace = page.locator('#trace');
+        await expect(trace).toContainText('commit');
+        await expect(trace).toContainText('diff');
+
+        const review = page.locator('#review');
+        await expect(review).toContainText('pull request');
+        await expect(review).toContainText('files and hunks you have viewed');
+
+        await expect(page.locator('#track')).toContainText('Dashboard');
+    });
+
+    test('shows the application in the hero and in every feature section', async ({ page }) => {
+        for (const id of ['read', 'trace', 'review', 'track']) {
+            const img = page.locator(`#${id} picture.shot img`);
+            await expect(img, `#${id} has one capture`).toHaveCount(1);
+            // Dimensions reserve the aspect ratio before the file arrives; without
+            // them every section below a capture jumps as it loads.
+            await expect(img).toHaveAttribute('width', /^\d+$/);
+            await expect(img).toHaveAttribute('height', /^\d+$/);
+            expect((await img.getAttribute('alt'))!.length, `#${id} alt text`).toBeGreaterThan(30);
+            await expect(img).toHaveAttribute('loading', 'lazy');
+        }
+
+        const hero = page.locator('.hero picture.shot img');
+        await expect(hero).toHaveCount(1);
+        await expect(hero).toHaveAttribute('loading', 'eager');
+        expect((await hero.getAttribute('alt'))!.length).toBeGreaterThan(30);
+    });
+
+    test('every capture exists in both schemes and each file is served', async ({
+        page,
+        request,
+    }) => {
+        const pictures = page.locator('.hero picture.shot, main > section.feature:not(#themes) picture.shot');
+        await expect(pictures).toHaveCount(5);
+        const files = await pictures.evaluateAll(nodes =>
+            nodes.flatMap(n => [
+                n.querySelector('source[media="(prefers-color-scheme: dark)"]')?.getAttribute('srcset'),
+                n.querySelector('img')?.getAttribute('src'),
+            ]),
+        );
+        // Ten files: a dark and a light one for each of the five captures. A
+        // missing `<source>` shows up here as an undefined entry.
+        expect(files).toHaveLength(10);
+        for (const file of files) {
+            expect(file, 'a capture is missing one scheme').toBeTruthy();
+            const response = await request.get(file!);
+            expect(response.status(), `${file} should be served`).toBe(200);
+        }
+    });
+
+    test.describe('in the dark scheme', () => {
+        test.use({ colorScheme: 'dark' });
+
+        test('serves the dark capture', async ({ page }) => {
+            const hero = page.locator('.hero picture.shot img');
+            await expect(hero).toHaveJSProperty('complete', true);
+            expect(await hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(
+                /hero-dark\.webp$/,
+            );
+        });
+    });
+
+    test.describe('in the light scheme', () => {
+        test.use({ colorScheme: 'light' });
+
+        test('serves the light capture', async ({ page }) => {
+            const hero = page.locator('.hero picture.shot img');
+            await expect(hero).toHaveJSProperty('complete', true);
+            expect(await hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(
+                /hero-light\.webp$/,
+            );
+        });
+    });
+
+    test('the theme gallery names every theme and swaps the capture', async ({ page }) => {
+        const gallery = page.locator('#themes .theme-gallery');
+        const chips = gallery.locator('button.theme-chip');
+        await expect(chips).toHaveText([
+            'Forge',
+            'Blueprint',
+            'Folio',
+            'Mycelium',
+            'Avant',
+            'Caribbean',
+        ]);
+        await expect(gallery.locator('button[aria-pressed="true"]')).toHaveCount(1);
+
+        const img = gallery.locator('img');
+        for (const name of ['Folio', 'Caribbean', 'Forge']) {
+            await gallery.getByRole('button', { name, exact: true }).click();
+            await expect(gallery.locator('button[aria-pressed="true"]')).toHaveText(name);
+            await expect(img).toHaveAttribute('src', `/shots/theme-${name.toLowerCase()}.webp`);
+            await expect(img).toHaveAttribute('alt', new RegExp(name));
+        }
+    });
+
+    test('choosing a theme in the gallery leaves the site itself in Forge', async ({ page }) => {
+        // The gallery chooses a picture. The site offers no theme control, and
+        // this is the test that keeps the gallery from quietly becoming one.
+        const read = () =>
+            page.evaluate(() => {
+                const body = getComputedStyle(document.body);
+                const root = document.documentElement;
+                return {
+                    background: body.backgroundColor,
+                    colour: body.color,
+                    font: body.fontFamily,
+                    accent: getComputedStyle(root).getPropertyValue('--accent'),
+                    theme: root.dataset.theme ?? null,
+                    scheme: root.style.colorScheme,
+                };
+            });
+        const before = await read();
+        await page.locator('#themes').getByRole('button', { name: 'Avant', exact: true }).click();
+        expect(await read()).toEqual(before);
     });
 
     test('never introduces SpecForge as a viewer or a menu-bar app', async ({ page }) => {
@@ -195,7 +306,7 @@ test.describe('SpecForge landing page', () => {
     test('frames the boundary as a design choice, not a temporary limitation', async ({
         page,
     }) => {
-        const section = page.locator('#read-only');
+        const section = page.locator('#boundaries');
         await expect(section).toContainText('Its boundaries are design choices');
         await expect(section).not.toContainText('read-only', { ignoreCase: true });
         await expect(section).not.toContainText(/\byet\b/i);
@@ -203,52 +314,65 @@ test.describe('SpecForge landing page', () => {
         await expect(section).not.toContainText(/v1 only/i);
     });
 
-    test('states the local-work and never-merge boundary', async ({ page }) => {
-        const card = page.locator('#read-only .trust-grid article', {
+    test('states the local-work boundary', async ({ page }) => {
+        const term = page.locator('#boundaries .boundary-list > div', {
             hasText: 'Never changes your work',
         });
-        await expect(card).toContainText('never edits a spec');
-        await expect(card).toContainText('toggles a task checkbox');
-        await expect(card).toContainText('changes local work or git state');
-        await expect(card).toContainText('never merges a pull request');
+        await expect(term).toContainText('never edits a spec');
+        await expect(term).toContainText('toggles a task checkbox');
+        await expect(term).toContainText('never changes local work or git state');
     });
 
-    test('distinguishes confirmed desktop and browser reviews from terminal reads', async ({
+    test('says a pull request is acted on only on request, and never claims it cannot merge', async ({
         page,
     }) => {
-        const card = page.locator('#read-only .trust-grid article', {
-            hasText: 'Never changes your work',
+        const term = page.locator('#boundaries .boundary-list > div', {
+            hasText: 'Acts on a pull request only on request',
         });
-        await expect(card).toContainText(
+        await expect(term).toContainText(
             'The desktop app and the browser skin can post a pull-request review',
         );
-        await expect(card).toContainText('only after you explicitly confirm the exact draft');
-        await expect(card).toContainText('The terminal never posts one');
+        await expect(term).toContainText('only after you explicitly confirm the exact draft');
+        await expect(term).toContainText('merge or close a pull request only when you ask');
+        await expect(term).toContainText('after one more confirmation');
+        await expect(term).toContainText('the terminal never sends anything to a provider');
 
-        const writes = page.locator('#read-only .trust-grid article', {
-            hasText: 'Writes outside projects',
+        // The page said "never merges a pull request" for two days after the
+        // application learned to merge one. The claim must not return anywhere on
+        // the page, not only in this term.
+        await expect(page.locator('main')).not.toContainText('never merges');
+    });
+
+    test('says provider access is off until configured and absent on a network bind', async ({
+        page,
+    }) => {
+        const term = page.locator('#boundaries .boundary-list > div', {
+            hasText: 'Keeps access narrow',
         });
-        await expect(writes).toContainText(
+        await expect(term).toContainText(
             'GitHub and BitBucket access stays off until you configure it',
         );
-        await expect(writes).toContainText(
+        await expect(term).toContainText(
             'a web server published on a network address offers no review actions',
         );
     });
 
-    test('gives an accurate npm first run', async ({ page }) => {
-        const downloads = page.locator('#downloads');
-        await expect(downloads).toContainText('npx @avantmedia/specforge');
-        await expect(downloads).toContainText("add the workspace's host path in Settings", {
-            ignoreCase: true,
-        });
-        await expect(downloads).not.toContainText('runs it in any workspace', {
-            ignoreCase: true,
-        });
+    test('names the three ways to run it and links each one onward', async ({ page }) => {
+        const cells = page.locator('#surfaces .surface-grid article');
+        await expect(cells.locator('h3')).toHaveText(['Desktop', 'Browser', 'Terminal']);
+        await expect(cells.nth(0).locator('a')).toHaveAttribute('href', '/download');
+        await expect(cells.nth(1)).toContainText('npx @avantmedia/specforge');
+        await expect(cells.nth(1).locator('a')).toHaveAttribute('href', '/docs/web-ui');
+        await expect(cells.nth(2).locator('a')).toHaveAttribute('href', '/docs/terminal-ui');
+        // The menu bar is where the count appears, never what SpecForge is.
+        await expect(cells.nth(0)).toContainText('count');
     });
 
     test('stays within the viewport at every landing-page breakpoint', async ({ page }) => {
-        for (const width of [519, 520, 767, 768, 1023, 1024]) {
+        // One pixel either side of each breakpoint the stylesheet declares. A
+        // capture below 640px is wider than the page by design and scrolls inside
+        // its own frame; this asserts the page itself still does not.
+        for (const width of [390, 639, 640, 767, 768, 899, 900, 1099, 1100]) {
             await page.setViewportSize({ width, height: 900 });
             const { scrollWidth, innerWidth } = await page.evaluate(() => ({
                 scrollWidth: document.documentElement.scrollWidth,
@@ -259,16 +383,30 @@ test.describe('SpecForge landing page', () => {
             );
         }
 
-        await page.setViewportSize({ width: 1023, height: 900 });
-        const belowDesktopColumns = await page
-            .locator('.hero-inner')
-            .evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
-        expect(belowDesktopColumns).toBe(1);
+        const columns = () =>
+            page
+                .locator('#read .feature-head')
+                .evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
+        await page.setViewportSize({ width: 899, height: 900 });
+        expect(await columns()).toBe(1);
+        await page.setViewportSize({ width: 900, height: 900 });
+        expect(await columns()).toBe(2);
+    });
 
-        await page.setViewportSize({ width: 1024, height: 900 });
-        const desktopColumns = await page
-            .locator('.hero-inner')
-            .evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length);
-        expect(desktopColumns).toBe(2);
+    test('a capture stays legible on a phone by scrolling inside its own frame', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const m = await page.locator('.hero picture.shot').evaluate(frame => {
+            const img = frame.querySelector('img')!;
+            return {
+                frame: frame.getBoundingClientRect().width,
+                image: img.getBoundingClientRect().width,
+                scrolls: frame.scrollWidth > frame.clientWidth,
+            };
+        });
+        expect(m.frame).toBeLessThanOrEqual(390);
+        expect(m.image).toBeGreaterThanOrEqual(700);
+        expect(m.scrolls).toBe(true);
     });
 });

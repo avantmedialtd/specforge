@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { DOCS_NAV, SITE_URL } from '../site-config';
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { DOCS_GROUPS, DOCS_NAV, SITE_URL, docsNeighbours } from '../site-config';
 import { JsonLd } from './JsonLd';
 
 /**
@@ -28,10 +28,39 @@ function breadcrumbFor(title: string, currentPath: string) {
     };
 }
 
+interface SectionProps {
+    id: string;
+    heading: string;
+    children: ReactNode;
+}
+
 /**
- * Two-column documentation shell: a table of contents that marks the current
- * page, and a prose column. The nav is driven by `DOCS_NAV`, the same array the
- * footer uses, so a new docs page appears in both by adding one entry.
+ * The page's own sections, read off the `DocsSection` elements it passes as
+ * children.
+ *
+ * Read from the elements rather than authored beside them so the list cannot
+ * name a section the page no longer has, and rather than collected through a
+ * context because that needs a second render to see what the first one
+ * registered, which a prerendered page does not get. The cost is that a section
+ * wrapped in a fragment or another component is not listed; every page passes
+ * its sections directly, and a test counts the list against the headings.
+ */
+function sectionsOf(children: ReactNode): { id: string; heading: string }[] {
+    return Children.toArray(children)
+        .filter(
+            (child): child is ReactElement<SectionProps> =>
+                isValidElement(child) && child.type === DocsSection,
+        )
+        .map(child => ({ id: child.props.id, heading: child.props.heading }));
+}
+
+/**
+ * The documentation shell: a grouped table of contents that marks the current
+ * page, the prose column, a list of this page's sections, and links to the pages
+ * either side of it in reading order.
+ *
+ * All four are driven by `DOCS_NAV`, the same array the footer uses, so a new
+ * docs page appears in each by adding one entry.
  */
 export function DocsLayout({
     title,
@@ -44,62 +73,82 @@ export function DocsLayout({
     currentPath: string;
     children: ReactNode;
 }) {
+    const sections = sectionsOf(children);
+    const { previous, next } = docsNeighbours(currentPath);
+
     return (
         <>
             <JsonLd data={breadcrumbFor(title, currentPath)} />
-            <div className="site-shell grid gap-10 py-12 md:grid-cols-[200px_1fr]">
-                <nav
-                    aria-label="Documentation"
-                    className="text-sm md:sticky md:top-20 md:self-start"
-                >
-                    <p className="mb-3 font-semibold tracking-tight">Documentation</p>
-                    <ul className="m-0 list-none space-y-2 p-0">
-                        {DOCS_NAV.map(item => {
-                            const active = item.href === currentPath;
-                            return (
-                                <li key={item.href}>
-                                    <a
-                                        href={item.href}
-                                        aria-current={active ? 'page' : undefined}
-                                        className={
-                                            active
-                                                ? 'text-[var(--accent)] no-underline'
-                                                : 'text-[var(--text-muted)] no-underline hover:text-[var(--text)]'
-                                        }
-                                    >
-                                        {item.label}
-                                    </a>
-                                </li>
-                            );
-                        })}
-                    </ul>
+            <div className="site-shell docs-shell">
+                <nav aria-label="Documentation" className="docs-nav">
+                    {DOCS_GROUPS.map(group => (
+                        <div key={group} className="docs-nav-group">
+                            <p>{group}</p>
+                            <ul>
+                                {DOCS_NAV.filter(item => item.group === group).map(item => (
+                                    <li key={item.href}>
+                                        <a
+                                            href={item.href}
+                                            aria-current={
+                                                item.href === currentPath ? 'page' : undefined
+                                            }
+                                        >
+                                            {item.label}
+                                        </a>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    ))}
                 </nav>
 
-                <article className="prose-docs min-w-0">
-                    <h1 className="mt-0 mb-4 text-3xl font-semibold tracking-tight">{title}</h1>
-                    <p className="mb-8 text-lg text-[var(--text-muted)]">{intro}</p>
+                <article className="prose-docs docs-article">
+                    <h1>{title}</h1>
+                    <p className="docs-intro">{intro}</p>
                     {children}
+
+                    {(previous || next) && (
+                        <nav aria-label="Reading order" className="docs-pager">
+                            {previous ? (
+                                <a href={previous.href} rel="prev">
+                                    <span>Previous</span>
+                                    {previous.label}
+                                </a>
+                            ) : (
+                                <span />
+                            )}
+                            {next && (
+                                <a href={next.href} rel="next" className="docs-pager-next">
+                                    <span>Next</span>
+                                    {next.label}
+                                </a>
+                            )}
+                        </nav>
+                    )}
                 </article>
+
+                {sections.length > 0 && (
+                    <nav aria-label="On this page" className="docs-toc">
+                        <p>On this page</p>
+                        <ul>
+                            {sections.map(section => (
+                                <li key={section.id}>
+                                    <a href={`#${section.id}`}>{section.heading}</a>
+                                </li>
+                            ))}
+                        </ul>
+                    </nav>
+                )}
             </div>
         </>
     );
 }
 
 /** A documentation section heading, with a stable id for deep links. */
-export function DocsSection({
-    id,
-    heading,
-    children,
-}: {
-    id: string;
-    heading: string;
-    children: ReactNode;
-}) {
+export function DocsSection({ id, heading, children }: SectionProps) {
     return (
-        <section className="mb-10">
-            <h2 id={id} className="mb-3 text-xl font-semibold tracking-tight">
-                {heading}
-            </h2>
+        <section className="docs-section">
+            <h2 id={id}>{heading}</h2>
             {children}
         </section>
     );
@@ -107,9 +156,5 @@ export function DocsSection({
 
 /** A callout for the caveats that would otherwise be missed in running prose. */
 export function Note({ children }: { children: ReactNode }) {
-    return (
-        <div className="my-5 rounded-md border border-[var(--border-strong)] bg-[var(--surface-2)] px-4 py-3 text-sm">
-            {children}
-        </div>
-    );
+    return <div className="docs-note">{children}</div>;
 }

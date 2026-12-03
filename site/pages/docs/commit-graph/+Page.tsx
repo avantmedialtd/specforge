@@ -62,9 +62,11 @@ export default function CommitGraph() {
                     which does.)
                 </p>
                 <Note>
-                    Reading the graph is all it does. SpecForge never checks out, commits, merges,
-                    or otherwise touches git — see the <a href="/#read-only">read-only section</a>{' '}
-                    on the home page.
+                    Reading the graph is all it does. SpecForge never checks out, commits, rebases
+                    or otherwise changes your local repository — see{' '}
+                    <a href="/#boundaries">its boundaries</a> on the home page. Merging a pull
+                    request happens at the provider, and only when you ask: see{' '}
+                    <a href="/docs/pull-requests#immediate">Pull requests</a>.
                 </Note>
             </DocsSection>
         </DocsLayout>

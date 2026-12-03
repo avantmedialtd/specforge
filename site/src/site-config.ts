@@ -196,19 +196,164 @@ export const NPM_PACKAGE_URL = `https://www.npmjs.com/package/${NPM_PACKAGE}`;
 export interface DocsNavItem {
     href: string;
     label: string;
+    /** The sidebar heading this page sits under. */
+    group: DocsGroup;
+    /** One line on what the page covers, for the docs index's map. */
+    description: string;
+}
+
+/** The sidebar's headings, in the order they appear. */
+export const DOCS_GROUPS = ['Start', 'Follow a change', 'Run it', 'Reference'] as const;
+export type DocsGroup = (typeof DOCS_GROUPS)[number];
+
+/**
+ * The documentation table of contents, in reading order. Drives the footer, the
+ * docs sidebar, the index page's map and the previous and next links at the foot
+ * of every page, so none of them can drift from the others: a new page appears
+ * in all four by adding one entry here.
+ */
+export const DOCS_NAV: DocsNavItem[] = [
+    {
+        href: '/docs',
+        label: 'Getting started',
+        group: 'Start',
+        description: 'Install, launch, add a workspace and read the badge.',
+    },
+    {
+        href: '/docs/workspaces',
+        label: 'Workspaces',
+        group: 'Start',
+        description:
+            'Registering repositories, worktree discovery, working-tree state and the archive.',
+    },
+    {
+        href: '/docs/dashboard',
+        label: 'Dashboard',
+        group: 'Follow a change',
+        description: 'What shipped, what is in flight and today’s commits, across every workspace.',
+    },
+    {
+        href: '/docs/commit-graph',
+        label: 'Commit graph',
+        group: 'Follow a change',
+        description: 'Lanes, ref decorations, day bands and opening a commit’s diff.',
+    },
+    {
+        href: '/docs/pull-requests',
+        label: 'Pull requests',
+        group: 'Follow a change',
+        description: 'Reading, reviewing and acting on GitHub and BitBucket pull requests.',
+    },
+    {
+        href: '/docs/terminal-ui',
+        label: 'Terminal UI',
+        group: 'Run it',
+        description: 'The interactive browser, the one-shot status and the prompt line.',
+    },
+    {
+        href: '/docs/web-ui',
+        label: 'Web UI',
+        group: 'Run it',
+        description: 'The local web server, the npm route and remote access.',
+    },
+    {
+        href: '/docs/settings',
+        label: 'Settings',
+        group: 'Reference',
+        description: 'Appearance, identity, notifications, integrations and what settings write.',
+    },
+    {
+        href: '/docs/troubleshooting',
+        label: 'Troubleshooting',
+        group: 'Reference',
+        description: 'Unsigned builds on each platform, WSL2 and the unauthenticated server.',
+    },
+];
+
+/** The pages before and after `href` in reading order, where they exist. */
+export function docsNeighbours(href: string): { previous?: DocsNavItem; next?: DocsNavItem } {
+    const i = DOCS_NAV.findIndex(item => item.href === href);
+    if (i === -1) return {};
+    return { previous: DOCS_NAV[i - 1], next: DOCS_NAV[i + 1] };
+}
+
+/** One capture of the application, as the `Shot` component renders it. */
+export interface ShotSource {
+    /** The light file, and the fallback for a browser that reads no `<source>`. */
+    light: string;
+    /** The dark file, where the capture follows the visitor’s scheme. */
+    dark?: string;
+    width: number;
+    height: number;
+    alt: string;
+}
+
+const shot = (name: string, width: number, height: number, alt: string): ShotSource => ({
+    light: `/shots/${name}-light.webp`,
+    dark: `/shots/${name}-dark.webp`,
+    width,
+    height,
+    alt,
+});
+
+/**
+ * The landing page's captures. Every one is the running application showing the
+ * SpecForge repository itself; `site/public/shots/README.md` records how they
+ * were taken. Dimensions are the capture viewport, which is what fixes the
+ * aspect ratio the page reserves before the file arrives.
+ */
+export const SHOTS = {
+    hero: shot(
+        'hero',
+        1320,
+        830,
+        'SpecForge with a change’s task list open, its worktree and progress in the tree on the left and the repository’s commit graph on the right',
+    ),
+    read: shot(
+        'read',
+        1320,
+        760,
+        'A proposal open in SpecForge as a rendered document, with a Mermaid diagram drawn in place',
+    ),
+    trace: shot(
+        'trace',
+        1320,
+        760,
+        'One commit open in SpecForge: its changed files as a tree, its diff, and the commit graph beside them',
+    ),
+    review: shot(
+        'review',
+        1320,
+        760,
+        'A pull request open in SpecForge, with its changed files, a diff and a review comment thread',
+    ),
+    track: shot(
+        'track',
+        1320,
+        760,
+        'The SpecForge Dashboard: today’s counts, a year of activity and today’s commits',
+    ),
+} satisfies Record<string, ShotSource>;
+
+export interface ThemeShot {
+    id: string;
+    name: string;
+    src: string;
 }
 
 /**
- * The documentation table of contents, in reading order. Drives both the header
- * nav and the in-page docs sidebar, so the two cannot drift.
+ * The application’s six themes, each shown in one scheme. The gallery’s subject
+ * is the difference between themes, so it does not follow the visitor’s scheme
+ * the way the captures above do.
  */
-export const DOCS_NAV: DocsNavItem[] = [
-    { href: '/docs', label: 'Getting started' },
-    { href: '/docs/workspaces', label: 'Workspaces' },
-    { href: '/docs/dashboard', label: 'Dashboard' },
-    { href: '/docs/commit-graph', label: 'Commit graph' },
-    { href: '/docs/terminal-ui', label: 'Terminal UI' },
-    { href: '/docs/web-ui', label: 'Web UI' },
-    { href: '/docs/settings', label: 'Settings' },
-    { href: '/docs/troubleshooting', label: 'Troubleshooting' },
+export const THEME_SHOTS: ThemeShot[] = [
+    { id: 'forge', name: 'Forge', src: '/shots/theme-forge.webp' },
+    { id: 'blueprint', name: 'Blueprint', src: '/shots/theme-blueprint.webp' },
+    { id: 'folio', name: 'Folio', src: '/shots/theme-folio.webp' },
+    { id: 'mycelium', name: 'Mycelium', src: '/shots/theme-mycelium.webp' },
+    { id: 'avant', name: 'Avant', src: '/shots/theme-avant.webp' },
+    { id: 'caribbean', name: 'Caribbean', src: '/shots/theme-caribbean.webp' },
 ];
+
+/** The viewport every theme capture was taken at. */
+export const THEME_SHOT_SIZE = { width: 1320, height: 760 };

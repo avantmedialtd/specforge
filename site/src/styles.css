@@ -183,7 +183,7 @@
 
     /* Anything a fragment can target clears the sticky header. Every
        `DocsSection` heading carries an id precisely so it can be linked, and
-       the header's own Download button targets `#downloads`. */
+       the docs shell's section list links every one of them. */
     [id] {
         scroll-margin-top: var(--anchor-offset);
     }
@@ -383,1054 +383,905 @@
     }
 }
 
-/* ---------------------------------------------------------------------
-   Landing page
 
-   The product site borrows the application's cool-neutral surfaces, compact
-   mono labels and indigo status language. Forge gold is reserved for the mark
-   and a handful of orientation cues; it never replaces the app's accent.
+/* ---------------------------------------------------------------------
+   Page layouts: landing, download, documentation.
+
+   Everything here reads the tokens above and nothing declares a colour of its
+   own, so every block follows the visitor's scheme. The page this replaced
+   pinned its hero and two bands to hard-coded dark values; that made half the
+   landing page ignore a light-scheme visitor, and it is why none of those rules
+   survive.
+
+   The captures carry the page. Type is large, copy is short, surfaces are flat
+   with hairline borders — Forge has no shadow and no glow, and neither does
+   this.
    --------------------------------------------------------------------- */
 @layer components {
     /* The shared content column. Anything that should share the site's left and
-       right edges — the header, the footer, the docs shell — uses this rather
-       than picking its own `max-w-*` and padding. */
+       right edges — the header, the footer, every section below — uses this
+       rather than picking its own `max-w-*` and padding. */
     .site-shell {
         width: min(100%, var(--shell-max));
         margin-inline: auto;
         padding-inline: var(--shell-pad);
     }
 
-    .landing-hero {
-        position: relative;
+    /* A link that navigates. Distinct from `.btn-download` and
+       `.btn-download-row`, which download a file: the downloads requirement
+       forbids dressing one as the other. */
+    .text-link {
+        color: var(--accent);
+        text-underline-offset: 3px;
+    }
+
+    /* The mono label above a heading: a step number, a release, a section name. */
+    .step-label {
+        margin: 0 0 14px;
+        color: var(--accent);
+        font-family: var(--font-mono);
+        font-size: 13px;
+        line-height: 1.4;
+    }
+
+    /* -----------------------------------------------------------------
+       A capture of the application.
+
+       The frame is one hairline and a radius. `overflow: hidden` clips the
+       image to the radius; `background` is what shows for the moment before
+       the file arrives, in the aspect ratio the `width`/`height` attributes
+       reserve.
+       ----------------------------------------------------------------- */
+    .shot {
+        display: block;
         overflow: hidden;
-        isolation: isolate;
-        color: #f2efea;
-        background:
-            radial-gradient(circle at 78% 18%, rgba(255, 122, 61, 0.14), transparent 31rem), #141312;
-        border-bottom: 1px solid #35322e;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface-2);
     }
 
-    .hero-grid {
-        position: absolute;
-        z-index: -2;
-        inset: 0;
-        opacity: 0.4;
-        background-image:
-            linear-gradient(rgba(255, 133, 71, 0.06) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(255, 133, 71, 0.06) 1px, transparent 1px);
-        background-size: 44px 44px;
-        mask-image: linear-gradient(to bottom, black, transparent 78%);
+    .shot img {
+        display: block;
+        width: 100%;
+        height: auto;
     }
 
-    .hero-rail {
-        position: absolute;
-        z-index: -1;
-        top: 0;
-        right: max(24px, calc((100vw - 1180px) / 2 - 52px));
-        width: 1px;
-        height: 72%;
-        background: linear-gradient(to bottom, transparent, #ff7a3d 16%, #ff7a3d 72%, transparent);
-    }
+    /* -----------------------------------------------------------------
+       Hero.
 
-    .hero-rail span {
-        position: absolute;
-        left: -4px;
-        width: 9px;
-        height: 9px;
-        border: 2px solid #141312;
-        border-radius: 50%;
-        background: #ff8547;
-    }
+       Centred, and sized so that at 1440x900 the download control and the npm
+       command are both on screen with the top of the capture below them — the
+       above-the-fold requirement, and a test, hold that.
 
-    .hero-rail span:nth-child(1) {
-        top: 22%;
-    }
-
-    .hero-rail span:nth-child(2) {
-        top: 38%;
-    }
-
-    .hero-rail span:nth-child(3) {
-        top: 55%;
-    }
-
-    .hero-rail span:nth-child(4) {
-        top: 71%;
-        background: #8ad8ad;
-    }
-
-    .hero-inner {
-        display: grid;
-        grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
-        align-items: center;
-        gap: clamp(42px, 6vw, 84px);
-        width: min(100%, var(--shell-max));
-        margin: 0 auto;
-        /* Tightened when the download block moved into the hero: the primary
-           control and the npm route both have to clear a 1440x900 fold, which
-           the old 112px/64px band left no room for. */
-        padding: clamp(60px, 6vw, 88px) var(--shell-pad) 56px;
+       The headline's 72px ceiling is what keeps it to two lines inside the
+       1132px content column; at 84px it took three and pushed the controls
+       towards the fold.
+       ----------------------------------------------------------------- */
+    .hero {
+        padding-top: 64px;
     }
 
     .hero-copy {
-        min-width: 0;
-    }
-
-    .hero-kicker,
-    .landing-eyebrow,
-    .surface-label,
-    .question-number {
-        margin: 0 0 18px;
-        font-family: var(--font-mono);
-        font-size: 11px;
-        font-weight: 400;
-        line-height: 1.45;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
     }
 
     .hero-kicker {
-        display: flex;
-        align-items: center;
-        gap: 9px;
-        color: #c9c3ba;
+        margin: 0 0 20px;
+        color: var(--accent);
+        font-family: var(--font-mono);
+        font-size: 13px;
+        line-height: 1.4;
     }
 
-    .hero-kicker > span {
-        width: 8px;
-        height: 8px;
-        flex: 0 0 auto;
-        border-radius: 50%;
-        background: #8ad8ad;
-    }
-
-    .hero-copy h1 {
-        max-width: 10ch;
+    .hero h1 {
+        max-width: 1100px;
         margin: 0;
-        font-size: clamp(47px, 5.3vw, 72px);
+        font-size: clamp(38px, 5.2vw, 72px);
         font-weight: 700;
-        line-height: 0.99;
-        letter-spacing: -0.055em;
+        line-height: 1.02;
+        letter-spacing: -0.04em;
         text-wrap: balance;
     }
 
     .hero-summary {
-        max-width: 56ch;
-        margin: 28px 0 0;
-        color: #bdb6ac;
-        font-size: clamp(17px, 1.5vw, 19px);
-        line-height: 1.65;
-    }
-
-    .hero-summary a {
-        color: #ffa074;
-    }
-
-    .hero-summary a:hover {
-        color: #ffb894;
+        max-width: 62ch;
+        margin: 24px 0 0;
+        color: var(--text-muted);
+        font-size: clamp(17px, 1.5vw, 20px);
+        line-height: 1.55;
+        text-wrap: pretty;
     }
 
     .hero-actions {
         display: flex;
         flex-wrap: wrap;
-        align-items: center;
+        align-items: stretch;
+        justify-content: center;
         gap: 12px;
-        margin-top: 30px;
+        margin-top: 32px;
     }
 
-    .hero-actions .btn-secondary {
-        padding: 11px 18px;
-    }
-
-    /* The page's one obvious next step. Sized above the secondary actions
-       deliberately: it downloads a file, they navigate. */
-    .download-primary {
-        display: grid;
-        gap: 7px;
-    }
-
+    /* The page's one obvious next step. It downloads a file; everything beside
+       it navigates or is copied, and is drawn quieter for that reason. */
     .btn-download {
         display: grid;
+        align-content: center;
         gap: 2px;
-        padding: 11px 20px;
+        padding: 11px 22px;
         border-radius: 10px;
         background: var(--accent-strong);
         color: var(--on-accent);
+        text-align: left;
         text-decoration: none;
     }
 
     .btn-download:hover {
         background: var(--accent-fill-hover);
+        color: var(--on-accent-hover);
     }
 
     .btn-download-label {
-        font-size: 15px;
+        font-size: 16px;
         font-weight: 700;
         letter-spacing: -0.01em;
     }
 
     .btn-download-detail {
         font-family: var(--font-mono);
-        font-size: 11px;
-        opacity: 0.82;
-    }
-
-    .download-primary-meta {
-        margin: 0;
-        color: #a39c92;
-        font-size: 12px;
-    }
-
-    .download-primary-meta .text-link {
-        color: #c4bdb3;
-    }
-
-    .btn-secondary-dark {
-        color: #f2efea;
-        border-color: #7f786e;
-        background: rgba(27, 26, 24, 0.72);
-    }
-
-    .btn-secondary-dark:hover {
-        color: #f2efea;
-        border-color: #ff8547;
-        background: #262421;
-    }
-
-    .hero-npm {
-        display: grid;
-        gap: 4px;
-        max-width: 390px;
-        margin-top: 22px;
-        padding: 12px 14px;
-        border: 1px solid #403c37;
-        border-radius: 6px;
-        background: rgba(27, 26, 24, 0.82);
-        box-shadow: inset 3px 0 0 #ff8547;
-    }
-
-    .hero-npm span {
-        color: #a39c92;
-        font-size: 11px;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-    }
-
-    .hero-npm > code {
-        color: #f2efea;
         font-size: 13px;
     }
 
-    .hero-npm p {
-        margin: 2px 0 0;
-        color: #a39c92;
-        font-size: 11px;
-    }
-
-    .hero-npm p code {
-        color: #c4bdb3;
-        font-size: 11px;
-    }
-
-    .product-stage {
-        position: relative;
-        min-width: 0;
-        margin: 0;
-        padding: 10px;
-        border: 1px solid #423e38;
-        border-radius: 10px;
-        background: #1b1a18;
-        box-shadow: none;
-    }
-
-    .product-stage-bar {
-        display: flex;
-        justify-content: space-between;
-        gap: 16px;
-        padding: 2px 4px 10px;
-        color: #a39c92;
-        font-family: var(--font-mono);
-        font-size: 10px;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-    }
-
-    .product-stage picture {
-        display: block;
-        overflow: hidden;
-        border: 1px solid #4d4842;
-        border-radius: 6px;
-        background: #141312;
-    }
-
-    .product-stage img {
-        display: block;
-        width: 100%;
-        height: auto;
-    }
-
-    .product-legend {
+    /* The no-download route, as a thing to copy rather than a thing to press.
+       It has a border and no fill so it cannot be mistaken for a second button. */
+    .hero-npm {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 8px;
-        padding: 12px 4px 2px;
-        color: #b5afa6;
-        font-size: 10px;
-        line-height: 1.35;
+        align-content: center;
+        gap: 2px;
+        padding: 9px 18px;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        background: var(--surface);
+        text-align: left;
     }
 
-    .product-legend span {
-        display: flex;
-        gap: 6px;
+    .hero-npm span {
+        color: var(--text-muted);
+        font-size: 13px;
     }
 
-    .product-legend b {
-        color: #ff8547;
-        font-family: var(--font-mono);
-        font-weight: 400;
+    .hero-npm code {
+        color: var(--text);
+        font-size: 15px;
     }
 
-    .landing-section {
-        width: min(100%, var(--shell-max));
-        margin: 0 auto;
-        padding: clamp(76px, 8vw, 108px) var(--shell-pad);
+    .hero-meta {
+        margin: 16px 0 0;
+        color: var(--text-muted);
+        font-size: 14px;
     }
 
-    .landing-eyebrow {
-        color: var(--accent);
+    /* The hero's capture runs off the bottom of its section into the hairline
+       that opens the next one, so it reads as the application standing on the
+       page rather than a picture placed in it. The ember rule is the one piece
+       of accent the frame carries. */
+    .hero-shot {
+        margin-top: 56px;
+        border-top: 2px solid var(--accent-strong);
+        border-bottom: 0;
+        border-radius: 12px 12px 0 0;
     }
 
-    .story-copy h2,
-    .section-intro h2,
-    .downloads-heading h2 {
+    /* -----------------------------------------------------------------
+       Feature sections: a label, a claim and two sentences above a capture.
+       Alternate sections sit on `--surface` so five tall blocks in a row have
+       a rhythm without a decorative divider.
+       ----------------------------------------------------------------- */
+    .feature,
+    .band {
+        padding-block: 104px;
+        border-top: 1px solid var(--border);
+    }
+
+    .feature-tinted,
+    .band-tinted {
+        background: var(--surface);
+    }
+
+    .feature-head {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: end;
+        gap: 24px 64px;
+        margin-bottom: 44px;
+    }
+
+    .feature-head h2,
+    .band-heading {
         margin: 0;
-        font-size: clamp(34px, 4vw, 52px);
+        font-size: clamp(30px, 3.8vw, 48px);
         font-weight: 700;
         line-height: 1.08;
-        letter-spacing: -0.045em;
+        letter-spacing: -0.03em;
         text-wrap: balance;
     }
 
-    .story-copy > p:not(.landing-eyebrow, .story-callout),
-    .section-intro > p:not(.landing-eyebrow),
-    .downloads-heading > p {
+    .feature-copy {
+        margin: 0;
         color: var(--text-muted);
-        font-size: 17px;
-        line-height: 1.7;
+        font-size: 18px;
+        line-height: 1.6;
+        text-wrap: pretty;
     }
 
-    .story-copy > p:not(.landing-eyebrow, .story-callout) {
-        margin: 24px 0 0;
+    /* -----------------------------------------------------------------
+       Theme gallery. The chips choose a picture; see `ThemeGallery.tsx` for
+       why that is not a theme control.
+       ----------------------------------------------------------------- */
+    .theme-gallery-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 20px;
     }
 
-    .split-story {
-        display: grid;
-        grid-template-columns: minmax(0, 0.83fr) minmax(0, 1.17fr);
-        align-items: center;
-        gap: clamp(54px, 8vw, 104px);
-    }
-
-    .story-callout {
-        margin: 28px 0 0;
-        padding: 12px 0 12px 18px;
-        border-left: 2px solid #ff8547;
+    .theme-chip {
+        min-height: 44px;
+        padding: 8px 18px;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        background: var(--bg);
         color: var(--text);
+        font: inherit;
+        font-size: 15px;
         font-weight: 600;
+        cursor: pointer;
     }
 
-    .logical-change {
-        min-width: 0;
-        overflow: hidden;
-        color: #f2efea;
-        border: 1px solid #423e38;
-        border-radius: 8px;
-        background: #171615;
+    .theme-chip:hover {
+        border-color: var(--accent);
     }
 
-    .logical-change-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 18px;
-        padding: 17px 18px;
-        border-bottom: 1px solid #35322e;
-        background: #1f1d1b;
+    .theme-chip[aria-pressed='true'] {
+        border-color: var(--accent-strong);
+        background: var(--accent-strong);
+        color: var(--on-accent);
     }
 
-    .logical-change-header > div {
-        display: flex;
-        min-width: 0;
-        align-items: center;
-        gap: 8px;
-    }
-
-    .logical-change-header strong {
-        overflow: hidden;
-        font-size: 14px;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .logical-change-header > span {
-        flex: 0 0 auto;
-        color: #b5afa6;
-        font-family: var(--font-mono);
-        font-size: 9px;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-    }
-
-    .tree-chevron {
-        color: #a39c92;
-        font-family: var(--font-mono);
-        font-size: 11px;
-    }
-
-    .worktree-row {
-        display: grid;
-        grid-template-columns: 10px minmax(140px, 1fr) minmax(72px, 0.55fr) auto auto;
-        align-items: center;
-        gap: 11px;
-        padding: 16px 18px;
-        border-bottom: 1px solid #2c2926;
-    }
-
-    .worktree-row code {
-        color: #b5afa6;
-        font-size: 10px;
-        white-space: nowrap;
-    }
-
-    .branch-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-    }
-
-    .branch-dot-indigo {
-        background: #ff8547;
-    }
-
-    .branch-dot-green {
-        background: #8ad8ad;
-    }
-
-    .branch-dot-amber {
-        background: #ff8547;
-    }
-
-    .worktree-name {
-        display: grid;
-        min-width: 0;
-        gap: 3px;
-    }
-
-    .worktree-name strong,
-    .worktree-name span {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .worktree-name strong {
-        font-size: 12px;
-        font-weight: 600;
-    }
-
-    .worktree-name span {
-        color: #a09a90;
-        font-family: var(--font-mono);
-        font-size: 9px;
-    }
-
-    .mini-progress {
-        overflow: hidden;
-        height: 5px;
-        border: 1px solid #45403a;
-        border-radius: 999px;
-        background: #1f1d1b;
-    }
-
-    .mini-progress span {
-        display: block;
-        height: 100%;
-        background: #ff8547;
-    }
-
-    .state-chip {
-        justify-self: end;
-        padding: 2px 5px;
-        color: #b5afa6;
-        border: 1px solid #4f4943;
-        border-radius: 3px;
-        font-family: var(--font-mono);
-        font-size: 8px;
-        line-height: 1.35;
-        text-transform: uppercase;
-        white-space: nowrap;
-    }
-
-    .state-chip-warn {
-        color: #ff9a8f;
-        border-color: #7a3a34;
-    }
-
-    .state-chip-ok {
-        color: #8ad8ad;
-        border-color: #2f6b4a;
-    }
-
-    .logical-change-footer {
-        display: flex;
-        align-items: baseline;
-        justify-content: flex-end;
-        gap: 8px;
-        padding: 14px 18px;
-        color: #a09a90;
-        font-family: var(--font-mono);
-        font-size: 9px;
-        text-transform: uppercase;
-    }
-
-    .logical-change-footer strong {
-        color: #f2efea;
-        font-size: 20px;
-    }
-
-    .questions-section {
-        border-block: 1px solid var(--border);
-        background: var(--surface-2);
-    }
-
-    .section-intro {
-        max-width: 790px;
-    }
-
-    .section-intro > p:not(.landing-eyebrow) {
-        max-width: 65ch;
-        margin: 24px 0 0;
-    }
-
-    .question-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        margin-top: 58px;
-    }
-
-    .question-grid article {
-        min-width: 0;
-        padding: 0 34px;
-        border-left: 1px solid var(--border-strong);
-    }
-
-    .question-grid article:first-child {
-        padding-left: 0;
-        border-left: 0;
-    }
-
-    .question-grid article:last-child {
-        padding-right: 0;
-    }
-
-    .question-number {
-        color: var(--accent);
-    }
-
-    .question-grid h3 {
-        margin: 0;
-        font-size: 23px;
-        line-height: 1.2;
-        letter-spacing: -0.025em;
-    }
-
-    .question-grid article > p:last-child {
-        margin: 18px 0 0;
-        color: var(--text-muted);
-        line-height: 1.7;
-    }
-
-    .surfaces-section {
-        color: #f2efea;
-        border-block: 1px solid #35322e;
-        background: #141312;
-    }
-
-    .section-intro-light > .landing-eyebrow {
-        color: #ffa074;
-    }
-
-    .section-intro-light > p:not(.landing-eyebrow) {
-        color: #b5afa6;
-    }
-
-    .trust-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        margin-top: 54px;
-        border-block: 1px solid #3d3934;
-    }
-
-    .trust-grid article {
-        min-width: 0;
-        padding: 24px;
-        border-left: 1px solid #3d3934;
-    }
-
-    .trust-grid article:first-child {
-        padding-left: 0;
-        border-left: 0;
-    }
-
-    .trust-grid article:last-child {
-        padding-right: 0;
-    }
-
-    .trust-grid .surface-label {
-        color: #ffa074;
-    }
-
-    .trust-grid article > p:last-child {
-        margin: 0;
-        color: #b5afa6;
-        font-size: 14px;
-        line-height: 1.65;
-    }
-
-    .trust-grid code {
-        color: #8ad8ad;
+    /* -----------------------------------------------------------------
+       Surfaces: three cells of one bordered table, not three cards.
+       ----------------------------------------------------------------- */
+    .band-heading {
+        max-width: 22ch;
     }
 
     .surface-grid {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 14px;
-        margin-top: 32px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        margin-top: 44px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
     }
 
-    .surface-card {
+    .surface-grid article {
         display: flex;
         flex-direction: column;
-        min-width: 0;
-        min-height: 270px;
-        padding: 26px;
-        border: 1px solid #3d3934;
-        border-radius: 7px;
-        background: #1b1a18;
+        gap: 12px;
+        padding: 28px;
+        border-left: 1px solid var(--border);
     }
 
-    .surface-label {
-        color: #ff8547;
+    .surface-grid article:first-child {
+        border-left: 0;
     }
 
-    .surface-card h3,
-    .npm-quickstart h3,
-    .release-route h3 {
+    .surface-grid h3 {
         margin: 0;
-        font-size: 24px;
-        line-height: 1.2;
-        letter-spacing: -0.025em;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
     }
 
-    .surface-card > p:not(.surface-label, .surface-meta) {
-        margin: 18px 0 0;
-        color: #b5afa6;
-        line-height: 1.7;
+    .surface-grid p {
+        margin: 0;
+        color: var(--text-muted);
     }
 
-    .surface-meta {
-        margin: auto 0 0;
-        padding-top: 24px;
-        color: #a39c92;
-        border-top: 1px solid #35322e;
+    /* `margin-top: auto` pins the platform line and the link to the foot of
+       each cell, so the three line up whatever the paragraph above wraps to. */
+    .surface-grid .surface-meta {
+        margin-top: auto;
+        padding-top: 8px;
+        color: var(--text);
         font-family: var(--font-mono);
-        font-size: 12px;
-    }
-
-    .downloads-section {
-        background: var(--bg);
-    }
-
-    .downloads-heading {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(280px, 0.72fr);
-        align-items: end;
-        gap: 60px;
-    }
-
-    .downloads-heading > p {
-        margin: 0;
-    }
-
-    .quickstart-grid {
-        display: grid;
-        grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
-        gap: 16px;
-        margin-top: 54px;
-    }
-
-    .npm-quickstart,
-    .release-route {
-        min-width: 0;
-        padding: 30px;
-        border-radius: 8px;
-    }
-
-    .npm-quickstart {
-        color: #f2efea;
-        border: 1px solid #46413b;
-        background: #171615;
-    }
-
-    .npm-quickstart > p:not(.surface-label, .quickstart-note) {
-        max-width: 54ch;
-        margin: 15px 0 0;
-        color: #b5afa6;
-    }
-
-    .npm-quickstart pre {
-        margin: 24px 0 0;
-        padding: 14px 16px;
-        color: #f2efea;
-        border-color: #4f4943;
-        background: #1f1d1b;
-        box-shadow: inset 3px 0 0 #ff8547;
-    }
-
-    .npm-quickstart pre code {
-        color: #f2efea;
         font-size: 13px;
     }
 
-    .npm-quickstart .quickstart-note {
-        margin: 15px 0 0;
-        color: #b5afa6;
-        font-size: 12px;
+    /* -----------------------------------------------------------------
+       Boundaries: the claim on the left, the four terms as a ruled list.
+       ----------------------------------------------------------------- */
+    .boundary-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+        gap: 40px 72px;
+    }
+
+    .boundary-intro p {
+        max-width: 44ch;
+        margin: 20px 0 0;
+        color: var(--text-muted);
+        font-size: 18px;
         line-height: 1.6;
     }
 
-    .npm-quickstart .quickstart-note code {
-        color: #8ad8ad;
+    .boundary-list {
+        display: grid;
+        margin: 0;
     }
 
-    .npm-quickstart > a {
-        display: inline-block;
-        margin-top: 18px;
-        color: #ffa074;
-        font-size: 13px;
+    .boundary-list > div {
+        padding-block: 22px;
+        border-top: 1px solid var(--border);
     }
 
-    .release-route {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-        border: 1px solid var(--border-strong);
-        background: var(--surface-2);
+    .boundary-list > div:first-child {
+        padding-top: 0;
+        border-top: 0;
     }
 
-    .release-route .surface-label {
-        color: var(--accent);
+    .boundary-list dt {
+        font-size: 18px;
+        font-weight: 600;
     }
 
-    .release-route > p:not(.surface-label) {
-        margin: 15px 0 26px;
+    .boundary-list dd {
+        margin: 6px 0 0;
         color: var(--text-muted);
-        line-height: 1.65;
     }
 
-    .release-route .text-link {
-        margin-top: 16px;
-        font-size: 13px;
+    /* -----------------------------------------------------------------
+       Closing call to action.
+       ----------------------------------------------------------------- */
+    .closing {
+        text-align: center;
+    }
+
+    .closing h2 {
+        margin: 0;
+        font-size: clamp(34px, 5vw, 64px);
+        font-weight: 700;
+        line-height: 1.04;
+        letter-spacing: -0.035em;
+        text-wrap: balance;
+    }
+
+    .closing-copy {
+        max-width: 56ch;
+        margin: 20px auto 0;
+        color: var(--text-muted);
+        font-size: 18px;
+        line-height: 1.6;
+    }
+
+    .closing-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: stretch;
+        justify-content: center;
+        gap: 12px;
+        margin-top: 32px;
+    }
+
+    /* Stretched to the download control's height, with the label centred in it. */
+    .closing-actions .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        padding-inline: 20px;
+    }
+
+    /* -----------------------------------------------------------------
+       Download page.
+       ----------------------------------------------------------------- */
+    .download-page {
+        padding-block: 64px 104px;
+    }
+
+    .download-lead {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: start;
+        gap: 40px 64px;
+    }
+
+    .download-lead h1 {
+        margin: 0;
+        font-size: clamp(36px, 5vw, 60px);
+        font-weight: 700;
+        line-height: 1.04;
+        letter-spacing: -0.035em;
+    }
+
+    .download-intro {
+        max-width: 46ch;
+        margin: 20px 0 0;
+        color: var(--text-muted);
+        font-size: 18px;
+        line-height: 1.6;
+    }
+
+    .download-lead-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 16px 24px;
+        margin-top: 28px;
+    }
+
+    .download-lead-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        margin: 0;
+        font-size: 15px;
+    }
+
+    .npm-quickstart {
+        display: grid;
+        gap: 14px;
+        padding: 28px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+    }
+
+    .npm-quickstart h2 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+    }
+
+    .npm-quickstart pre {
+        margin: 0;
+        font-size: 15px;
+    }
+
+    .npm-quickstart p {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 15px;
+    }
+
+    .npm-quickstart p code {
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: var(--code-bg);
     }
 
     .download-list {
         display: grid;
-        gap: 16px;
-        margin-top: 16px;
+        gap: 40px;
+        margin-top: 72px;
     }
 
     .download-group {
-        min-width: 0;
-        padding: 20px;
-        border: 1px solid var(--border);
-        border-radius: 6px;
-        background: var(--surface);
+        display: grid;
+        grid-template-columns: 260px minmax(0, 1fr);
+        gap: 16px 40px;
+        padding-top: 28px;
+        border-top: 1px solid var(--border);
     }
 
-    .download-group-head h3 {
+    .download-group-head h2 {
         margin: 0;
-        font-size: 15px;
-        letter-spacing: -0.01em;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
     }
 
     .download-group-head p {
         margin: 6px 0 0;
         color: var(--text-muted);
-        font-size: 12px;
-        line-height: 1.45;
+        font-size: 15px;
     }
 
     .download-group ul {
         display: grid;
-        gap: 6px;
-        margin: 14px 0 0;
+        gap: 8px;
+        margin: 0;
         padding: 0;
         list-style: none;
     }
 
-    /* Every row downloads a file. Navigation on this page is a `.text-link`,
-       never this shape — the two must not be confusable, which is the whole
-       point of the change that introduced them. */
+    /* A row that downloads. The whole row is the link, so the target is as wide
+       as the list and the filename is the last thing read, not the first. */
     .btn-download-row {
         display: grid;
-        grid-template-columns: 5.5rem minmax(0, 13.5rem) minmax(0, 1fr);
-        align-items: baseline;
-        gap: 4px 14px;
-        padding: 9px 12px;
+        grid-template-columns: 96px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 4px 16px;
+        padding: 14px 18px;
         border: 1px solid var(--border);
-        border-radius: 5px;
-        background: var(--surface-2);
+        border-radius: 10px;
+        background: var(--surface);
         color: var(--text);
         text-decoration: none;
     }
 
     .btn-download-row:hover {
         border-color: var(--accent);
-        background: var(--surface);
+        color: var(--text);
     }
 
     .download-row-os {
-        font-size: 13px;
         font-weight: 600;
     }
 
     .download-row-detail {
         color: var(--text-muted);
-        font-family: var(--font-mono);
-        font-size: 11px;
+        font-size: 14px;
     }
 
     .download-row-file {
         color: var(--text-muted);
-        font-family: var(--font-mono);
-        font-size: 11px;
+        font-size: 13px;
         overflow-wrap: anywhere;
     }
 
     .download-notes {
         display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 12px;
-        margin-top: 16px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 32px 64px;
+        margin-top: 64px;
     }
 
-    .download-notes > div {
-        padding: 18px 20px;
-        border: 1px solid var(--border-strong);
-        border-radius: 6px;
-        background: var(--surface-2);
-        font-size: 12px;
+    .download-notes h2 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 600;
     }
 
     .download-notes p {
-        margin: 7px 0 0;
+        margin: 6px 0 0;
         color: var(--text-muted);
-        line-height: 1.6;
+        font-size: 15px;
     }
 
-    @media (max-width: 1023px) {
-        .hero-inner,
-        .split-story {
-            grid-template-columns: 1fr;
+    /* -----------------------------------------------------------------
+       Documentation shell: grouped navigation, the prose column, and from
+       1100px a list of the page's own sections.
+
+       Selectors that style lists inside the article are prefixed with
+       `.prose-docs`, because `.prose-docs :is(ul, ol)` restores bullets and
+       indentation for prose lists at a specificity a bare class would lose to.
+       ----------------------------------------------------------------- */
+    .docs-shell {
+        display: grid;
+        grid-template-columns: 200px minmax(0, 1fr);
+        gap: 56px;
+        padding-block: 56px 104px;
+    }
+
+    .docs-nav,
+    .docs-toc {
+        position: sticky;
+        top: 96px;
+        align-self: start;
+        max-height: calc(100vh - 120px);
+        overflow-y: auto;
+        font-size: 14px;
+    }
+
+    .docs-nav-group + .docs-nav-group {
+        margin-top: 24px;
+    }
+
+    .docs-nav-group p,
+    .docs-toc p {
+        margin: 0 0 8px;
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    .docs-nav ul,
+    .docs-toc ul {
+        margin: 0;
+        padding: 0;
+        border-left: 1px solid var(--border);
+        list-style: none;
+    }
+
+    /* The link's own left border sits on top of the list's rule, so the current
+       page is marked by the rule changing colour beside it rather than by
+       colour alone. */
+    .docs-nav a,
+    .docs-toc a {
+        display: block;
+        margin-left: -1px;
+        padding: 5px 0 5px 14px;
+        border-left: 1px solid transparent;
+        color: var(--text-muted);
+        text-decoration: none;
+    }
+
+    .docs-nav a:hover,
+    .docs-toc a:hover {
+        color: var(--text);
+    }
+
+    .docs-nav a[aria-current='page'] {
+        border-left-color: var(--accent);
+        color: var(--accent);
+        font-weight: 600;
+    }
+
+    .docs-toc {
+        display: none;
+    }
+
+    /* A page that is one column and no shell of its own: the changelog and the
+       404 page. Its title and standfirst are the documentation's, so every
+       text page on the site opens the same way. */
+    .page-shell {
+        padding-block: 56px 104px;
+    }
+
+    .page-intro {
+        max-width: 68ch;
+        margin: 0 0 40px;
+        color: var(--text-muted);
+        font-size: 19px;
+        line-height: 1.55;
+    }
+
+    .not-found {
+        padding-block: 120px;
+    }
+
+    .docs-article h1,
+    .page-title {
+        margin: 0 0 16px;
+        font-size: clamp(32px, 4vw, 44px);
+        font-weight: 700;
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+    }
+
+    .docs-intro {
+        margin: 0 0 40px;
+        color: var(--text-muted);
+        font-size: 19px;
+        line-height: 1.55;
+    }
+
+    .docs-section {
+        margin-bottom: 48px;
+    }
+
+    .docs-section h2 {
+        margin: 0 0 12px;
+        font-size: 24px;
+        font-weight: 600;
+        line-height: 1.2;
+        letter-spacing: -0.015em;
+    }
+
+    .docs-note {
+        margin-block: 20px;
+        padding: 14px 18px;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        background: var(--surface-2);
+        font-size: 15px;
+    }
+
+    .docs-note pre {
+        margin: 0;
+    }
+
+    /* The docs index's map of every other page. */
+    .prose-docs .docs-map {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin: 0 0 48px;
+        padding: 0;
+        list-style: none;
+    }
+
+    .prose-docs .docs-map li {
+        margin: 0;
+    }
+
+    .docs-map a {
+        display: grid;
+        align-content: start;
+        gap: 4px;
+        height: 100%;
+        padding: 16px 18px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface);
+        text-decoration: none;
+    }
+
+    .docs-map a:hover {
+        border-color: var(--accent);
+    }
+
+    .docs-map strong {
+        color: var(--text);
+        font-weight: 600;
+    }
+
+    .docs-map span {
+        color: var(--text-muted);
+        font-size: 14px;
+        line-height: 1.5;
+    }
+
+    /* Previous and next, in reading order. */
+    .docs-pager {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 64px;
+        padding-top: 28px;
+        border-top: 1px solid var(--border);
+    }
+
+    .docs-pager a {
+        display: grid;
+        gap: 2px;
+        padding: 14px 18px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        color: var(--text);
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .docs-pager a:hover {
+        border-color: var(--accent);
+    }
+
+    .docs-pager a span {
+        color: var(--text-muted);
+        font-size: 13px;
+        font-weight: 400;
+    }
+
+    .docs-pager-next {
+        text-align: right;
+    }
+
+    /* -----------------------------------------------------------------
+       Breakpoints. One set for the whole file: 1100px adds the section list,
+       899px stacks every two-column block, 767px takes the documentation
+       sidebar out of its column, 639px lets a capture be panned.
+       ----------------------------------------------------------------- */
+    @media (min-width: 1100px) {
+        .docs-shell {
+            grid-template-columns: 200px minmax(0, 1fr) 200px;
         }
 
-        .hero-copy {
-            max-width: 760px;
+        .docs-toc {
+            display: block;
+        }
+    }
+
+    @media (max-width: 899px) {
+        .feature,
+        .band {
+            padding-block: 72px;
         }
 
-        .hero-copy h1 {
-            max-width: 11ch;
+        .feature-head,
+        .boundary-layout,
+        .download-lead,
+        .download-notes {
+            grid-template-columns: minmax(0, 1fr);
         }
 
-        .product-stage {
-            width: min(100%, 850px);
+        .feature-head {
+            margin-bottom: 32px;
         }
 
-        .story-copy {
-            max-width: 720px;
+        .surface-grid {
+            grid-template-columns: minmax(0, 1fr);
         }
 
-        .logical-change {
-            width: min(100%, 820px);
+        .surface-grid article {
+            border-top: 1px solid var(--border);
+            border-left: 0;
         }
 
-        .split-story {
-            gap: 48px;
+        .surface-grid article:first-child {
+            border-top: 0;
+        }
+
+        .download-group {
+            grid-template-columns: minmax(0, 1fr);
         }
     }
 
     @media (max-width: 767px) {
-        .hero-inner {
-            padding-block: 64px 50px;
+        .hero {
+            padding-top: 44px;
         }
 
-        .hero-copy h1 {
-            font-size: clamp(43px, 12.5vw, 58px);
+        .hero-shot {
+            margin-top: 40px;
         }
 
-        .hero-summary {
-            margin-top: 22px;
-            font-size: 16px;
+        /* On a phone a nine-link column above the page pushed its title a full
+           screen down. The groups dissolve and the links wrap as chips, so the
+           whole table of contents costs three short rows. */
+        .docs-shell {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 32px;
+            padding-block: 32px 72px;
         }
 
-        .landing-section {
-            padding-block: 72px;
+        .docs-nav {
+            position: static;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            max-height: none;
         }
 
-        .question-grid,
-        .trust-grid,
-        .surface-grid,
-        .downloads-heading,
-        .quickstart-grid,
-        .download-notes {
-            grid-template-columns: 1fr;
+        .docs-nav-group,
+        .docs-nav ul,
+        .docs-nav li {
+            display: contents;
         }
 
-        .question-grid {
-            margin-top: 44px;
+        .docs-nav-group p {
+            display: none;
         }
 
-        .question-grid article,
-        .question-grid article:first-child,
-        .question-grid article:last-child {
-            padding: 28px 0;
-            border-top: 1px solid var(--border-strong);
-            border-left: 0;
+        .docs-nav a {
+            margin: 0;
+            padding: 6px 12px;
+            border: 1px solid var(--border);
+            border-radius: 999px;
         }
 
-        .question-grid article:last-child {
-            padding-bottom: 0;
+        .docs-nav a[aria-current='page'] {
+            border-color: var(--accent);
         }
 
-        .surface-grid {
-            margin-top: 42px;
+        .prose-docs .docs-map,
+        .docs-pager {
+            grid-template-columns: minmax(0, 1fr);
         }
 
-        .trust-grid {
-            margin-top: 42px;
-        }
-
-        .trust-grid article,
-        .trust-grid article:first-child,
-        .trust-grid article:last-child {
-            padding: 24px 0;
-            border-top: 1px solid #3d3934;
-            border-left: 0;
-        }
-
-        .trust-grid article:first-child {
-            border-top: 0;
-        }
-
-        .surface-card {
-            min-height: 230px;
-        }
-
-        .downloads-heading {
-            gap: 36px;
-        }
-
-        .quickstart-grid {
-            margin-top: 42px;
-        }
-
-        .download-list {
-            gap: 12px;
+        .docs-pager-next {
+            text-align: left;
         }
 
         .btn-download-row {
-            grid-template-columns: 1fr;
+            grid-template-columns: minmax(0, 1fr);
         }
     }
 
-    @media (max-width: 520px) {
-        .hero-actions {
-            align-items: stretch;
+    /* A 1320px-wide capture scaled to a phone's width is a thumbnail: nothing
+       in it can be read. Below 640px the capture keeps a legible width and its
+       frame scrolls sideways instead, which the page itself never does. */
+    @media (max-width: 639px) {
+        .shot {
+            overflow-x: auto;
         }
 
-        /* Direct children, not every descendant: the primary download is a
-           wrapper div holding the button and its meta line. */
-        .hero-actions > * {
-            flex: 1 1 100%;
-        }
-
-        .hero-actions > .btn-secondary {
-            text-align: center;
-        }
-
-        .product-stage {
-            padding: 7px;
-        }
-
-        .product-stage-bar {
-            font-size: 8px;
-        }
-
-        .product-legend {
-            grid-template-columns: 1fr;
-        }
-
-        .logical-change-header {
-            align-items: flex-start;
-            flex-direction: column;
-            gap: 7px;
-        }
-
-        .worktree-row {
-            grid-template-columns: 10px minmax(0, 1fr) auto;
-            gap: 8px 10px;
-            padding: 14px;
-        }
-
-        .worktree-row .branch-dot {
-            grid-column: 1;
-            grid-row: 1;
-        }
-
-        .worktree-name {
-            grid-column: 2;
-            grid-row: 1;
-        }
-
-        .state-chip {
-            grid-column: 3;
-            grid-row: 1;
-        }
-
-        .mini-progress {
-            grid-column: 2;
-            grid-row: 2;
-        }
-
-        .worktree-row code {
-            grid-column: 3;
-            grid-row: 2;
-        }
-
-        .logical-change-footer {
-            justify-content: flex-start;
-            padding-inline: 14px;
-        }
-
-        .npm-quickstart,
-        .release-route {
-            padding: 22px;
-        }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .landing-hero * {
-            scroll-behavior: auto;
-            transition-duration: 0.001ms !important;
+        .shot img {
+            width: 760px;
+            max-width: none;
         }
     }
 }

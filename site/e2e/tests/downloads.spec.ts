@@ -20,10 +20,12 @@ const ASSET_FILES = DOWNLOAD_GROUPS.flatMap(group => group.items.map(item => ite
 // and the page excludes it, but the next one need not be.
 const ROUTES = [
     '/',
+    '/download',
     '/docs',
     '/docs/workspaces',
     '/docs/dashboard',
     '/docs/commit-graph',
+    '/docs/pull-requests',
     '/docs/terminal-ui',
     '/docs/web-ui',
     '/docs/settings',
@@ -31,8 +33,41 @@ const ROUTES = [
 ];
 
 test.describe('Downloads', () => {
+    // The download block is a route of its own now. `#downloads` wraps the whole
+    // of it, as it wrapped the block when that closed the landing page, so the
+    // assertions below read the same element they always did.
     test.beforeEach(async ({ page }) => {
-        await page.goto('/');
+        await page.goto('/download');
+    });
+
+    test('the page leads with the platform download and the npm route, then the list', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        const top = async (selector: string) => (await page.locator(selector).boundingBox())!.y;
+        const list = await top('.download-list');
+        expect(await top('.download-lead .btn-download')).toBeLessThan(list);
+        expect(await top('.npm-quickstart')).toBeLessThan(list);
+        // Both are on screen without scrolling, as they are on the landing page.
+        for (const selector of ['.download-lead .btn-download', '.npm-quickstart pre']) {
+            const box = (await page.locator(selector).boundingBox())!;
+            expect(box.y + box.height, `${selector} above the fold`).toBeLessThanOrEqual(900);
+        }
+    });
+
+    test('navigation is not dressed as a download', async ({ page }) => {
+        // Everything carrying a download style must download; everything else in
+        // the block that leaves the page must not carry one.
+        const downloads = page.locator('#downloads');
+        const dressed = downloads.locator('.btn-download, .btn-download-row');
+        for (let i = 0; i < (await dressed.count()); i++) {
+            await expect(dressed.nth(i)).toHaveAttribute('href', /\/releases\/(?:download|latest)/);
+        }
+        const plain = downloads.locator('a:not(.btn-download):not(.btn-download-row)');
+        expect(await plain.count()).toBeGreaterThan(0);
+        for (let i = 0; i < (await plain.count()); i++) {
+            await expect(plain.nth(i)).not.toHaveAttribute('href', /\/releases\/download\//);
+        }
     });
 
     // This imports the same constant the page renders, so it deliberately does
@@ -40,12 +75,12 @@ test.describe('Downloads', () => {
     // `check-site-version` job, which compares the constant against the tag
     // being released. What it proves is that every artefact the site advertises
     // resolves to a real asset URL rather than a description of one.
-    // Scoped to the download block: the hero's primary control links one of
+    // Scoped to the list: the page's primary control links one of
     // these assets too once detection has run, so an unscoped count would be 2
     // for whichever platform the test browser reports.
     test('every advertised artefact links its release asset', async ({ page }) => {
         expect(ASSET_FILES, 'the release publishes twelve assets').toHaveLength(12);
-        const downloads = page.locator('#downloads');
+        const downloads = page.locator('#downloads .download-list');
         for (const file of ASSET_FILES) {
             await expect(
                 downloads.locator(`a[href="${DOWNLOAD_BASE}/${file}"]`),
@@ -61,6 +96,7 @@ test.describe('Downloads', () => {
     // The complaint this change answers: the hero's call to action scrolled the
     // page instead of doing anything.
     test('the hero acts rather than scrolls', async ({ page }) => {
+        await page.goto('/');
         const primary = page.locator('.hero-actions .btn-download');
         await expect(primary).toHaveCount(1);
         const href = await primary.getAttribute('href');
@@ -71,6 +107,7 @@ test.describe('Downloads', () => {
     // The other half of the complaint: four bordered cells that looked like a
     // segmented control and were inert spans.
     test('nothing styled as a control is inert', async ({ page }) => {
+        await page.goto('/');
         await expect(page.locator('.hero-platforms')).toHaveCount(0);
 
         const controls = page.locator(
@@ -166,7 +203,16 @@ test.describe('Without JavaScript', () => {
         await expect(primary).toHaveAttribute('data-platform', 'unknown');
         await expect(primary).toContainText('Download SpecForge');
 
-        const downloads = page.locator('#downloads');
+        // Every other platform is one link away, and that link is in the hero
+        // beside the control it qualifies, not only in the header.
+        await page.locator('.hero-meta a[href="/download"]').click();
+        await expect(page).toHaveURL(/\/download$/);
+        await expect(page.locator('.download-lead .btn-download')).toHaveAttribute(
+            'href',
+            RELEASES_LATEST,
+        );
+
+        const downloads = page.locator('#downloads .download-list');
         for (const file of ASSET_FILES) {
             await expect(downloads.locator(`a[href="${DOWNLOAD_BASE}/${file}"]`)).toHaveCount(1);
         }

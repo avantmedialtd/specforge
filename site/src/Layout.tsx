@@ -260,7 +260,11 @@ export function Layout({ currentPath, children }: { currentPath: string; childre
                         >
                             <GitHubMark />
                         </a>
-                        <a href="/#downloads" className="btn-primary">
+                        {/* `/download` from every route. It used to be `/#downloads`,
+                            an in-page anchor on the landing page and a cross-page
+                            link everywhere else; the block it pointed at is now a
+                            route of its own. */}
+                        <a href="/download" className="btn-primary">
                             Download
                         </a>
                     </nav>
@@ -283,6 +287,12 @@ export function Layout({ currentPath, children }: { currentPath: string; childre
                             className="text-[var(--text-muted)] no-underline hover:text-[var(--text)]"
                         >
                             Changelog
+                        </a>
+                        <a
+                            href="/download"
+                            className="text-[var(--text-muted)] no-underline hover:text-[var(--text)]"
+                        >
+                            Download
                         </a>
                         {DOCS_NAV.map(item => (
                             <a

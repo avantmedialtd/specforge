@@ -120,8 +120,9 @@ specforge-serve`}</code>
                         <code>--bind</code>
                     </a>{' '}
                     on a network address offers no review actions. GitHub and BitBucket access stays
-                    off until a credential is configured in the desktop app. SpecForge never merges
-                    a pull request, from any surface.
+                    off until it is switched on and a credential is available. Resolving a thread,
+                    merging, closing and reopening are offered on the same terms and never happen
+                    by themselves: see <a href="/docs/pull-requests#immediate">Pull requests</a>.
                 </p>
             </DocsSection>
 

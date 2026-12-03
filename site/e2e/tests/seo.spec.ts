@@ -4,11 +4,13 @@ const ORIGIN = 'https://specforge.avantmedia.uk';
 
 const ROUTES = [
     '/',
+    '/download',
     '/changelog',
     '/docs',
     '/docs/workspaces',
     '/docs/dashboard',
     '/docs/commit-graph',
+    '/docs/pull-requests',
     '/docs/terminal-ui',
     '/docs/web-ui',
     '/docs/settings',
@@ -86,7 +88,7 @@ test.describe('SpecForge SEO', () => {
         );
     });
 
-    test('the sitemap lists all ten routes and nothing else', async ({ request }) => {
+    test('the sitemap lists all twelve routes and nothing else', async ({ request }) => {
         const response = await request.get('/sitemap.xml');
         expect(response.status()).toBe(200);
         const xml = await response.text();

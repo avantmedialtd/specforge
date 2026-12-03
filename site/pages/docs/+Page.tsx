@@ -1,5 +1,5 @@
 import { DocsLayout, DocsSection, Note } from '../../src/components/DocsLayout';
-import { LATEST_RELEASE_URL, NPM_PACKAGE, OPENSPEC_URL } from '../../src/site-config';
+import { DOCS_NAV, NPM_PACKAGE, OPENSPEC_URL } from '../../src/site-config';
 
 export default function DocsIndex() {
     return (
@@ -8,10 +8,23 @@ export default function DocsIndex() {
             intro="SpecForge follows every change in flight across the workspaces you register, from proposal to pull request, in a desktop app, a terminal or a browser. Setup is four steps."
             currentPath="/docs"
         >
+            {/* The map of the documentation: every other page, with what it
+                covers. Read from `DOCS_NAV`, so it cannot fall behind the sidebar. */}
+            <ul className="docs-map" aria-label="Documentation pages">
+                {DOCS_NAV.filter(item => item.href !== '/docs').map(item => (
+                    <li key={item.href}>
+                        <a href={item.href}>
+                            <strong>{item.label}</strong>
+                            <span>{item.description}</span>
+                        </a>
+                    </li>
+                ))}
+            </ul>
+
             <DocsSection id="install" heading="1. Install">
                 <p>
-                    Grab the build for your platform from the{' '}
-                    <a href={LATEST_RELEASE_URL}>latest release</a>. Releases are unsigned, so the
+                    Get the build for your platform from the{' '}
+                    <a href="/download">download page</a>. Releases are unsigned, so the
                     first launch needs one extra click — see{' '}
                     <a href="/docs/troubleshooting">Troubleshooting</a> for the exact path on each
                     operating system.

@@ -54,9 +54,9 @@ export default function ChangelogPage() {
     const { current, earlier } = usePageData<Changelog>();
 
     return (
-        <div className="site-shell py-12">
-            <h1 className="mt-0 mb-4 text-3xl font-semibold tracking-tight">Changelog</h1>
-            <p className="mb-10 max-w-[68ch] text-lg text-[var(--text-muted)]">
+        <div className="site-shell page-shell">
+            <h1 className="page-title">Changelog</h1>
+            <p className="page-intro">
                 What shipped in each release of SpecForge. The current release in full, then every
                 earlier release with the line that summarises it.
             </p>
