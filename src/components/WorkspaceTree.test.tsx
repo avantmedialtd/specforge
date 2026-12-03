@@ -181,11 +181,12 @@ describe("branch groups", () => {
 
     test("each branch is a named group, and its heading is hidden from assistive technology", () => {        expect(tags(html, 'role="group"')).toEqual([
             '<div class="tree-branch" role="group" aria-label="main">',
-            '<div class="tree-branch" role="group" aria-label="feature">',
+            // One change and its one pull request: a merged row, no heading.
+            '<div class="tree-branch tree-branch--merged" role="group" aria-label="feature">',
             '<div class="tree-branch" role="group" aria-label="fix/login, not checked out">',
         ])
         const headings = tags(html, "tree-branch-heading")
-        expect(headings).toHaveLength(3)
+        expect(headings).toHaveLength(2)
         for (const heading of headings) {
             expect(heading).toContain('aria-hidden="true"')
             expect(heading).not.toContain("role=")
@@ -197,22 +198,27 @@ describe("branch groups", () => {
 
     test("the tree stays two levels: every row is level 1 or 2, and a heading is not a row", () => {
         const rows = tags(html, 'role="treeitem"')
-        expect(rows.map((row) => /aria-level="(\d)"/.exec(row)?.[1])).toEqual(["1", "2", "2", "2", "2"])
+        expect(rows.map((row) => /aria-level="(\d)"/.exec(row)?.[1])).toEqual(["1", "2", "2", "2"])
         expect(rows.every((row) => !row.includes("tree-branch-heading"))).toBe(true)
     })
 
-    test("a change and its pull request share a group, the change first", () => {
-        const order = [...html.matchAll(/data-node-id="([^"]+)"/g)].map((m) => m[1])
+    test("a change and two pull requests share a group, the change first", () => {
+        const second = summary({ id: 44, title: "Rate limits, part two" })
+        const both = render({
+            views: [repoView([ON_MAIN, ON_FEATURE])],
+            github: github([linked, second]),
+            links: links([linked, second], [linked, second]),
+        })
+        const order = [...both.matchAll(/data-node-id="([^"]+)"/g)].map((m) => m[1])
         expect(order).toEqual([
             `repo:${API}`,
             `repo:${API}/lc:fix-cache`,
             `repo:${API}/lc:add-rate-limits`,
             `repo:${API}/pr:github:acme/api#42`,
-            `repo:${API}/pr:github:acme/api#51`,
+            `repo:${API}/pr:github:acme/api#44`,
         ])
-        const feature = html.slice(html.indexOf('aria-label="feature"'), html.indexOf('aria-label="fix/login'))
-        expect(feature).toContain("lc:add-rate-limits")
-        expect(feature).toContain("pr:github:acme/api#42")
+        expect(both).toContain('<div class="tree-branch" role="group" aria-label="feature">')
+        expect(both).toContain('<span class="tree-branch-name" title="feature">feature</span>')
     })
 
     test("a single-instance change row names no branch on its line", () => {
@@ -245,6 +251,130 @@ describe("branch groups", () => {
         expect(only).toContain("pr:github:acme/api#51")
         // A repository with neither is a leaf, as before.
         expect(tags(render({ views: [repoView([])] }), 'role="treeitem"')[0]).not.toContain("aria-expanded")
+    })
+})
+
+describe("merged row", () => {
+    const linked = summary({ id: 42, title: "Add rate limits", updatedAtUnix: 1_700_000_000 })
+    const done: LogicalChange = {
+        name: "add-rate-limits",
+        instances: [
+            {
+                ...instance(API_WT, "feature"),
+                modifiedAt: 1_700_000_500,
+                specCommitState: "modified",
+                change: {
+                    ...instance(API_WT, "feature").change,
+                    title: "Add rate limits to the API",
+                    totalTasks: 3,
+                    completedTasks: 3,
+                    artifacts: { proposal: true, design: false, tasks: true, specs: [] },
+                },
+            },
+        ],
+    }
+    const html = render({
+        views: [repoView([ON_MAIN, done])],
+        github: github([linked]),
+        links: links([linked], [linked]),
+    })
+    const group = html.slice(html.indexOf('aria-label="feature"'))
+    const [row] = tags(group, 'role="treeitem"')
+
+    test("one row takes the place of the heading, the change row and the pull-request row", () => {
+        expect(tags(group, 'role="treeitem"')).toHaveLength(1)
+        expect(group).not.toContain("tree-branch-heading")
+        expect(html).not.toContain(`data-node-id="repo:${API}/lc:add-rate-limits"`)
+        // Keyed on the pull request, and answering to the change's id too.
+        expect(row).toContain(`data-node-id="repo:${API}/pr:github:acme/api#42"`)
+        expect(row).toContain(`data-alias-id="repo:${API}/lc:add-rate-limits"`)
+        expect(row).toContain('aria-level="2"')
+        // The other branch keeps its heading and its change row.
+        expect(html).toContain('<span class="tree-branch-name" title="main">main</span>')
+        expect(html).toContain(`data-node-id="repo:${API}/lc:fix-cache"`)
+    })
+
+    test("the top-level row still counts one change and one pull request for it", () => {
+        expect(html).toContain('<span class="row-count">2</span>')
+        expect(html).toContain('<span class="sr-only">1 pull request</span>')
+    })
+
+    test("line 1 is the pull request's; line 2 its signals, then the change's status", () => {
+        expect(group).toMatch(/<span class="row-glyph" aria-hidden="true"><svg/)
+        expect(group).toContain('tabindex="-1">Add rate limits</a></span>')
+        expect(group).not.toContain("Add rate limits to the API")
+        expect(group).toContain('<span class="row-pr-number">#42</span>')
+        expect(group).toContain("✓2 ✗0 ○1")
+        expect(group).toContain('<span class="chip chip--warn">modified</span>')
+        // The time of whichever moved last: here the change, after the pull request.
+        expect(group).toContain(`title="${new Date(1_700_000_500 * 1000).toISOString()}"`)
+        expect(group).not.toContain(new Date(1_700_000_000 * 1000).toISOString())
+        const order = ["row-glyph", "row-label", "row-favorite", "row-pr-number", "pull-request-review", "row-mtime", "chip--warn"]
+        const at = order.map((name) => group.indexOf(name))
+        expect(at.every((index) => index !== -1)).toBe(true)
+        expect(at).toEqual([...at].sort((a, b) => a - b))
+    })
+
+    test("the time is the pull request's when it moved last", () => {
+        const later = summary({ id: 42, title: "Add rate limits", updatedAtUnix: 1_700_009_000 })
+        const out = render({
+            views: [repoView([ON_MAIN, done])],
+            github: github([later]),
+            links: links([later], [later]),
+        })
+        expect(out).toContain(`title="${new Date(1_700_009_000 * 1000).toISOString()}"`)
+    })
+
+    test("it opens as a pull-request row does and keeps the change's star and completion rail", () => {
+        expect(row).toContain('data-follow-focus="false"')
+        expect(row).toContain("tree-row--glyph")
+        expect(row).toContain("tree-row--complete")
+        expect(row).not.toContain("aria-expanded")
+        expect(group).toContain('class="row-favorite"')
+    })
+
+    test("its tooltip names the pull request, the branch and the change", () => {
+        expect(row).toContain(
+            'title="Add rate limits\nGitHub pull request acme/api#42\nInto main\nBranch feature\nChange add-rate-limits"',
+        )
+    })
+
+    test("its title links to the pull request's SpecForge address in the browser skin only", () => {
+        expect(group).toContain('<a class="row-link" href="/pr/github/acme/api/42" tabindex="-1">Add rate limits</a>')
+        g.window = { __TAURI__: {} }
+        const desktop = render({
+            views: [repoView([ON_MAIN, done])],
+            github: github([linked]),
+            links: links([linked], [linked]),
+        })
+        expect(desktop).not.toContain("<a ")
+        expect(desktop).toContain('<span class="row-label">Add rate limits</span>')
+    })
+
+    test("a stale snapshot dims the pull request's signals, not the row", () => {
+        const stale = render({
+            views: [repoView([ON_MAIN, done])],
+            github: github([linked], [], { stale: true }),
+            links: links([linked], [linked]),
+        })
+        expect(stale).toContain('<span class="row-pr-signals row-pr-signals--stale">')
+        expect(stale).not.toContain("tree-row--stale")
+    })
+
+    test("a change living in two worktrees keeps its own row beside the pull request's", () => {
+        const twice: LogicalChange = {
+            name: "add-rate-limits",
+            instances: [instance(API_WT, "feature"), instance("/code/api-2", "other")],
+        }
+        const out = render({
+            views: [repoView([twice])],
+            github: github([linked]),
+            links: links([linked], [linked]),
+        })
+        expect(out).not.toContain("tree-branch--merged")
+        expect(out).not.toContain("data-alias-id")
+        expect(tags(out, 'role="treeitem"')).toHaveLength(3)
+        expect(out).toContain('<span class="tree-branch-name" title="feature">feature</span>')
     })
 })
 

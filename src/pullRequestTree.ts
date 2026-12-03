@@ -178,6 +178,12 @@ export interface BranchGroup {
     branch: string | null
     /// Whether the group shows its heading (see `branchGroups`).
     heading: boolean
+    /// Whether the group is one piece of work drawn as ONE row: a worktree's
+    /// group holding exactly one single-instance change and exactly one pull
+    /// request that can be opened. `changes[0]` and `pullRequests[0]` are then
+    /// the pair, and the group shows no heading (`spec-browser`: *Merged
+    /// Change and Pull-Request Row*).
+    merged: boolean
     changes: LogicalChange[]
     pullRequests: TreePullRequest[]
 }
@@ -223,6 +229,26 @@ function compareGroups(a: BranchGroup, b: BranchGroup): number {
     )
 }
 
+/// Whether a branch group is drawn as one merged row: it is a worktree's
+/// group, and what it holds is one change with a single rendered instance and
+/// one pull request with an address to open. Anything else keeps a row per
+/// change and per pull request: with two of either there is no pair to name,
+/// a multi-instance change's row speaks for several worktrees, and a pull
+/// request that cannot be opened would leave the merged row nothing to do.
+function isMergedGroup(group: BranchGroup): boolean {
+    const [change] = group.changes
+    const [pr] = group.pullRequests
+    return (
+        group.checkedOut &&
+        group.changes.length === 1 &&
+        group.pullRequests.length === 1 &&
+        change !== undefined &&
+        change.instances.length === 1 &&
+        pr !== undefined &&
+        pullRequestAddressFor(pr.provider, pr.row) !== null
+    )
+}
+
 /// A repository's rows, partitioned by branch (design D3).
 ///
 /// - A change goes to the group of its default instance's worktree (the
@@ -261,6 +287,7 @@ export function branchGroups(
                 checkedOut: key.startsWith("wt:"),
                 branch,
                 heading: true,
+                merged: false,
                 changes: [],
                 pullRequests: [],
             }
@@ -296,6 +323,12 @@ export function branchGroups(
     const only = ordered.length === 1 ? ordered[0] : undefined
     if (only && only.branch !== null && only.branch === repo.defaultBranch) {
         only.heading = false
+    }
+    for (const group of ordered) {
+        if (isMergedGroup(group)) {
+            group.merged = true
+            group.heading = false
+        }
     }
     return ordered
 }
@@ -454,6 +487,17 @@ export function pullRequestRowTitle(pr: Pick<TreePullRequest, "provider" | "row"
         )
     }
     return lines.join("\n")
+}
+
+/// A merged row's tooltip: its pull request's, then the branch its heading
+/// would have named and the change it also stands for, since the row shows
+/// neither on its lines.
+export function mergedRowTitle(
+    pr: Pick<TreePullRequest, "provider" | "row">,
+    branchLabel: string,
+    changeName: string,
+): string {
+    return [pullRequestRowTitle(pr), `Branch ${branchLabel}`, `Change ${changeName}`].join("\n")
 }
 
 // ---- Provider notices ----------------------------------------------------

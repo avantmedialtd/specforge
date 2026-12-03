@@ -35,6 +35,7 @@ import type { PullRequestSnapshot } from "../pullRequestSnapshot"
 import {
     branchGroupName,
     branchGroups,
+    mergedRowTitle,
     pullRequestCountLabel,
     pullRequestRowId,
     pullRequestRowTitle,
@@ -188,7 +189,13 @@ function visibleRows(tree: HTMLElement): HTMLElement[] {
 /// Node IDs embed filesystem paths, so they are matched by dataset compare
 /// rather than interpolated into a CSS selector.
 function rowById(rows: HTMLElement[], id: string): HTMLElement | undefined {
-    return rows.find((r) => r.dataset.nodeId === id)
+    // A merged row also answers to the id of the change it stands for
+    // (`Row`'s `aliasId`), so a reveal of that change, or roving focus that
+    // rested on its row before a pull request joined it, still finds a row.
+    return (
+        rows.find((r) => r.dataset.nodeId === id) ??
+        rows.find((r) => r.dataset.aliasId === id)
+    )
 }
 
 function rowLevel(row: HTMLElement): number {
@@ -934,6 +941,10 @@ interface RowProps {
     /// a reserved slot at the primary line's extreme trailing edge, after any
     /// meta (*Change-Row Favorite Toggle*).
     favorite?: RowFavorite
+    /// A second node id this row is selected under and found by: a merged
+    /// row's change id, beside the pull-request id it is keyed on, so the row
+    /// is highlighted whichever of the two the address names.
+    aliasId?: string
 }
 
 function Row({
@@ -956,10 +967,14 @@ function Row({
     title,
     complete,
     favorite,
+    aliasId,
 }: RowProps) {
     // Per-row selection subscription — see the SelectionStore header.
     const store = useContext(SelectionContext)!
-    const readSelected = () => store.getSelected() === nodeId
+    const readSelected = () => {
+        const selected = store.getSelected()
+        return selected === nodeId || (aliasId !== undefined && selected === aliasId)
+    }
     // The same read as the server snapshot, so the tree also renders through
     // `react-dom/server`, which is how its markup is tested.
     const isSelected = useSyncExternalStore(store.subscribe, readSelected, readSelected)
@@ -1016,6 +1031,7 @@ function Row({
             title={title}
             role="treeitem"
             data-node-id={nodeId}
+            data-alias-id={aliasId}
             data-grouping={grouping ? "true" : undefined}
             data-follow-focus={followFocus ? undefined : "false"}
             // All rows render -1; the roving effect in WorkspaceTree promotes
@@ -1232,17 +1248,32 @@ const RepoNode = memo(function RepoNode({
                         color={repo.color}
                         onOpenPullRequest={onOpenPullRequest}
                     >
-                        {group.changes.map((lc) => (
-                            <LogicalChangeRow
-                                key={logicalChangeId(repo.repoId, lc.name)}
+                        {group.merged ? (
+                            <MergedRow
+                                containerId={nodeId}
                                 repoId={repo.repoId}
-                                logical={lc}
+                                logical={group.changes[0]!}
+                                pr={group.pullRequests[0]!}
+                                branchLabel={group.label}
+                                defaultBranch={repo.defaultBranch}
                                 color={repo.color}
                                 favorites={favorites}
                                 toggleFavorite={toggleFavorite}
-                                onSelect={onSelect}
+                                onOpen={onOpenPullRequest}
                             />
-                        ))}
+                        ) : (
+                            group.changes.map((lc) => (
+                                <LogicalChangeRow
+                                    key={logicalChangeId(repo.repoId, lc.name)}
+                                    repoId={repo.repoId}
+                                    logical={lc}
+                                    color={repo.color}
+                                    favorites={favorites}
+                                    toggleFavorite={toggleFavorite}
+                                    onSelect={onSelect}
+                                />
+                            ))
+                        )}
                     </BranchGroupRows>
                 ))}
         </div>
@@ -1256,7 +1287,8 @@ const RepoNode = memo(function RepoNode({
 /// here keeps `aria-level` 2 (`spec-browser`: *Workspace Tree Hierarchy*).
 ///
 /// The heading is left out for the lone group that is the repository's default
-/// branch, which the repository's own row already names (`BranchGroup.heading`).
+/// branch, which the repository's own row already names, and for a merged
+/// group, whose one row's tooltip names the branch (`BranchGroup.heading`).
 function BranchGroupRows({
     group,
     containerId,
@@ -1280,7 +1312,7 @@ function BranchGroupRows({
 }) {
     return (
         <div
-            className="tree-branch"
+            className={`tree-branch${group.merged ? " tree-branch--merged" : ""}`}
             role="group"
             aria-label={branchGroupName(group, sayNotCheckedOut)}
         >
@@ -1298,7 +1330,8 @@ function BranchGroupRows({
                 </div>
             )}
             {children}
-            {group.pullRequests.map((pr) => (
+            {/* A merged group's pull request is in its one row (the child). */}
+            {!group.merged && group.pullRequests.map((pr) => (
                 <PullRequestRow
                     key={pullRequestRowId(containerId, pr)}
                     containerId={containerId}
@@ -1309,6 +1342,65 @@ function BranchGroupRows({
                 />
             ))}
         </div>
+    )
+}
+
+/// Line 2's leading edge on a pull-request row and on a merged row: the
+/// number, the target when it is not the repository's default, the markers, a
+/// "Review" tag and the author on a row awaiting the viewer's review, and the
+/// signal cells. `dimmed` de-emphasises them alone, for a merged row listed
+/// from a stale snapshot, whose change status is not stale.
+function PullRequestRowSignals({
+    pr,
+    defaultBranch,
+    dimmed,
+}: {
+    pr: TreePullRequest
+    defaultBranch: string | null
+    dimmed?: boolean
+}) {
+    const { row } = pr
+    const awaitingReview = pr.role === "reviewRequested"
+    return (
+        <span className={`row-pr-signals${dimmed ? " row-pr-signals--stale" : ""}`}>
+            <span className="row-pr-number">#{row.id}</span>
+            {showsTargetBranch(row, defaultBranch) && (
+                <span className="row-pr-target" title={`Into ${row.destinationBranch}`}>
+                    → {row.destinationBranch}
+                </span>
+            )}
+            <PullRequestMarkers pr={row} />
+            {awaitingReview && (
+                <span className="row-pr-review-tag" title="Awaiting your review">
+                    Review
+                </span>
+            )}
+            {awaitingReview && row.author && (
+                <span className="row-pr-author" title={`Opened by ${row.author}`}>
+                    @{row.author}
+                </span>
+            )}
+            <span className="row-pr-cells">
+                <PullRequestSignalCells pr={row} />
+            </span>
+        </span>
+    )
+}
+
+/// A row's time, relative to now. An unknown time is `0`: a dash, and no
+/// tooltip. Without that guard a row reading "—" reveals
+/// `1970-01-01T00:00:00.000Z` on hover — the application stating a fabricated
+/// date in exactly the confident tone it states real ones, which is the
+/// failure the service's `Option<u64>` and the header's absent label both
+/// exist to avoid.
+function RowTime({ unixSeconds }: { unixSeconds: number }) {
+    return (
+        <span
+            className="row-mtime"
+            title={unixSeconds > 0 ? new Date(unixSeconds * 1000).toISOString() : undefined}
+        >
+            {unixSeconds > 0 ? <RelativeTime unixSeconds={unixSeconds} /> : NO_MTIME}
+        </span>
     )
 }
 
@@ -1357,49 +1449,12 @@ const PullRequestRow = memo(function PullRequestRow({
 }: PullRequestRowProps) {
     const { row } = pr
     const address = pullRequestAddressFor(pr.provider, row)
-    const awaitingReview = pr.role === "reviewRequested"
 
     const detail = (
         <>
-            <span className="row-pr-signals">
-                <span className="row-pr-number">#{row.id}</span>
-                {showsTargetBranch(row, defaultBranch) && (
-                    <span className="row-pr-target" title={`Into ${row.destinationBranch}`}>
-                        → {row.destinationBranch}
-                    </span>
-                )}
-                <PullRequestMarkers pr={row} />
-                {awaitingReview && (
-                    <span className="row-pr-review-tag" title="Awaiting your review">
-                        Review
-                    </span>
-                )}
-                {awaitingReview && row.author && (
-                    <span className="row-pr-author" title={`Opened by ${row.author}`}>
-                        @{row.author}
-                    </span>
-                )}
-                <span className="row-pr-cells">
-                    <PullRequestSignalCells pr={row} />
-                </span>
-            </span>
+            <PullRequestRowSignals pr={pr} defaultBranch={defaultBranch} />
             <span className="row-meta">
-                <span
-                    className="row-mtime"
-                    // An unreadable updated time is `0`: a dash, and no
-                    // tooltip stating the epoch, as on a change row.
-                    title={
-                        row.updatedAtUnix > 0
-                            ? new Date(row.updatedAtUnix * 1000).toISOString()
-                            : undefined
-                    }
-                >
-                    {row.updatedAtUnix > 0 ? (
-                        <RelativeTime unixSeconds={row.updatedAtUnix} />
-                    ) : (
-                        NO_MTIME
-                    )}
-                </span>
+                <RowTime unixSeconds={row.updatedAtUnix} />
             </span>
         </>
     )
@@ -1517,26 +1572,7 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
                         />
                     )}
                 {complete && <CompletionMark />}
-                <span
-                    className="row-mtime"
-                    // The tooltip takes the same guard as the text. Without it
-                    // a row reading "—" reveals `1970-01-01T00:00:00.000Z` on
-                    // hover — the application stating a fabricated date in
-                    // exactly the confident tone it states real ones, which is
-                    // the failure the service's `Option<u64>` and the header's
-                    // absent label both exist to avoid.
-                    title={
-                        instance.modifiedAt === 0
-                            ? undefined
-                            : new Date(instance.modifiedAt * 1000).toISOString()
-                    }
-                >
-                    {instance.modifiedAt === 0 ? (
-                        NO_MTIME
-                    ) : (
-                        <RelativeTime unixSeconds={instance.modifiedAt} />
-                    )}
-                </span>
+                <RowTime unixSeconds={instance.modifiedAt} />
                 {/* Divergence is a property of an INSTANCE, so a row naming
                     several names none of them: it is shown per instance in
                     the change header's switcher instead
@@ -1570,6 +1606,117 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
                     },
                     { reader: isNewWindowModifier(e) },
                 )
+            }
+        />
+    )
+})
+
+interface MergedRowProps {
+    /// The id of the repository row the pair is listed under.
+    containerId: string
+    repoId: string
+    logical: LogicalChange
+    pr: TreePullRequest
+    /// The pair's branch group label, which the row's tooltip names in place
+    /// of the heading the group no longer shows.
+    branchLabel: string
+    defaultBranch: string | null
+    color: PaletteColor | null
+    favorites: Set<string>
+    toggleFavorite: (id: string) => void
+    onOpen: (address: PullRequestAddress) => void
+}
+
+/// One row for one piece of work: a change and the pull request that carries
+/// it, where they are the only rows of their branch group
+/// (`BranchGroup.merged`; `spec-browser`: *Merged Change and Pull-Request
+/// Row*). It takes the place of the heading, the change row and the
+/// pull-request row.
+///
+/// It is the pull request's row first. Line 1 is the glyph and the pull
+/// request's title; a click, Enter or Space opens the pull request, the
+/// new-window gesture its window, and resting focus opens nothing — all as on
+/// `PullRequestRow`. The change is reached from the pull-request view's
+/// header. Line 2 leads with the pull request's signals and trails with the
+/// change's status: progress or the completion mark, the time of whichever of
+/// the two moved last, the divergence label and the spec-state chip.
+///
+/// From the change it keeps what is the change's alone: the completion rail,
+/// the favorite toggle (keyed on the change, so a star survives the pull
+/// request coming and going), and its node id as an alias, so the row is the
+/// selected one whether the address names the pull request or the change.
+const MergedRow = memo(function MergedRow({
+    containerId,
+    repoId: rid,
+    logical,
+    pr,
+    branchLabel,
+    defaultBranch,
+    color,
+    favorites,
+    toggleFavorite,
+    onOpen,
+}: MergedRowProps) {
+    const changeId = logicalChangeId(rid, logical.name)
+    const instance = defaultInstanceFor(logical.instances)
+    const { row } = pr
+    const address = pullRequestAddressFor(pr.provider, row)
+    // `branchGroups` merges only a change that has an instance and a pull
+    // request that has an address.
+    if (!instance || !address) { return null }
+    const favorite: RowFavorite = {
+        active: favorites.has(changeId),
+        onToggle: () => toggleFavorite(changeId),
+    }
+    const complete = allTasksDone(instance.change)
+
+    const detail = (
+        <>
+            <PullRequestRowSignals pr={pr} defaultBranch={defaultBranch} dimmed={pr.stale} />
+            <span className="row-meta">
+                {instance.change.artifacts.tasks &&
+                    instance.change.totalTasks > 0 &&
+                    !complete && (
+                        <TaskProgress
+                            completed={instance.change.completedTasks}
+                            total={instance.change.totalTasks}
+                        />
+                    )}
+                {complete && <CompletionMark />}
+                <RowTime unixSeconds={Math.max(instance.modifiedAt, row.updatedAtUnix)} />
+                {instance.divergence && <DivergenceChip label={instance.divergence} />}
+                <SpecStateChip state={instance.specCommitState} />
+            </span>
+        </>
+    )
+
+    return (
+        <Row
+            nodeId={pullRequestRowId(containerId, pr)}
+            aliasId={changeId}
+            depth={1}
+            isLeaf
+            label={
+                isWeb() ? (
+                    <a className="row-link" href={encodeAddress(address)} tabIndex={-1}>
+                        {row.title}
+                    </a>
+                ) : (
+                    row.title
+                )
+            }
+            glyph={<PullRequestGlyph width={13} height={13} />}
+            title={mergedRowTitle(pr, branchLabel, logical.name)}
+            primarySwatch={color}
+            complete={complete}
+            detail={detail}
+            followFocus={false}
+            favorite={favorite}
+            onSelect={(event) =>
+                handlePullRequestClick(event, address, row.title, {
+                    navigate: onOpen,
+                    openWindow: openPullRequestWindow,
+                })
             }
         />
     )
