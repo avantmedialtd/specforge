@@ -477,13 +477,22 @@
     }
 
     .hero h1 {
-        max-width: 1100px;
+        max-width: 100%;
         margin: 0;
-        font-size: clamp(38px, 5.2vw, 72px);
+        font-size: clamp(36px, 4.5vw, 64px);
         font-weight: 700;
         line-height: 1.02;
         letter-spacing: -0.04em;
         text-wrap: balance;
+    }
+
+    /* The headline is two sentences, one per problem. On a wide screen each
+       takes a line of its own; below that they run on and wrap as text. */
+    @media (min-width: 900px) {
+        .hero h1 span {
+            display: block;
+            white-space: nowrap;
+        }
     }
 
     .hero-summary {

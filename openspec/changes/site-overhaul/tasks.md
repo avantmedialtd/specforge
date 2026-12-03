@@ -14,7 +14,7 @@
 ## 3. Landing page
 
 - [x] 3.1 Hero: kicker, headline, summary, primary download, npm command, capture (`marketing-site`: *Landing page states the product's positioning*, *The download block sits above the fold*)
-- [x] 3.2 Feature sections 01 Read, 02 Trace, 03 Review, 04 Track
+- [x] 3.2 Feature sections Read and Track under "See what is being built", Trace and Review under "Review the work"
 - [x] 3.3 Theme gallery (`marketing-site`: *The theme gallery shows the application's themes without restyling the site*)
 - [x] 3.4 Surfaces, boundaries with the corrected pull-request copy, and the closing call to action (`marketing-site`: *Read-only is framed as a design choice*)
 - [x] 3.5 Update the page's title, description and structured data

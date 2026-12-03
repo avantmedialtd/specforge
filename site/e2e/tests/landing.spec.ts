@@ -125,9 +125,9 @@ test.describe('SpecForge landing page', () => {
         }
     });
 
-    test('leads with what the window holds and names OpenSpec as current support', async ({ page }) => {
+    test('leads with the two problems of agentic work and names OpenSpec as current support', async ({ page }) => {
         const headline = page.locator('h1');
-        await expect(headline).toHaveText('The spec, the commits and the pull request in one window.');
+        await expect(headline).toHaveText('See what your agents are building. Review it before it merges.');
         // The format is named in the summary, never in the headline: SpecForge is
         // the product and OpenSpec is what it reads today, and a headline that
         // named the format would collapse the two.
@@ -139,14 +139,15 @@ test.describe('SpecForge landing page', () => {
         page,
     }) => {
         await expect(page).toHaveTitle(
-            'SpecForge — The spec, the commits and the pull request in one window',
+            'SpecForge — See what your agents are building, review it before it merges',
         );
         const description = page.locator('meta[name="description"]');
         await expect(description).toHaveAttribute('content', /proposal/);
         await expect(description).toHaveAttribute('content', /pull request/);
         await expect(page.locator('.hero-kicker')).toHaveText(
-            'Free, MIT licensed, runs on your machine',
+            'Built for agentic development',
         );
+        await expect(page.locator('.hero-meta')).toContainText('Free and MIT licensed');
         // The hero must not claim the product is read-only: a confirmed review
         // and an immediate action are provider writes.
         await expect(page.locator('.hero-summary')).not.toContainText('read-only', {
@@ -155,18 +156,19 @@ test.describe('SpecForge landing page', () => {
     });
 
     test('keeps the landing page to its nine parts, in order', async ({ page }) => {
-        // The order is the argument: what it is, the change followed through four
-        // steps, how it can look, where it runs, what it will not do, how to get
-        // it. A section added between them should be a decision, not a drift.
+        // The order is the argument: the two problems, two sections on seeing
+        // what is being built, two on reviewing it, how it can look, where it
+        // runs, what it touches, how to get it. A section added between them
+        // should be a decision, not a drift.
         const ids = await page
             .locator('main > section')
             .evaluateAll(nodes => nodes.map(n => n.id || n.className.split(' ')[0]));
         expect(ids).toEqual([
             'hero',
             'read',
+            'track',
             'trace',
             'review',
-            'track',
             'themes',
             'surfaces',
             'boundaries',
@@ -174,9 +176,14 @@ test.describe('SpecForge landing page', () => {
         ]);
     });
 
-    test('follows one change through four numbered steps to the pull request', async ({ page }) => {
+    test('groups four sections under seeing what is built and reviewing the work', async ({ page }) => {
         const labels = page.locator('main > section.feature:not(#themes) .step-label');
-        await expect(labels).toHaveText(['01 Read', '02 Trace', '03 Review', '04 Track']);
+        await expect(labels).toHaveText([
+            'See what is being built · 1',
+            'See what is being built · 2',
+            'Review the work · 1',
+            'Review the work · 2',
+        ]);
 
         const trace = page.locator('#trace');
         await expect(trace).toContainText('commit');

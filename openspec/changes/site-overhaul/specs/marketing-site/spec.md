@@ -30,26 +30,28 @@ The site publishes no feed — it has no dated articles — so `/feed.xml` SHALL
 
 ### Requirement: Landing page states the product's positioning
 
-The landing page SHALL open with an H1 stating what SpecForge does for spec-driven work. It SHALL currently read "The spec, the commits and the pull request in one window." The page title and meta description SHALL carry the same proposal-to-pull-request framing. The hero kicker SHALL state the terms on which SpecForge is offered — free, MIT licensed, running on the visitor's own machine — and the hero summary SHALL name OpenSpec as the format SpecForge supports today, without claiming that every surface is read-only. The word "viewer" SHALL NOT be used to describe the product in site copy, notwithstanding its use in the product README.
+The landing page SHALL position SpecForge as a tool built for agentic development that addresses two problems: seeing what is being built, and reviewing the work. It SHALL open with an H1 stating both. It SHALL currently read "See what your agents are building. Review it before it merges." The page title SHALL carry the same framing, and the meta description SHALL name the proposal and the pull request. The hero kicker SHALL say that SpecForge is built for agentic development, the hero SHALL state that SpecForge is free and MIT licensed, and the hero summary SHALL name OpenSpec as the format SpecForge supports today, without claiming that every surface is read-only. The word "viewer" SHALL NOT be used to describe the product in site copy, notwithstanding its use in the product README.
 
-Below the hero, the landing page SHALL follow one change through four numbered feature sections, in this order: Read, Trace, Review and Track. That arc SHALL reach the pull request. Read SHALL cover the proposal, design, specs and tasks as rendered documents. Trace SHALL name commits and diffs. Review SHALL name pull requests and the files and hunks already viewed. Track SHALL name the Dashboard. The docs index intro SHALL introduce SpecForge by the same scope. Where site copy names the menu bar, system tray or status area, it SHALL name it as a place the active-change count appears, never as what SpecForge is.
+Below the hero, the landing page SHALL present four feature sections in two groups, in this order: Read and Track under "See what is being built", then Trace and Review under "Review the work". The page SHALL end those sections on the pull request. Read SHALL cover the proposal, design, specs and tasks as rendered documents. Track SHALL name the Dashboard. Trace SHALL name commits and diffs. Review SHALL name pull requests and files and hunks marked as viewed. The docs index intro SHALL introduce SpecForge by the same scope. Where site copy names the menu bar, system tray or status area, it SHALL name it as a place the active-change count appears, never as what SpecForge is.
 
 #### Scenario: Landing page carries its headline
 
 - **WHEN** the landing page renders
-- **THEN** its H1 SHALL read "The spec, the commits and the pull request in one window."
-- **AND** its `<title>` SHALL read "SpecForge — The spec, the commits and the pull request in one window"
+- **THEN** its H1 SHALL read "See what your agents are building. Review it before it merges."
+- **AND** its `<title>` SHALL read "SpecForge — See what your agents are building, review it before it merges"
 - **AND** the meta description SHALL name both the proposal and the pull request
-- **AND** the hero kicker SHALL read "Free, MIT licensed, runs on your machine"
+- **AND** the hero kicker SHALL read "Built for agentic development"
+- **AND** the hero SHALL say that SpecForge is free and MIT licensed
 - **AND** the hero summary SHALL say that SpecForge supports OpenSpec today
 
 #### Scenario: One change, end to end reaches the pull request
 
 - **WHEN** the landing page's feature sections render
-- **THEN** there SHALL be exactly four, labelled "01 Read", "02 Trace", "03 Review" and "04 Track", in that order
-- **AND** the Trace section SHALL name commits and diffs
-- **AND** the Review section SHALL name pull requests and the files and hunks already viewed
+- **THEN** there SHALL be exactly four, in the order Read, Track, Trace, Review
+- **AND** the first two SHALL be labelled "See what is being built" and the last two "Review the work"
 - **AND** the Track section SHALL name the Dashboard
+- **AND** the Trace section SHALL name commits and diffs
+- **AND** the Review section SHALL name pull requests and files and hunks marked as viewed
 
 #### Scenario: Docs index intro carries the same framing
 

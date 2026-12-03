@@ -93,13 +93,17 @@ export default function Home() {
             <section className="hero">
                 <div className="site-shell">
                     <div className="hero-copy">
-                        <p className="hero-kicker">Free, MIT licensed, runs on your machine</p>
-                        <h1>The spec, the commits and the pull request in one window.</h1>
+                        <p className="hero-kicker">Built for agentic development</p>
+                        <h1>
+                            <span>See what your agents are building.</span>{' '}
+                            <span>Review it before it merges.</span>
+                        </h1>
                         <p className="hero-summary">
-                            A change is a folder of Markdown, a branch and a pull request, and you
-                            probably read them in three different tools. SpecForge puts them next
-                            to each other. Point it at a repository and it reads what is already on
-                            disk, with no account and nothing to import. SpecForge supports{' '}
+                            Agents write code faster than you can read it. That leaves two hard
+                            problems: knowing what is being built, and reviewing the result.
+                            SpecForge renders the specs your agents work from so you can follow the
+                            plan, and puts the commits and the pull request beside them so you can
+                            check the work. SpecForge supports{' '}
                             <a href={OPENSPEC_URL}>OpenSpec</a> today.
                         </p>
 
@@ -111,7 +115,8 @@ export default function Home() {
                             </div>
                         </div>
                         <p className="hero-meta">
-                            Version {RELEASE_VERSION} ·{' '}
+                            Free and MIT licensed · runs on your machine · version{' '}
+                            {RELEASE_VERSION} ·{' '}
                             <a className="text-link" href="/download">
                                 every platform and binary
                             </a>
@@ -124,22 +129,34 @@ export default function Home() {
 
             <Feature
                 id="read"
-                label="01 Read"
-                heading="You stop reading raw Markdown."
+                label="See what is being built · 1"
+                heading="Read the plan the agent is working from."
                 shot={SHOTS.read}
                 tinted
             >
-                Proposal, design, tasks and specs are tabs on one change. Code is highlighted,
-                Mermaid diagrams and maths render, and the task list shows how far along it is. If
-                the same change is checked out in three worktrees, you can switch between the
-                copies.
+                The proposal, design, tasks and specs an agent writes are tabs on one change,
+                rendered with highlighted code, Mermaid diagrams and maths instead of raw
+                Markdown. The task list fills in as the agent ticks tasks off. If the same change
+                is checked out in several worktrees, you can switch between the copies.
+            </Feature>
+
+            <Feature
+                id="track"
+                label="See what is being built · 2"
+                heading="Know what every agent has in flight."
+                shot={SHOTS.track}
+            >
+                The Dashboard lists open changes, what shipped today and today&rsquo;s commits for
+                every repository and worktree you have registered. The open-change count sits in
+                your menu bar or tray, and a change checked out in several worktrees counts once.
             </Feature>
 
             <Feature
                 id="trace"
-                label="02 Trace"
-                heading="You can check what was actually committed."
+                label="Review the work · 1"
+                heading="Check what was actually committed."
                 shot={SHOTS.trace}
+                tinted
             >
                 The repository&rsquo;s commit graph sits next to the change. Click a commit to get
                 its files and its diff, unified or side by side, while the spec stays open. Handy
@@ -148,26 +165,14 @@ export default function Home() {
 
             <Feature
                 id="review"
-                label="03 Review"
-                heading="You review the pull request with the spec still open."
+                label="Review the work · 2"
+                heading="Review the pull request with the spec still open."
                 shot={SHOTS.review}
-                tinted
             >
                 GitHub and BitBucket pull requests show up under the branch they came from. Mark
                 files and hunks as viewed, comment on lines, and submit the review when you are
                 ready. After a push, only the files that changed are flagged again. Nothing is
                 posted until you confirm it.
-            </Feature>
-
-            <Feature
-                id="track"
-                label="04 Track"
-                heading="You know what is in flight across your repositories."
-                shot={SHOTS.track}
-            >
-                The Dashboard lists open changes, what shipped today and today&rsquo;s commits for
-                every repository you have registered. The open-change count sits in your menu bar
-                or tray. A change checked out in several worktrees counts once.
             </Feature>
 
             <section id="themes" className="feature feature-tinted">
