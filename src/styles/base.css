@@ -1065,6 +1065,22 @@ body[data-platform="mac"] .pane-restore-far {
     border-top: var(--border-width) solid var(--border);
 }
 
+/* A merged row stands for its whole branch and has no heading. After another
+   group, the room a heading would have given keeps it from reading as one
+   more row of the branch above. */
+.tree-branch + .tree-branch--merged {
+    margin-top: var(--space-2);
+}
+
+/* Line 2 of a merged row holds a pull request's signals and a change's
+   status, which a narrow sidebar cannot fit side by side. The status then
+   drops to a line of its own, still at the trailing edge, so the number is
+   never parted from its signals. */
+.tree-branch--merged .row-line--detail {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+}
+
 /* The glyph that leads line 1 of a pull-request row. Line 2 is indented by
    the glyph's box, so both lines share the title's leading edge and the glyph
    hangs beside them. */
@@ -1163,6 +1179,12 @@ body[data-platform="mac"] .pane-restore-far {
    operable, de-emphasised — the quota strip's stale treatment. Applied to the
    content, so the row's selection and hover washes keep their strength. */
 .tree-row--stale .row-stack {
+    opacity: 0.6;
+}
+
+/* The same on a merged row, for the pull request's signals alone: the
+   change's status beside them is read from disk and is not stale. */
+.row-pr-signals--stale {
     opacity: 0.6;
 }
 

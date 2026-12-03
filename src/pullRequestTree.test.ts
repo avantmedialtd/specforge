@@ -4,6 +4,7 @@ import {
     branchGroupName,
     branchGroups,
     headBranchLabel,
+    mergedRowTitle,
     otherRepositories,
     otherRepositoryId,
     placePullRequests,
@@ -372,6 +373,80 @@ describe("placePullRequests", () => {
 
 // ---- branchGroups --------------------------------------------------------
 
+describe("branchGroups: merged groups", () => {
+    const linkedPr = (id: number) => listed("github", id)
+    const toWorktree = (...prs: TreePullRequest[]) =>
+        links([], prs.map((pr) => [pr, [worktree(API, API_WT, "feature")]]))
+    const feature = change("on-feature", instance(API_WT, "feature"))
+    const main = change("on-main", instance(API_MAIN, "main", true))
+
+    test("one change and its one pull request merge, and the group loses its heading", () => {
+        const pr = linkedPr(42)
+        const groups = branchGroups(REPO, [main, feature], [pr], toWorktree(pr))
+        expect(groups.map((g) => [g.label, g.merged, g.heading])).toEqual([
+            ["main", false, true],
+            ["feature", true, false],
+        ])
+        // The pair is still the group's change and pull request.
+        expect(shape(groups)[1]).toMatchObject({ changes: ["on-feature"], pullRequests: ["github#42"] })
+    })
+
+    test("a group with no pull request, or with no change, is not merged", () => {
+        const pr = linkedPr(42)
+        expect(branchGroups(REPO, [main, feature], [], NO_LINKS).map((g) => g.merged)).toEqual([false, false])
+        expect(branchGroups(REPO, [main], [pr], toWorktree(pr)).map((g) => [g.label, g.merged, g.heading])).toEqual([
+            ["main", false, true],
+            ["feature", false, true],
+        ])
+    })
+
+    test("two pull requests, or two changes, keep a row each", () => {
+        const first = linkedPr(42)
+        const second = linkedPr(43)
+        expect(
+            branchGroups(REPO, [feature], [first, second], toWorktree(first, second)).map((g) => [g.merged, g.heading]),
+        ).toEqual([[false, true]])
+        const also = change("also-on-feature", instance(API_WT, "feature"))
+        expect(
+            branchGroups(REPO, [feature, also], [first], toWorktree(first)).map((g) => [g.merged, g.heading]),
+        ).toEqual([[false, true]])
+    })
+
+    test("a change living in several worktrees is not merged", () => {
+        const pr = linkedPr(42)
+        const twice = change("twice", instance(API_WT, "feature"), instance("/code/api-2", "other"))
+        expect(branchGroups(REPO, [twice], [pr], toWorktree(pr)).map((g) => [g.merged, g.heading])).toEqual([
+            [false, true],
+        ])
+    })
+
+    test("a pull request whose branch is not checked out never merges", () => {
+        const pr = linkedPr(42)
+        const groups = branchGroups(REPO, [feature], [pr], NO_LINKS)
+        expect(groups.map((g) => [g.checkedOut, g.merged])).toEqual([
+            [true, false],
+            [false, false],
+        ])
+    })
+
+    test("a lone default-branch group that merges stays without a heading", () => {
+        const pr = linkedPr(42)
+        const onMain = links([], [[pr, [worktree(API, API_MAIN, "main")]]])
+        expect(branchGroups(REPO, [main], [pr], onMain).map((g) => [g.merged, g.heading])).toEqual([[true, false]])
+    })
+})
+
+describe("mergedRowTitle", () => {
+    test("adds the branch and the change to the pull request's tooltip", () => {
+        const pr = treePullRequests(null, github({ authored: [summary({ id: 42, title: "Add rate limits" })] }))[0]!
+        expect(mergedRowTitle(pr, "feature", "add-rate-limits").split("\n").slice(-2)).toEqual([
+            "Branch feature",
+            "Change add-rate-limits",
+        ])
+        expect(mergedRowTitle(pr, "feature", "add-rate-limits").startsWith(pullRequestRowTitle(pr))).toBe(true)
+    })
+})
+
 describe("branchGroups: membership and labels", () => {
     test("a change goes to the group of its default instance's worktree", () => {
         const groups = branchGroups(
@@ -433,7 +508,8 @@ describe("branchGroups: membership and labels", () => {
             {
                 key: `wt:${API_WT}`,
                 label: "feature",
-                heading: true,
+                // The pair is one merged row, which has no heading.
+                heading: false,
                 changes: ["feature-change"],
                 pullRequests: ["github#42"],
             },
