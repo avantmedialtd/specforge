@@ -6,10 +6,10 @@
 
 ## 2. Captures
 
-- [ ] 2.1 Capture hero, reader, commit and diff, dashboard in both schemes, filtered to the SpecForge workspace
-- [ ] 2.2 Capture one view per theme for the gallery
-- [ ] 2.3 Open this branch as a draft pull request with a comment thread, capture the review view in both schemes, close it
-- [ ] 2.4 Convert to WebP into `site/public/shots/`, delete `screenshot.png` and `screenshot.webp`, and note in `site/CAPTURES.md` how they were taken
+- [x] 2.1 Capture hero, reader, commit and diff, dashboard in both schemes, filtered to the SpecForge workspace
+- [x] 2.2 Capture one view per theme for the gallery
+- [x] 2.3 Open this branch as a draft pull request with a comment thread, capture the review view in both schemes, close it
+- [x] 2.4 Convert to WebP into `site/public/shots/`, delete `screenshot.png` and `screenshot.webp`, and note in `site/CAPTURES.md` how they were taken
 
 ## 3. Landing page
 
@@ -28,13 +28,13 @@
 
 - [x] 5.1 Rebuild `DocsLayout`: grouped sidebar, generated section list, previous and next links
 - [x] 5.2 Turn `/docs` into a map of the documentation while keeping its getting-started steps
-- [ ] 5.3 Review and finish `/docs/pull-requests` (`marketing-site`: *Pull-request review is documented*)
+- [x] 5.3 Review and finish `/docs/pull-requests` (`marketing-site`: *Pull-request review is documented*)
 - [x] 5.4 Correct the "never merges" sentence in `/docs/web-ui` and disambiguate the commit-graph note
-- [ ] 5.5 Bring the changelog and 404 pages onto the new type scale
+- [x] 5.5 Bring the changelog and 404 pages onto the new type scale
 
 ## 6. Verification
 
-- [ ] 6.1 Rewrite the landing, downloads, routes, layout and SEO e2e suites against the spec delta; add gallery and documentation-shell tests
-- [ ] 6.2 Add the new routes to the publish workflow's required documents
-- [ ] 6.3 `bun run site:test`, typecheck and the spelling check pass; the root `bun test` discovers no site spec
-- [ ] 6.4 Review the built site at desktop and phone widths in both schemes
+- [x] 6.1 Rewrite the landing, downloads, routes, layout and SEO e2e suites against the spec delta; add gallery and documentation-shell tests
+- [x] 6.2 Add the new routes to the publish workflow's required documents
+- [x] 6.3 `bun run site:test`, typecheck and the spelling check pass; the root `bun test` discovers no site spec
+- [x] 6.4 Review the built site at desktop and phone widths in both schemes
