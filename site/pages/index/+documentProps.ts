@@ -1,10 +1,10 @@
 import type { SiteDocumentProps } from '../../site-kit/postMeta';
 
 const documentProps: SiteDocumentProps = {
-    title: 'SpecForge — See the whole change, from proposal to pull request',
+    title: 'SpecForge — The spec, the commits and the pull request in one window',
     titleAbsolute: true,
     description:
-        'SpecForge opens each OpenSpec change beside its commits and its pull request: proposal, specs, tasks, diffs and reviews in one local interface. Free and MIT licensed.',
+        'SpecForge shows an OpenSpec change next to its commits and its pull request, so you can read the proposal, check the diff and review the pull request in one window. Free, MIT licensed, runs locally.',
     path: '/',
     modified: '2026-12-03',
     ogType: 'website',

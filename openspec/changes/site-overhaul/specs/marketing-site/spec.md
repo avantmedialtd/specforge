@@ -30,15 +30,15 @@ The site publishes no feed — it has no dated articles — so `/feed.xml` SHALL
 
 ### Requirement: Landing page states the product's positioning
 
-The landing page SHALL open with an H1 stating what SpecForge does for spec-driven work. It SHALL currently read "See the whole change, from proposal to pull request." The page title and meta description SHALL carry the same proposal-to-pull-request framing. The hero kicker SHALL state the terms on which SpecForge is offered — free, MIT licensed, running on the visitor's own machine — and the hero summary SHALL name OpenSpec as the format SpecForge supports today, without claiming that every surface is read-only. The word "viewer" SHALL NOT be used to describe the product in site copy, notwithstanding its use in the product README.
+The landing page SHALL open with an H1 stating what SpecForge does for spec-driven work. It SHALL currently read "The spec, the commits and the pull request in one window." The page title and meta description SHALL carry the same proposal-to-pull-request framing. The hero kicker SHALL state the terms on which SpecForge is offered — free, MIT licensed, running on the visitor's own machine — and the hero summary SHALL name OpenSpec as the format SpecForge supports today, without claiming that every surface is read-only. The word "viewer" SHALL NOT be used to describe the product in site copy, notwithstanding its use in the product README.
 
 Below the hero, the landing page SHALL follow one change through four numbered feature sections, in this order: Read, Trace, Review and Track. That arc SHALL reach the pull request. Read SHALL cover the proposal, design, specs and tasks as rendered documents. Trace SHALL name commits and diffs. Review SHALL name pull requests and the files and hunks already viewed. Track SHALL name the Dashboard. The docs index intro SHALL introduce SpecForge by the same scope. Where site copy names the menu bar, system tray or status area, it SHALL name it as a place the active-change count appears, never as what SpecForge is.
 
 #### Scenario: Landing page carries its headline
 
 - **WHEN** the landing page renders
-- **THEN** its H1 SHALL read "See the whole change, from proposal to pull request."
-- **AND** its `<title>` SHALL read "SpecForge — See the whole change, from proposal to pull request"
+- **THEN** its H1 SHALL read "The spec, the commits and the pull request in one window."
+- **AND** its `<title>` SHALL read "SpecForge — The spec, the commits and the pull request in one window"
 - **AND** the meta description SHALL name both the proposal and the pull request
 - **AND** the hero kicker SHALL read "Free, MIT licensed, runs on your machine"
 - **AND** the hero summary SHALL say that SpecForge supports OpenSpec today

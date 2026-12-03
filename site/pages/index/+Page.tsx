@@ -94,12 +94,13 @@ export default function Home() {
                 <div className="site-shell">
                     <div className="hero-copy">
                         <p className="hero-kicker">Free, MIT licensed, runs on your machine</p>
-                        <h1>See the whole change, from proposal to pull request.</h1>
+                        <h1>The spec, the commits and the pull request in one window.</h1>
                         <p className="hero-summary">
-                            SpecForge supports <a href={OPENSPEC_URL}>OpenSpec</a> today. It opens
-                            each change beside the commits that built it and the pull request it
-                            became, across every repository and worktree you register. Nothing to
-                            import, nothing to sync.
+                            A change is a folder of Markdown, a branch and a pull request, and you
+                            probably read them in three different tools. SpecForge puts them next
+                            to each other. Point it at a repository and it reads what is already on
+                            disk, with no account and nothing to import. SpecForge supports{' '}
+                            <a href={OPENSPEC_URL}>OpenSpec</a> today.
                         </p>
 
                         <div className="hero-actions">
@@ -124,59 +125,62 @@ export default function Home() {
             <Feature
                 id="read"
                 label="01 Read"
-                heading="Specs that read like documents, not files."
+                heading="You stop reading raw Markdown."
                 shot={SHOTS.read}
                 tinted
             >
-                The proposal, design, tasks and capability specs sit one tab apart, with
-                highlighted code, Mermaid diagrams and maths rendered in place. Where a change
-                lives in several worktrees, each copy is one click away.
+                Proposal, design, tasks and specs are tabs on one change. Code is highlighted,
+                Mermaid diagrams and maths render, and the task list shows how far along it is. If
+                the same change is checked out in three worktrees, you can switch between the
+                copies.
             </Feature>
 
             <Feature
                 id="trace"
                 label="02 Trace"
-                heading="Check the work against Git."
+                heading="You can check what was actually committed."
                 shot={SHOTS.trace}
             >
-                The repository-wide commit graph sits beside every change. Open any commit for its
-                files and its diff, unified or side by side, without leaving the change you are
-                reading.
+                The repository&rsquo;s commit graph sits next to the change. Click a commit to get
+                its files and its diff, unified or side by side, while the spec stays open. Handy
+                when the task list says done and you would rather see for yourself.
             </Feature>
 
             <Feature
                 id="review"
                 label="03 Review"
-                heading="Review the pull request next to its spec."
+                heading="You review the pull request with the spec still open."
                 shot={SHOTS.review}
                 tinted
             >
-                GitHub and BitBucket pull requests open in the same window, linked to the worktree
-                they came from. SpecForge keeps track of the files and hunks you have viewed, and
-                posts your review once you confirm it.
+                GitHub and BitBucket pull requests show up under the branch they came from. Mark
+                files and hunks as viewed, comment on lines, and submit the review when you are
+                ready. After a push, only the files that changed are flagged again. Nothing is
+                posted until you confirm it.
             </Feature>
 
             <Feature
                 id="track"
                 label="04 Track"
-                heading="Know where every repository stands."
+                heading="You know what is in flight across your repositories."
                 shot={SHOTS.track}
             >
-                The Dashboard gathers what shipped, what is in flight and today&rsquo;s commits
-                across every workspace you register. A change being worked on in several worktrees
-                counts once.
+                The Dashboard lists open changes, what shipped today and today&rsquo;s commits for
+                every repository you have registered. The open-change count sits in your menu bar
+                or tray. A change checked out in several worktrees counts once.
             </Feature>
 
             <section id="themes" className="feature feature-tinted">
                 <div className="site-shell">
                     <div className="feature-head">
                         <div>
-                            <p className="step-label">Make it yours</p>
-                            <h2>Six themes, each in light and dark.</h2>
+                            <p className="step-label">Themes</p>
+                            <h2>Six themes, each with a light and a dark scheme.</h2>
                         </div>
                         <p className="feature-copy">
-                            A theme sets the typeface, the shapes and the density as well as the
-                            colours. Choose one to see the same task list in it.
+                            You will have this open all day, so it should look the way you like. A
+                            theme changes the typeface, the corner shapes and the density as well
+                            as the colours. Click one to see the same task list in it.
                         </p>
                     </div>
                     <ThemeGallery />
@@ -185,14 +189,16 @@ export default function Home() {
 
             <section id="surfaces" className="band">
                 <div className="site-shell">
-                    <h2 className="band-heading">One core, three ways to run it.</h2>
+                    <h2 className="band-heading">
+                        Run it as a desktop app, in a browser or in a terminal.
+                    </h2>
                     <div className="surface-grid">
                         <article>
                             <h3>Desktop</h3>
                             <p>
-                                The full interface in a native window. The active-change count
-                                stays in your menu bar, system tray or status area while the window
-                                is out of the way.
+                                A native window with everything on this page. Close it and the
+                                open-change count stays in your menu bar, system tray or status
+                                area.
                             </p>
                             <p className="surface-meta">macOS 11.0+ · Windows x64 · Linux x64</p>
                             <a className="text-link" href="/download">
@@ -202,8 +208,9 @@ export default function Home() {
                         <article>
                             <h3>Browser</h3>
                             <p>
-                                The same interface from one npm command: on localhost, on a
-                                headless machine, or through an SSH tunnel or Tailscale Serve.
+                                The same interface served on localhost by one npm command, with
+                                no installer to run. It also works on a headless machine, through an
+                                SSH tunnel or Tailscale Serve.
                             </p>
                             <p className="surface-meta">
                                 <code>npx {NPM_PACKAGE}</code>
@@ -215,8 +222,9 @@ export default function Home() {
                         <article>
                             <h3>Terminal</h3>
                             <p>
-                                A full terminal interface for SSH and tmux, a one-shot status for
-                                scripts, and a compact line for your prompt.
+                                A TUI for when you are in SSH or tmux anyway. It also prints a
+                                one-shot status for scripts and a compact line you can put in your
+                                shell prompt.
                             </p>
                             <p className="surface-meta">
                                 <code>specforge-tui --status</code>
@@ -233,12 +241,13 @@ export default function Home() {
                 <div className="site-shell boundary-layout">
                     <div className="boundary-intro">
                         <h2 className="band-heading">
-                            It reads your work. It acts only when you say so.
+                            What it does with your repositories.
                         </h2>
                         <p>
-                            SpecForge reads the specs and Git state on the machine where it runs.
-                            There is no hosted workspace to sync and no second place to edit the
-                            work. Its boundaries are design choices.
+                            You are pointing this at your code, so here is what it touches. It
+                            reads the specs and Git state on the machine it runs on. There is no
+                            hosted copy and no account. None of this is a missing feature. Its
+                            boundaries are design choices.
                         </p>
                     </div>
                     <dl className="boundary-list">
@@ -282,10 +291,12 @@ export default function Home() {
 
             <section id="get-started" className="band closing">
                 <div className="site-shell">
-                    <h2>Open your first workspace.</h2>
+                    <h2>Try it on a repository you already have.</h2>
                     <p className="closing-copy">
-                        SpecForge is free, MIT licensed and in early, active development (v0.x).
-                        Download the desktop app, or run the browser interface with one command.
+                        It takes a minute: download it or run the npm command, then add a folder
+                        with an <code>openspec/</code> directory. SpecForge is free and MIT
+                        licensed. It is also in early, active development (v0.x), so expect it to
+                        change between releases.
                     </p>
                     <div className="closing-actions">
                         <PrimaryDownload />

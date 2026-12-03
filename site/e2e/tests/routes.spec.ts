@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 // The twelve public routes, in nav order. The 404 document is deliberately not
 // here: it is not a route, and its own expectations live at the bottom.
 const ROUTES = [
-    { path: '/', heading: 'See the whole change, from proposal to pull request.' },
+    { path: '/', heading: 'The spec, the commits and the pull request in one window.' },
     { path: '/download', heading: 'Download SpecForge' },
     { path: '/changelog', heading: 'Changelog' },
     { path: '/docs', heading: 'Getting started' },

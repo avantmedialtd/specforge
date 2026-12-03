@@ -125,9 +125,9 @@ test.describe('SpecForge landing page', () => {
         }
     });
 
-    test('leads with the whole change and names OpenSpec as current support', async ({ page }) => {
+    test('leads with what the window holds and names OpenSpec as current support', async ({ page }) => {
         const headline = page.locator('h1');
-        await expect(headline).toHaveText('See the whole change, from proposal to pull request.');
+        await expect(headline).toHaveText('The spec, the commits and the pull request in one window.');
         // The format is named in the summary, never in the headline: SpecForge is
         // the product and OpenSpec is what it reads today, and a headline that
         // named the format would collapse the two.
@@ -139,7 +139,7 @@ test.describe('SpecForge landing page', () => {
         page,
     }) => {
         await expect(page).toHaveTitle(
-            'SpecForge — See the whole change, from proposal to pull request',
+            'SpecForge — The spec, the commits and the pull request in one window',
         );
         const description = page.locator('meta[name="description"]');
         await expect(description).toHaveAttribute('content', /proposal/);
@@ -184,7 +184,7 @@ test.describe('SpecForge landing page', () => {
 
         const review = page.locator('#review');
         await expect(review).toContainText('pull request');
-        await expect(review).toContainText('files and hunks you have viewed');
+        await expect(review).toContainText('files and hunks as viewed');
 
         await expect(page.locator('#track')).toContainText('Dashboard');
     });

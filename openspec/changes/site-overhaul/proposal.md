@@ -8,7 +8,7 @@ The direction was chosen from three mock-ups: "Product stage", Forge pushed furt
 
 ## What Changes
 
-- **Landing page rebuilt around the product.** A centred hero with a new headline, "See the whole change, from proposal to pull request.", the platform download and the npm command, then a full-width capture of the application. Four numbered feature sections follow the change (Read, Trace, Review, Track), each led by a real screenshot. A theme gallery shows the application's six themes. Three short sections cover where it runs, its boundaries, and getting started.
+- **Landing page rebuilt around the product.** A centred hero with a new headline, "The spec, the commits and the pull request in one window.", the platform download and the npm command, then a full-width capture of the application. Four numbered feature sections follow the change (Read, Trace, Review, Track), each led by a real screenshot. A theme gallery shows the application's six themes. Three short sections cover where it runs, its boundaries, and getting started.
 - **Screenshots follow the visitor's scheme.** Every capture ships in a light and a dark version and the page serves the one that matches.
 - **Downloads move to their own page.** A new `/download` route holds the release's twelve assets, the npm route and the unsigned-build caveats. The landing page keeps the platform-detected primary download and the npm command above the fold, and the header's Download link goes to `/download` from every route.
 - **The boundary copy is corrected.** The safety section says what is true today: SpecForge never changes local work or git state, and it acts on a pull request (a review, a thread, a merge, a close or a reopen) only on an explicit request, never from the terminal.
