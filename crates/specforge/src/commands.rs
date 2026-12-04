@@ -527,6 +527,23 @@ pub fn set_chatgpt_quota_enabled(
         .map_err(|e| e.to_string())
 }
 
+/// The proxy setting as the Settings view shows it: whether it is on, and the
+/// names of the proxy variables SpecForge's environment sets, never a value
+/// (`outbound-https-trust`: *A Proxy Is Honoured Only on Request*).
+#[tauri::command]
+pub fn get_proxy_config(
+    svc: State<'_, AppService>,
+) -> Result<openspec_app::ProxyConfigView, String> {
+    Ok(svc.proxy_config())
+}
+
+/// Turn the proxy setting on or off. The service stores it and applies it, so
+/// the next provider request follows it without a restart.
+#[tauri::command]
+pub fn set_use_env_proxy(enabled: bool, svc: State<'_, AppService>) -> Result<(), String> {
+    svc.set_use_env_proxy(enabled).map_err(|e| e.to_string())
+}
+
 /// The WSL polling-watcher interval (seconds), or `None` on platforms where WSL
 /// workspaces cannot occur (macOS, Linux). The frontend uses `None` to hide the
 /// control entirely — so the setting is "absent off Windows" by contract,

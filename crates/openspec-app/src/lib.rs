@@ -21,6 +21,7 @@ pub mod file_lock;
 pub mod github;
 pub(crate) mod github_detail;
 pub mod github_review;
+pub mod proxy;
 pub mod pull_request_actions;
 pub mod pull_request_cache;
 pub mod pull_request_content_images;
@@ -59,6 +60,7 @@ pub use events::{
     EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
 };
 pub use github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};
+pub use proxy::ProxyConfigView;
 pub use pull_request_content_images::{ContentImageFailure, PullRequestContentImageOutcome};
 pub use pull_request_detail::{
     ConversationEntry, DiffSide, FileReadFailure, ImageSide, ImageVersions, PullRequestCheck,

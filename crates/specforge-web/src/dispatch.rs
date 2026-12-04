@@ -286,6 +286,18 @@ pub async fn dispatch(
                 .map_err(|e| e.to_string())?;
             Value::Null
         }
+        // ---- Settings: the environment's proxy ---------------------------
+        // Served here as on the desktop: `specforge-serve` is the frontend a
+        // proxy-only machine most likely runs, and the setting only ever
+        // selects the proxy the server's own environment already names. The
+        // view carries variable names, never a value.
+        "get_proxy_config" => to_val(svc.proxy_config())?,
+        "set_use_env_proxy" => {
+            let a: EnabledArg = parse(args)?;
+            svc.set_use_env_proxy(a.enabled)
+                .map_err(|e| e.to_string())?;
+            Value::Null
+        }
         // ---- Settings: BitBucket pull requests ---------------------------
         // The getter serves `BitbucketConfigView`, which never carries the
         // token: on a Tailscale or non-loopback bind this is reachable by
@@ -1081,6 +1093,36 @@ mod tests {
             to_val(svc.settings.appearance()).unwrap(),
             json!({ "theme": "forge", "scheme": "light" })
         );
+    }
+
+    /// The proxy setting is served to the browser skin with the frontend's
+    /// literal argument JSON: stored by the setter, and read back by the
+    /// getter as the camelCase view, which names variables and has no field
+    /// for a value (`outbound-https-trust`: *A Proxy Is Honoured Only on
+    /// Request*).
+    #[tokio::test]
+    async fn the_proxy_setting_is_served_on_the_web_transport() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let (tx, _rx) = broadcast::channel(8);
+
+        let before = dispatch(&svc, &tx, "get_proxy_config", json!({}))
+            .await
+            .expect("get_proxy_config should succeed");
+        assert_eq!(before["enabled"], false);
+
+        dispatch(&svc, &tx, "set_use_env_proxy", json!({ "enabled": true }))
+            .await
+            .expect("set_use_env_proxy should succeed");
+        assert!(svc.settings.use_env_proxy(), "persisted");
+
+        let after = dispatch(&svc, &tx, "get_proxy_config", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(after["enabled"], true);
+        let mut keys: Vec<_> = after.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["enabled", "usable", "variables"]);
     }
 
     /// The Commit history switch must reach a connected browser skin, not only

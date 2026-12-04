@@ -865,6 +865,17 @@ export type FileFilter = "all" | "unreviewed" | "changed" | "discussion" | "skip
 // camelCase keys and the status strings below are kept matched with the Rust
 // side by hand, and pinned there by `crates/openspec-app/tests/wire_shape.rs`.
 
+/// The proxy setting as Settings shows it (`openspec_app::proxy`'s
+/// `ProxyConfigView`): whether provider requests may go through the proxy
+/// SpecForge's environment names, and what that environment offers.
+export interface ProxyConfigView {
+    enabled: boolean
+    /** The proxy variables set in SpecForge's environment, upper-case names. Never a value. */
+    variables: string[]
+    /** Whether the environment names a proxy the provider transport can use. */
+    usable: boolean
+}
+
 /** Non-secret source of the credential currently selected by precedence. */
 export type CredentialSource = "environment" | "secure" | "legacy" | "none"
 

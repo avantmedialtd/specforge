@@ -73,6 +73,8 @@ const APP_COMMANDS: &[&str] = &[
     "get_chatgpt_quota",
     "get_chatgpt_quota_enabled",
     "set_chatgpt_quota_enabled",
+    "get_proxy_config",
+    "set_use_env_proxy",
     "get_bitbucket_config",
     "set_bitbucket_enabled",
     "set_bitbucket_credentials",

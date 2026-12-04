@@ -26,7 +26,7 @@
 //! The posture is agent-level, not per request. Every builder takes its
 //! request from one of two process-wide agents, [`FOLLOWING`] and
 //! [`NO_REDIRECT`], whose own `Config` carries the timeout, the status
-//! handling, `proxy(None)` and the idle-pool limits, so a request inherits all
+//! handling, the proxy posture and the idle-pool limits, so a request inherits all
 //! of it and no builder can forget a piece. Two costs went away with that:
 //! `ureq::get`/`ureq::post` built a use-once agent per call, so every request
 //! opened its own TCP and TLS connection and re-read the proxy environment;
@@ -71,9 +71,9 @@ use serde::Serialize;
 use ureq::config::RedirectAuthHeaders;
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::typestate::{WithBody, WithoutBody};
-use ureq::{Agent, RequestBuilder};
+use ureq::{Agent, Proxy, RequestBuilder};
 
-use crate::trust_roots;
+use crate::{proxy, trust_roots};
 
 /// Network timeout for a single request. `timeout_global` bounds one call,
 /// not the agent's lifetime, so every request gets its own 15 s.
@@ -112,16 +112,15 @@ enum Redirects {
 /// - `timeout_global(REQUEST_TIMEOUT)`, per request.
 /// - `http_status_as_error(false)` is what keeps a 429's `Retry-After`
 ///   reachable — see the module note.
-/// - `proxy(None)` pins ureq 2's behaviour. ureq 3's `Config::default()` calls
-///   `Proxy::try_from_env()`, whereas ureq 2 only honoured `HTTPS_PROXY`/
-///   `ALL_PROXY` under its non-default `proxy-from-env` feature, which this
-///   crate never enabled. Leaving the new default in place would silently
-///   start routing these requests — and the `Authorization` header they
-///   carry — through whatever proxy a user happens to have exported. Adopting
-///   env-proxy support may well be worth doing, but it is a deliberate
-///   decision about where a credential travels, not a side effect of a
-///   version bump. Set on the agent, it covers every request, including one
-///   from a builder added later.
+/// - `proxy`, always set explicitly: `None` for the direct agents, the
+///   environment's proxy for their proxied twins, which carry a request only
+///   while the proxy setting is on ([`crate::proxy`]; `outbound-https-trust`:
+///   *A Proxy Is Honoured Only on Request*). ureq 3's `Config::default()`
+///   calls `Proxy::try_from_env()`, which would silently route these requests
+///   — and the `Authorization` header they carry — through whatever proxy a
+///   user happens to have exported. Where a credential travels is the user's
+///   decision. Set on the agent, it covers every request, including one from
+///   a builder added later.
 /// - `redirect_auth_headers(Never)`, ureq 3.4.0's default, pinned: it is the
 ///   only thing keeping a poller's credential off the target of a redirect
 ///   [`FOLLOWING`] follows, so a future default cannot silently loosen it.
@@ -134,11 +133,11 @@ enum Redirects {
 /// No cookie jar exists to carry state between requests (ureq's `cookies`
 /// feature is off), and `Authorization` is a header on each request, never
 /// agent state. Keep this free of logic the posture test cannot observe.
-fn new_agent(redirects: Redirects, roots: RootCerts) -> Agent {
+fn new_agent(redirects: Redirects, roots: RootCerts, proxy: Option<Proxy>) -> Agent {
     let config = Agent::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
         .http_status_as_error(false)
-        .proxy(None)
+        .proxy(proxy)
         .redirect_auth_headers(RedirectAuthHeaders::Never)
         .max_idle_connections(MAX_IDLE_CONNECTIONS)
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_HOST)
@@ -158,17 +157,56 @@ fn new_agent(redirects: Redirects, roots: RootCerts) -> Agent {
 }
 
 /// The agent behind the pollers' [`get`]: redirects followed, without the
-/// `Authorization` header.
+/// `Authorization` header. Requests go direct.
 static FOLLOWING: LazyLock<Agent> =
-    LazyLock::new(|| new_agent(Redirects::Follow, trust_roots::root_certs()));
+    LazyLock::new(|| new_agent(Redirects::Follow, trust_roots::root_certs(), None));
 
 /// The agent behind [`get_without_redirects`] and [`post`]: no redirect is
 /// ever followed, so a request, its body and its credential only ever go to
 /// the one URL the caller passed (`github-pull-requests`: *GitHub Privacy and
 /// Safety*; `bitbucket-pull-requests`: *Privacy and Safety*). A GitHub detail
-/// read's POST and its files GETs share it, and so its connections.
+/// read's POST and its files GETs share it, and so its connections. Requests
+/// go direct.
 static NO_REDIRECT: LazyLock<Agent> =
-    LazyLock::new(|| new_agent(Redirects::Never, trust_roots::root_certs()));
+    LazyLock::new(|| new_agent(Redirects::Never, trust_roots::root_certs(), None));
+
+/// [`FOLLOWING`]'s twin whose requests go through the environment's proxy:
+/// the agent in use while the proxy setting is on and the environment names a
+/// usable proxy ([`crate::proxy`]). A posture is agent-level, so each one is
+/// its own agent with its own pool, and switching the setting never sends a
+/// request on a connection opened under the other posture.
+static FOLLOWING_PROXIED: LazyLock<Agent> = LazyLock::new(|| {
+    new_agent(
+        Redirects::Follow,
+        trust_roots::root_certs(),
+        proxy::from_env(),
+    )
+});
+
+/// [`NO_REDIRECT`]'s twin whose requests go through the environment's proxy.
+static NO_REDIRECT_PROXIED: LazyLock<Agent> = LazyLock::new(|| {
+    new_agent(
+        Redirects::Never,
+        trust_roots::root_certs(),
+        proxy::from_env(),
+    )
+});
+
+/// The agent a request with this redirect behaviour is built from now: the
+/// direct one, or its proxied twin while the proxy is in use.
+fn agent(redirects: Redirects) -> &'static Agent {
+    pick(redirects, proxy::in_use())
+}
+
+/// The agent for `redirects`, `proxied` or direct.
+fn pick(redirects: Redirects, proxied: bool) -> &'static Agent {
+    match (redirects, proxied) {
+        (Redirects::Follow, false) => &FOLLOWING,
+        (Redirects::Never, false) => &NO_REDIRECT,
+        (Redirects::Follow, true) => &FOLLOWING_PROXIED,
+        (Redirects::Never, true) => &NO_REDIRECT_PROXIED,
+    }
+}
 
 /// What one reply amounts to, before a poller maps it onto its own
 /// `FetchResult`. Deliberately vendor-agnostic: the pollers hold different
@@ -228,7 +266,7 @@ impl Auth<'_> {
 /// request-level and bypass the agent's cached TLS config — see the module
 /// note.
 pub(crate) fn get(url: &str, auth: Auth<'_>) -> RequestBuilder<WithoutBody> {
-    FOLLOWING
+    agent(Redirects::Follow)
         .get(url)
         .header("Authorization", auth.header_value())
 }
@@ -243,7 +281,7 @@ pub(crate) fn get(url: &str, auth: Auth<'_>) -> RequestBuilder<WithoutBody> {
 /// request, so its credential only ever goes to the one URL the caller passed
 /// (`bitbucket-pull-requests`: *Privacy and Safety*). The pollers keep [`get`].
 pub(crate) fn get_without_redirects(url: &str, auth: Auth<'_>) -> RequestBuilder<WithoutBody> {
-    NO_REDIRECT
+    agent(Redirects::Never)
         .get(url)
         .header("Authorization", auth.header_value())
 }
@@ -252,7 +290,7 @@ pub(crate) fn get_without_redirects(url: &str, auth: Auth<'_>) -> RequestBuilder
 /// [`get_without_redirects`]: its credential only ever goes to the one URL
 /// the caller passed. Reopening a BitBucket review thread is its one use.
 pub(crate) fn delete(url: &str, auth: Auth<'_>) -> RequestBuilder<WithoutBody> {
-    NO_REDIRECT
+    agent(Redirects::Never)
         .delete(url)
         .header("Authorization", auth.header_value())
 }
@@ -268,7 +306,7 @@ pub(crate) fn delete(url: &str, auth: Auth<'_>) -> RequestBuilder<WithoutBody> {
 /// one URL the caller passed (`github-pull-requests`: *GitHub Privacy and
 /// Safety*).
 pub(crate) fn post(url: &str, auth: Auth<'_>) -> RequestBuilder<WithBody> {
-    NO_REDIRECT
+    agent(Redirects::Never)
         .post(url)
         .header("Authorization", auth.header_value())
 }
@@ -376,8 +414,8 @@ pub(crate) fn classify_error(error: &ureq::Error) -> UnavailableReason {
         | ureq::Error::BadUri(_)
         | ureq::Error::Http(_) => UnavailableReason::UnexpectedResponse,
         // `ConnectionFailed`, and every other way of ending up with no
-        // connection that could carry the request: no proxy is ever
-        // configured, so none of them can say anything more specific.
+        // connection that could carry the request, a proxy that refused the
+        // tunnel included.
         _ => UnavailableReason::Connect,
     }
 }
@@ -419,8 +457,10 @@ fn lookup_failed(error: &io::Error) -> bool {
 
 /// The error's own message, for the variants whose text carries nothing of
 /// the request or the reply: a TLS or I/O failure's, a timeout's, a failed
-/// lookup's or connection's. `None` for every other, since `BadUri` would
-/// echo the URL and a protocol error may quote what the server sent.
+/// lookup's or connection's, and a proxy's refusal of the tunnel, which is
+/// ureq's own sentence around the proxy's status code. `None` for every
+/// other, since `BadUri` would echo the URL and a protocol error may quote
+/// what the server sent.
 fn transport_message(error: &ureq::Error) -> Option<String> {
     match error {
         ureq::Error::Rustls(error) => Some(error.to_string()),
@@ -428,6 +468,7 @@ fn transport_message(error: &ureq::Error) -> Option<String> {
         ureq::Error::Timeout(_)
         | ureq::Error::HostNotFound
         | ureq::Error::ConnectionFailed
+        | ureq::Error::ConnectProxyFailed(_)
         | ureq::Error::Tls(_) => Some(error.to_string()),
         _ => None,
     }
@@ -526,7 +567,7 @@ pub(crate) fn test_response(
 /// a test's own root set.
 #[cfg(test)]
 pub(crate) fn following_agent_trusting(roots: RootCerts) -> Agent {
-    new_agent(Redirects::Follow, roots)
+    new_agent(Redirects::Follow, roots, None)
 }
 
 #[cfg(test)]
@@ -720,16 +761,27 @@ mod tests {
     /// Both agents carry the whole posture in their own `Config`, so every
     /// request inherits it. This is where the proxy contract and the idle
     /// limit are checked: setting `HTTPS_PROXY` in-process would race the
-    /// other tests, and waiting out the idle age would be a timing assertion
+    /// other tests, and waiting out the idle age would be a timing assertion.
+    /// The direct agents never have a proxy; their proxied twins differ from
+    /// them in nothing but the environment's proxy
     /// (`github-pull-requests`: *An exported proxy is ignored*, *A connection
     /// idle past the limit is not reused*; `bitbucket-pull-requests`: the same
     /// two scenarios). It also fails if a ureq upgrade moves a default this
     /// module relies on.
     #[test]
     fn the_agents_carry_the_posture() {
-        for (name, agent) in [("FOLLOWING", &*FOLLOWING), ("NO_REDIRECT", &*NO_REDIRECT)] {
+        for (name, agent, proxied) in [
+            ("FOLLOWING", &*FOLLOWING, false),
+            ("NO_REDIRECT", &*NO_REDIRECT, false),
+            ("FOLLOWING_PROXIED", &*FOLLOWING_PROXIED, true),
+            ("NO_REDIRECT_PROXIED", &*NO_REDIRECT_PROXIED, true),
+        ] {
             let config = agent.config();
-            assert!(config.proxy().is_none(), "{name}: no ambient proxy");
+            if proxied {
+                assert_eq!(config.proxy(), proxy::from_env().as_ref(), "{name}");
+            } else {
+                assert!(config.proxy().is_none(), "{name}: no ambient proxy");
+            }
             assert!(!config.http_status_as_error(), "{name}: non-2xx is a reply");
             assert_eq!(config.timeouts().global, Some(REQUEST_TIMEOUT), "{name}");
             assert_eq!(config.max_idle_age(), IDLE_CONNECTION_AGE, "{name}");
@@ -748,7 +800,12 @@ mod tests {
             };
             assert!(Arc::ptr_eq(roots, &shared), "{name}: the one root set");
         }
-        for agent in [&*FOLLOWING, &*NO_REDIRECT] {
+        for agent in [
+            &*FOLLOWING,
+            &*NO_REDIRECT,
+            &*FOLLOWING_PROXIED,
+            &*NO_REDIRECT_PROXIED,
+        ] {
             assert_eq!(
                 agent.config().redirect_auth_headers(),
                 RedirectAuthHeaders::Never,
@@ -757,6 +814,51 @@ mod tests {
         }
         assert_eq!(NO_REDIRECT.config().max_redirects(), 0);
         assert!(FOLLOWING.config().max_redirects() > 0);
+        assert_eq!(NO_REDIRECT_PROXIED.config().max_redirects(), 0);
+        assert!(FOLLOWING_PROXIED.config().max_redirects() > 0);
+    }
+
+    /// Each redirect behaviour has a direct agent and a proxied twin, and a
+    /// request is built from the one its posture names: four agents, never
+    /// one shared between two postures.
+    #[test]
+    fn each_posture_has_its_own_agent() {
+        let same = |picked: &Agent, expected: &Agent| std::ptr::eq(picked, expected);
+        assert!(same(pick(Redirects::Follow, false), &FOLLOWING));
+        assert!(same(pick(Redirects::Never, false), &NO_REDIRECT));
+        assert!(same(pick(Redirects::Follow, true), &FOLLOWING_PROXIED));
+        assert!(same(pick(Redirects::Never, true), &NO_REDIRECT_PROXIED));
+    }
+
+    /// *The setting sends requests through the proxy*: an agent built with a
+    /// proxy asks the proxy for a tunnel to the provider's HTTPS port, as a
+    /// BitBucket request would, and keeps the rest of the posture. The host
+    /// does not resolve, so only a proxy can be reached; the credential is
+    /// for the provider, inside the tunnel, and the proxy is sent none of it.
+    #[test]
+    fn an_agent_given_a_proxy_tunnels_through_it() {
+        let (addr, server) = serve_keep_alive(vec![OK_KEEP_ALIVE.to_string()]);
+        let proxy = Proxy::new(&format!("http://{addr}")).unwrap();
+        let agent = new_agent(Redirects::Never, trust_roots::root_certs(), Some(proxy));
+        assert!(agent.config().proxy().is_some());
+        assert!(!agent.config().tls_config().disable_verification());
+        assert_eq!(agent.config().max_redirects(), 0);
+
+        // The listener answers the CONNECT and then speaks no TLS, so the
+        // call fails: what reached the proxy is the assertion.
+        let _ = agent
+            .get("https://provider.invalid/2.0/user")
+            .header("Authorization", "Basic c2VjcmV0")
+            .call();
+        let (received, _) = server.join().unwrap();
+        assert_eq!(received.len(), 1, "the proxy received the request");
+        let head = &received[0].head;
+        assert!(head.starts_with("CONNECT provider.invalid:443 "), "{head}");
+        assert_eq!(received[0].authorization(), None, "{head}");
+        assert!(!head.contains("c2VjcmV0"), "{head}");
+
+        let direct = new_agent(Redirects::Never, trust_roots::root_certs(), None);
+        assert!(direct.config().proxy().is_none());
     }
 
     /// No builder carries a per-request `.config()`, which would make its
@@ -1211,10 +1313,17 @@ mod tests {
         ] {
             assert_eq!(message(error).as_deref(), Some(expected));
         }
+        // A proxy's refusal is ureq's sentence around the proxy's status.
+        assert_eq!(
+            message(ureq::Error::ConnectProxyFailed(
+                "proxy server responded 407/407".to_string()
+            ))
+            .as_deref(),
+            Some("CONNECT proxy failed: proxy server responded 407/407")
+        );
         for error in [
             ureq::Error::BadUri("https://api.bitbucket.org/2.0/workspaces/acme".to_string()),
             ureq::Error::RequireHttpsOnly("http://api.bitbucket.org/2.0/user".to_string()),
-            ureq::Error::ConnectProxyFailed("acme".to_string()),
             ureq::Error::StatusCode(500),
             ureq::Error::TooManyRedirects,
         ] {
@@ -1345,7 +1454,7 @@ mod tests {
         addr: std::net::SocketAddr,
         roots: RootCerts,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-        new_agent(Redirects::Never, roots)
+        new_agent(Redirects::Never, roots, None)
             .get(&format!("https://{addr}/2.0/user"))
             .call()
     }
@@ -1413,7 +1522,7 @@ mod tests {
             "{error:?}"
         );
 
-        let error = new_agent(Redirects::Never, roots())
+        let error = new_agent(Redirects::Never, roots(), None)
             .get("https://specforge-test.invalid/2.0/user")
             .call()
             .expect_err("an .invalid host never resolves");
@@ -1439,6 +1548,7 @@ mod tests {
         let error = new_agent(
             Redirects::Never,
             trust_roots::fixtures::roots_with(Vec::new()),
+            None,
         )
         .get(&format!("http://{addr}/2.0/user"))
         .call()

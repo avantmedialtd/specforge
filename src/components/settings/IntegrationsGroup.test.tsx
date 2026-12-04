@@ -133,6 +133,7 @@ function baseAnswers(
         get_bitbucket_config: () => bitbucket(),
         get_claude_quota_enabled: () => false,
         get_chatgpt_quota_enabled: () => false,
+        get_proxy_config: () => ({ enabled: false, variables: [], usable: false }),
         get_review_skip_patterns: () => patterns(),
         get_review_file_groups: () => ({ repositories: [] }),
     }
@@ -658,6 +659,69 @@ describe("the native credential editor", () => {
         } finally {
             await mounted.unmount()
             desktop.uninstall()
+        }
+    })
+})
+
+describe("the proxy setting", () => {
+    function statusOf(container: FakeElement): string | undefined {
+        return container
+            .findAll("span")
+            .find((span) => span.getAttribute("id") === "settings-use-env-proxy-status")?.textContent
+    }
+
+    // `outbound-https-trust`: *A Proxy Is Honoured Only on Request* — the
+    // switch is on the browser skin too, says what the environment offers,
+    // and a refused write puts the stored value back and says so on the row.
+    test("shows what the environment offers, saves on change and reports a refused write", async () => {
+        let refuse = false
+        const browser = installBrowser({
+            ...baseAnswers(githubConfig, bitbucketConfig),
+            get_proxy_config: () => ({ enabled: false, variables: ["HTTPS_PROXY"], usable: true }),
+            set_use_env_proxy: () => {
+                if (refuse) { throw new Error("settings.json is damaged") }
+                return null
+            },
+        })
+        const mounted = await mount(false)
+        try {
+            const proxySwitch = () => switchById(mounted.container, "settings-use-env-proxy")
+            expect(reactProps(proxySwitch()).checked).toBe(false)
+            expect(statusOf(mounted.container)).toBe("HTTPS_PROXY is set and ignored: requests go direct.")
+
+            await fire(proxySwitch(), "onChange", { currentTarget: { checked: true } })
+            await settle()
+            expect(browser.calls("set_use_env_proxy").map((call) => call.args)).toEqual([{ enabled: true }])
+            expect(reactProps(proxySwitch()).checked).toBe(true)
+            expect(statusOf(mounted.container)).toBe("Requests go through the proxy HTTPS_PROXY names.")
+
+            refuse = true
+            await fire(proxySwitch(), "onChange", { currentTarget: { checked: false } })
+            await settle()
+            expect(reactProps(proxySwitch()).checked).toBe(true)
+            expect(mounted.container.textContent).toContain("Couldn't save this setting")
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
+        }
+    })
+
+    test("stays operable, without a status, when the setting cannot be read", async () => {
+        const browser = installBrowser({
+            ...baseAnswers(githubConfig, bitbucketConfig),
+            get_proxy_config: () => {
+                throw new Error("unreadable")
+            },
+        })
+        const mounted = await mount(false)
+        try {
+            const proxySwitch = switchById(mounted.container, "settings-use-env-proxy")
+            expect(reactProps(proxySwitch).checked).toBe(false)
+            expect(reactProps(proxySwitch).disabled).toBe(false)
+            expect(statusOf(mounted.container)).toBeUndefined()
+        } finally {
+            await mounted.unmount()
+            browser.uninstall()
         }
     })
 })

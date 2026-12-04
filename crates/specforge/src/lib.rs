@@ -345,6 +345,8 @@ pub fn run() {
             commands::get_chatgpt_quota,
             commands::get_chatgpt_quota_enabled,
             commands::set_chatgpt_quota_enabled,
+            commands::get_proxy_config,
+            commands::set_use_env_proxy,
             commands::get_bitbucket_config,
             commands::set_bitbucket_enabled,
             commands::set_bitbucket_credentials,

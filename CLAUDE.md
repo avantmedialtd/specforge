@@ -28,6 +28,8 @@ Package manager is **bun**. Tauri dev/build commands are invoked through bun scr
 
 **`cargo test` fails workspace-wide in a fresh worktree until `dist/` exists.** It is gitignored, and both Tauri's `generate_context!` and specforge-web's `RustEmbed` need it at compile time — the failure surfaces as an opaque proc-macro error about a missing directory, not as a missing bundle. A *stale* `dist/` is the other half of the trap: debug builds of `specforge-web` read it from disk per request, so re-run `bun run build` before trusting a UI check.
 
+Provider requests (BitBucket, GitHub, usage quota) ignore an exported `HTTPS_PROXY` unless Settings → Integrations → *Use the environment's proxy* is on; detail in `crates/CLAUDE.md`.
+
 `bun run dev` is Vite + HMR on 1420 and proxies `/api` (invoke + SSE) to a **running** `specforge-serve` (default port 4317, override with `SPECFORGE_WEB_PORT`). Start that server first and commands and events work in a plain browser tab with no Tauri shell; without it, `bun run dev` is markup/CSS only. Use `bun tauri dev` when the native shell itself — tray, dock badge, notifications, window lifecycle — is what you are verifying.
 
 ### Concurrent worktrees (dev slots)

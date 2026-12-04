@@ -142,6 +142,16 @@ specforge-serve
 everyone who can reach the port, without authentication.** The default is
 loopback; only widen it on a network you trust.
 
+## Behind a proxy
+
+Requests to BitBucket, GitHub and the usage-quota services go direct: an
+exported \`HTTPS_PROXY\` or \`ALL_PROXY\` is ignored, so a credential never
+travels through a proxy you did not choose. To send them through it, start the
+server with the variable exported and turn on **Use the environment's proxy**
+in Settings → Integrations. It applies at once, \`NO_PROXY\` is honoured, and
+only HTTP and HTTPS proxies are supported. The row, and one line on standard
+error, say which way requests go.
+
 ## Platforms
 
 macOS (Apple Silicon and Intel), Linux (x64 and arm64), and Windows (x64). The
