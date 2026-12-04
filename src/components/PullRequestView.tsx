@@ -120,7 +120,7 @@ import { useDefaultFileFilter } from "../hooks/useDefaultFileFilter"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import {
     WORKSPACE_TABS, FILE_FILTERS, progressFilter, reviewFileList,
-    fileTabStatus, groupedChecks, checkSummary, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
+    fileTabStatus, groupedChecks, openingFile, checkSummary, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
 } from "../pullRequestWorkspace"
 import { PullRequestActionsContext, usePullRequestActions } from "../hooks/usePullRequestActions"
 import {
@@ -1395,15 +1395,16 @@ export function PullRequestFiles({
     // stored default, followed as it changes. Clear filters picks All.
     const [pickedFilter, setFileFilter] = useState<FileFilter | null>(null)
     const fileFilter = pickedFilter ?? defaultFilter
+    // The file the reader chose, or the saved place: null until there is
+    // one, and the view then shows the opening file worked out below.
     const [selected, setSelected] = useState(initialPath)
-    const selectedIndex = Math.max(0, detail.files.findIndex((file) => fileKey(file) === selected))
-    const selectedPath = detail.files[selectedIndex] ? fileKey(detail.files[selectedIndex]) : ""
     const chooseFile = useCallback((path: string) => setSelected(path), [])
     // Drop a removed selection rather than reviving it if a later refresh
     // reintroduces the same path. Progress/filter changes never select a file.
     // Reconcile before committing: an effect here would race a mount-time
     // discussion jump and overwrite the explicit selection with the fallback.
-    if (selected !== selectedPath) { setSelected(selectedPath) }
+    const selectedListed = selected !== null && detail.files.some((file) => fileKey(file) === selected)
+    if (selected !== null && !selectedListed) { setSelected(null) }
     const fileNavigationHintId = useId()
     const currentProgress = progress?.headCommit === head && progress.baseCommit === base &&
         progress.total === detail.files.length ? progress : null
@@ -1463,6 +1464,20 @@ export function PullRequestFiles({
             ? groupedFileOrder(keys, (key) => navigation.badges.get(key)?.group ?? null, groups)
             : keys
     }, [detail.files, navigation])
+    // With no choice and no saved place the view opens on the first file
+    // the navigator lists outside Skipped, once progress says which those
+    // are: a file the reader set aside is not where a review starts. Taken
+    // in the sections' order whatever is searched for, so typing a query
+    // into an untouched view does not change the file it shows.
+    const openingPath = useMemo(() => {
+        const keys = detail.files.map(fileKey)
+        const order = currentProgress
+            ? groupedFileOrder(keys, (key) => navigation.badges.get(key)?.group ?? null, currentProgress.groups)
+            : keys
+        return openingFile(order, (key) => navigation.badges.get(key)?.reviewState === "skipped")
+    }, [detail.files, currentProgress, navigation.badges])
+    const selectedPath = selectedListed && selected !== null ? selected : openingPath
+    const selectedIndex = Math.max(0, detail.files.findIndex((file) => fileKey(file) === selectedPath))
     const previousFile = nextCandidate(fileOrder, navigation.remaining, selectedPath, -1)
     const nextFile = nextCandidate(fileOrder, navigation.remaining, selectedPath)
     advance.current = (path) => {

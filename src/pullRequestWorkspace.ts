@@ -219,6 +219,13 @@ export function orderedReviewThreads(threads: readonly ReviewThread[], files: re
     return files.flatMap((file) => split.byFile.get(fileKey(file)) ?? []).concat(split.unlisted)
 }
 
+/// The file a view with no chosen file and no saved place shows: the first
+/// in `order`, the navigator's, that is not skipped, or the first of all
+/// when every file is skipped. Empty when there is no file.
+export function openingFile(order: readonly string[], skipped: (key: string) => boolean): string {
+    return order.find((key) => !skipped(key)) ?? order[0] ?? ""
+}
+
 export function nextCandidate(
     order: readonly string[],
     candidates: ReadonlySet<string>,

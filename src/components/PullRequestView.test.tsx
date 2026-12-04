@@ -1060,6 +1060,47 @@ describe("review threads render where their line is", () => {
         } finally { await mounted.unmount(); transport.uninstall() }
     })
 
+    test("the view opens on the first file that is not skipped, unless a saved place names one", async () => {
+        const files = ["bun.lock", "a.test.ts", "a.ts"].map((path) => changedFile(path))
+        const detail = detailWith([], files)
+        const progress = {
+            ...progressFor(files.map((entry) => ({
+                ...viewedHunk(entry.newPath!),
+                state: entry.newPath === "bun.lock" ? "skipped" as const : "unviewed" as const,
+                hunks: [false],
+                group: entry.newPath === "a.test.ts" ? "Tests" : null,
+            }))),
+            groups: ["Tests"],
+        }
+        const current = (container: FakeElement) => byClass(container, "diff-file")
+            .filter(section => !section.hidden).map(section => section.getAttribute("data-file-key"))
+        // The skipped file is first in the model and the grouped one second:
+        // the first row the tree lists outside Skipped is the ungrouped one.
+        const mounted = await mountFiles(detail, progress)
+        try {
+            expect(current(mounted.container)).toEqual(["a.ts"])
+            // A search lists flat, and moves nothing in an untouched view.
+            const controls = byClass(mounted.container, "pr-file-controls")[0]
+            await act(async () => {
+                ;(reactProps(controls.findAll("input")[0]).onChange as (event: unknown) => void)({
+                    currentTarget: { value: "a" },
+                })
+            })
+            expect(current(mounted.container)).toEqual(["a.ts"])
+        } finally { await mounted.unmount() }
+        // Progress unknown: nothing says which file is skipped.
+        const unknown = await mountFiles(detail, null)
+        try {
+            expect(current(unknown.container)).toEqual(["bun.lock"])
+            await unknown.rerender(detail, progress)
+            expect(current(unknown.container)).toEqual(["a.ts"])
+        } finally { await unknown.unmount() }
+        const saved = await mountFiles(detail, progress, null, () => {}, { initialPath: "bun.lock" })
+        try {
+            expect(current(saved.container)).toEqual(["bun.lock"])
+        } finally { await saved.unmount() }
+    })
+
     test("a filter keeps the group sections, and a search lists flat", async () => {
         const files = ["a.ts", "a.test.ts", "b.ts", "b.test.ts"].map((path) => changedFile(path))
         const detail = detailWith([], files)

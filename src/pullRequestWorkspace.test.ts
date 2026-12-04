@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
-    reviewShortcut, checkSummary, groupedChecks, nextCandidate, orderedReviewThreads, progressFilter,
+    reviewShortcut, checkSummary, groupedChecks, nextCandidate, openingFile, orderedReviewThreads, progressFilter,
     fileTabStatus, readWorkspace, restoredOffset, reviewFileList, workspaceKey, workspaceScrollPort, writeWorkspace, WORKSPACE_TABS,
     FILE_FILTERS, normalizeFileFilter,
 } from "./pullRequestWorkspace"
@@ -269,6 +269,14 @@ describe("review-aware file candidates", () => {
         expect(nextCandidate(order, candidates, "removed", -1)).toBe("d")
         expect(nextCandidate(order, new Set(["c"]), "c", -1)).toBeNull()
         expect(nextCandidate([], new Set(), null, -1)).toBeNull()
+    })
+    test("a view opens on the first file that is not skipped", () => {
+        const skipped = (key: string) => key.endsWith(".lock")
+        expect(openingFile(["bun.lock", "a.ts", "b.ts"], skipped)).toBe("a.ts")
+        expect(openingFile(["a.ts", "bun.lock"], skipped)).toBe("a.ts")
+        // Every file skipped: the first of them, never nothing.
+        expect(openingFile(["bun.lock", "Cargo.lock"], skipped)).toBe("bun.lock")
+        expect(openingFile([], skipped)).toBe("")
     })
     test("both directions use matching unreviewed files, never viewed or skipped files", () => {
         const order = files.map((file) => file.newPath!)
