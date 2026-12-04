@@ -295,6 +295,6 @@
     background: var(--accent-strong);
 }
 
-[data-theme="folio"] :is(.chip, .diff-chip, .pull-request-draft, .pull-request-conflict, .pull-request-view-review-state) {
+[data-theme="folio"] :is(.chip, .diff-chip, .pull-request-conflict, .pull-request-view-review-state) {
     border-radius: 999px;
 }

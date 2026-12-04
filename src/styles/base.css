@@ -947,10 +947,14 @@ body[data-platform="mac"] .pane-restore-far {
    outlined track, so the "outlined, never filled" chip rule holds elsewhere.
    No inline digits; the count is in the title/aria. Hidden at 100% (the ✓
    takes over) and at zero tasks (the component returns null). */
+/* A slim meter: the outlined track at the low end of its height, so a
+   near-full meter in a loud accent is a line in a column of quiet rows and
+   not a block. */
 .task-progress {
     display: inline-block;
+    box-sizing: border-box;
     width: 56px;
-    height: 5px;
+    height: 4px;
     border: var(--border-width) solid var(--border);
     border-radius: var(--radius-sm);
     background: transparent;
@@ -1138,6 +1142,19 @@ body[data-platform="mac"] .pane-restore-far {
     gap: var(--space-2);
 }
 
+/* A pull request with no reviews, no checks and no count has no cells; the
+   empty unit must not hold a gap open. */
+.row-pr-cells:empty {
+    display: none;
+}
+
+/* A change's uncommitted-spec state ("modified", "untracked"): a plain label
+   beside the time, not a box. */
+.row-spec-state {
+    text-transform: var(--label-transform);
+    letter-spacing: var(--label-tracking);
+}
+
 .row-pr-number {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
@@ -1323,21 +1340,34 @@ body[data-platform="mac"] .pane-restore-far {
    them: its row in the tree, its chip in a change header, and the
    pull-request view's header. They take their type size from where they sit.
    ===================================================================== */
+/* Draft is a plain label, not a box: a row already carries boxed branch
+   chips, and the box is kept for the one marker that asks for action. */
 .pull-request-draft {
     flex-shrink: 0;
-    padding: 0 var(--chip-pad-x);
-    border: var(--border-width) solid var(--border);
-    border-radius: var(--radius-sm);
     text-transform: var(--label-transform);
     letter-spacing: var(--label-tracking);
 }
 
 .pull-request-review,
+.pull-request-review-count,
 .pull-request-tasks {
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: baseline;
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+/* The counts sit a cell apart; a glyph sits a hair from its own number, so
+   the two read as a pair without running together. */
+.pull-request-review {
+    gap: var(--space-2);
+}
+
+.pull-request-review-count,
+.pull-request-tasks {
+    gap: 3px;
 }
 
 /* No participants in the response: unknown, which must not read as zero. */
@@ -1406,7 +1436,7 @@ body[data-platform="mac"] .pane-restore-far {
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 3px;
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -2047,9 +2077,8 @@ body[data-platform="mac"] .split-pane-right > .detail-pane > .detail-identity {
     box-shadow: var(--shadow-focus);
 }
 
-/* Inside a chip the draft and conflict markers drop their own box: the chip
-   already draws one around them. */
-.pull-request-chip .pull-request-draft,
+/* Inside a chip the conflict marker drops its own box: the chip already draws
+   one around it. */
 .pull-request-chip .pull-request-conflict {
     padding: 0;
     border: none;

@@ -1,10 +1,11 @@
 import {
     checksLabel,
     conversationsLabel,
-    reviewCellText,
+    REVIEW_UNKNOWN,
+    reviewCellCounts,
     reviewCellTitle,
 } from "../pullRequestSnapshot"
-import type { PullRequestSummary } from "../types"
+import type { PullRequestSummary, ReviewSummary } from "../types"
 import { CommentIcon } from "./icons"
 
 // A pull request's markers and signal cells, as its row in the workspace tree
@@ -27,19 +28,42 @@ export function PullRequestMarkers({ pr }: { pr: PullRequestSummary }) {
     )
 }
 
+/// The review cell: each count that is not zero, its glyph set apart from its
+/// number. No reviews renders nothing; an absent summary renders "unknown".
+function ReviewCell({ review }: { review: ReviewSummary | null }) {
+    const title = reviewCellTitle(review)
+    if (!review) {
+        return (
+            <span
+                className="pull-request-review pull-request-review--unknown"
+                title={title}
+                aria-label={title}
+            >
+                {REVIEW_UNKNOWN}
+            </span>
+        )
+    }
+    const counts = reviewCellCounts(review)
+    if (counts.length === 0) { return null }
+    return (
+        <span className="pull-request-review" title={title} aria-label={title}>
+            {counts.map(({ kind, glyph, count }) => (
+                <span key={kind} className="pull-request-review-count">
+                    <span aria-hidden="true">{glyph}</span>
+                    {count}
+                </span>
+            ))}
+        </span>
+    )
+}
+
 /// A pull request's signal cells: the review cell, the checks dot, and the
 /// open-task or unresolved-conversation count when it is not zero. A value a
 /// provider cannot know renders nothing. Phrasing content only.
 export function PullRequestSignalCells({ pr }: { pr: PullRequestSummary }) {
     return (
         <>
-            <span
-                className={`pull-request-review${pr.review ? "" : " pull-request-review--unknown"}`}
-                title={reviewCellTitle(pr.review)}
-                aria-label={reviewCellTitle(pr.review)}
-            >
-                {reviewCellText(pr.review)}
-            </span>
+            <ReviewCell review={pr.review} />
             {pr.checks && (
                 <span
                     className={`pull-request-checks pull-request-checks--${pr.checks}`}
@@ -53,7 +77,8 @@ export function PullRequestSignalCells({ pr }: { pr: PullRequestSummary }) {
                     className="pull-request-tasks"
                     title={`${pr.openTasks} open task${pr.openTasks === 1 ? "" : "s"}`}
                 >
-                    ☐ {pr.openTasks}
+                    <span aria-hidden="true">☐</span>
+                    {pr.openTasks}
                 </span>
             )}
             {pr.unresolvedThreads > 0 && (

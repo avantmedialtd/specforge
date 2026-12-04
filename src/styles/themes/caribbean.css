@@ -294,7 +294,7 @@
 
 /* Chips and both button kinds are pills. */
 [data-theme="caribbean"]
-    :is(.chip, .diff-chip, .pull-request-draft, .pull-request-conflict, .pull-request-view-review-state, .btn-primary, .btn-secondary) {
+    :is(.chip, .diff-chip, .pull-request-conflict, .pull-request-view-review-state, .btn-primary, .btn-secondary) {
     border-radius: 999px;
 }
 

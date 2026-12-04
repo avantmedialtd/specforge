@@ -304,12 +304,16 @@ describe("merged row", () => {
         expect(group).toContain('tabindex="-1">Add rate limits</a></span>')
         expect(group).not.toContain("Add rate limits to the API")
         expect(group).toContain('<span class="row-pr-number">#42</span>')
-        expect(group).toContain("✓2 ✗0 ○1")
-        expect(group).toContain('<span class="chip chip--warn">modified</span>')
+        // A zero count is left out: two approvals, one pending.
+        expect(group).toContain(
+            '<span class="pull-request-review-count"><span aria-hidden="true">✓</span>2</span><span class="pull-request-review-count"><span aria-hidden="true">○</span>1</span>',
+        )
+        expect(group).not.toContain("✗")
+        expect(group).toContain('<span class="row-spec-state">modified</span>')
         // The time of whichever moved last: here the change, after the pull request.
         expect(group).toContain(`title="${new Date(1_700_000_500 * 1000).toISOString()}"`)
         expect(group).not.toContain(new Date(1_700_000_000 * 1000).toISOString())
-        const order = ["row-glyph", "row-label", "row-favorite", "row-pr-number", "pull-request-review", "row-mtime", "chip--warn"]
+        const order = ["row-glyph", "row-label", "row-favorite", "row-pr-number", "pull-request-review", "row-mtime", "row-spec-state"]
         const at = order.map((name) => group.indexOf(name))
         expect(at.every((index) => index !== -1)).toBe(true)
         expect(at).toEqual([...at].sort((a, b) => a - b))
@@ -423,7 +427,10 @@ describe("pull-request rows", () => {
         // The signal cells wrap as one unit.
         expect(row).toMatch(/<span class="row-pr-cells"><span class="pull-request-review/)
         expect(row).toContain('<span class="pull-request-draft">Draft</span>')
-        expect(row).toContain("✓2 ✗0 ○1")
+        expect(row).toContain(
+            '<span class="pull-request-review-count"><span aria-hidden="true">✓</span>2</span><span class="pull-request-review-count"><span aria-hidden="true">○</span>1</span>',
+        )
+        expect(row).not.toContain("✗")
         expect(row).toContain('aria-label="Checks failing"')
         expect(row).toContain('<span class="row-mtime">—</span>')
         // In that order.
