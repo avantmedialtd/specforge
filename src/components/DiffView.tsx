@@ -236,8 +236,8 @@ export interface DiffNavigation {
     /// files (by their badge's `group`) leave the tree for a section of
     /// their own below it, open until the reader closes it, and the files a
     /// skip pattern matches for a last one, closed until the reader opens
-    /// it. The host leaves it out while a search or a filter narrows the
-    /// list, where every match belongs in view.
+    /// it. The host leaves it out while a search narrows the list, where
+    /// every match belongs in view; a filter keeps the sections.
     groups?: readonly string[]
     /// Marks a file viewed, or unmarks a viewed one. When present, a row's
     /// review mark is a control for it, except on a skipped file and on one
@@ -1616,10 +1616,12 @@ const Navigator = memo(function Navigator({
                 const children = prune(node.children)
                 return children.length ? [{ ...node, children }] : []
             }
-            return navigation.candidates.has(node.path) || node.path === marked ? [node] : []
+            // Matches only: a current file the filter leaves out is named
+            // by the controls' note, never listed as though it matched.
+            return navigation.candidates.has(node.path) ? [node] : []
         })
         return prune(fullTree)
-    }, [fullTree, navigation, marked])
+    }, [fullTree, navigation])
     const badges = navigation?.badges
     const groupNames = navigation?.groups
     const sectionOf = useCallback((path: string): string | null => {
