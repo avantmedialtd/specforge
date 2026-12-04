@@ -13,7 +13,7 @@
 //! The detail is one model whichever provider it came from, so the view
 //! renders it the same in the center pane and in the pull-request window. A
 //! provider's recipe (`crate::github_detail`, `crate::bitbucket_detail`)
-//! reads [`ReadParts`]; [`assemble`] applies the line and byte budgets to its
+//! reads [`ReadParts`]; [`assemble`] applies the per-file line and byte limits to its
 //! files and keeps beside each, never on the wire, what a withheld file's
 //! load and a review key need.
 
@@ -22,7 +22,7 @@ use base64::Engine as _;
 use openspec_core::diff::REQUESTED_FILE_BYTES_LIMIT;
 use openspec_core::image;
 use openspec_core::{
-    eager_files, BlobSide, DiffContent, DiffFile, Hunk, ImageCheck, ImageRefusal, PatchSize,
+    eager_alone, BlobSide, DiffContent, DiffFile, Hunk, ImageCheck, ImageRefusal, PatchSize,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -291,7 +291,7 @@ pub struct PullRequestDetail {
     pub conversation: Vec<ConversationEntry>,
     pub checks: Vec<PullRequestCheck>,
     pub threads: Vec<ReviewThread>,
-    /// The changed files under the line and byte budgets. A withheld file
+    /// The changed files under the per-file line and byte limits. A withheld file
     /// loads from the cache, through `get_pull_request_file`.
     pub files: Vec<DiffFile>,
     /// Files the pull request changes that are not listed: on GitHub, those
@@ -771,7 +771,7 @@ pub(crate) struct Assembled {
 }
 
 /// The detail of `parts`, read through `row` at `read_at`, with its files
-/// under the line and byte budgets, and beside each file what the cache keeps
+/// under the per-file line and byte limits, and beside each file what the cache keeps
 /// of it: a withheld file's hunks, and its review-key material. Files reused
 /// from the cached detail pass through as they were cached, since they
 /// already carry the budgets' verdicts (`pull-request-viewer`: *Detail
@@ -784,7 +784,7 @@ pub(crate) fn assemble(
 ) -> Assembled {
     let (files, cached, unlisted_files, merge_base) = match parts.files {
         ReadFiles::Listed { files, unlisted } => {
-            let eager = eager_files(files.iter().map(patch_size));
+            let eager = eager_alone(files.iter().map(patch_size));
             let (files, cached): (Vec<DiffFile>, Vec<CachedFile>) = files
                 .into_iter()
                 .zip(eager)
@@ -1279,8 +1279,8 @@ mod tests {
     }
 
     /// Only a file with hunks to show is ever withheld: a binary file, one
-    /// too large, and one with no textual change keep their state past a
-    /// spent line total, and add nothing to it.
+    /// too large, and one with no textual change keep their state, whatever
+    /// their counts.
     #[test]
     fn a_file_without_hunks_to_show_is_never_withheld() {
         let mut files: Vec<ReadFile> = (0..6)
@@ -1297,18 +1297,44 @@ mod tests {
         files.push(read_file("data.json", 4_000, 0, DiffContent::TooLarge, 0));
         files.push(patched("one-more.rs", 1));
         let (detail, cached) = assembled(files);
-        assert!(
-            detail.files[..6].iter().all(|file| !is_withheld(file)),
-            "3,000 lines"
-        );
         assert_eq!(
             detail.files[6].content,
             DiffContent::Hunks { hunks: Vec::new() }
         );
         assert_eq!(detail.files[7].content, DiffContent::Binary);
         assert_eq!(detail.files[8].content, DiffContent::TooLarge);
-        assert!(is_withheld(&detail.files[9]), "the 3,001st line");
         assert!(cached[6..9].iter().all(|file| file.withheld.is_none()));
+    }
+
+    /// `diff-view`: *Line and Byte Budgets With On-Request Loading*: a pull
+    /// request has no line total and no text total, so a small file arrives
+    /// with its hunks however much the files before it changed, and only the
+    /// file past a per-file limit is withheld.
+    #[test]
+    fn a_small_file_is_shown_whatever_the_files_before_it_changed() {
+        let limit = openspec_core::diff::FILE_PATCH_BYTES_LIMIT;
+        // 3,500 changed lines and 20 × 64 KiB of patch text: past the 3,000
+        // lines and the 1 MiB a commit's eager files stop at.
+        let mut files: Vec<ReadFile> = (0..7)
+            .map(|n| patched(&format!("full{n}.rs"), 500))
+            .collect();
+        files.extend((0..20).map(|n| {
+            let hunks = DiffContent::Hunks {
+                hunks: added_lines(1),
+            };
+            read_file(&format!("wide{n}.rs"), 1, 0, hunks, limit)
+        }));
+        files.push(patched("over.rs", 501));
+        files.push(patched("settings.json", 7));
+        let (detail, cached) = assembled(files);
+        let withheld: Vec<_> = detail
+            .files
+            .iter()
+            .filter(|file| is_withheld(file))
+            .map(|file| file.new_path.as_deref())
+            .collect();
+        assert_eq!(withheld, [Some("over.rs")]);
+        assert_eq!(cached.last().and_then(|file| file.withheld.as_ref()), None);
     }
 
     /// The detail carries the read's own fields, read through the row at its
