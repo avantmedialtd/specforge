@@ -620,7 +620,7 @@ When the feature is enabled, the desktop application and the browser skin SHALL 
 - `#` followed by the pull request's id;
 - the destination branch, when it is not the default branch of the repository the row is listed under (see *Pull-Request Rows in the Workspace Tree* in the `spec-browser` capability);
 - a draft marker when the pull request is a draft;
-- the review cell: approvals, changes requested and pending, in that order, with an "unknown" treatment when the review summary is absent;
+- the review cell: the counts of approvals, changes requested and pending, in that order, each a glyph set a little apart from its number. A count of zero SHALL be left out, and a row whose three counts are all zero SHALL show no review cell. A row whose review summary is absent SHALL show the "unknown" treatment, which is not the absence of a cell;
 - the open-task count when it is non-zero;
 - the updated time relative to now.
 
@@ -641,12 +641,12 @@ An ok snapshot that holds no rows SHALL render nothing: no row, no notice, and n
 
 - **WHEN** the snapshot is ok and holds pull request 7 into `release`, listed under a registered repository whose default branch is `main`, with two approvals, no change requests, one pending reviewer and three open tasks
 - **THEN** its row shows the title on its first line
-- **AND** its second line shows `#7`, the destination branch `release`, a review cell reading two approvals, zero change requests and one pending, the count three for tasks, and a relative updated time
+- **AND** its second line shows `#7`, the destination branch `release`, a review cell reading two approvals and one pending, with no count for change requests, the count three for tasks, and a relative updated time
 
 #### Scenario: An unknown review state is shown as unknown
 
 - **WHEN** a row's review summary is absent
-- **THEN** its review cell shows the "unknown" treatment rather than three zeros
+- **THEN** its review cell shows the "unknown" treatment rather than no cell
 
 #### Scenario: A stale snapshot is de-emphasised
 
@@ -682,3 +682,15 @@ An ok snapshot that holds no rows SHALL render nothing: no row, no notice, and n
 - **WHEN** `set_bitbucket_panel_position` is sent to the web transport's dispatch surface
 - **THEN** it is reported as an unknown command
 - **AND** no `pull-request-panel-moved` event is emitted on either transport
+
+#### Scenario: A review count of zero is left out
+
+- **WHEN** a row's review summary holds two approvals, no change requests and one pending reviewer
+- **THEN** its review cell shows the approval count and the pending count, in that order
+- **AND** it shows no count for change requests
+
+#### Scenario: No reviews renders no review cell
+
+- **WHEN** a row's review summary holds no approvals, no change requests and no pending reviewer
+- **THEN** the row shows no review cell
+- **AND** it does not show the "unknown" treatment
