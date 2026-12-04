@@ -10,7 +10,8 @@ import {
     checksLabel,
     conversationsLabel,
     PROVIDER_MESSAGES,
-    reviewCellText,
+    REVIEW_UNKNOWN,
+    reviewCellCounts,
     reviewCellTitle,
     SNAPSHOT_SOURCES,
     unavailableReasonText,
@@ -76,22 +77,32 @@ describe("conversationsLabel", () => {
     })
 })
 
-describe("reviewCellText", () => {
+describe("reviewCellCounts", () => {
+    const glyphs = (review: Parameters<typeof reviewCellCounts>[0]) =>
+        reviewCellCounts(review).map(({ glyph, count }) => `${glyph}${count}`)
+
     test("reads approvals, changes requested, pending — in that order", () => {
-        // The spec's scenario: two approvals, no change requests, one pending.
-        expect(reviewCellText({ approvals: 2, changesRequested: 0, pending: 1 })).toBe(
-            "✓2 ✗0 ○1",
-        )
-        expect(reviewCellText({ approvals: 0, changesRequested: 3, pending: 5 })).toBe(
-            "✓0 ✗3 ○5",
-        )
+        expect(glyphs({ approvals: 2, changesRequested: 3, pending: 1 })).toEqual([
+            "✓2",
+            "✗3",
+            "○1",
+        ])
+        expect(
+            reviewCellCounts({ approvals: 1, changesRequested: 1, pending: 1 }).map(
+                (entry) => entry.kind,
+            ),
+        ).toEqual(["approvals", "changesRequested", "pending"])
     })
 
-    test("an absent summary is unknown, not zero", () => {
-        expect(reviewCellText(null)).toBe("?")
-        expect(reviewCellText(null)).not.toBe(
-            reviewCellText({ approvals: 0, changesRequested: 0, pending: 0 }),
-        )
+    test("leaves out a count that is zero", () => {
+        // The spec's scenario: two approvals, no change requests, one pending.
+        expect(glyphs({ approvals: 2, changesRequested: 0, pending: 1 })).toEqual(["✓2", "○1"])
+        expect(glyphs({ approvals: 0, changesRequested: 3, pending: 5 })).toEqual(["✗3", "○5"])
+    })
+
+    test("no reviews is no counts, and an absent summary is not that", () => {
+        expect(reviewCellCounts({ approvals: 0, changesRequested: 0, pending: 0 })).toEqual([])
+        expect(REVIEW_UNKNOWN).toBe("?")
     })
 
     test("the tooltip says the same numbers in words", () => {

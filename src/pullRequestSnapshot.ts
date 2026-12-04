@@ -125,14 +125,30 @@ export function conversationsLabel(count: number): string {
     return `${count} unresolved conversation${count === 1 ? "" : "s"}`
 }
 
-/// The review cell: approvals, changes requested and pending reviewers, always
-/// in that order and always all three, so a zero reads as a zero. An absent
-/// summary is "unknown" — the response carried no review data — which must
-/// not read as "no activity".
-export function reviewCellText(review: ReviewSummary | null): string {
-    if (!review) { return "?" }
-    return `✓${review.approvals} ✗${review.changesRequested} ○${review.pending}`
+/// One count of the review cell: its glyph and its number.
+export interface ReviewCount {
+    kind: "approvals" | "changesRequested" | "pending"
+    glyph: string
+    count: number
 }
+
+/// The review cell's counts: approvals, changes requested and pending
+/// reviewers, always in that order, and only those that are not zero — three
+/// zeros beside every unreviewed pull request are noise, and a count that is
+/// absent reads as zero. No reviews at all is therefore an empty list and no
+/// cell. An absent summary is not this: it is "unknown", which the cell shows
+/// as `REVIEW_UNKNOWN` so that it does not read as "no activity".
+export function reviewCellCounts(review: ReviewSummary): ReviewCount[] {
+    const counts: ReviewCount[] = [
+        { kind: "approvals", glyph: "✓", count: review.approvals },
+        { kind: "changesRequested", glyph: "✗", count: review.changesRequested },
+        { kind: "pending", glyph: "○", count: review.pending },
+    ]
+    return counts.filter((entry) => entry.count > 0)
+}
+
+/// What the review cell reads when the review summary is absent.
+export const REVIEW_UNKNOWN = "?"
 
 /// The review cell's tooltip and accessible label — the same three numbers in
 /// words.

@@ -279,7 +279,7 @@
 /* Chips are pills, in sentence case (the label tokens), padded by
    --chip-pad-x, the token Mycelium reads too. */
 [data-theme="forge"]
-    :is(.chip, .diff-chip, .pull-request-draft, .pull-request-conflict, .pull-request-view-review-state) {
+    :is(.chip, .diff-chip, .pull-request-conflict, .pull-request-view-review-state) {
     border-radius: 999px;
 }
 

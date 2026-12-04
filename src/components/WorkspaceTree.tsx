@@ -1735,7 +1735,7 @@ const NO_MTIME = "—"
 function SpecStateChip({ state }: { state: SpecCommitState }) {
     if (state === "committed") { return null }
     const text = state === "untracked" ? "untracked" : "modified"
-    return <span className="chip chip--warn">{text}</span>
+    return <span className="row-spec-state">{text}</span>
 }
 
 /// Repo-node working-tree rollup. Two distinct signals: a muted dot when any
