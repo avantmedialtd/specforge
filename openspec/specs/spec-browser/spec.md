@@ -782,9 +782,11 @@ indicator alongside it, so that an uncommitted source file is visually
 distinguishable from an uncommitted spec. Both indicators SHALL be absent when
 the repository is clean.
 
-On each change-instance row, the tree SHALL render a commit-state chip when the
-instance's spec commit state is `Modified` or `Untracked`, positioned alongside
-the existing divergence chip. A `Committed` instance SHALL render no such chip.
+On each change-instance row, the tree SHALL state the instance's spec commit
+state when it is `Modified` or `Untracked`, positioned alongside the existing
+divergence chip. The state SHALL be a plain label in the row's muted ink, with
+no outline: the row's boxes are kept for identity and for what asks for action.
+A `Committed` instance SHALL render no such label.
 
 #### Scenario: Repo with an uncommitted spec shows both rollup indicators
 
@@ -808,8 +810,8 @@ the existing divergence chip. A `Committed` instance SHALL render no such chip.
 
 - **WHEN** a change-instance row renders for a worktree whose copy of the change
   is untracked
-- **THEN** the row shows an "untracked" commit-state chip beside the divergence
-  chip
+- **THEN** the row shows an "untracked" commit-state label, with no outline,
+  beside the divergence chip
 
 #### Scenario: Committed instance shows no commit-state chip
 
@@ -2149,7 +2151,7 @@ A top-level row already names its repository's default branch, so a pull request
 
 When line 2's items do not fit the row's width they SHALL wrap beneath the number, and the row grows by a line; no item SHALL be clipped or dropped. The review cell, the checks indicator and the count SHALL wrap together, as one unit. Only the target and the author's login MAY ellipsize.
 
-The signals and markers SHALL use the same treatments as the pull-request view's header and the change header's chip (see the *Pull-Request View* requirement in the `pull-request-viewer` capability and the *Pull-Request Chip in the Change Header* requirement), so one pull request does not read two ways on one screen. The row SHALL name neither its head branch nor its repository on its lines: its branch heading and its top-level row name them. The row's tooltip SHALL name the provider and the full `owner/repo#number`, and SHALL NOT carry the provider's URL. A row of a stale snapshot SHALL be de-emphasised and SHALL remain operable.
+The signals and markers SHALL use the same treatments as the pull-request view's header and the change header's chip (see the *Pull-Request View* requirement in the `pull-request-viewer` capability and the *Pull-Request Chip in the Change Header* requirement), so one pull request does not read two ways on one screen. The draft marker SHALL be a plain label with no outline; of a row's markers, the conflict marker alone SHALL be outlined, since it alone asks for action. The row SHALL name neither its head branch nor its repository on its lines: its branch heading and its top-level row name them. The row's tooltip SHALL name the provider and the full `owner/repo#number`, and SHALL NOT carry the provider's URL. A row of a stale snapshot SHALL be de-emphasised and SHALL remain operable.
 
 **Opening.** A pull-request row SHALL open its pull request the way a document opens (see the *Opening a Pull Request Like a Document* requirement in the `pull-request-viewer` capability): a click, Enter or Space shows it in the center pane at its address, and a click held with the platform's new-window modifier opens its pull-request window. In the browser skin the row's title SHALL also be a link whose target is the pull request's SpecForge address, never the provider's page, so the browser's own middle-click, "Open Link in New Tab" and Copy Link work on it. That link SHALL NOT be a Tab stop: the row is reached through the tree's roving focus. In the desktop application the row SHALL carry no link. A row whose pull request has no web URL SHALL still be listed, SHALL NOT be opened by a click, a key or the new-window gesture, and SHALL say in its tooltip that it cannot be opened.
 
@@ -2526,7 +2528,7 @@ Every other group SHALL keep a row per change and a row per pull request under i
 
 - **Line 1** SHALL show the pull-request glyph and the pull request's title, as a pull-request row does. It SHALL NOT show the change's title or name.
 - **Line 2, leading edge** SHALL show the pull request's number, target, markers, review tag, author and signals, exactly as a pull-request row's line 2 does.
-- **Line 2, trailing edge** SHALL show the change's status, as a single-instance change row's line 2 does (see *Two-Line Change-Row Layout*): the task-progress meter or the completion ✓, one relative time, the divergence label when present, and the uncommitted-spec chip when present. The time SHALL be the later of the change's modification time and the pull request's updated time, so the row says when the work last moved.
+- **Line 2, trailing edge** SHALL show the change's status, as a single-instance change row's line 2 does (see *Two-Line Change-Row Layout*): the task-progress meter or the completion ✓, one relative time, the divergence label when present, and the uncommitted-spec label when present. The time SHALL be the later of the change's modification time and the pull request's updated time, so the row says when the work last moved.
 
 The row SHALL carry the completion rail and wash of a completed change, and otherwise the workspace-colour rail. Its tooltip SHALL state what a pull-request row's tooltip states, then the group's branch label, then the change's name, since no heading names the branch and line 1 does not name the change. When the pull request's snapshot is stale, only the pull request's signals SHALL be de-emphasised: the change's status is not stale.
 

@@ -559,7 +559,7 @@ The two lists SHALL NOT be rendered as sections. An authored row and a review-re
 - a draft marker when the pull request is a draft;
 - a conflict marker when the row is conflicting;
 - on a review-requested row, a "Review" tag, and the author's login when GitHub reports one;
-- the review cell: approvals, changes requested and pending, in that order, with an "unknown" treatment when the review summary is absent;
+- the review cell: the counts of approvals, changes requested and pending, in that order, each a glyph set a little apart from its number. A count of zero SHALL be left out, and a row whose three counts are all zero SHALL show no review cell. A row whose review summary is absent SHALL show the "unknown" treatment, which is not the absence of a cell;
 - a checks indicator when the row has a checks state, distinguishing passing, failing and pending, with the state in words in its tooltip and its accessible label;
 - the number of unresolved conversations when it is non-zero;
 - the updated time relative to now.
@@ -640,3 +640,15 @@ An ok snapshot whose lists are both empty and whose withheld count is zero SHALL
 - **WHEN** `set_github_panel_position` is sent to the web transport's dispatch surface
 - **THEN** it is reported as an unknown command
 - **AND** no `pull-request-panel-moved` event is emitted on either transport
+
+#### Scenario: A review count of zero is left out
+
+- **WHEN** a row's review summary holds two approvals, no change requests and one pending reviewer
+- **THEN** its review cell shows the approval count and the pending count, in that order
+- **AND** it shows no count for change requests
+
+#### Scenario: No reviews renders no review cell
+
+- **WHEN** a row's review summary holds no approvals, no change requests and no pending reviewer
+- **THEN** the row shows no review cell
+- **AND** it does not show the "unknown" treatment
