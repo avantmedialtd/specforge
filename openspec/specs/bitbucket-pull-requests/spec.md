@@ -361,7 +361,7 @@ A changed-file image read SHALL follow no link taken from a payload, and SHALL N
 
 A review operation SHALL send only the pull-request and comments reads needed for current authorisation, immediate pre/post-write commit checks and reconciliation, content `POST`s beneath the listed pull request's comments collection for general comments, inline comments, single-line or ranged, and replies, and, only when current capabilities permit one, the pull request's `approve` or `request-changes` `POST`. Workspace, repository and pull-request id SHALL come from the current snapshot; commits, inline path/side/line and start line, and reply target SHALL come from the currently authorised detail and frozen draft. One comment-reconciliation pass SHALL read at most ten pages of 100 comments and at most 10 MiB for any one response body; reaching either bound SHALL pause as uncertain rather than prove a marker absent. It SHALL send no merge, decline, close, branch, repository-content, task, thread-resolution, thread-reopening or unrelated-comment mutation.
 
-The token SHALL NOT be written to logs, journals, events or diagnostic output and SHALL NOT be sent through an ambient proxy configuration. No authenticated operation above SHALL follow a redirect. All BitBucket integration activity SHALL occur only while the feature is enabled: a detail read and changed-file image read SHALL re-check the enabled flag and credential generation before every request, and a review operation SHALL additionally re-check its current listed row, trusted ids, freshly resolved credential fingerprint and stable actor against its operation stamp as the action capability requires. Each SHALL send nothing more once its applicable check fails.
+The token SHALL NOT be written to logs, journals, events or diagnostic output and SHALL NOT be sent through an ambient proxy configuration unless the user has turned the proxy setting on (see the *A Proxy Is Honoured Only on Request* requirement in the `outbound-https-trust` capability). No authenticated operation above SHALL follow a redirect. All BitBucket integration activity SHALL occur only while the feature is enabled: a detail read and changed-file image read SHALL re-check the enabled flag and credential generation before every request, and a review operation SHALL additionally re-check its current listed row, trusted ids, freshly resolved credential fingerprint and stable actor against its operation stamp as the action capability requires. Each SHALL send nothing more once its applicable check fails.
 
 Embedded description/comment images SHALL be a separate, credentialless content operation governed by the *Embedded Image Reads Are Authorised by Published Content* and *Embedded Image Transport Cannot Reach Private Networks or Carry Credentials* requirements in the `pr-content-loading` capability. That operation SHALL be allowed to contact its authorised public HTTPS source and bounded independently checked redirect targets while the provider and image preference are enabled, but SHALL never carry the BitBucket credential or borrow the authenticated transport. It SHALL not broaden any authenticated endpoint, redirect or provider budget rule.
 
@@ -475,7 +475,7 @@ $$\text{reused}(c) \implies \text{idle}(c) < 15\,\text{s}$$
 Reuse SHALL NOT relax any part of the *Privacy and Safety* requirement:
 
 - Every request SHALL carry the credential in its own `Authorization` header, built from the credentials current when that request is built. A connection SHALL carry no credential, header or cookie from an earlier request to a later one.
-- No request SHALL be sent through an ambient proxy configuration, whether it opens a new connection or reuses one.
+- Unless the user has turned the proxy setting on (see the *A Proxy Is Honoured Only on Request* requirement in the `outbound-https-trust` capability), no request SHALL be sent through an ambient proxy configuration, whether it opens a new connection or reuses one.
 - A detail read's and an image read's requests SHALL follow no redirect, whether they open a new connection or reuse one.
 - Each read SHALL still re-check the enabled flag before each of its requests. An idle pooled connection is not a request, and nothing SHALL be sent on it while the feature is disabled.
 
@@ -499,7 +499,7 @@ Reuse SHALL NOT relax any part of the *Privacy and Safety* requirement:
 
 #### Scenario: An exported proxy is ignored
 
-- **WHEN** `HTTPS_PROXY` or `ALL_PROXY` is set in SpecForge's environment and the poller, a detail read or an image read sends a request
+- **WHEN** `HTTPS_PROXY` or `ALL_PROXY` is set in SpecForge's environment, the proxy setting is off, and the poller, a detail read or an image read sends a request
 - **THEN** the request goes directly to `api.bitbucket.org` and the proxy receives nothing
 
 #### Scenario: A connection idle past the limit is not reused
@@ -560,7 +560,11 @@ When the snapshot is unavailable, BitBucket's unavailable notice beneath the wor
 
 `specforge-serve` and the desktop application SHALL write one line to standard error when the poller's failure reason changes, including when the first failure occurs, and one line when a refresh succeeds after a failure. A refresh that fails with the same reason as the previous one SHALL write nothing. A failed detail read SHALL write one line. The terminal frontend SHALL write none of these lines.
 
-Each line SHALL name the provider, the HTTP method, the request's path as a template (with `{workspace}`, `{repo}`, `{user}` and `{id}` in place of the values), the reason, and, for a transport failure, the TLS or I/O error's own message. A line SHALL NOT contain the token, any header, any reply body, a query string, or a concrete workspace, repository, user or pull-request identifier. This requirement leaves the *Privacy and Safety* requirement intact.
+A refresh that a reply leaves unauthenticated, an HTTP 401 or an HTTP 403 on an account request, SHALL count as a failure whose reason is that status, and SHALL be reported by the same rule, although its snapshot carries no reason. A refresh that is unauthenticated because no credential is configured SHALL write nothing.
+
+When a refresh skips a workspace because its pull-request listing answered HTTP 403 or 404, the poller SHALL write one line per distinct status, naming the request and saying that a workspace was skipped. It SHALL write these lines when the set of statuses differs from the set of the last refresh that succeeded, and SHALL write nothing while the set stays the same or becomes empty.
+
+Each line SHALL name the provider, the HTTP method, the request's path as a template (with `{workspace}`, `{repo}`, `{user}` and `{id}` in place of the values), the reason, and, for a transport failure, the TLS or I/O error's own message or the status a proxy refused the tunnel with. A line SHALL NOT contain the token, any header, any reply body, a query string, or a concrete workspace, repository, user or pull-request identifier. This requirement leaves the *Privacy and Safety* requirement intact.
 
 #### Scenario: The first failure is reported once
 
@@ -583,6 +587,29 @@ Each line SHALL name the provider, the HTTP method, the request's path as a temp
 
 - **WHEN** a detail read's request for pull request 7 of `acme/web` fails with a timeout
 - **THEN** standard error receives one line naming `GET /2.0/repositories/{workspace}/{repo}/pullrequests/{id}` and the reason "timeout"
+
+#### Scenario: A rejected credential is reported
+
+- **WHEN** three consecutive refreshes are answered HTTP 401 on the account request
+- **THEN** standard error receives one line naming `GET /2.0/user` and status 401
+- **AND** the snapshot is unauthenticated and carries no reason
+
+#### Scenario: A blocked account request is reported
+
+- **WHEN** a web filter answers the workspaces request with HTTP 403
+- **THEN** standard error receives one line naming `GET /2.0/user/workspaces` and status 403
+
+#### Scenario: A missing credential is silent
+
+- **WHEN** the feature is enabled and no credential is configured
+- **THEN** standard error receives no line
+
+#### Scenario: A skipped workspace is reported once
+
+- **WHEN** the listing for workspace `acme` answers HTTP 403 on three consecutive refreshes that otherwise succeed
+- **THEN** standard error receives one line naming `GET /2.0/workspaces/{workspace}/pullrequests/{user}`, status 403 and that a workspace was skipped
+- **AND** the line does not contain `acme`
+- **AND** the second and third refreshes write nothing
 
 ### Requirement: BitBucket Pull Requests in the Workspace Tree
 
