@@ -127,6 +127,13 @@ pub struct AppSettings {
     /// not: the rail's visibility stays per-surface view state in the frontend.
     #[serde(default = "default_commit_history_enabled")]
     pub commit_history_enabled: bool,
+    /// Whether provider requests go through the proxy SpecForge's environment
+    /// names (`outbound-https-trust`: *A Proxy Is Honoured Only on Request*).
+    /// Off by default, and an absent key loads off: where a credential
+    /// travels is the user's decision, so an exported proxy is ignored until
+    /// they turn this on. `crate::proxy` follows it, through `AppService`.
+    #[serde(default)]
+    pub use_env_proxy: bool,
     /// The opt-in BitBucket pull-request list: its switch, the write-only
     /// credential pair and the refresh interval. `#[serde(default)]` makes an
     /// absent block — every file written before the feature existed — load
@@ -771,6 +778,7 @@ impl Default for AppSettings {
             document_width: DocumentWidth::default(),
             appearance: Appearance::default(),
             commit_history_enabled: default_commit_history_enabled(),
+            use_env_proxy: false,
             bitbucket: BitbucketConfig::default(),
             github: GithubConfig::default(),
             review_skip_patterns: Vec::new(),
@@ -1160,6 +1168,21 @@ impl SettingsStore {
     pub fn set_commit_history_enabled(&self, value: bool) -> io::Result<()> {
         self.update(|settings| {
             settings.commit_history_enabled = value;
+        })
+    }
+
+    /// Whether provider requests go through the environment's proxy (off by
+    /// default).
+    pub fn use_env_proxy(&self) -> bool {
+        self.settings.lock().unwrap().use_env_proxy
+    }
+
+    /// Stores the proxy setting. `AppService::set_use_env_proxy` is the
+    /// caller on every transport: it also makes the stored value the
+    /// process's posture, which writing the flag here alone would not.
+    pub fn set_use_env_proxy(&self, value: bool) -> io::Result<()> {
+        self.update(|settings| {
+            settings.use_env_proxy = value;
         })
     }
 
@@ -2539,6 +2562,29 @@ mod tests {
     #[test]
     fn commit_history_defaults_to_on() {
         assert!(AppSettings::default().commit_history_enabled);
+    }
+
+    /// The proxy setting is off by default and for a file written before it
+    /// existed, and round-trips as `useEnvProxy`.
+    #[test]
+    fn the_proxy_setting_defaults_off_and_round_trips() {
+        assert!(!AppSettings::default().use_env_proxy);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"notificationsEnabled": false}"#).unwrap();
+        let store = SettingsStore::load(path.clone());
+        assert!(!store.use_env_proxy());
+
+        store.set_use_env_proxy(true).unwrap();
+        assert!(store.use_env_proxy());
+        assert!(SettingsStore::load(path.clone()).use_env_proxy());
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["useEnvProxy"], true);
+        assert_eq!(written["notificationsEnabled"], false, "neighbours kept");
+
+        store.set_use_env_proxy(false).unwrap();
+        assert!(!SettingsStore::load(path).use_env_proxy());
     }
 
     #[test]

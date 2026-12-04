@@ -165,7 +165,12 @@ repositories (the same AppService the desktop app and specforge-tui read).\n\
 \n\
 Binding a non-loopback address (e.g. 0.0.0.0) publishes the web UI on the\n\
 network, UNAUTHENTICATED: anyone who can reach the port can read every\n\
-registered workspace. Loopback (the default) is unaffected.\n",
+registered workspace. Loopback (the default) is unaffected.\n\
+\n\
+Requests to BitBucket, GitHub and the usage-quota services go direct: an\n\
+exported HTTPS_PROXY / ALL_PROXY is ignored unless \"Use the environment's\n\
+proxy\" is on in Settings > Integrations, which sends them through that proxy\n\
+(NO_PROXY honoured).\n",
         version = env!("CARGO_PKG_VERSION"),
     )
 }

@@ -37,6 +37,7 @@ use crate::events::{
     ReviewSkipPatternsChangedPayload, ServiceNotice,
 };
 use crate::github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};
+use crate::proxy::ProxyConfigView;
 use crate::pull_request_cache::{FileAnswer, FileChanged, PullRequestDetails};
 use crate::pull_request_content_images::{
     read_content_image, ContentImageFailure, ContentImageIo, ContentImageLimits,
@@ -726,6 +727,9 @@ impl AppService {
             }
         };
         let settings = Arc::new(SettingsStore::load(settings_path.clone()));
+        // Before anything can send a request: the stored proxy setting
+        // becomes the process's posture, and its line is written.
+        crate::proxy::apply(settings.use_env_proxy());
         // The store has already acted on what it found (moved a file that did
         // not parse aside, or refuses to save over one it could not read); all
         // that is left is to say so.
@@ -5271,6 +5275,22 @@ impl AppService {
     pub fn set_appearance(&self, appearance: Appearance) -> std::io::Result<()> {
         self.settings.set_appearance(appearance)?;
         self.notify(ServiceNotice::AppearanceChanged(appearance));
+        Ok(())
+    }
+
+    /// The proxy setting and what SpecForge's environment offers it, for the
+    /// Settings view: the names of the proxy variables that are set, never a
+    /// value (`outbound-https-trust`: *A Proxy Is Honoured Only on Request*).
+    pub fn proxy_config(&self) -> ProxyConfigView {
+        crate::proxy::view(self.settings.use_env_proxy())
+    }
+
+    /// Stores the proxy setting and, once stored, makes it the process's
+    /// posture, so the next provider request follows it without a restart. A
+    /// setting that cannot be saved changes nothing.
+    pub fn set_use_env_proxy(&self, enabled: bool) -> std::io::Result<()> {
+        self.settings.set_use_env_proxy(enabled)?;
+        crate::proxy::apply(enabled);
         Ok(())
     }
 
@@ -10824,6 +10844,31 @@ mod tests {
                 io,
             )
             .await
+        }
+
+        /// The proxy setting is stored through the service, read back by the
+        /// Settings view, and survives a restart; one that cannot be saved
+        /// changes nothing (`outbound-https-trust`: *A Proxy Is Honoured Only
+        /// on Request*).
+        #[tokio::test]
+        async fn the_proxy_setting_is_stored_and_shown() {
+            let cfg = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().into());
+            assert!(!svc.proxy_config().enabled, "off by default");
+
+            svc.set_use_env_proxy(true).unwrap();
+            assert!(svc.settings.use_env_proxy());
+            assert!(svc.proxy_config().enabled);
+            assert!(
+                AppService::bootstrap(cfg.path().into())
+                    .proxy_config()
+                    .enabled,
+                "stored, not only held"
+            );
+
+            std::fs::write(cfg.path().join("settings.json"), b"damaged now").unwrap();
+            assert!(svc.set_use_env_proxy(false).is_err());
+            assert!(svc.proxy_config().enabled, "a failed store changes nothing");
         }
 
         #[tokio::test]

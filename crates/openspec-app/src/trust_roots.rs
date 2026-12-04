@@ -37,7 +37,7 @@ static SILENT: AtomicBool = AtomicBool::new(false);
 /// This process's root set.
 static ROOTS: TrustRoots = TrustRoots::new();
 
-/// Keeps the root set's line off standard error. The terminal frontend calls
+/// Keeps the root set's line, and the proxy posture's, off standard error. The terminal frontend calls
 /// this before anything else: the line would land on the screen it draws,
 /// and its quota poller still makes HTTPS requests (`outbound-https-trust`:
 /// *The Root Set Is Reported Once*).
@@ -51,8 +51,9 @@ pub(crate) fn root_certs() -> RootCerts {
     ROOTS.get(rustls_native_certs::load_native_certs, report)
 }
 
-/// Writes the root set's line to standard error, unless it was silenced.
-fn report(line: &str) {
+/// Writes a once-per-process line to standard error, unless it was silenced:
+/// the root set's, and the proxy posture's (`crate::proxy`).
+pub(crate) fn report(line: &str) {
     if !SILENT.load(Ordering::Relaxed) {
         eprintln!("{line}");
     }

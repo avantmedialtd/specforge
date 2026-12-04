@@ -10,6 +10,7 @@ import type {
     ArtifactStatus,
     Author,
     BitbucketConfigView,
+    ProxyConfigView,
     BitbucketPullRequestsState,
     CacheUpdatedPayload,
     DocumentChangedPayload,
@@ -510,6 +511,18 @@ export async function getClaudeQuotaEnabled(): Promise<boolean> {
 
 export async function setClaudeQuotaEnabled(enabled: boolean): Promise<void> {
     return invokeLogged<void>("set_claude_quota_enabled", { enabled })
+}
+
+/// The proxy setting and what SpecForge's environment offers it: the names
+/// of the proxy variables that are set, never a value.
+export async function getProxyConfig(): Promise<ProxyConfigView> {
+    return invokeLogged<ProxyConfigView>("get_proxy_config")
+}
+
+/// Turn the proxy setting on or off. The service applies it at once: the next
+/// provider request follows it.
+export async function setUseEnvProxy(enabled: boolean): Promise<void> {
+    return invokeLogged<void>("set_use_env_proxy", { enabled })
 }
 
 /// The latest opt-in ChatGPT usage-quota snapshot (`status: "disabled"` when

@@ -18,7 +18,10 @@
 //! the reason from a closed set, [`UnavailableReason`], and never any text. The
 //! poll loop writes one line to standard error when the reason changes, naming
 //! the failed request by its path template ([`Request::template`]), never by
-//! its URL, and adding only the TLS or I/O error's own message.
+//! its URL, and adding only the TLS or I/O error's own message. A 401, or a
+//! 403 on an account request, is reported the same way although its snapshot
+//! is unauthenticated and carries no reason, and a successful refresh writes
+//! one line per status for the workspaces it skipped.
 //!
 //! The pure parts — URL building, credential resolution, the account
 //! identifier, the parsers, the review summary, the merge, the state
@@ -568,13 +571,18 @@ enum FetchResult {
     Ok {
         pull_requests: Vec<PullRequestSummary>,
         skipped_workspaces: Vec<String>,
+        /// The statuses the skipped workspaces' listings answered: what the
+        /// standard-error line reports in place of the workspaces themselves.
+        skipped_statuses: SkippedStatuses,
         identity: BitbucketActorIdentity,
     },
     /// No credential, a request answered 401, or the account resources
     /// (`/user`, `/user/workspaces`) answered 403 — the token exists but lacks
     /// the account or workspace-membership read scope, which is the common
-    /// misconfiguration and is fixed in Settings, not by waiting.
-    Unauthenticated,
+    /// misconfiguration and is fixed in Settings, not by waiting. It carries
+    /// the request and status that said so, for the standard-error line, and
+    /// nothing when there was no credential to send.
+    Unauthenticated(Option<RequestFailure>),
     /// A 2xx body could not be read whole, or parsed into the expected shape.
     Unavailable(RequestFailure),
     /// Rate-limited (429); back off for the hinted (or default) delay.
@@ -587,15 +595,44 @@ enum FetchResult {
 }
 
 impl FetchResult {
-    /// The failed request the refresh stopped on, when it failed with a
-    /// reason. An ok or unauthenticated refresh has none.
+    /// The failed request the refresh stopped on. An ok refresh has none, nor
+    /// has one that found no credential.
     fn failure(&self) -> Option<&RequestFailure> {
         match self {
             FetchResult::Unavailable(failure)
             | FetchResult::RateLimited { failure, .. }
             | FetchResult::Transient(failure) => Some(failure),
-            FetchResult::Ok { .. } | FetchResult::Unauthenticated => None,
+            FetchResult::Unauthenticated(failure) => failure.as_ref(),
+            FetchResult::Ok { .. } => None,
         }
+    }
+}
+
+/// Which of the two statuses that skip a workspace a refresh's skipped
+/// workspaces answered. Two flags rather than a list: a refresh's result is
+/// also the error a request's helper returns early with, so it stays small.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct SkippedStatuses {
+    /// A listing answered 403.
+    forbidden: bool,
+    /// A listing answered 404.
+    not_found: bool,
+}
+
+impl SkippedStatuses {
+    /// Notes a skipped workspace whose listing answered `status`.
+    fn note(&mut self, status: u16) {
+        match status {
+            403 => self.forbidden = true,
+            _ => self.not_found = true,
+        }
+    }
+
+    /// The statuses noted, ascending.
+    fn statuses(self) -> impl Iterator<Item = u16> {
+        [(self.forbidden, 403), (self.not_found, 404)]
+            .into_iter()
+            .filter_map(|(noted, status)| noted.then_some(status))
     }
 }
 
@@ -749,16 +786,18 @@ fn fetch_snapshot_with(
 
     let mut per_workspace = Vec::with_capacity(slugs.len());
     let mut skipped_workspaces = Vec::new();
+    let mut skipped_statuses = SkippedStatuses::default();
     for slug in slugs {
         let reply = get(&build_pull_requests_url(&slug, &account));
         // A workspace the token cannot read is skipped and named; the others
         // still list.
         if let Ok(Reply::Status {
+            status,
             verdict: Verdict::Forbidden | Verdict::NotFound,
-            ..
         }) = reply
         {
             skipped_workspaces.push(slug);
+            skipped_statuses.note(status);
             continue;
         }
         let page = match body_of(reply, Request::PullRequests) {
@@ -774,6 +813,7 @@ fn fetch_snapshot_with(
     FetchResult::Ok {
         pull_requests: merge_newest_first(per_workspace),
         skipped_workspaces,
+        skipped_statuses,
         identity,
     }
 }
@@ -796,7 +836,6 @@ fn body_of(
             Verdict::Read => {
                 FetchResult::Unavailable(request.failed(UnavailableReason::UnexpectedResponse))
             }
-            Verdict::Unauthenticated => FetchResult::Unauthenticated,
             Verdict::RateLimited { retry_after } => FetchResult::RateLimited {
                 retry_after,
                 failure: request.failed(UnavailableReason::RateLimited),
@@ -806,7 +845,9 @@ fn body_of(
             // scope the recipe needs — a credential problem the user fixes in
             // Settings, so it reports as unauthenticated rather than as an
             // outage. A 404 there is as transient as any other status.
-            Verdict::Forbidden => FetchResult::Unauthenticated,
+            Verdict::Unauthenticated | Verdict::Forbidden => FetchResult::Unauthenticated(Some(
+                request.failed(UnavailableReason::HttpStatus { status }),
+            )),
             Verdict::NotFound | Verdict::Transient => {
                 FetchResult::Transient(request.failed(UnavailableReason::HttpStatus { status }))
             }
@@ -905,7 +946,7 @@ fn next_state(
             skipped_workspaces,
             reason: None,
         },
-        FetchResult::Unauthenticated => {
+        FetchResult::Unauthenticated(_) => {
             BitbucketPullRequestsState::status_only(PullRequestsStatus::Unauthenticated)
         }
         FetchResult::Unavailable(failure) => {
@@ -984,11 +1025,28 @@ const RECOVERED: &str = "specforge: bitbucket: recovered";
 /// failure included, writes its request's line; one that fails as the refresh
 /// before it did writes nothing, so a lasting outage is one line, not one per
 /// poll; and the first refresh that succeeds after a failure writes that
-/// BitBucket has recovered. An unauthenticated refresh has no failure reason,
-/// as its snapshot has none: it writes nothing, and the next failure is new.
+/// BitBucket has recovered. A refresh a reply left unauthenticated fails for
+/// that reply's status, although its snapshot carries no reason; one with no
+/// credential has no failure, writes nothing, and the next failure is new.
+///
+/// A refresh that succeeds may still have skipped workspaces whose listings
+/// answered 403 or 404. It writes one line per distinct status when those
+/// statuses differ from the last successful refresh's, and nothing while they
+/// stay the same or there are none.
 #[derive(Debug, Default)]
 struct FailureLog {
     failing: Option<UnavailableReason>,
+    /// The skipped statuses of the last refresh that succeeded.
+    skipped: SkippedStatuses,
+}
+
+/// The line a skipped workspace's `status` writes. Like a failure's, it names
+/// the request by its template, never the workspace.
+fn skipped_line(status: u16) -> String {
+    format!(
+        "specforge: bitbucket: GET {} answered HTTP {status}: workspace skipped",
+        Request::PullRequests.template()
+    )
 }
 
 impl FailureLog {
@@ -1007,6 +1065,17 @@ impl FailureLog {
                 if previous.is_some() && matches!(result, FetchResult::Ok { .. }) {
                     write(RECOVERED);
                 }
+            }
+        }
+        if let FetchResult::Ok {
+            skipped_statuses, ..
+        } = result
+        {
+            if *skipped_statuses != self.skipped {
+                for status in skipped_statuses.statuses() {
+                    write(&skipped_line(status));
+                }
+                self.skipped = *skipped_statuses;
             }
         }
     }
@@ -1052,7 +1121,7 @@ fn run_poller(
                 settings.bitbucket_stored_credential(),
             );
             let result = match &credential {
-                None => Some(FetchResult::Unauthenticated),
+                None => Some(FetchResult::Unauthenticated(None)),
                 Some(credential) => refresh(
                     |url| send(url, credential.username(), credential.api_token()),
                     || settings.bitbucket_enabled() && !limits.holds_poller(now_unix()),
@@ -1759,6 +1828,7 @@ mod tests {
                 pull_requests,
                 skipped_workspaces,
                 identity,
+                ..
             } => (pull_requests, skipped_workspaces, identity),
             other => panic!("expected rows, got {other:?}"),
         };
@@ -1827,6 +1897,7 @@ mod tests {
                     )
                     .unwrap(),
                     skipped_workspaces: vec!["w2".to_string()],
+                    skipped_statuses: skipping(&[status]),
                     identity: identity_of_uuid("{me}"),
                 },
                 "status {status}"
@@ -1834,10 +1905,18 @@ mod tests {
         }
     }
 
+    /// The unauthenticated result a `status` reply to `template` leaves.
+    fn unauthenticated(template: &'static str, status: u16) -> FetchResult {
+        FetchResult::Unauthenticated(Some(RequestFailure::because(
+            template,
+            UnavailableReason::HttpStatus { status },
+        )))
+    }
+
     #[test]
     fn a_401_anywhere_is_unauthenticated() {
         let mut api = FakeApi::new().route("/user", 401, json!({}));
-        assert_eq!(api.fetch(), FetchResult::Unauthenticated);
+        assert_eq!(api.fetch(), unauthenticated("/2.0/user", 401));
         assert_eq!(api.requested.len(), 1, "the chain stops at the rejection");
 
         let mut api = two_workspace_api();
@@ -1848,7 +1927,10 @@ mod tests {
                 Some((401, "{}".to_string())),
             ),
         );
-        assert_eq!(api.fetch(), FetchResult::Unauthenticated);
+        assert_eq!(
+            api.fetch(),
+            unauthenticated("/2.0/workspaces/{workspace}/pullrequests/{user}", 401)
+        );
     }
 
     #[test]
@@ -1947,12 +2029,12 @@ mod tests {
         // The token exists but lacks the account read scope: Settings, not
         // patience, fixes this, so it must not read as an outage.
         let mut api = FakeApi::new().route("/user", 403, json!({}));
-        assert_eq!(api.fetch(), FetchResult::Unauthenticated);
+        assert_eq!(api.fetch(), unauthenticated("/2.0/user", 403));
 
         let mut api = FakeApi::new()
             .route("/user/workspaces", 403, json!({}))
             .route("/user", 200, json!({ "uuid": "{me}" }));
-        assert_eq!(api.fetch(), FetchResult::Unauthenticated);
+        assert_eq!(api.fetch(), unauthenticated("/2.0/user/workspaces", 403));
     }
 
     #[test]
@@ -2092,6 +2174,7 @@ mod tests {
             FetchResult::Ok {
                 pull_requests: Vec::new(),
                 skipped_workspaces: Vec::new(),
+                skipped_statuses: SkippedStatuses::default(),
                 identity: identity_of_uuid("{me}"),
             }
         );
@@ -2139,6 +2222,7 @@ mod tests {
             FetchResult::Ok {
                 pull_requests: vec![row(2, 200)],
                 skipped_workspaces: vec!["w9".to_string()],
+                skipped_statuses: SkippedStatuses::default(),
                 identity: BitbucketActorIdentity::default(),
             },
             5_000,
@@ -2157,7 +2241,7 @@ mod tests {
 
         // A rejected credential drops the rows: they belonged to it.
         assert_eq!(
-            next_state(&prev, FetchResult::Unauthenticated, 5_000),
+            next_state(&prev, unauthenticated("/2.0/user", 401), 5_000),
             BitbucketPullRequestsState::status_only(PullRequestsStatus::Unauthenticated)
         );
         assert_eq!(
@@ -2284,6 +2368,7 @@ mod tests {
             FetchResult::Ok {
                 pull_requests: vec![row(1, 100)],
                 skipped_workspaces: Vec::new(),
+                skipped_statuses: SkippedStatuses::default(),
                 identity: BitbucketActorIdentity::default(),
             },
             NOW,
@@ -2291,7 +2376,7 @@ mod tests {
         assert_eq!(next.status, PullRequestsStatus::Ok);
         assert_eq!(next.reason, None);
         assert_eq!(
-            next_state(&prev, FetchResult::Unauthenticated, NOW).reason,
+            next_state(&prev, unauthenticated("/2.0/user", 401), NOW).reason,
             None,
             "nor does an unauthenticated snapshot carry one"
         );
@@ -2321,6 +2406,7 @@ mod tests {
         FetchResult::Ok {
             pull_requests: vec![row(1, 100)],
             skipped_workspaces: Vec::new(),
+            skipped_statuses: SkippedStatuses::default(),
             identity: BitbucketActorIdentity::default(),
         }
     }
@@ -2349,7 +2435,7 @@ mod tests {
             ]
         );
         assert!(lines_of(&[fetched(), fetched()]).is_empty());
-        assert!(lines_of(&[FetchResult::Unauthenticated, fetched()]).is_empty());
+        assert!(lines_of(&[FetchResult::Unauthenticated(None), fetched()]).is_empty());
     }
 
     /// A new reason is a new line, whatever request it failed on; the same
@@ -2376,17 +2462,135 @@ mod tests {
         assert_eq!(lines_of(&[untrusted_user(), elsewhere]).len(), 1);
     }
 
-    /// An unauthenticated refresh writes nothing and carries no reason, so the
-    /// failure after it is reported anew.
+    /// *A missing credential is silent*: a refresh with no credential writes
+    /// nothing and has no reason, so the failure after it is reported anew.
     #[test]
-    fn an_unauthenticated_refresh_ends_a_failure_silently() {
+    fn a_missing_credential_ends_a_failure_silently() {
+        assert!(lines_of(&[FetchResult::Unauthenticated(None)]).is_empty());
         let lines = lines_of(&[
             untrusted_user(),
-            FetchResult::Unauthenticated,
+            FetchResult::Unauthenticated(None),
             untrusted_user(),
         ]);
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(lines[0], lines[1]);
+    }
+
+    /// *A rejected credential is reported*, *A blocked account request is
+    /// reported*: the reply that left a refresh unauthenticated writes its
+    /// line once, a different status writes another, and a success after it
+    /// is a recovery. The snapshot still carries no reason.
+    #[test]
+    fn an_unauthenticated_reply_is_reported_like_a_failure() {
+        let rejected = || unauthenticated("/2.0/user", 401);
+        assert_eq!(
+            lines_of(&[
+                rejected(),
+                rejected(),
+                rejected(),
+                unauthenticated("/2.0/user/workspaces", 403),
+                fetched(),
+            ]),
+            [
+                "specforge: bitbucket: GET /2.0/user failed: HTTP 401",
+                "specforge: bitbucket: GET /2.0/user/workspaces failed: HTTP 403",
+                "specforge: bitbucket: recovered",
+            ]
+        );
+        let state = next_state(&BitbucketPullRequestsState::disabled(), rejected(), NOW);
+        assert_eq!(state.status, PullRequestsStatus::Unauthenticated);
+        assert_eq!(state.reason, None);
+    }
+
+    /// The statuses noted for workspaces whose listings answered `statuses`.
+    fn skipping(statuses: &[u16]) -> SkippedStatuses {
+        let mut noted = SkippedStatuses::default();
+        for status in statuses {
+            noted.note(*status);
+        }
+        noted
+    }
+
+    /// A successful refresh that skipped workspaces answering `statuses`.
+    fn fetched_skipping(statuses: &[u16]) -> FetchResult {
+        FetchResult::Ok {
+            pull_requests: vec![row(1, 100)],
+            skipped_workspaces: statuses.iter().map(|_| "acme".to_string()).collect(),
+            skipped_statuses: skipping(statuses),
+            identity: BitbucketActorIdentity::default(),
+        }
+    }
+
+    /// *A skipped workspace is reported once*: one line per status when the
+    /// statuses change, none while they stay or go, and an outage in between
+    /// repeats nothing. No line names the workspace.
+    #[test]
+    fn a_skipped_workspace_is_reported_once() {
+        const SKIPPED_403: &str = "specforge: bitbucket: GET \
+            /2.0/workspaces/{workspace}/pullrequests/{user} answered HTTP 403: workspace skipped";
+        const SKIPPED_404: &str = "specforge: bitbucket: GET \
+            /2.0/workspaces/{workspace}/pullrequests/{user} answered HTTP 404: workspace skipped";
+        let lines = lines_of(&[
+            fetched_skipping(&[403]),
+            fetched_skipping(&[403]),
+            fetched_skipping(&[403]),
+        ]);
+        assert_eq!(lines, [SKIPPED_403]);
+        assert!(!lines[0].contains("acme"));
+
+        assert_eq!(
+            lines_of(&[
+                fetched_skipping(&[403]),
+                fetched_skipping(&[403, 404]),
+                fetched(),
+                fetched(),
+                fetched_skipping(&[404]),
+            ]),
+            [SKIPPED_403, SKIPPED_403, SKIPPED_404, SKIPPED_404]
+        );
+        assert_eq!(
+            lines_of(&[
+                fetched_skipping(&[403]),
+                timed_out(),
+                fetched_skipping(&[403])
+            ]),
+            [
+                SKIPPED_403,
+                "specforge: bitbucket: GET /2.0/user failed: timeout (timeout: global)",
+                "specforge: bitbucket: recovered",
+            ]
+        );
+    }
+
+    /// The statuses a refresh's skips answered are each noted once and read
+    /// back ascending, whatever order the workspaces answered in.
+    #[test]
+    fn skipped_statuses_are_distinct_and_ascending() {
+        assert_eq!(skipping(&[]).statuses().count(), 0);
+        assert_eq!(skipping(&[403]).statuses().collect::<Vec<_>>(), [403]);
+        assert_eq!(skipping(&[404]).statuses().collect::<Vec<_>>(), [404]);
+
+        let slugs = ["w1", "w2", "w3"];
+        let mut api = FakeApi::new()
+            .route(
+                "/user/workspaces",
+                200,
+                json!({ "values": slugs.map(|slug| json!({ "workspace": { "slug": slug } })) }),
+            )
+            .route("/user", 200, json!({ "uuid": "{me}" }))
+            .route("/workspaces/w1/pullrequests/", 404, json!({}))
+            .route("/workspaces/w2/pullrequests/", 403, json!({}))
+            .route("/workspaces/w3/pullrequests/", 404, json!({}));
+        let FetchResult::Ok {
+            skipped_workspaces,
+            skipped_statuses,
+            ..
+        } = api.fetch()
+        else {
+            panic!("the refresh succeeds");
+        };
+        assert_eq!(skipped_workspaces, slugs);
+        assert_eq!(skipped_statuses.statuses().collect::<Vec<_>>(), [403, 404]);
     }
 
     /// *A line carries no identifiers or secrets* — the listing of workspace
@@ -2742,6 +2946,7 @@ mod tests {
         Some(FetchResult::Ok {
             pull_requests: rows,
             skipped_workspaces: Vec::new(),
+            skipped_statuses: SkippedStatuses::default(),
             identity,
         })
     }
@@ -2830,7 +3035,7 @@ mod tests {
         adopt_refresh(
             &handle,
             &watcher,
-            Some(FetchResult::Unauthenticated),
+            Some(FetchResult::Unauthenticated(None)),
             None,
             None,
             NOW + 1,

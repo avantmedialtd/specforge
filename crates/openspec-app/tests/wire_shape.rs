@@ -1075,6 +1075,14 @@ fn pull_request_payloads_are_camel_case() {
         },
     );
     assert_camel_case(
+        "ProxyConfigView",
+        openspec_app::ProxyConfigView {
+            enabled: true,
+            variables: vec!["HTTPS_PROXY".to_string()],
+            usable: true,
+        },
+    );
+    assert_camel_case(
         "BitbucketConfigView",
         BitbucketConfigView {
             enabled: true,

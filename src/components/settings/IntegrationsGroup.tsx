@@ -4,6 +4,7 @@ import {
     getBitbucketPullRequests,
     getClaudeQuotaEnabled,
     getGithubPullRequests,
+    getProxyConfig,
     getReviewFileGroups,
     getReviewSkipPatterns,
     onReviewFileGroupsChanged,
@@ -14,6 +15,7 @@ import {
     setClaudeQuotaEnabled,
     setGithubEnabled,
     setGithubToken,
+    setUseEnvProxy,
     setReviewFileGroups,
     setReviewSkipPatterns,
 } from "../../api"
@@ -41,6 +43,7 @@ import type {
     BitbucketConfigView,
     CredentialSource,
     GithubConfigView,
+    ProxyConfigView,
     RepositoryFileGroups,
     ReviewFileGroup,
     ReviewSkipPatterns,
@@ -67,6 +70,7 @@ import { Switch } from "./Switch"
 import { usePrContentLoading } from "../../hooks/usePrContentLoading"
 import { useDefaultFileFilter } from "../../hooks/useDefaultFileFilter"
 import { FILE_FILTERS, normalizeFileFilter } from "../../pullRequestWorkspace"
+import { proxyStatusText } from "../../proxySetting"
 
 /// Where a BitBucket API token is created.
 const BITBUCKET_TOKEN_URL = "https://id.atlassian.com/manage-profile/security/api-tokens"
@@ -137,7 +141,61 @@ export function IntegrationsGroup({ desktop }: IntegrationsGroupProps) {
                     save={setChatGptQuotaEnabled}
                 />
             </section>
+            <section className="settings-section">
+                <h3 className="settings-subheading">Network</h3>
+                <ProxyRow />
+            </section>
         </>
+    )
+}
+
+/// The proxy setting (`outbound-https-trust`: *A Proxy Is Honoured Only on
+/// Request*): one switch for every integration above, on both hosts, since
+/// it only ever selects the proxy the serving machine's environment already
+/// names. Its description ends with what that environment offers, so a switch
+/// that can do nothing says so.
+function ProxyRow() {
+    const [environment, setEnvironment] = useState<ProxyConfigView | null>(null)
+    const { value, flip, error } = useSettingSwitch(
+        async () => {
+            const config = await getProxyConfig()
+            setEnvironment(config)
+            return config.enabled
+        },
+        setUseEnvProxy,
+        false,
+    )
+    return (
+        <SettingsRow
+            title="Use the environment's proxy"
+            controlId="settings-use-env-proxy"
+            description={
+                <>
+                    Send pull-request and usage requests through the proxy that HTTPS_PROXY,
+                    ALL_PROXY or HTTP_PROXY names in SpecForge's environment, honouring NO_PROXY.
+                    Off, an exported proxy is ignored, so a token never travels through one you
+                    did not choose. Images embedded in descriptions and comments never use a
+                    proxy.
+                    {environment && (
+                        <>
+                            {" "}
+                            <span id="settings-use-env-proxy-status">
+                                {proxyStatusText(environment, value ?? environment.enabled)}
+                            </span>
+                        </>
+                    )}
+                </>
+            }
+            error={error}
+            control={
+                <Switch
+                    id="settings-use-env-proxy"
+                    checked={value ?? false}
+                    disabled={value === null}
+                    onChange={(next) => void flip(next)}
+                />
+            }
+        />
     )
 }
 

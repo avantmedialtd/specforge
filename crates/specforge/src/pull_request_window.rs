@@ -465,10 +465,11 @@ mod tests {
 
         assert_eq!(
             handlers.len(),
-            99,
+            101,
             "the 81 handlers that predate the capability and outlived the pull-request panels, \
              its nine review-action handlers, the appearance pair plus three PR loading \
-             commands, the file-groups pair, and the default-file-filter pair"
+             commands, the file-groups pair, the default-file-filter pair, and the proxy \
+             setting's pair"
         );
         for review_command in [
             "act_on_pull_request",
@@ -606,7 +607,7 @@ mod tests {
         }
         assert_eq!(
             commands.len(),
-            95,
+            97,
             "src/api.ts's command wrappers changed shape"
         );
         commands.into_iter().collect()

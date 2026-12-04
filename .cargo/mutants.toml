@@ -96,6 +96,21 @@ exclude_re = [
     "trust_roots\\.rs.*replace report with \\(\\)",
     "trust_roots\\.rs.*delete ! in report$",
 
+    # crates/openspec-app/src/proxy.rs — the three functions that touch the
+    # process itself: `in_use` loads the process-wide flag, `from_env` reads
+    # the real environment once through ureq, and `apply` stores the flag and
+    # writes to stderr. A test cannot drive them: a test process has no proxy
+    # exported, so `from_env` is `None` and the flag false whatever is applied,
+    # and exporting one or flipping the flag in-process would race every other
+    # test that builds a request (the connection-reuse tests count
+    # connections per agent). Every decision behind them is tested over
+    # injected values: `Posture` (what is in use, the line, the view),
+    # `apply_to` (the flag and the line, on a local flag), `usable` (which
+    # proxies count), and `usage_http::pick` (which agent a posture names).
+    "proxy\\.rs.*replace in_use -> bool with (true|false)",
+    "proxy\\.rs.*replace from_env -> Option<Proxy> with None",
+    "proxy\\.rs.*replace apply with \\(\\)",
+
     # crates/openspec-app/src/bitbucket.rs — the three functions a unit test
     # cannot drive: `send` is the one real HTTPS request (every decision it
     # feeds is made in `fetch_snapshot_with`, which is tested over an injected
