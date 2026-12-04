@@ -303,12 +303,12 @@ function WorkspaceRow({ ws, siblings, onWorkspacesChanged }: WorkspaceRowProps) 
     // what role="radio" promises assistive tech.
     const paletteValues: (PaletteColor | null)[] = [null, ...PALETTE_COLORS]
     const handlePaletteKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-        const dir =
-            e.key === "ArrowRight" || e.key === "ArrowDown"
-                ? 1
-                : e.key === "ArrowLeft" || e.key === "ArrowUp"
-                  ? -1
-                  : 0
+        let dir = 0
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+            dir = 1
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+            dir = -1
+        }
         if (dir === 0) { return }
         e.preventDefault()
         const current = paletteValues.indexOf(ws.color)

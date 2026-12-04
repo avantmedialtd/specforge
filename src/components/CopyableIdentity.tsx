@@ -66,6 +66,13 @@ export function CopyableIdentity({ value, noun }: CopyableIdentityProps) {
         })
     }, [])
 
+    let statusText = ""
+    if (state === "copied") {
+        statusText = `Copied ${noun} ${value}`
+    } else if (state === "failed") {
+        statusText = `Could not copy. The ${noun} is selected — use your copy shortcut.`
+    }
+
     return (
         <>
             <span
@@ -97,11 +104,7 @@ export function CopyableIdentity({ value, noun }: CopyableIdentityProps) {
                 confirmation is the colour flash plus the selection highlight,
                 neither of which reflows anything. */}
             <span id={statusId} className="sr-only" aria-live="polite">
-                {state === "copied"
-                    ? `Copied ${noun} ${value}`
-                    : state === "failed"
-                      ? `Could not copy. The ${noun} is selected — use your copy shortcut.`
-                      : ""}
+                {statusText}
             </span>
         </>
     )

@@ -669,12 +669,12 @@ export function threadPlace(thread: ReviewThread): string {
         ? (thread.originalStartLine ?? thread.startLine)
         : thread.startLine
     const startSide = thread.startSide ?? thread.side
-    const place =
-        startLine === null || (startLine === line && startSide === thread.side)
-            ? `${thread.side} line ${line}`
-            : startSide === thread.side
-              ? `${thread.side} lines ${startLine}–${line}`
-              : `${startSide} line ${startLine} to ${thread.side} line ${line}`
+    let place = `${startSide} line ${startLine} to ${thread.side} line ${line}`
+    if (startLine === null || (startLine === line && startSide === thread.side)) {
+        place = `${thread.side} line ${line}`
+    } else if (startSide === thread.side) {
+        place = `${thread.side} lines ${startLine}–${line}`
+    }
     return thread.outdated ? `originally ${place}` : place
 }
 

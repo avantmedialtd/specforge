@@ -148,12 +148,12 @@ export function PullRequestReviewStatus() {
     // so, until the submission has ended.
     const busy = actionBusy !== null || submitting
     const canResume = operation !== null && resumeEligible(operation) && blocked === null
-    const resumeReason =
-        operation !== null && operation.phase === "paused" && blocked === null && !canResume
-            ? operation.partial && operation.partial.unresolved.length > 0
-                ? "Resume waits until the unresolved step is reconciled by a fresh state read."
-                : "The first unresolved step failed and is not retried; abandon this review and start over."
-            : null
+    let resumeReason: string | null = null
+    if (operation !== null && operation.phase === "paused" && blocked === null && !canResume) {
+        resumeReason = operation.partial && operation.partial.unresolved.length > 0
+            ? "Resume waits until the unresolved step is reconciled by a fresh state read."
+            : "The first unresolved step failed and is not retried; abandon this review and start over."
+    }
     const resumeReasonId = "pull-request-review-status-resume-reason"
 
     return (

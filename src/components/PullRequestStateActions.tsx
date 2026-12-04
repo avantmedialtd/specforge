@@ -176,6 +176,11 @@ export function PullRequestStateActions({ listed }: { listed: boolean }) {
     const closing = closeLabel(provider)
     const methodLabel = methods.find((entry) => entry.method === method)?.label ?? ""
     const idle = ops.busy === null
+    const confirmLabel = () => {
+        if (ops.busy !== null) { return "Working…" }
+        if (asking === "merge") { return "Confirm merge" }
+        return closing
+    }
     return (
         <section className="pull-request-view-section pr-state-actions" aria-label="Merge">
             <h2 className="pull-request-view-heading">Merge</h2>
@@ -234,7 +239,7 @@ export function PullRequestStateActions({ listed }: { listed: boolean }) {
                                     : { kind: "close" }
                                 void ops.run(key, action).then(() => setAsking(null))
                             }}>
-                            {ops.busy !== null ? "Working…" : asking === "merge" ? "Confirm merge" : closing}
+                            {confirmLabel()}
                         </button>
                         <button type="button" className="pull-request-view-action" disabled={!idle}
                             onClick={() => setAsking(null)}>

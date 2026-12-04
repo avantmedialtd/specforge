@@ -299,7 +299,12 @@ export function rangeLines(file: DiffFile, side: DiffSide, line: number): { line
     for (const hunk of file.content.hunks) {
         const run: { line: number; text: string }[] = []
         for (const shown of hunk.lines) {
-            const number = side === "new" ? shown.newNo : shown.newNo === null ? shown.oldNo : null
+            let number: number | null = null
+            if (side === "new") {
+                number = shown.newNo
+            } else if (shown.newNo === null) {
+                number = shown.oldNo
+            }
             if (number === null) {
                 // A context line breaks an old-side run of removed lines.
                 if (side === "old" && shown.kind === "context") { run.length = 0 }

@@ -58,71 +58,76 @@ export function ImageSurface({ before, after, mode, name, onError, onStatus }: {
         <AlignedImage image={side === "old" ? before : after} size={size}
             alt="" onError={() => onError?.(side)} />
     )
-    return (
-        <div className="image-surface" ref={surface} data-image-mode={mode}>
-            {mode === "diff" ? (
-                <PixelDiff before={before} after={after} name={name} onStatus={onStatus} />
-            ) : mode === "blink" ? (
-                <Blink name={name} before={layer("old")} after={layer("new")} />
-            ) : (
-                <>
-                    <div className="image-surface__layers" role="img" aria-label={name}>
-                        <div className="image-surface__layer">
-                            {layer(mode === "after" ? "new" : "old")}
-                        </div>
-                        {mode === "slider" && (
-                            <div className="image-surface__layer"
-                                style={{ clipPath: `inset(0 ${100 - reveal}% 0 0)` }}>
-                                {layer("new")}
-                            </div>
-                        )}
+    const renderSurface = () => {
+        if (mode === "diff") {
+            return <PixelDiff before={before} after={after} name={name} onStatus={onStatus} />
+        }
+        if (mode === "blink") {
+            return <Blink name={name} before={layer("old")} after={layer("new")} />
+        }
+        return (
+            <>
+                <div className="image-surface__layers" role="img" aria-label={name}>
+                    <div className="image-surface__layer">
+                        {layer(mode === "after" ? "new" : "old")}
                     </div>
                     {mode === "slider" && (
-                        <div className="image-surface__divider" role="slider" tabIndex={0}
-                            aria-label={`Reveal After in ${name}`} aria-orientation="horizontal"
-                            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(reveal)}
-                            aria-valuetext={`${Math.round(reveal)}% After`}
-                            style={{ left: `${reveal}%` }} data-copy="skip"
-                            onClick={event => event.stopPropagation()}
-                            onKeyDown={event => {
-                                if (event.metaKey || event.ctrlKey || event.altKey) { return }
-                                const next = revealKey(event.key, reveal)
-                                if (next === null) { return }
-                                event.preventDefault()
-                                event.stopPropagation()
-                                setReveal(next)
-                            }}
-                            onPointerDown={event => {
-                                if (event.button !== 0) { return }
-                                event.preventDefault()
-                                event.stopPropagation()
-                                event.currentTarget.focus({ preventScroll: true })
-                                event.currentTarget.setPointerCapture(event.pointerId)
-                                move(event)
-                            }}
-                            onPointerMove={event => {
-                                if (!event.currentTarget.hasPointerCapture(event.pointerId)) { return }
-                                event.stopPropagation()
-                                move(event)
-                            }}
-                            onPointerUp={event => {
-                                event.stopPropagation()
-                                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                                    event.currentTarget.releasePointerCapture(event.pointerId)
-                                }
-                            }}
-                            onPointerCancel={event => {
-                                event.stopPropagation()
-                                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                                    event.currentTarget.releasePointerCapture(event.pointerId)
-                                }
-                            }}
-                        >
-                            <span className="image-surface__grip" aria-hidden="true">↔</span>
+                        <div className="image-surface__layer"
+                            style={{ clipPath: `inset(0 ${100 - reveal}% 0 0)` }}>
+                            {layer("new")}
                         </div>
                     )}
-                </>
-            )}
+                </div>
+                {mode === "slider" && (
+                    <div className="image-surface__divider" role="slider" tabIndex={0}
+                        aria-label={`Reveal After in ${name}`} aria-orientation="horizontal"
+                        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(reveal)}
+                        aria-valuetext={`${Math.round(reveal)}% After`}
+                        style={{ left: `${reveal}%` }} data-copy="skip"
+                        onClick={event => event.stopPropagation()}
+                        onKeyDown={event => {
+                            if (event.metaKey || event.ctrlKey || event.altKey) { return }
+                            const next = revealKey(event.key, reveal)
+                            if (next === null) { return }
+                            event.preventDefault()
+                            event.stopPropagation()
+                            setReveal(next)
+                        }}
+                        onPointerDown={event => {
+                            if (event.button !== 0) { return }
+                            event.preventDefault()
+                            event.stopPropagation()
+                            event.currentTarget.focus({ preventScroll: true })
+                            event.currentTarget.setPointerCapture(event.pointerId)
+                            move(event)
+                        }}
+                        onPointerMove={event => {
+                            if (!event.currentTarget.hasPointerCapture(event.pointerId)) { return }
+                            event.stopPropagation()
+                            move(event)
+                        }}
+                        onPointerUp={event => {
+                            event.stopPropagation()
+                            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                                event.currentTarget.releasePointerCapture(event.pointerId)
+                            }
+                        }}
+                        onPointerCancel={event => {
+                            event.stopPropagation()
+                            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                                event.currentTarget.releasePointerCapture(event.pointerId)
+                            }
+                        }}
+                    >
+                        <span className="image-surface__grip" aria-hidden="true">↔</span>
+                    </div>
+                )}
+            </>
+        )
+    }
+    return (
+        <div className="image-surface" ref={surface} data-image-mode={mode}>
+            {renderSurface()}
         </div>
     )
 }

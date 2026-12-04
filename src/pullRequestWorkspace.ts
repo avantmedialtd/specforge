@@ -179,7 +179,9 @@ export function reviewFileList(
 ) {
     const states = new Map(progress?.files.map((file) => {
         const mark = marks.get(file.path)
-        return [file.path, mark === undefined ? file.state : mark ? "viewed" : "unviewed"]
+        let state = file.state
+        if (mark !== undefined) { state = mark ? "viewed" : "unviewed" }
+        return [file.path, state]
     }))
     const groups = new Map(progress?.files.map((file) => [file.path, file.group]))
     const byFile = splitThreads(threads, files).byFile
@@ -224,7 +226,8 @@ export function nextCandidate(
     direction: 1 | -1 = 1,
 ): string | null {
     const index = current === null ? -1 : order.indexOf(current)
-    const start = index < 0 ? (direction === 1 ? -1 : 0) : index
+    let start = index
+    if (index < 0) { start = direction === 1 ? -1 : 0 }
     for (let step = 1; step <= order.length; step++) {
         const candidate = order[(start + direction * step + order.length) % order.length]
         if (candidate !== current && candidates.has(candidate)) { return candidate }
@@ -233,8 +236,11 @@ export function nextCandidate(
 }
 
 export function groupedChecks(checks: readonly PullRequestCheck[]) {
-    const rank = (check: PullRequestCheck) =>
-        check.state === "failing" ? 0 : check.state === "pending" ? 1 : check.state === "passing" ? 3 : 2
+    const rank = (check: PullRequestCheck) => {
+        if (check.state === "failing") { return 0 }
+        if (check.state === "pending") { return 1 }
+        return check.state === "passing" ? 3 : 2
+    }
     return {
         other: checks.filter((check) => check.state !== "passing").sort((a, b) => rank(a) - rank(b)),
         passing: checks.filter((check) => check.state === "passing"),

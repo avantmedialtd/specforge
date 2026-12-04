@@ -458,6 +458,11 @@ export function PullRequestView({
         ? (["failing", "pending", "passing"] as const).find((state) =>
             detail.checks.some((check) => check.state === state)) ?? null
         : headed.checks
+    const checksText = () => {
+        if (detail) { return checkSummary(detail.checks) }
+        if (headed.checks) { return checksLabel(headed.checks) }
+        return "Unknown"
+    }
     const unresolvedCount = detail
         ? detail.threads.filter((thread) => !thread.resolved).length : headed.unresolvedThreads
     const goNextThread = () => {
@@ -540,7 +545,7 @@ export function PullRequestView({
                         <span className={`pull-request-view-check-dot${checkState ? ` pull-request-view-check-dot--${checkState}` : ""}`}
                             aria-hidden="true" />
                         <span className="pr-status-label">Checks</span>
-                        <span>{detail ? checkSummary(detail.checks) : headed.checks ? checksLabel(headed.checks) : "Unknown"}</span>
+                        <span>{checksText()}</span>
                         {detail && <span className="pr-status-caption">last read</span>}
                     </button>
                     <button type="button" className="pr-status-item" onClick={() => goSection("pr-reviews")}>
@@ -1014,10 +1019,16 @@ function BranchChip({ head, base }: { head: string; base: string }) {
             <span className="pr-branch-arrow" aria-hidden="true">→</span>
             <span className="pr-branch-base"><EscapedText text={base} /></span>
             <span className="sr-only" role="status">
-                {copied === null ? "" : copied ? "Branch name copied" : "Copy failed"}
+                {copiedText(copied)}
             </span>
         </span>
     )
+}
+
+/// What the branch chip announces after a copy; nothing before one.
+function copiedText(copied: boolean | null): string {
+    if (copied === null) { return "" }
+    return copied ? "Branch name copied" : "Copy failed"
 }
 
 /// The change the pull request's linked worktree hosts, or the worktree's
@@ -1457,8 +1468,12 @@ export function PullRequestFiles({
     advance.current = (path) => {
         if (path === selectedPath && nextFile !== null) { chooseFile(nextFile) }
     }
-    const navigationHint = !currentProgress ? "Review progress unavailable." :
-        nextFile === null ? "No other matching unreviewed files." : null
+    let navigationHint: string | null = null
+    if (!currentProgress) {
+        navigationHint = "Review progress unavailable."
+    } else if (nextFile === null) {
+        navigationHint = "No other matching unreviewed files."
+    }
     const selection = {
         path: selectedPath,
         onSelect: chooseFile,
@@ -2007,6 +2022,20 @@ function LineComposer({
     )
 }
 
+/// A draft item's name where its host gives it no anchor of its own.
+function draftItemLabel(item: DraftItem, place: string): string {
+    if (item.kind === "unplacedInline") { return `Former comment on ${place}` }
+    if (item.kind === "unplacedReply") { return `Former reply to thread ${item.target}` }
+    if (item.kind === "placedReply") { return "Draft reply" }
+    return `Draft comment on ${place}`
+}
+
+/// The label of the control that starts placing a draft item.
+function placeActionLabel(unplaced: boolean, kind: DraftItem["kind"]): string {
+    if (!unplaced) { return "Move" }
+    return kind === "unplacedReply" ? "Choose a replyable thread" : "Choose a current line"
+}
+
 /// One draft item's prose, anchor and controls. A placed item states the line,
 /// range or thread it is on; an unplaced one states its former anchor and
 /// offers the explicit conversion the stale-recovery rule requires.
@@ -2030,15 +2059,7 @@ function DraftItemCard({
         item.kind === "placedInline" || item.kind === "unplacedInline"
             ? `${sideWord(item.side)} ${item.startLine ? `lines ${item.startLine}–${item.line}` : `line ${item.line}`} of ${item.path}`
             : "a reply"
-    const label =
-        anchor ??
-        (item.kind === "unplacedInline"
-            ? `Former comment on ${place}`
-            : item.kind === "unplacedReply"
-              ? `Former reply to thread ${item.target}`
-              : item.kind === "placedReply"
-                ? "Draft reply"
-                : `Draft comment on ${place}`)
+    const label = anchor ?? draftItemLabel(item, place)
     return (
         <section
             className={`pull-request-view-draft-item${unplaced ? " pull-request-view-draft-item--unplaced" : ""}`}
@@ -2100,11 +2121,7 @@ function DraftItemCard({
                                 })
                             }
                         >
-                            {unplaced
-                                ? item.kind === "unplacedReply"
-                                    ? "Choose a replyable thread"
-                                    : "Choose a current line"
-                                : "Move"}
+                            {placeActionLabel(unplaced, item.kind)}
                         </button>
                     )}
                     {placing && (

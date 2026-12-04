@@ -234,8 +234,12 @@ export function SplitPane({
 
     const handleLeftKeyDown = (e: React.KeyboardEvent) => {
         const step = e.shiftKey ? KEY_STEP_COARSE : KEY_STEP
-        const delta =
-            e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0
+        let delta = 0
+        if (e.key === "ArrowRight") {
+            delta = step
+        } else if (e.key === "ArrowLeft") {
+            delta = -step
+        }
         if (delta === 0) { return }
         e.preventDefault()
         const next = Math.min(
@@ -252,8 +256,12 @@ export function SplitPane({
         const step = e.shiftKey ? KEY_STEP_COARSE : KEY_STEP
         // The far divider sits left of the rail, so ArrowLeft grows it —
         // matching the drag direction.
-        const delta =
-            e.key === "ArrowLeft" ? step : e.key === "ArrowRight" ? -step : 0
+        let delta = 0
+        if (e.key === "ArrowLeft") {
+            delta = step
+        } else if (e.key === "ArrowRight") {
+            delta = -step
+        }
         if (delta === 0) { return }
         e.preventDefault()
         const next = Math.min(

@@ -17,9 +17,14 @@ export function repositoryKey(provider: PullRequestProvider, repoFullName: strin
 /// A repository's name as Settings shows it: `owner/repo`, then its host.
 export function repositoryLabel(repository: string): string {
     const [provider, ...rest] = repository.split("/")
-    const host = provider.toLowerCase() === "github" ? "GitHub"
-        : provider.toLowerCase() === "bitbucket" ? "BitBucket" : provider
-    return `${rest.join("/")} · ${host}`
+    return `${rest.join("/")} · ${hostName(provider)}`
+}
+
+/// A provider's name as its host spells it, or the name as given.
+function hostName(provider: string): string {
+    if (provider.toLowerCase() === "github") { return "GitHub" }
+    if (provider.toLowerCase() === "bitbucket") { return "BitBucket" }
+    return provider
 }
 
 const sameRepository = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()

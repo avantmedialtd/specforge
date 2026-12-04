@@ -411,6 +411,15 @@ function browseScopeFor(
         : { scope: { kind: "flat", workspace: root }, mainWorktree: null }
 }
 
+/// What the center pane renders for `resolution`: the dashboard at home, a
+/// resolved target as itself, and nothing for any other outcome.
+function centerTargetFor(resolution: ResolveResult | { status: "pending" }): RenderTarget | null {
+    if (resolution.status !== "resolved") { return null }
+    if (resolution.view.kind === "home") { return DASHBOARD_TARGET }
+    if (resolution.view.kind === "target") { return resolution.view.target }
+    return null
+}
+
 /// Whether `target` is (or is inside) a live text-editing control — an
 /// `<input>`/`<textarea>`/`contenteditable` element. Global keyboard
 /// gestures (the desktop back/forward handler) must not fire while the user
@@ -806,14 +815,7 @@ function App() {
         [address, pullRequestFlags, githubSnapshot, bitbucketSnapshot],
     )
 
-    const centerTarget: RenderTarget | null =
-        resolution.status === "resolved"
-            ? resolution.view.kind === "home"
-                ? DASHBOARD_TARGET
-                : resolution.view.kind === "target"
-                  ? resolution.view.target
-                  : null
-            : null
+    const centerTarget = centerTargetFor(resolution)
 
     const settingsView =
         resolution.status === "resolved" && resolution.view.kind === "settings" ? resolution.view : null
@@ -1015,12 +1017,12 @@ function App() {
     const openReaderForTarget = (target: RenderTarget) => {
         const address = renderTargetToAddress(target, views)
         if (!address || (address.kind !== "artifact" && address.kind !== "file")) { return }
-        const label =
-            target.kind === "artifact"
-                ? labelForArtifactWorkspace(target.workspace, target.changeId, views)
-                : target.kind === "files"
-                  ? labelForRoot(target.root, views)
-                  : ""
+        let label = ""
+        if (target.kind === "artifact") {
+            label = labelForArtifactWorkspace(target.workspace, target.changeId, views)
+        } else if (target.kind === "files") {
+            label = labelForRoot(target.root, views)
+        }
         openReaderWindow(encodeAddress(address), readerTitle(address, label))
     }
 
@@ -1197,6 +1199,195 @@ function App() {
         return chooseCommitHistory(enabled)
     }
 
+    const renderCenter = () => {
+        if (selectedCommit) {
+            return (
+                <CommitDetailView target={selectedCommit} />
+            )
+        }
+        if (emptyChange) {
+            return (
+                // The selected change has no artifact to render. The
+                // row is selected all the same; the pane says there is
+                // nothing to show rather than leaving the previous
+                // change's document standing under a new selection.
+                <DetailPane target={null} scrollAnchor={null} views={views} />
+            )
+        }
+        if (settingsView) {
+            return (
+                <SettingsView
+                    group={settingsView.group}
+                    // No `replace` option, deliberately: moving from one
+                    // overlay address to another already replaces under
+                    // `go()`'s overlay rule, so Back from any group
+                    // closes Settings (`view-routing`: *History Entry
+                    // Discipline*).
+                    onSelectGroup={(group) => go({ kind: "settings", group })}
+                    workspaces={workspaces}
+                    onWorkspacesChanged={refresh}
+                    onClose={closeOverlay}
+                    documentWidth={documentWidth}
+                    onDocumentWidthChange={chooseDocumentWidth}
+                    commitHistoryEnabled={commitHistoryEnabled}
+                    onCommitHistoryEnabledChange={changeCommitHistory}
+                />
+            )
+        }
+        if (archiveView) {
+            return (
+                <ArchiveView
+                    views={views}
+                    workspaces={workspaces}
+                    initialSelection={archiveView.selection}
+                />
+            )
+        }
+        if (pullRequestShown) {
+            return (
+                // By its own five outcomes, never the not-found that
+                // `resolveAddress` answers for an address it cannot
+                // resolve against the workspaces.
+                <PullRequestAtAddress
+                    address={pullRequestShown.address}
+                    resolution={pullRequestShown.resolution}
+                    views={views}
+                    links={pullRequestLinks}
+                    pane={pullRequestPane}
+                />
+            )
+        }
+        if (resolution.status === "pending") {
+            return PENDING_SURFACE
+        }
+        if (resolution.status === "disabled") {
+            return (
+                <DisabledAddressNotice
+                    workspaces={resolution.workspaces}
+                    onOpenSettings={() => go({ kind: "settings", group: "workspaces" })}
+                />
+            )
+        }
+        if (resolution.status === "notFound") {
+            return (
+                <EmptyState
+                    title="Address not found"
+                    body={
+                        <>
+                            {/* Not "anything currently registered": a
+                                registered workspace can still be missing
+                                the change or artifact this link names,
+                                and a disabled one has its own notice
+                                above. */}
+                            <p>
+                                This link doesn&rsquo;t match any workspace or change
+                                currently available.
+                            </p>
+                            <button className="archive-back" onClick={() => go(HOME)}>
+                                Go to Dashboard
+                            </button>
+                        </>
+                    }
+                />
+            )
+        }
+        if (resolution.status === "ambiguous") {
+            return (
+                <EmptyState
+                    title="Which one did you mean?"
+                    body={
+                        <ul className="archive-list">
+                            {resolution.candidates.map((candidate, index) => (
+                                <li key={index}>
+                                    <button
+                                        className="archive-row"
+                                        onClick={() => go(candidate.address, { replace: true })}
+                                    >
+                                        <span className="archive-name">{candidate.label}</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    }
+                />
+            )
+        }
+        if (centerTarget?.kind === "dashboard") {
+            return (
+                <DashboardView
+                    onOpenShip={handleOpenShip}
+                    shipState={(entry) => shipRowState(entry, views, workspaces)}
+                    disabledCount={disabledRowCount(workspaces)}
+                />
+            )
+        }
+        if (centerTarget?.kind === "files") {
+            return (
+                <FileBrowserView
+                    {...browseScopeFor(centerTarget.root, views)}
+                    workspaces={workspaces}
+                    label={labelForRoot(centerTarget.root, views)}
+                    // The selection is the address, not local state, so
+                    // it is linkable and restorable and the back gesture
+                    // returns to the previously previewed file
+                    // (`workspace-file-browser`: *The Selected File Is
+                    // Addressable*).
+                    selectedPath={centerTarget.selectedPath ?? null}
+                    onSelectFile={(path) => {
+                        const next = renderTargetToAddress(
+                            { kind: "files", root: centerTarget.root, selectedPath: path },
+                            views,
+                        )
+                        if (next) { go(next) }
+                    }}
+                    onOpenReader={(path) => {
+                        const next = renderTargetToAddress(
+                            { kind: "files", root: centerTarget.root, selectedPath: path },
+                            views,
+                        )
+                        if (next)
+                            { openReaderWindow(
+                                encodeAddress(next),
+                                readerTitle(next, labelForRoot(centerTarget.root, views)),
+                            ) }
+                    }}
+                />
+            )
+        }
+        return (
+            <DetailPane
+                target={artifactTarget}
+                scrollAnchor={scrollAnchor}
+                views={views}
+                links={pullRequestLinks}
+                onOpenPullRequest={openPullRequest}
+                navigation={headerNavigation}
+                // Per-section counts reach the outline only for a
+                // LIVE change's tasks document — the archive reader
+                // and the file preview pass nothing and therefore
+                // show no counts by construction
+                // (`document-outline`: *Section Progress in a Tasks
+                // Outline*).
+                sections={
+                    artifactTarget?.artifactKind === "tasks"
+                        ? headerContext?.change.sections
+                        : undefined
+                }
+                // The visible twin of the Cmd/Ctrl-click gesture,
+                // acting on whatever the pane is showing. Absent
+                // when the artifact has no address to detach —
+                // which is also why the Archive reader, rendering
+                // through this same pane without this prop, offers
+                // no control.
+                onOpenReader={
+                    artifactTarget
+                        ? () => openReaderForTarget(artifactTarget)
+                        : undefined
+                }
+            />
+        )
+    }
+
     return (
         <div className="app-shell" data-sidebar-hidden={sidebarHidden || undefined}>
             {/* Drag region for macOS hidden-inset titlebar. Pointer events
@@ -1280,161 +1471,7 @@ function App() {
                         resetKey={surfaceResetKey(address, selectedCommit?.commit.id ?? null)}
                     >
                         <Suspense fallback={PENDING_SURFACE}>
-                            {selectedCommit ? (
-                                <CommitDetailView target={selectedCommit} />
-                            ) : emptyChange ? (
-                                // The selected change has no artifact to render. The
-                                // row is selected all the same; the pane says there is
-                                // nothing to show rather than leaving the previous
-                                // change's document standing under a new selection.
-                                <DetailPane target={null} scrollAnchor={null} views={views} />
-                            ) : settingsView ? (
-                                <SettingsView
-                                    group={settingsView.group}
-                                    // No `replace` option, deliberately: moving from one
-                                    // overlay address to another already replaces under
-                                    // `go()`'s overlay rule, so Back from any group
-                                    // closes Settings (`view-routing`: *History Entry
-                                    // Discipline*).
-                                    onSelectGroup={(group) => go({ kind: "settings", group })}
-                                    workspaces={workspaces}
-                                    onWorkspacesChanged={refresh}
-                                    onClose={closeOverlay}
-                                    documentWidth={documentWidth}
-                                    onDocumentWidthChange={chooseDocumentWidth}
-                                    commitHistoryEnabled={commitHistoryEnabled}
-                                    onCommitHistoryEnabledChange={changeCommitHistory}
-                                />
-                            ) : archiveView ? (
-                                <ArchiveView
-                                    views={views}
-                                    workspaces={workspaces}
-                                    initialSelection={archiveView.selection}
-                                />
-                            ) : pullRequestShown ? (
-                                // By its own five outcomes, never the not-found that
-                                // `resolveAddress` answers for an address it cannot
-                                // resolve against the workspaces.
-                                <PullRequestAtAddress
-                                    address={pullRequestShown.address}
-                                    resolution={pullRequestShown.resolution}
-                                    views={views}
-                                    links={pullRequestLinks}
-                                    pane={pullRequestPane}
-                                />
-                            ) : resolution.status === "pending" ? (
-                                PENDING_SURFACE
-                            ) : resolution.status === "disabled" ? (
-                                <DisabledAddressNotice
-                                    workspaces={resolution.workspaces}
-                                    onOpenSettings={() => go({ kind: "settings", group: "workspaces" })}
-                                />
-                            ) : resolution.status === "notFound" ? (
-                                <EmptyState
-                                    title="Address not found"
-                                    body={
-                                        <>
-                                            {/* Not "anything currently registered": a
-                                                registered workspace can still be missing
-                                                the change or artifact this link names,
-                                                and a disabled one has its own notice
-                                                above. */}
-                                            <p>
-                                                This link doesn&rsquo;t match any workspace or change
-                                                currently available.
-                                            </p>
-                                            <button className="archive-back" onClick={() => go(HOME)}>
-                                                Go to Dashboard
-                                            </button>
-                                        </>
-                                    }
-                                />
-                            ) : resolution.status === "ambiguous" ? (
-                                <EmptyState
-                                    title="Which one did you mean?"
-                                    body={
-                                        <ul className="archive-list">
-                                            {resolution.candidates.map((candidate, index) => (
-                                                <li key={index}>
-                                                    <button
-                                                        className="archive-row"
-                                                        onClick={() => go(candidate.address, { replace: true })}
-                                                    >
-                                                        <span className="archive-name">{candidate.label}</span>
-                                                    </button>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    }
-                                />
-                            ) : centerTarget?.kind === "dashboard" ? (
-                                <DashboardView
-                                    onOpenShip={handleOpenShip}
-                                    shipState={(entry) => shipRowState(entry, views, workspaces)}
-                                    disabledCount={disabledRowCount(workspaces)}
-                                />
-                            ) : centerTarget?.kind === "files" ? (
-                                <FileBrowserView
-                                    {...browseScopeFor(centerTarget.root, views)}
-                                    workspaces={workspaces}
-                                    label={labelForRoot(centerTarget.root, views)}
-                                    // The selection is the address, not local state, so
-                                    // it is linkable and restorable and the back gesture
-                                    // returns to the previously previewed file
-                                    // (`workspace-file-browser`: *The Selected File Is
-                                    // Addressable*).
-                                    selectedPath={centerTarget.selectedPath ?? null}
-                                    onSelectFile={(path) => {
-                                        const next = renderTargetToAddress(
-                                            { kind: "files", root: centerTarget.root, selectedPath: path },
-                                            views,
-                                        )
-                                        if (next) { go(next) }
-                                    }}
-                                    onOpenReader={(path) => {
-                                        const next = renderTargetToAddress(
-                                            { kind: "files", root: centerTarget.root, selectedPath: path },
-                                            views,
-                                        )
-                                        if (next)
-                                            { openReaderWindow(
-                                                encodeAddress(next),
-                                                readerTitle(next, labelForRoot(centerTarget.root, views)),
-                                            ) }
-                                    }}
-                                />
-                            ) : (
-                                <DetailPane
-                                    target={artifactTarget}
-                                    scrollAnchor={scrollAnchor}
-                                    views={views}
-                                    links={pullRequestLinks}
-                                    onOpenPullRequest={openPullRequest}
-                                    navigation={headerNavigation}
-                                    // Per-section counts reach the outline only for a
-                                    // LIVE change's tasks document — the archive reader
-                                    // and the file preview pass nothing and therefore
-                                    // show no counts by construction
-                                    // (`document-outline`: *Section Progress in a Tasks
-                                    // Outline*).
-                                    sections={
-                                        artifactTarget?.artifactKind === "tasks"
-                                            ? headerContext?.change.sections
-                                            : undefined
-                                    }
-                                    // The visible twin of the Cmd/Ctrl-click gesture,
-                                    // acting on whatever the pane is showing. Absent
-                                    // when the artifact has no address to detach —
-                                    // which is also why the Archive reader, rendering
-                                    // through this same pane without this prop, offers
-                                    // no control.
-                                    onOpenReader={
-                                        artifactTarget
-                                            ? () => openReaderForTarget(artifactTarget)
-                                            : undefined
-                                    }
-                                />
-                            )}
+                            {renderCenter()}
                         </Suspense>
                     </LoadFailureBoundary>
                 }

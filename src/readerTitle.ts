@@ -46,12 +46,12 @@ function baseName(path: string): string {
 /// `label`. Returns an empty string for an address that names no document, so a
 /// caller cannot accidentally title a window after a browse root.
 export function readerTitle(address: Address, label: string): string {
-    const parts =
-        address.kind === "file"
-            ? [baseName(address.path), ...parentDirectory(address.path), label]
-            : address.kind === "artifact"
-              ? [artifactFileName(address), ...artifactContext(address), label]
-              : []
+    let parts: string[] = []
+    if (address.kind === "file") {
+        parts = [baseName(address.path), ...parentDirectory(address.path), label]
+    } else if (address.kind === "artifact") {
+        parts = [artifactFileName(address), ...artifactContext(address), label]
+    }
     // A blank label (an unnamed workspace) must not leave a dangling separator.
     return parts.filter((part) => part.length > 0).join(" — ")
 }

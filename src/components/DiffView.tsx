@@ -637,7 +637,7 @@ export function DiffView({
             const loaded = loads.get(key)
             const content = contentOf(file, loads)
             const image = readImageRef.current && isImageFile({ ...file, content })
-            const kind = content.kind === "withheld" ? "diff" : image ? "image" : null
+            const kind = automaticReadKind(content.kind === "withheld", image)
             if (!kind || content.kind === "tooLarge" || isLfsPointerFile({ ...file, content })) { continue }
             if ((kind === "diff" && loaded) || (kind === "image" && images.has(key))) { continue }
             const work = automaticReads.watch(`${generation}:${kind}:${key}`, kind,
@@ -1203,6 +1203,14 @@ function anchorAt(target: Element): Anchor | null {
     return null
 }
 
+/// What an automatic read of a file fetches: its withheld diff, else its
+/// image when it is one, else nothing.
+function automaticReadKind(withheld: boolean, image: boolean | undefined): "diff" | "image" | null {
+    if (withheld) { return "diff" }
+    if (image) { return "image" }
+    return null
+}
+
 /// The reader's place, as an anchor; null where there is none to keep.
 function placeAnchor(place: Place | null): Anchor | null {
     return place && { kind: "place", place }
@@ -1223,12 +1231,14 @@ function restoreAnchor(sections: HTMLElement | null, anchor: Anchor): number | n
     const port = scrollPortOf(sections)
     const section = sectionOf(sections, anchor.file)
     if (!port || !section || section.hidden) { return null }
-    const target =
-        anchor.kind === "heading"
-            ? headingOf(section, anchor.hunk)
-            : anchor.kind === "after"
-              ? afterHunk(section, anchor.hunk)
-              : section.querySelector(".diff-file-header")
+    let target: Element | null
+    if (anchor.kind === "heading") {
+        target = headingOf(section, anchor.hunk)
+    } else if (anchor.kind === "after") {
+        target = afterHunk(section, anchor.hunk)
+    } else {
+        target = section.querySelector(".diff-file-header")
+    }
     if (!target) { return null }
     port.scrollTop +=
         target.getBoundingClientRect().top - port.getBoundingClientRect().top - anchor.offset
@@ -1315,6 +1325,12 @@ function drawnOffset(cell: HTMLElement, node: Node, offset: number): number {
     return range.toString().length
 }
 
+/// The column a named side leaves out; null while no side is named.
+function otherSideOf(namedSide: Side | null): Side | null {
+    if (namedSide === null) { return null }
+    return namedSide === "old" ? "new" : "old"
+}
+
 /// A selection's text in document order, as the page shows it: a line for
 /// every rendered line (an element marked `data-copy-line`) and, elsewhere,
 /// for every run of text in a block of its own. It leaves out every element
@@ -1328,7 +1344,7 @@ function drawnOffset(cell: HTMLElement, node: Node, offset: number): number {
 /// a table of thousands of rows.
 function documentOrderText(range: Range, namedSide: Side | null): string {
     const root = range.commonAncestorContainer
-    const otherSide = namedSide === null ? null : namedSide === "old" ? "new" : "old"
+    const otherSide = otherSideOf(namedSide)
     const styles = new Map<Element, { display: string; whiteSpace: string }>()
     const styleOf = (element: Element) => {
         let style = styles.get(element)
@@ -2160,6 +2176,72 @@ const FileSection = memo(function FileSection({
         refocusRef.current = false
         toggleRef.current?.focus()
     }, [load?.status])
+    const renderBody = () => {
+        if (imageFile && imageReads !== undefined) {
+            return (
+                <ImageBody
+                    file={file}
+                    content={content}
+                    reads={imageReads}
+                    manualRequest={manualImageRequest}
+                    read={imageRead}
+                    mode={imageMode}
+                    sideNames={sideNames}
+                    onRequest={onImageRequest}
+                    onMode={onImageMode}
+                    observe={observeImage}
+                    onUndrawable={onImageUndrawable}
+                    onZoom={onImageZoom}
+                />
+            )
+        }
+        if (hunks !== null && hunks.length > 0) {
+            return layout === "split" ? (
+                <SplitHunks hunks={hunks} language={languageFor(key)} folds={folds} />
+            ) : (
+                <UnifiedHunks hunks={hunks} language={languageFor(key)} folds={folds} />
+            )
+        }
+        return (
+            <div
+                className="diff-state-row"
+                data-copy-line=""
+                aria-busy={loading || undefined}
+            >
+                <span>{state}</span>
+                {content.kind === "withheld" && (
+                    <>
+                        {" "}
+                        <Counts file={file} />{" "}
+                        {/* `aria-disabled` rather than `disabled`, which
+                            would drop a keyboard reader's focus. */}
+                        <button
+                            type="button"
+                            className="diff-load"
+                            data-copy="skip"
+                            aria-disabled={loading || undefined}
+                            onClick={(event) => {
+                                if (loading) { return }
+                                refocusRef.current =
+                                    document.activeElement === event.currentTarget
+                                onLoad(file)
+                            }}
+                        >
+                            {loading ? "Loading…" : "Load diff"}
+                        </button>
+                        {load?.status === "failed" && (
+                            <>
+                                {" "}
+                                <span className="diff-load-error" role="alert">
+                                    {load.message}
+                                </span>
+                            </>
+                        )}
+                    </>
+                )}
+            </div>
+        )
+    }
     return (
         <section className="diff-file" data-file-index={index} data-file-key={key} style={style} hidden={hidden}
             ref={horizontal.sectionRef} onScrollCapture={horizontal.onScrollCapture}>
@@ -2201,66 +2283,7 @@ const FileSection = memo(function FileSection({
                     {hasContent(preamble) && (
                         <div className="diff-file-preamble">{preamble}</div>
                     )}
-                    {imageFile && imageReads !== undefined ? (
-                        <ImageBody
-                            file={file}
-                            content={content}
-                            reads={imageReads}
-                            manualRequest={manualImageRequest}
-                            read={imageRead}
-                            mode={imageMode}
-                            sideNames={sideNames}
-                            onRequest={onImageRequest}
-                            onMode={onImageMode}
-                            observe={observeImage}
-                            onUndrawable={onImageUndrawable}
-                            onZoom={onImageZoom}
-                        />
-                    ) : hunks !== null && hunks.length > 0 ? (
-                        layout === "split" ? (
-                            <SplitHunks hunks={hunks} language={languageFor(key)} folds={folds} />
-                        ) : (
-                            <UnifiedHunks hunks={hunks} language={languageFor(key)} folds={folds} />
-                        )
-                    ) : (
-                        <div
-                            className="diff-state-row"
-                            data-copy-line=""
-                            aria-busy={loading || undefined}
-                        >
-                            <span>{state}</span>
-                            {content.kind === "withheld" && (
-                                <>
-                                    {" "}
-                                    <Counts file={file} />{" "}
-                                    {/* `aria-disabled` rather than `disabled`, which
-                                        would drop a keyboard reader's focus. */}
-                                    <button
-                                        type="button"
-                                        className="diff-load"
-                                        data-copy="skip"
-                                        aria-disabled={loading || undefined}
-                                        onClick={(event) => {
-                                            if (loading) { return }
-                                            refocusRef.current =
-                                                document.activeElement === event.currentTarget
-                                            onLoad(file)
-                                        }}
-                                    >
-                                        {loading ? "Loading…" : "Load diff"}
-                                    </button>
-                                    {load?.status === "failed" && (
-                                        <>
-                                            {" "}
-                                            <span className="diff-load-error" role="alert">
-                                                {load.message}
-                                            </span>
-                                        </>
-                                    )}
-                                </>
-                            )}
-                        </div>
-                    )}
+                    {renderBody()}
                 </div>
             )}
             {!collapsed && layout === "split" && !imageFile && hunks !== null && hunks.length > 0 && (
@@ -2523,8 +2546,12 @@ const ImageComparison = memo(function ImageComparison({
     const nextImage = versions.new.kind === "image" ? versions.new.image : undefined
     const firstSize = before ?? nextImage ?? { width: 1, height: 1 }
     const size = comparisonSize(firstSize, nextImage ?? firstSize)
-    const shownSides = offered && mode === "before" ? ["old"] as const
-        : offered && mode === "after" ? ["new"] as const : sides
+    const pickShownSides = () => {
+        if (offered && mode === "before") { return ["old"] as const }
+        if (offered && mode === "after") { return ["new"] as const }
+        return sides
+    }
+    const shownSides = pickShownSides()
     const composite =
         offered && (mode === "diff" || mode === "slider" || mode === "blink")
             && before && nextImage
@@ -2562,9 +2589,7 @@ const ImageComparison = memo(function ImageComparison({
             )}
             {composite ? (
                 <figure className="diff-image-version">
-                    <div className={mode === "diff" && zoom
-                        ? "diff-image-frame diff-image-frame--zoomable"
-                        : mode === "blink" ? "diff-image-frame diff-image-frame--blink" : "diff-image-frame"}
+                    <div className={compositeFrameClass(mode, zoom !== undefined)}
                         style={imageSurfaceStyle(size)} onClick={mode === "diff" ? zoom : undefined}>
                         <ImageSurface before={composite.before} after={composite.after}
                             mode={composite.mode}
@@ -2604,6 +2629,18 @@ const ImageComparison = memo(function ImageComparison({
 
 const NO_SIDES: ReadonlySet<Side> = new Set()
 
+/// The class of the frame a composite comparison draws in.
+function compositeFrameClass(mode: ImageMode, zoomable: boolean): string {
+    if (mode === "diff" && zoomable) { return "diff-image-frame diff-image-frame--zoomable" }
+    return mode === "blink" ? "diff-image-frame diff-image-frame--blink" : "diff-image-frame"
+}
+
+/// What a version shows in place of its image; null when it has nothing to say.
+function versionNote(version: DecodedSide, undrawable: boolean): string | null {
+    if (version.kind === "refused") { return refusalText(version.reason) }
+    return undrawable ? UNDRAWABLE_TEXT : null
+}
+
 /// One version: its image over a checkerboard, at its natural size and never
 /// larger, its box reserved from its dimensions; or what it shows instead.
 /// Captioned with its side's name, then its dimensions and size, and for the
@@ -2632,12 +2669,7 @@ function ImageVersion({
     onOpen: (() => void) | undefined
 }) {
     const image = version.kind === "image" ? version.image : null
-    const note =
-        version.kind === "refused"
-            ? refusalText(version.reason)
-            : undrawable
-              ? UNDRAWABLE_TEXT
-              : null
+    const note = versionNote(version, undrawable)
     return (
         <figure className={`diff-image-version diff-image-version--${side}`}>
             {image && !undrawable ? (

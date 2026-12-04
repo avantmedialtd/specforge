@@ -461,6 +461,137 @@ export function FileBrowserView({
             </div>
         ) : null
 
+    const renderListing = () => {
+        if (listLoading) {
+            return (
+                <div className="detail-pane-status">Loading…</div>
+            )
+        }
+        if (listError) {
+            return (
+                <EmptyState
+                    title="Couldn't list files"
+                    body={<code className="detail-pane-error">{listError}</code>}
+                />
+            )
+        }
+        if (paths.length === 0) {
+            return (
+                <EmptyState
+                    title="No markdown files"
+                    body="This workspace has no .md files to browse."
+                />
+            )
+        }
+        return (
+            <div className="file-browser-body">
+                <div className="file-browser-tree-col">
+                    {visibleTree.length === 0 ? (
+                        <div className="detail-pane-status">
+                            No files match “{filter}”.
+                        </div>
+                    ) : (
+                        <div className="tree file-browser-tree">
+                            {renderRows(visibleTree, 0, {
+                                expanded,
+                                forceOpen: query !== "",
+                                selectedPath,
+                                revealed: effectiveReveal,
+                                divergent,
+                                onToggleFolder: toggleFolder,
+                                onSelectFile: (path: string) => onSelectFile?.(path),
+                                onOpenReader: (path: string) => onOpenReader?.(path),
+                            })}
+                        </div>
+                    )}
+                </div>
+                <div className="file-browser-preview-col">
+                    {/* The preview goes through the shared document view,
+                        so the open file stays fresh through a document
+                        watch exactly as the detail pane and a reader window
+                        do. The LISTING above is untouched and stays
+                        pull-based with its refresh control: this is the
+                        distinction between *which files exist* and *what
+                        one open file says* (`workspace-file-browser`:
+                        *Pull-Based Freshness*). */}
+                    <DocumentView
+                        // Rooted at the SELECTED COPY's worktree, not at
+                        // the repository. That root is the read's root, the
+                        // document watch's root (so switching copy moves
+                        // the watch), and — through `MarkdownView` — the
+                        // resolution base and containment root for relative
+                        // links, which must follow the bytes being rendered
+                        // rather than stay fixed for the browser
+                        // (`workspace-file-browser`: *Preview Link
+                        // Handling*). A path no tracked worktree holds has
+                        // no copy to read, and falls back to the browse
+                        // root so the not-found comes from the read.
+                        source={
+                            selectedPath && previewRoot
+                                ? {
+                                      kind: "file",
+                                      root: previewRoot,
+                                      path: selectedPath,
+                                  }
+                                : null
+                        }
+                        onOpenReader={
+                            selectedPath && onOpenReader
+                                ? () => onOpenReader(selectedPath)
+                                : undefined
+                        }
+                        className="file-browser-document"
+                        errorTitle="Couldn't load file"
+                        empty={
+                            <EmptyState
+                                title="No file selected"
+                                body="Pick a markdown file from the tree to preview it."
+                            />
+                        }
+                        header={(status, headerRef, readerControl) => (
+                            /* The browser is workspace-scoped and has no
+                               change context of its own, so the path — not a
+                               change name — is the identity available here.
+                               For a file under openspec/changes/ it contains
+                               the change's directory name anyway
+                               (`workspace-file-browser`: *File Browser
+                               Surface*). */
+                            <>
+                            <div className="detail-identity" ref={headerRef}>
+                                <div className="detail-identity-inner">
+                                    <CopyableIdentity
+                                        value={selectedPath ?? ""}
+                                        noun="file path"
+                                    />
+                                    {status.missing && <MissingDocumentLabel />}
+                                    {/* Grouped even though this surface has
+                                        only one trailing element: the auto
+                                        margin that reaches the trailing edge
+                                        belongs to the cluster, not to any
+                                        one member, so a surface that later
+                                        gains a second one cannot split it
+                                        (see `IdentityTrailing`). */}
+                                    <IdentityTrailing>
+                                        {readerControl}
+                                    </IdentityTrailing>
+                                </div>
+                            </div>
+                            {/* Directly beneath the path, which it
+                                qualifies: the path is root-relative and
+                                therefore identical for every copy, so the
+                                control is what names which worktree the
+                                bytes above came from
+                                (`workspace-file-browser`: *The path does
+                                not name the worktree*). */}
+                            {copyControl}
+                            </>
+                        )}
+                    />
+                </div>
+            </div>
+        )
+    }
+
     return (
         <div className="file-browser-view">
             <div className="file-browser-header">
@@ -482,125 +613,7 @@ export function FileBrowserView({
                 </button>
             </div>
 
-            {listLoading ? (
-                <div className="detail-pane-status">Loading…</div>
-            ) : listError ? (
-                <EmptyState
-                    title="Couldn't list files"
-                    body={<code className="detail-pane-error">{listError}</code>}
-                />
-            ) : paths.length === 0 ? (
-                <EmptyState
-                    title="No markdown files"
-                    body="This workspace has no .md files to browse."
-                />
-            ) : (
-                <div className="file-browser-body">
-                    <div className="file-browser-tree-col">
-                        {visibleTree.length === 0 ? (
-                            <div className="detail-pane-status">
-                                No files match “{filter}”.
-                            </div>
-                        ) : (
-                            <div className="tree file-browser-tree">
-                                {renderRows(visibleTree, 0, {
-                                    expanded,
-                                    forceOpen: query !== "",
-                                    selectedPath,
-                                    revealed: effectiveReveal,
-                                    divergent,
-                                    onToggleFolder: toggleFolder,
-                                    onSelectFile: (path: string) => onSelectFile?.(path),
-                                    onOpenReader: (path: string) => onOpenReader?.(path),
-                                })}
-                            </div>
-                        )}
-                    </div>
-                    <div className="file-browser-preview-col">
-                        {/* The preview goes through the shared document view,
-                            so the open file stays fresh through a document
-                            watch exactly as the detail pane and a reader window
-                            do. The LISTING above is untouched and stays
-                            pull-based with its refresh control: this is the
-                            distinction between *which files exist* and *what
-                            one open file says* (`workspace-file-browser`:
-                            *Pull-Based Freshness*). */}
-                        <DocumentView
-                            // Rooted at the SELECTED COPY's worktree, not at
-                            // the repository. That root is the read's root, the
-                            // document watch's root (so switching copy moves
-                            // the watch), and — through `MarkdownView` — the
-                            // resolution base and containment root for relative
-                            // links, which must follow the bytes being rendered
-                            // rather than stay fixed for the browser
-                            // (`workspace-file-browser`: *Preview Link
-                            // Handling*). A path no tracked worktree holds has
-                            // no copy to read, and falls back to the browse
-                            // root so the not-found comes from the read.
-                            source={
-                                selectedPath && previewRoot
-                                    ? {
-                                          kind: "file",
-                                          root: previewRoot,
-                                          path: selectedPath,
-                                      }
-                                    : null
-                            }
-                            onOpenReader={
-                                selectedPath && onOpenReader
-                                    ? () => onOpenReader(selectedPath)
-                                    : undefined
-                            }
-                            className="file-browser-document"
-                            errorTitle="Couldn't load file"
-                            empty={
-                                <EmptyState
-                                    title="No file selected"
-                                    body="Pick a markdown file from the tree to preview it."
-                                />
-                            }
-                            header={(status, headerRef, readerControl) => (
-                                /* The browser is workspace-scoped and has no
-                                   change context of its own, so the path — not a
-                                   change name — is the identity available here.
-                                   For a file under openspec/changes/ it contains
-                                   the change's directory name anyway
-                                   (`workspace-file-browser`: *File Browser
-                                   Surface*). */
-                                <>
-                                <div className="detail-identity" ref={headerRef}>
-                                    <div className="detail-identity-inner">
-                                        <CopyableIdentity
-                                            value={selectedPath ?? ""}
-                                            noun="file path"
-                                        />
-                                        {status.missing && <MissingDocumentLabel />}
-                                        {/* Grouped even though this surface has
-                                            only one trailing element: the auto
-                                            margin that reaches the trailing edge
-                                            belongs to the cluster, not to any
-                                            one member, so a surface that later
-                                            gains a second one cannot split it
-                                            (see `IdentityTrailing`). */}
-                                        <IdentityTrailing>
-                                            {readerControl}
-                                        </IdentityTrailing>
-                                    </div>
-                                </div>
-                                {/* Directly beneath the path, which it
-                                    qualifies: the path is root-relative and
-                                    therefore identical for every copy, so the
-                                    control is what names which worktree the
-                                    bytes above came from
-                                    (`workspace-file-browser`: *The path does
-                                    not name the worktree*). */}
-                                {copyControl}
-                                </>
-                            )}
-                        />
-                    </div>
-                </div>
-            )}
+            {renderListing()}
         </div>
     )
 }

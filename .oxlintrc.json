@@ -19,6 +19,11 @@
         // A new statement must not silently fall outside its guard or loop.
         "curly": ["error", "all"],
 
+        // A ternary inside a ternary hides which condition picks which value.
+        // Write the choice as `if` statements, in a helper where an
+        // expression is needed.
+        "no-nested-ternary": "error",
+
         // Promises: a rejection nobody observes vanishes without a trace.
         "typescript/no-floating-promises": "error",
         "typescript/no-misused-promises": "error",

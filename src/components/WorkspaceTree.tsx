@@ -987,12 +987,12 @@ function Row({
     /// Inline-start rail (only on two-line change rows). A completed change
     /// takes the --ok completion rail; otherwise it takes its workspace-colour
     /// rail. Selection overrides either to --accent via higher specificity.
-    const railClass =
-        detail != null && complete
-            ? " tree-row--complete"
-            : detail != null && primarySwatch
-              ? ` tree-row--rail-${primarySwatch}`
-              : ""
+    let railClass = ""
+    if (detail != null && complete) {
+        railClass = " tree-row--complete"
+    } else if (detail != null && primarySwatch) {
+        railClass = ` tree-row--rail-${primarySwatch}`
+    }
     const swatchClass = swatch ? `row-swatch row-swatch--${swatch}` : ""
     // Screen-reader-only description target for the treeitem-level favorite
     // state (aria-describedby has universal AT support; the draft
