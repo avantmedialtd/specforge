@@ -407,7 +407,7 @@ A review operation SHALL send only fixed-at-build-time GraphQL queries and mutat
 
 A detail read, a file read, a changed-file image read or a review operation SHALL be sent only for a pull request listed in the current GitHub snapshot. Its owner, repository name, number and node id SHALL be taken from that row or a currently authorised detail, never from a URL or any other untrusted value the caller supplies. Read-query values SHALL reach GraphQL only through variables, so query text stays byte-identical whichever pull request it reads. A file read's or changed-file image read's commits and path SHALL be taken from the cached detail, never from the caller. A file read or changed-file image read of a file whose old or new path has a `.` or `..` segment SHALL be unavailable, and SHALL send nothing, since the API host would resolve the segment to another of its paths. Review values SHALL be fenced as the `pull-request-actions` capability requires.
 
-The token SHALL NOT be written to logs or diagnostic output and SHALL NOT be sent through an ambient proxy configuration. No authenticated operation above SHALL follow a redirect. All GitHub integration activity SHALL occur only while the feature is enabled: a detail read, file read and changed-file image read SHALL re-check the enabled flag and credential generation before each request, and a review operation SHALL additionally re-check its current listed row, trusted ids, freshly resolved credential fingerprint and stable actor against its operation stamp as the action capability requires. Each SHALL send nothing more once its applicable check fails. These authenticated operations SHALL contact no GitHub host other than `api.github.com`.
+The token SHALL NOT be written to logs or diagnostic output and SHALL NOT be sent through an ambient proxy configuration unless the user has turned the proxy setting on (see the *A Proxy Is Honoured Only on Request* requirement in the `outbound-https-trust` capability). No authenticated operation above SHALL follow a redirect. All GitHub integration activity SHALL occur only while the feature is enabled: a detail read, file read and changed-file image read SHALL re-check the enabled flag and credential generation before each request, and a review operation SHALL additionally re-check its current listed row, trusted ids, freshly resolved credential fingerprint and stable actor against its operation stamp as the action capability requires. Each SHALL send nothing more once its applicable check fails. These authenticated operations SHALL contact no GitHub host other than `api.github.com`.
 
 Embedded description/comment images SHALL be a separate, credentialless content operation governed by the *Embedded Image Reads Are Authorised by Published Content* and *Embedded Image Transport Cannot Reach Private Networks or Carry Credentials* requirements in the `pr-content-loading` capability. That operation SHALL be allowed to contact its authorised public HTTPS source and bounded independently checked redirect targets while the provider and image preference are enabled, but SHALL never carry the GitHub token or borrow the authenticated transport. It SHALL not broaden any endpoint, redirect or budget rule of the authenticated reads above.
 
@@ -515,7 +515,7 @@ $$\text{reused}(c) \implies \text{idle}(c) < 15\,\text{s}$$
 Reuse SHALL NOT relax any part of the *GitHub Privacy and Safety* requirement:
 
 - Every request SHALL carry the token in its own `Authorization` header, built from the token current when that request is built. A connection SHALL carry no credential, header or cookie from an earlier request to a later one.
-- No request SHALL be sent through an ambient proxy configuration, whether it opens a new connection or reuses one.
+- Unless the user has turned the proxy setting on (see the *A Proxy Is Honoured Only on Request* requirement in the `outbound-https-trust` capability), no request SHALL be sent through an ambient proxy configuration, whether it opens a new connection or reuses one.
 - No request SHALL follow a redirect, whether it opens a new connection or reuses one.
 - Each read SHALL still re-check the enabled flag before each of its requests. An idle pooled connection is not a request, and nothing SHALL be sent on it while the feature is disabled.
 
@@ -533,7 +533,7 @@ Reuse SHALL NOT relax any part of the *GitHub Privacy and Safety* requirement:
 
 #### Scenario: An exported proxy is ignored
 
-- **WHEN** `HTTPS_PROXY` or `ALL_PROXY` is set in SpecForge's environment and the poller or a detail read sends a request
+- **WHEN** `HTTPS_PROXY` or `ALL_PROXY` is set in SpecForge's environment, the proxy setting is off, and the poller or a detail read sends a request
 - **THEN** the request goes directly to `api.github.com` and the proxy receives nothing
 
 #### Scenario: A replaced token is sent on a reused connection
