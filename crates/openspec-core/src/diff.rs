@@ -746,11 +746,11 @@ fn add_counts(first: Option<u32>, second: Option<u32>) -> Option<u32> {
 
 /// A file whose own changed lines pass this is withheld.
 pub const FILE_LINES_LIMIT: u32 = 500;
-/// The eager files' changed lines never pass this in all.
+/// A commit's eager files' changed lines never pass this in all.
 pub const EAGER_LINES_LIMIT: u32 = 3_000;
 /// A file whose own patch text passes this many bytes is withheld.
 pub const FILE_PATCH_BYTES_LIMIT: usize = 64 * 1024;
-/// Once the eager files' patch text reaches this many bytes, every remaining
+/// Once a commit's eager files' patch text reaches this many bytes, every remaining
 /// file is withheld and a reader stops. The file that reaches it keeps its
 /// hunks, so the eager text stays under this plus one file's limit.
 pub const EAGER_PATCH_BYTES_LIMIT: usize = 1024 * 1024;
@@ -786,10 +786,26 @@ pub fn eager_by_lines(changed_lines: impl IntoIterator<Item = Option<u32>>) -> V
         .collect()
 }
 
-/// The whole decision for files whose patch text is already in memory, as a
-/// pull request's is: the line rule, then the byte limits over the files it
-/// made eager. Equal to driving [`eager_by_lines`] and then a [`ByteBudget`]
-/// over its eager files, as a streamed read does.
+/// A pull request's decision: each file by the two per-file limits alone,
+/// with no total over the files before it. Its patch text has all been
+/// received before any file is decided, so withholding a small file would
+/// save no read. A file with no patch to show (`None`) is never eager, as in
+/// [`eager_files`].
+pub fn eager_alone(files: impl IntoIterator<Item = Option<PatchSize>>) -> Vec<bool> {
+    files
+        .into_iter()
+        .map(|file| {
+            file.is_some_and(|size| {
+                size.changed_lines <= FILE_LINES_LIMIT && size.bytes <= FILE_PATCH_BYTES_LIMIT
+            })
+        })
+        .collect()
+}
+
+/// A commit's whole decision over sizes already in memory: the line rule,
+/// then the byte limits over the files it made eager. Equal to driving
+/// [`eager_by_lines`] and then a [`ByteBudget`] over its eager files, as a
+/// commit's streamed read does.
 pub fn eager_files(files: impl IntoIterator<Item = Option<PatchSize>>) -> Vec<bool> {
     let mut lines = LineBudget::default();
     let mut bytes = ByteBudget::default();

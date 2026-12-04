@@ -15,7 +15,7 @@
 //! `<`.
 
 use openspec_core::diff::{
-    diff_versions, diff_versions_with_bodies, eager_by_lines, eager_files, parse_diff,
+    diff_versions, diff_versions_with_bodies, eager_alone, eager_by_lines, eager_files, parse_diff,
     parse_diff_with_spans, parse_hunks, parse_hunks_with_bodies, withhold_files, ByteBudget,
     DiffContent, DiffFile, FileStatus, Hunk, Line, LineKind, PatchSize, SpannedFile,
     EAGER_LINES_LIMIT, EAGER_PATCH_BYTES_LIMIT, FILE_LINES_LIMIT, FILE_PATCH_BYTES_LIMIT,
@@ -1911,11 +1911,48 @@ fn a_file_past_the_end_of_the_decision_is_withheld() {
     assert_eq!(payload[1].content, DiffContent::Withheld);
 }
 
-/// The budget driven over an in-memory model, as `openspec-app` drives it for
-/// a pull request: GitHub's per-file `patch` texts, each parsed with
+/// A pull request's rule at its two limits: 500 changed lines and 64 KiB of
+/// patch text are eager, one more of either is withheld, and a file with no
+/// patch to show is never eager.
+#[test]
+fn a_pull_requests_file_is_decided_by_its_own_limits() {
+    assert_eq!(
+        eager_alone([
+            size(500, 64 * 1024),
+            size(501, 10),
+            size(1, 64 * 1024 + 1),
+            None,
+        ]),
+        [true, false, false, false]
+    );
+}
+
+/// A pull request has no totals: past the 3,000 lines and the 1 MiB that
+/// stop a commit's eager files, a file within its own limits is still eager,
+/// where the commit's rule withholds it.
+#[test]
+fn a_pull_requests_totals_withhold_nothing() {
+    let by_lines: Vec<_> = [500, 500, 500, 500, 500, 500, 500, 7]
+        .iter()
+        .map(|&lines| size(lines, 10))
+        .collect();
+    assert_eq!(eager_alone(by_lines.clone()), [true; 8]);
+    assert_eq!(
+        eager_files(by_lines),
+        [true, true, true, true, true, true, false, false]
+    );
+
+    let mut by_bytes = vec![size(1, 64 * 1024); 20];
+    by_bytes.push(size(1, 1024));
+    assert_eq!(eager_alone(by_bytes.clone()), [true; 21]);
+    assert_eq!(eager_files(by_bytes).last(), Some(&false));
+}
+
+/// The decision driven over an in-memory model, as `openspec-app` drives it
+/// for a pull request: GitHub's per-file `patch` texts, each parsed with
 /// `parse_hunks`, measured by their own length.
 #[test]
-fn a_pull_requests_in_memory_files_are_budgeted_as_a_commits_are() {
+fn a_pull_requests_in_memory_files_are_decided_one_by_one() {
     let wide = format!(
         "@@ -1 +1 @@\n-{}\n+{}",
         "x".repeat(40 * 1024),
@@ -1951,7 +1988,7 @@ fn a_pull_requests_in_memory_files_are_budgeted_as_a_commits_are() {
             bytes: patch.len(),
         })
     });
-    let eager = eager_files(sizes);
+    let eager = eager_alone(sizes);
     assert_eq!(eager, [true, false, false, true]);
 
     let payload = withhold_files(model, &eager);
