@@ -1060,6 +1060,41 @@ describe("review threads render where their line is", () => {
         } finally { await mounted.unmount(); transport.uninstall() }
     })
 
+    test("a filter keeps the group sections, and a search lists flat", async () => {
+        const files = ["a.ts", "a.test.ts", "b.ts", "b.test.ts"].map((path) => changedFile(path))
+        const detail = detailWith([], files)
+        const progress = {
+            ...progressFor(files.map((entry) => ({
+                ...viewedHunk(entry.newPath!),
+                state: entry.newPath === "b.ts" ? "viewed" as const : "unviewed" as const,
+                hunks: [entry.newPath === "b.ts"],
+                group: entry.newPath!.endsWith(".test.ts") ? "Tests" : null,
+            }))),
+            groups: ["Tests"],
+        }
+        const mounted = await mountFiles(detail, progress)
+        const groups = () => byClass(mounted.container, "diff-nav-row--group").map((row) => row.getAttribute("aria-label"))
+        const listed = () => byClass(mounted.container, "diff-nav-row--file")
+            .map((row) => row.getAttribute("aria-label")!.split(";")[0])
+        const controls = byClass(mounted.container, "pr-file-controls")[0]
+        try {
+            await act(async () => {
+                ;(reactProps(controls.findAll("select")[0]).onChange as (event: unknown) => void)({
+                    currentTarget: { value: "unreviewed" },
+                })
+            })
+            expect(groups()).toEqual(["Tests, 2 files"])
+            expect(listed()).toEqual(["a.ts", "a.test.ts", "b.test.ts"])
+            await act(async () => {
+                ;(reactProps(controls.findAll("input")[0]).onChange as (event: unknown) => void)({
+                    currentTarget: { value: "test" },
+                })
+            })
+            expect(groups()).toEqual([])
+            expect(listed()).toEqual(["a.test.ts", "b.test.ts"])
+        } finally { await mounted.unmount() }
+    })
+
     test("filtering and completed progress keep the current file and explain disabled navigation", async () => {
         const detail = detailWith([])
         const progress = progressFor(detail.files.map(file => ({
@@ -1080,6 +1115,10 @@ describe("review threads render where their line is", () => {
             })
             expect(current()).toEqual([a])
             expect(controls.textContent).toContain("Current file is outside this filter: src/a.ts")
+            // Nothing matches, so nothing is listed: the reviewed current
+            // file is named by the note, never put back in the tree.
+            expect(controls.textContent).toContain("No matching files.")
+            expect(byClass(mounted.container, "diff-nav-row--file")).toEqual([])
             for (const button of byClass(mounted.container, "pr-file-navigation")[0].findAll("button")) {
                 expect(reactProps(button).disabled).toBe(true)
                 expect(button.getAttribute("title")).toBe("No other matching unreviewed files.")

@@ -1436,8 +1436,8 @@ export function PullRequestFiles({
         ...reviewFileList(detail.files, currentProgress, detail.threads, fileQuery, appliedFilter, pending),
         progressKnown: currentProgress !== null,
         onMark: markPath,
-        groups: fileQuery.trim() === "" && appliedFilter === "all" && currentProgress
-            ? currentProgress.groups : undefined,
+        // Sections hold under any filter; only a search lists flat.
+        groups: fileQuery.trim() === "" && currentProgress ? currentProgress.groups : undefined,
         controls: {
             search: <label className="pr-file-search"><span className="sr-only">Find file</span>
                 <input type="search" value={fileQuery} onChange={(event) => setFileQuery(event.currentTarget.value)}

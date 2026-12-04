@@ -1139,7 +1139,7 @@ describe("optional workspace navigation", () => {
         }
     })
 
-    test("a current file remains identifiable after it stops matching", async () => {
+    test("a current file that stops matching leaves the tree and is named by the note", async () => {
         const files = [fileAt("src/a.ts"), fileAt("src/b.ts")]
         const options: MountOptions = { navigation: navigationFor(files) }
         const mounted = await mount(files, undefined, options)
@@ -1152,8 +1152,9 @@ describe("optional workspace navigation", () => {
                 ...options.navigation!, candidates: new Set(["src/b.ts"]), remaining: new Set(["src/b.ts"]),
             }
             await mounted.rerender(files, undefined)
-            expect(row.getAttribute("aria-current")).toBe("true")
-            expect(byClass(mounted.container, "diff-nav-row--file")).toContain(row)
+            const listed = byClass(mounted.container, "diff-nav-row--file")
+            expect(listed).not.toContain(row)
+            expect(listed.map((item) => item.getAttribute("aria-current"))).toEqual([null])
             const controls = byClass(mounted.container, "pr-file-controls")[0]
             expect(controls.textContent).toContain("Current file is outside this filter: src/a.ts")
             expect(byClass(mounted.container, "diff-file")).toHaveLength(2)
