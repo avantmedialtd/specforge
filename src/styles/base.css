@@ -1375,10 +1375,30 @@ body[data-platform="mac"] .pane-restore-far {
     background: var(--warn);
 }
 
-/* Pending is an outline in the muted ink: not yet a verdict either way. */
+/* Pending is a build in progress: a half-filled disc in the full ink, turning.
+   Neutral ink because it is not yet a verdict either way; half-filled and a
+   size up because a plain outline is indistinguishable from the review
+   cell's `○` glyph beside it. The half fill carries the state on its own
+   when motion is off. */
 .pull-request-checks--pending {
-    background: transparent;
-    border: var(--border-width) solid var(--text-muted);
+    width: 9px;
+    height: 9px;
+    box-sizing: border-box;
+    background: linear-gradient(90deg, var(--text) 50%, transparent 50%);
+    border: var(--border-width) solid var(--text);
+    animation: pull-request-checks-turn 1.2s linear infinite;
+}
+
+@keyframes pull-request-checks-turn {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pull-request-checks--pending {
+        animation: none;
+    }
 }
 
 /* Unresolved review conversations — where the BitBucket task count sits. */
