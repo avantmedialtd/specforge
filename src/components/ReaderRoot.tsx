@@ -156,12 +156,12 @@ export function ReaderRoot() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pendingKey])
 
-    const source: DocumentSource | null =
-        resolved?.kind === "ready"
-            ? resolved.source
-            : pending && copyRoot
-              ? { kind: "file", root: copyRoot, path: pending.path }
-              : null
+    let source: DocumentSource | null = null
+    if (resolved?.kind === "ready") {
+        source = resolved.source
+    } else if (pending && copyRoot) {
+        source = { kind: "file", root: copyRoot, path: pending.path }
+    }
 
     const title = useMemo(() => {
         const address = decodeAddress(addressPath)

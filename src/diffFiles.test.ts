@@ -267,9 +267,10 @@ describe("groupNavigatorTree", () => {
         modified("src/lib/b.test.ts"),
         modified("bun.lock"),
     ])
-    const groupOf = (node: { path: string }) =>
-        node.path.endsWith(".snap") || node.path === "bun.lock" ? "generated"
-            : node.path.endsWith(".test.ts") ? "tests" : null
+    const groupOf = (node: { path: string }) => {
+        if (node.path.endsWith(".snap") || node.path === "bun.lock") { return "generated" }
+        return node.path.endsWith(".test.ts") ? "tests" : null
+    }
 
     test("each group's files leave the rest, every part in order and compacted", () => {
         const parts = groupNavigatorTree(tree, groupOf, ["tests", "empty", "generated"])

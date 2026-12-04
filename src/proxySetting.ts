@@ -23,7 +23,8 @@ export function proxyStatusText(
     if (!environment.usable) {
         return `${names} is set, but not to an HTTP or HTTPS proxy SpecForge can use, so requests go direct either way.`
     }
-    return enabled
-        ? `Requests go through the proxy ${names} names.`
-        : `${names} is set and ignored: requests go direct.`
+    if (enabled) {
+        return `Requests go through the proxy ${names} names.`
+    }
+    return `${names} is set and ignored: requests go direct.`
 }

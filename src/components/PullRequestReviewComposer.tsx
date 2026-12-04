@@ -181,6 +181,31 @@ export function PullRequestReviewComposer({
     // nothing more.
     const blocked = state?.blockedReason != null
     const reasonId = "pull-request-composer-submit-reason"
+    const renderDecision = () => {
+        if (!editable || formLocked) {
+            return <p className="pull-request-composer-decision">{decisionLabel(decision)}</p>
+        }
+        if (options.length > 0) {
+            return (
+                <ChoiceGroup
+                    options={options}
+                    value={decision}
+                    onChange={(next) => {
+                        setDecision(next)
+                        saveForm()
+                    }}
+                    label="Review decision"
+                    describedBy={!eligibility.eligible ? reasonId : undefined}
+                />
+            )
+        }
+        if (blocked) { return null }
+        return (
+            <p className="pull-request-view-note">
+                No decision is available for this pull request.
+            </p>
+        )
+    }
 
     return (
         <section
@@ -236,24 +261,7 @@ export function PullRequestReviewComposer({
                     </div>
                     <div className="pull-request-composer-decisions">
                         <span className="pull-request-composer-label">Decision</span>
-                        {!editable || formLocked ? (
-                            <p className="pull-request-composer-decision">{decisionLabel(decision)}</p>
-                        ) : options.length > 0 ? (
-                            <ChoiceGroup
-                                options={options}
-                                value={decision}
-                                onChange={(next) => {
-                                    setDecision(next)
-                                    saveForm()
-                                }}
-                                label="Review decision"
-                                describedBy={!eligibility.eligible ? reasonId : undefined}
-                            />
-                        ) : blocked ? null : (
-                            <p className="pull-request-view-note">
-                                No decision is available for this pull request.
-                            </p>
-                        )}
+                        {renderDecision()}
                         {!blocked &&
                             decisions.map(({ value, capability }) =>
                                 !capability || !capability.available ? (

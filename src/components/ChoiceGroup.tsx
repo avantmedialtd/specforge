@@ -17,17 +17,20 @@ interface ChoiceGroupProps<T extends string> {
     describedBy?: string
 }
 
+/// The direction an arrow key steps in: 1 for ArrowRight and ArrowDown, -1 for
+/// ArrowLeft and ArrowUp, 0 for any other key.
+function arrowKeyStep(key: string): 1 | -1 | 0 {
+    if (key === "ArrowRight" || key === "ArrowDown") { return 1 }
+    if (key === "ArrowLeft" || key === "ArrowUp") { return -1 }
+    return 0
+}
+
 /// The option an arrow key moves to and selects, from the checked option at
 /// `current`, or null for any other key. ArrowRight and ArrowDown take the
 /// next option and ArrowLeft and ArrowUp the previous one, wrapping at either
 /// end. With nothing checked, the arrows start from the matching end.
 export function choiceKeyTarget(key: string, current: number, count: number): number | null {
-    const step =
-        key === "ArrowRight" || key === "ArrowDown"
-            ? 1
-            : key === "ArrowLeft" || key === "ArrowUp"
-              ? -1
-              : 0
+    const step = arrowKeyStep(key)
     if (step === 0 || count <= 0) { return null }
     if (current < 0 || current >= count) { return step === 1 ? 0 : count - 1 }
     return (current + step + count) % count

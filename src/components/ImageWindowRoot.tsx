@@ -149,8 +149,12 @@ export function ImageWindowRoot() {
             </>
         )
     }
-    const shownSides = offered && mode === "before" ? ["old"] as const
-        : offered && mode === "after" ? ["new"] as const : ["old", "new"] as const
+    const pickShownSides = () => {
+        if (offered && mode === "before") { return ["old"] as const }
+        if (offered && mode === "after") { return ["new"] as const }
+        return ["old", "new"] as const
+    }
+    const shownSides = pickShownSides()
     const frames: ZoomFrame[] =
         offered && (mode === "diff" || mode === "slider" || mode === "blink") && before && after
             ? [

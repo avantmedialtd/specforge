@@ -445,6 +445,85 @@ export function ArchiveView({
         )
     }
 
+    const renderList = () => {
+        if (loading) {
+            return (
+                <div className="archive-status">Loading…</div>
+            )
+        }
+        if (error) {
+            return (
+                <div className="archive-status archive-status--error">
+                    {error}
+                </div>
+            )
+        }
+        if (rows.length === 0) {
+            return (
+                <EmptyState
+                    title="No archived changes"
+                    body="None of this workspace's tracked worktrees has anything in openspec/changes/archive/."
+                />
+            )
+        }
+        if (filtered.length === 0) {
+            return (
+                <div className="archive-status">
+                    No changes match “{filter}”.
+                </div>
+            )
+        }
+        return (
+            <ul className="archive-list">
+                {filtered.map((r) => (
+                    // The logical id is unique within a scope by
+                    // construction — the raw directory name is not, now
+                    // that a row can pool copies from several worktrees.
+                    <li key={r.id}>
+                        <button
+                            className="archive-row"
+                            onClick={() => {
+                                setOpenId(r.id)
+                                // PIN the copy at open time. Leaving it
+                                // null makes the reader track whatever
+                                // `copies[0]` currently is, so a live
+                                // refresh that reorders the copy set — a
+                                // sibling worktree archiving the same
+                                // change under a newer date, which sorts
+                                // first — would silently re-point the open
+                                // reader at a different worktree with no
+                                // user gesture.
+                                setActiveCopy(
+                                    r.copies[0]
+                                        ? copyKey(r.copies[0])
+                                        : null,
+                                )
+                                setActiveArtifact({ kind: "proposal" })
+                            }}
+                        >
+                            <span className="archive-date">
+                                {r.date ?? "—"}
+                            </span>
+                            <span className="archive-name">
+                                {r.title ?? r.id}
+                            </span>
+                            {r.copies.length > 1 && (
+                                <span className="archive-copy-count">
+                                    {r.copies.length} copies
+                                </span>
+                            )}
+                            <ChevronRight
+                                className="archive-row-chevron"
+                                width={14}
+                                height={14}
+                            />
+                        </button>
+                    </li>
+                ))}
+            </ul>
+        )
+    }
+
     return (
         <div className="archive-view">
             <div className="archive-header">
@@ -488,70 +567,7 @@ export function ArchiveView({
                 onChange={(e) => setFilter(e.target.value)}
             />
 
-            {loading ? (
-                <div className="archive-status">Loading…</div>
-            ) : error ? (
-                <div className="archive-status archive-status--error">
-                    {error}
-                </div>
-            ) : rows.length === 0 ? (
-                <EmptyState
-                    title="No archived changes"
-                    body="None of this workspace's tracked worktrees has anything in openspec/changes/archive/."
-                />
-            ) : filtered.length === 0 ? (
-                <div className="archive-status">
-                    No changes match “{filter}”.
-                </div>
-            ) : (
-                <ul className="archive-list">
-                    {filtered.map((r) => (
-                        // The logical id is unique within a scope by
-                        // construction — the raw directory name is not, now
-                        // that a row can pool copies from several worktrees.
-                        <li key={r.id}>
-                            <button
-                                className="archive-row"
-                                onClick={() => {
-                                    setOpenId(r.id)
-                                    // PIN the copy at open time. Leaving it
-                                    // null makes the reader track whatever
-                                    // `copies[0]` currently is, so a live
-                                    // refresh that reorders the copy set — a
-                                    // sibling worktree archiving the same
-                                    // change under a newer date, which sorts
-                                    // first — would silently re-point the open
-                                    // reader at a different worktree with no
-                                    // user gesture.
-                                    setActiveCopy(
-                                        r.copies[0]
-                                            ? copyKey(r.copies[0])
-                                            : null,
-                                    )
-                                    setActiveArtifact({ kind: "proposal" })
-                                }}
-                            >
-                                <span className="archive-date">
-                                    {r.date ?? "—"}
-                                </span>
-                                <span className="archive-name">
-                                    {r.title ?? r.id}
-                                </span>
-                                {r.copies.length > 1 && (
-                                    <span className="archive-copy-count">
-                                        {r.copies.length} copies
-                                    </span>
-                                )}
-                                <ChevronRight
-                                    className="archive-row-chevron"
-                                    width={14}
-                                    height={14}
-                                />
-                            </button>
-                        </li>
-                    ))}
-                </ul>
-            )}
+            {renderList()}
         </div>
     )
 }

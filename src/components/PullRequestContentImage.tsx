@@ -44,8 +44,12 @@ export function PullRequestContentImage({ source, alt, fallback, insideLink }: {
         } catch { return null }
     }, [outcome])
     const [undrawable, setUndrawable] = useState<string | null>(null)
-    const failed = read.state.status === "failed" ? "The image could not be read."
-        : outcome ? contentImageFailure(outcome) : null
+    let failed: string | null = null
+    if (read.state.status === "failed") {
+        failed = "The image could not be read."
+    } else if (outcome) {
+        failed = contentImageFailure(outcome)
+    }
     const retryable = read.state.status === "failed" || (outcome?.kind === "failed"
         && (outcome.reason === "transient" || outcome.reason === "deferred"))
     const retry = read.retry

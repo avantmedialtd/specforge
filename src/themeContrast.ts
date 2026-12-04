@@ -134,19 +134,19 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
     const chroma = (1 - Math.abs(2 * l - 1)) * s
     const x = chroma * (1 - Math.abs(((hue / 60) % 2) - 1))
     const m = l - chroma / 2
-    const [r, g, b] =
-        hue < 60
-            ? [chroma, x, 0]
-            : hue < 120
-              ? [x, chroma, 0]
-              : hue < 180
-                ? [0, chroma, x]
-                : hue < 240
-                  ? [0, x, chroma]
-                  : hue < 300
-                    ? [x, 0, chroma]
-                    : [chroma, 0, x]
+    const [r, g, b] = hueSector(hue, chroma, x)
     return [(r + m) * 255, (g + m) * 255, (b + m) * 255]
+}
+
+/// The channels of a hue in 0–360 before lightness is added: `chroma` and `x`
+/// placed by the hue's sixth of the wheel.
+function hueSector(hue: number, chroma: number, x: number): [number, number, number] {
+    if (hue < 60) { return [chroma, x, 0] }
+    if (hue < 120) { return [x, chroma, 0] }
+    if (hue < 180) { return [0, chroma, x] }
+    if (hue < 240) { return [0, x, chroma] }
+    if (hue < 300) { return [x, 0, chroma] }
+    return [chroma, 0, x]
 }
 
 /// Parse a CSS colour: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()` /

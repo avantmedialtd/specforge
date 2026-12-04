@@ -37,15 +37,12 @@ let createRoot: typeof import("react-dom/client").createRoot
 
 beforeAll(async () => {
     dom = installFakeDom()
-    transport = installFakeTransport((command) =>
-        command === "get_workspace_views"
-            ? views()
-            : command === "list_workspaces"
-              ? []
-              : command === "get_pull_request_links"
-                ? linksReply()
-                : null,
-    )
+    transport = installFakeTransport((command) => {
+        if (command === "get_workspace_views") { return views() }
+        if (command === "list_workspaces") { return [] }
+        if (command === "get_pull_request_links") { return linksReply() }
+        return null
+    })
     createRoot = (await import("react-dom/client")).createRoot
 })
 

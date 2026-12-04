@@ -56,10 +56,20 @@ export function PullRequestReviewSheet({
     const failed = editor.notice?.failed === true
     const operation = editor.state?.operation ?? null
     // Said only while the sheet is closed; open, the sheet says it itself.
-    const announcement = open ? null
-        : failed ? editor.notice?.text
-        : submitted && operation?.phase === "submitted" ? submittedReviewText(operation)
-        : null
+    let announcement: string | null | undefined = null
+    if (!open) {
+        if (failed) {
+            announcement = editor.notice?.text
+        } else if (submitted && operation?.phase === "submitted") {
+            announcement = submittedReviewText(operation)
+        }
+    }
+    let saveNote = ""
+    if (editor.saving) {
+        saveNote = " · Saving…"
+    } else if (failed) {
+        saveNote = " · Save needs attention"
+    }
     return <>
         <button type="button" className="pull-request-view-action pr-finish-review"
             ref={trigger} aria-haspopup="dialog" onClick={() => {
@@ -71,7 +81,7 @@ export function PullRequestReviewSheet({
                 event.currentTarget.focus({ preventScroll: true })
             }}
             title={failed ? editor.notice?.text : undefined}>
-            Finish review ({items.length}){editor.saving ? " · Saving…" : failed ? " · Save needs attention" : ""}
+            Finish review ({items.length}){saveNote}
         </button>
         {/* Mounted throughout, so a message that appears in it is announced. */}
         <span className="sr-only" role="status">{announcement}</span>
@@ -113,13 +123,19 @@ export function PullRequestReviewSheet({
                         const path = "path" in item ? item.path :
                             detail?.threads.find((thread) => thread.id === item.target)?.path ?? ""
                         const unplaced = item.kind === "unplacedInline" || item.kind === "unplacedReply"
+                        let kindLabel = "Comment"
+                        if (unplaced) {
+                            kindLabel = "Needs placement"
+                        } else if (item.kind === "placedReply") {
+                            kindLabel = "Reply"
+                        }
                         return <li key={item.id}>
                             <button type="button" className="pr-thread-jump" onClick={() => {
                                 jumpRef.current = true
                                 close()
                                 onJump({ kind: "draft", id: item.id, path })
                             }}>
-                                <span>{unplaced ? "Needs placement" : item.kind === "placedReply" ? "Reply" : "Comment"}
+                                <span>{kindLabel}
                                     {path && <> · <EscapedText text={path} /></>}</span>
                                 <span className="pr-thread-excerpt"><EscapedText text={item.body.slice(0, 180)} /></span>
                                 <span className="pr-thread-jump-label">{unplaced ? "Choose placement →" : "View in Files →"}</span>

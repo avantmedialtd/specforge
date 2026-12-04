@@ -991,8 +991,12 @@ describe("review threads render where their line is", () => {
         const stored: boolean[] = [false, false]
         const progressNow = () => progressFor(files.map((file) => {
             const hunks = file.newPath === "a.ts" ? [...stored] : [false]
-            const state = hunks.every(Boolean) ? "viewed" as const
-                : hunks.some(Boolean) ? "partlyViewed" as const : "unviewed" as const
+            let state: "viewed" | "partlyViewed" | "unviewed" = "unviewed"
+            if (hunks.every(Boolean)) {
+                state = "viewed"
+            } else if (hunks.some(Boolean)) {
+                state = "partlyViewed"
+            }
             return { ...viewedHunk(file.newPath!), state, hunks }
         }))
         const transport = installFakeTransport((command, args) => {

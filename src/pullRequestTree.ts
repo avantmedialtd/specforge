@@ -154,7 +154,7 @@ function byPlacementOrder(a: TreePullRequest, b: TreePullRequest): number {
     const right = asciiLower(b.row.repoFullName)
     return (
         PROVIDER_ORDER[a.provider] - PROVIDER_ORDER[b.provider] ||
-        (left < right ? -1 : left > right ? 1 : 0) ||
+        compareText(left, right) ||
         a.row.id - b.row.id
     )
 }
@@ -206,7 +206,8 @@ const PROVIDER_ORDER: Record<PullRequestProvider, number> = { bitbucket: 0, gith
 
 /// Code-unit order: the same on every machine, whatever its locale.
 function compareText(a: string, b: string): number {
-    return a < b ? -1 : a > b ? 1 : 0
+    if (a < b) { return -1 }
+    return a > b ? 1 : 0
 }
 
 /// A group's pull requests: BitBucket's before GitHub's, then by number. Two

@@ -1414,8 +1414,10 @@ describe("a line slot follows its side-qualified line", () => {
         const both = await mount(
             [file()],
             slotsFor({
-                "src/api.ts": (side, number) =>
-                    number === 20 ? (side === "old" ? "old context" : "new context") : undefined,
+                "src/api.ts": (side, number) => {
+                    if (number !== 20) { return undefined }
+                    return side === "old" ? "old context" : "new context"
+                },
             }),
         )
         try {
@@ -1674,8 +1676,10 @@ describe("slots stay outside the diff and its copy", () => {
         const mounted = await mount(
             [file()],
             slotsFor({
-                "src/api.ts": (side, number) =>
-                    number === 22 ? "Looks right" : side === "old" ? "old note" : undefined,
+                "src/api.ts": (side, number) => {
+                    if (number === 22) { return "Looks right" }
+                    return side === "old" ? "old note" : undefined
+                },
             }),
         )
         try {

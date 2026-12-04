@@ -48,9 +48,16 @@ const PAGE_PIXELS = 800
 /// gives. A positive `deltaY` zooms out. `deltaMode` is the event's own: 0
 /// pixels, 1 lines, 2 pages.
 export function pinchWheelFactor(deltaY: number, deltaMode: number): number {
-    const unit = deltaMode === 1 ? LINE_PIXELS : deltaMode === 2 ? PAGE_PIXELS : 1
+    const unit = wheelUnit(deltaMode)
     const pixels = Math.max(-PINCH_STEP_PIXELS, Math.min(PINCH_STEP_PIXELS, deltaY * unit))
     return Number.isFinite(pixels) ? Math.exp(-pixels * PINCH_SENSITIVITY) : 1
+}
+
+/// The pixels one unit of a wheel event's `deltaMode` stands for.
+function wheelUnit(deltaMode: number): number {
+    if (deltaMode === 1) { return LINE_PIXELS }
+    if (deltaMode === 2) { return PAGE_PIXELS }
+    return 1
 }
 
 /// What a zoom key asks for, as Preview binds them: zoom in, zoom out,
