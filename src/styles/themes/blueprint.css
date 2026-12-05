@@ -215,10 +215,10 @@
     --hl-type: #d7a6ff;
     --hl-comment-on-tint: #a7b6cc;
 
-    --diff-added-bg: #10292c;
-    --diff-removed-bg: #2b1b28;
-    --diff-added-num-bg: #2c5446;
-    --diff-removed-num-bg: #612a32;
+    --diff-added-bg: #0a1b1d;
+    --diff-removed-bg: #1c121a;
+    --diff-added-num-bg: #203c32;
+    --diff-removed-num-bg: #461e24;
     --diff-filler-bg: #0d1828;
     --diff-image-check-a: #152846;
     --diff-image-check-b: #1b3254;

@@ -302,10 +302,10 @@
        follows --ok-strong. The line tints are near-black steps of the same hues,
        and the line-number gutter takes a brighter step of each.
        --warn reads on the removal count here. */
-    --diff-added-bg: #10271d;
-    --diff-removed-bg: #2d171b;
-    --diff-added-num-bg: #1c5140;
-    --diff-removed-num-bg: #5c272c;
+    --diff-added-bg: #0a1913;
+    --diff-removed-bg: #1d0f12;
+    --diff-added-num-bg: #143a2e;
+    --diff-removed-num-bg: #421c20;
     --diff-filler-bg: #1a1f27;
     --diff-removed-ink: var(--warn);
     --diff-image-check-a: #1b212b;

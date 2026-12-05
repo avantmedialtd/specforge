@@ -294,10 +294,10 @@
         --hl-type: #f0a6c8;
         --hl-comment-on-tint: #aea79c;
 
-        --diff-added-bg: #1a261f;
-        --diff-removed-bg: #2c1e1b;
-        --diff-added-num-bg: #304e3e;
-        --diff-removed-num-bg: #5c2a25;
+        --diff-added-bg: #111914;
+        --diff-removed-bg: #1d1412;
+        --diff-added-num-bg: #23382d;
+        --diff-removed-num-bg: #421e1b;
         --diff-filler-bg: #1f1d1b;
         --diff-image-check-a: #262421;
         --diff-image-check-b: #302d29;
@@ -3014,7 +3014,7 @@ body[data-doc-width="full"] {
 
 .hljs-comment,
 .hljs-quote {
-    color: var(--hl-comment);
+    color: color-mix(in srgb, var(--hl-comment), white var(--diff-ink-lift, 0%));
     font-style: italic;
 }
 
@@ -3029,29 +3029,29 @@ body[data-doc-width="full"] {
 .hljs-literal,
 .hljs-section,
 .hljs-link {
-    color: var(--hl-keyword);
+    color: color-mix(in srgb, var(--hl-keyword), white var(--diff-ink-lift, 0%));
 }
 
 .hljs-string,
 .hljs-attr {
-    color: var(--hl-string);
+    color: color-mix(in srgb, var(--hl-string), white var(--diff-ink-lift, 0%));
 }
 
 .hljs-number,
 .hljs-meta {
-    color: var(--hl-number);
+    color: color-mix(in srgb, var(--hl-number), white var(--diff-ink-lift, 0%));
 }
 
 .hljs-title,
 .hljs-name,
 .hljs-function {
-    color: var(--hl-title);
+    color: color-mix(in srgb, var(--hl-title), white var(--diff-ink-lift, 0%));
 }
 
 .hljs-built_in,
 .hljs-type,
 .hljs-class .hljs-title {
-    color: var(--hl-type);
+    color: color-mix(in srgb, var(--hl-type), white var(--diff-ink-lift, 0%));
 }
 
 /* The same palette on the diff view's lines (visual-identity: *Syntax
@@ -3067,7 +3067,7 @@ body[data-doc-width="full"] {
 .diff-line--added .hljs-quote,
 .diff-line--removed .hljs-comment,
 .diff-line--removed .hljs-quote {
-    color: var(--hl-comment-on-tint);
+    color: color-mix(in srgb, var(--hl-comment-on-tint), white var(--diff-ink-lift, 0%));
 }
 
 /* =====================================================================
@@ -5536,6 +5536,12 @@ body[data-surface="image"] #root {
 .diff-num.diff-line--removed {
     background: var(--diff-removed-num-bg);
     color: var(--text);
+}
+
+/* Lift only source ink; markers, controls and document code keep their palette. */
+[data-scheme="dark"] .diff-text {
+    --diff-ink-lift: 24%;
+    color: color-mix(in srgb, var(--text), white var(--diff-ink-lift));
 }
 
 /* Tabs render at one width, in both layouts. */
