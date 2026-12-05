@@ -4583,7 +4583,7 @@ body[data-platform="mac"] .split-pane-far {
        cannot express (design D5). */
     --diff-navigator-width: 280px;
     --diff-navigator-gap: var(--space-4);
-    --diff-code-size: var(--text-xs);
+    --diff-code-size: var(--text-sm);
     /* The height every control in the toolbar shares. */
     --diff-control-height: 28px;
 }

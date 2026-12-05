@@ -182,13 +182,13 @@
        amber number, red-orange type) so the two read as one palette at
        different weights. */
     --hl-keyword: #6d28d9;
-    --hl-string: #15803d;
-    --hl-number: #b45309;
-    --hl-type: #c2410c;
-    --hl-title: var(--accent);
+    --hl-string: #166534;
+    --hl-number: #8a4b08;
+    --hl-type: #a8330b;
+    --hl-title: var(--accent-hover);
     --hl-comment: var(--text-faint);
     /* Comments on the diff's added and removed tints, a step darker. */
-    --hl-comment-on-tint: #5f6a77;
+    --hl-comment-on-tint: #525c68;
 
     /* ---- Diff view line backgrounds ----
        Context lines sit on the code well's own --surface. Added and removed
@@ -287,12 +287,14 @@
     --accent-rule: rgba(124, 140, 255, 0.7);
     --accent-line: rgba(124, 140, 255, 0.3);
 
-    /* The palette's original dark hexes, measured on the dark code well. */
-    --hl-keyword: #c98ce0;
-    --hl-string: #6cc77a;
-    --hl-number: #e0a85c;
-    --hl-type: #e07a5f;
-    --hl-comment-on-tint: #8d98aa;
+    /* The palette's original dark hues, lifted so each holds 6:1 or more on
+       the diff's added and removed tints as well as on the code well. */
+    --hl-keyword: #d9a8ec;
+    --hl-string: #86d993;
+    --hl-number: #ebb96f;
+    --hl-type: #f29a82;
+    --hl-title: #a3afff;
+    --hl-comment-on-tint: #a9b3c3;
 
     /* Diff view: --diff-context-bg follows --surface and --diff-added-ink
        follows --ok-strong. The tints are darker steps of the same hues.
