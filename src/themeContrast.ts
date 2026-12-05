@@ -304,6 +304,13 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
                 why: "code on a diff tint",
             })),
     ),
+    // A changed line's numbers, on the gutter's stronger tint.
+    ...["--diff-added-num-bg", "--diff-removed-num-bg"].map((bg) => ({
+        fg: "--text",
+        bg,
+        floor: TEXT_FLOOR,
+        why: "a line number on a changed line",
+    })),
     // A workspace-tinted branch chip's ink.
     ...["indigo", "blue", "teal", "green", "amber", "orange", "rose", "purple"].map((hue) => ({
         fg: `--ws-text-${hue}`,

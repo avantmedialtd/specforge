@@ -198,6 +198,8 @@
     --diff-context-bg: var(--surface);
     --diff-added-bg: #e8f7ef;
     --diff-removed-bg: #fef1f1;
+    --diff-added-num-bg: #c4e3d7;
+    --diff-removed-num-bg: #f3cfcf;
     --diff-filler-bg: #eef1f5;
     /* A file's counts: additions in --ok-strong, removals in a red that
        reads on --surface and --surface-2, which --warn does not. */
@@ -287,20 +289,23 @@
     --accent-rule: rgba(124, 140, 255, 0.7);
     --accent-line: rgba(124, 140, 255, 0.3);
 
-    /* The palette's original dark hues, lifted so each holds 6:1 or more on
-       the diff's added and removed tints as well as on the code well. */
-    --hl-keyword: #d9a8ec;
-    --hl-string: #86d993;
-    --hl-number: #ebb96f;
-    --hl-type: #f29a82;
-    --hl-title: #a3afff;
-    --hl-comment-on-tint: #a9b3c3;
+    /* The palette's original dark hues, lifted to pale steps so code reads
+       sharply on the diff's dark added and removed tints and on the code well. */
+    --hl-keyword: #e2bcf2;
+    --hl-string: #a3e8ae;
+    --hl-number: #f3cc8f;
+    --hl-type: #f8b3a0;
+    --hl-title: #bcc5ff;
+    --hl-comment-on-tint: #b9c2d0;
 
     /* Diff view: --diff-context-bg follows --surface and --diff-added-ink
-       follows --ok-strong. The tints are darker steps of the same hues.
+       follows --ok-strong. The line tints are near-black steps of the same hues,
+       and the line-number gutter takes a brighter step of each.
        --warn reads on the removal count here. */
-    --diff-added-bg: #16302a;
-    --diff-removed-bg: #362227;
+    --diff-added-bg: #10271d;
+    --diff-removed-bg: #2d171b;
+    --diff-added-num-bg: #1c5140;
+    --diff-removed-num-bg: #5c272c;
     --diff-filler-bg: #1a1f27;
     --diff-removed-ink: var(--warn);
     --diff-image-check-a: #1b212b;
