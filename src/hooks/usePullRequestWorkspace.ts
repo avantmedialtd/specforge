@@ -57,15 +57,15 @@ export function usePullRequestWorkspace(
         }
     }, [root])
 
-    const choose = useCallback((next: WorkspaceTab) => {
+    const choose = useCallback((next: WorkspaceTab, navigation: "tab" | "jump" = "tab") => {
         capture()
-        pendingRestore.current = null
+        pendingRestore.current = navigation === "tab" && next === "files" && !filesMounted ? initial.place : null
         resumed.current = null
         presentation.current = { ...presentation.current, tab: next }
         writeWorkspace(latest.current.key, presentation.current)
         if (next === "files") { setFilesMounted(true) }
         setTab(next)
-    }, [capture])
+    }, [capture, filesMounted, initial.place])
 
     useLayoutEffect(() => {
         const port = workspaceScrollPort(root.current)

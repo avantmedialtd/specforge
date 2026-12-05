@@ -361,7 +361,7 @@ export function PullRequestView({
     }, [sectionJump, workspace.tab])
     const jumpThread = (thread: ReviewThread) => {
         lastThread.current = thread.id
-        workspace.choose("files")
+        workspace.choose("files", "jump")
         setJumpNotice(null)
         setJump({ kind: "thread", id: thread.id, path: thread.path })
     }
@@ -369,8 +369,8 @@ export function PullRequestView({
     const jumpFinished = useCallback((found: boolean) => {
         setJump(null)
         if (!found) {
-            setJumpNotice("This review item is no longer available. Check the review threads in Overview.")
-            chooseTab("overview")
+            setJumpNotice("This review item is no longer available. Check the review threads in Discussion.")
+            chooseTab("discussion")
             setSectionJump("pr-thread-index")
         }
     }, [chooseTab])
@@ -465,6 +465,12 @@ export function PullRequestView({
     }
     const unresolvedCount = detail
         ? detail.threads.filter((thread) => !thread.resolved).length : headed.unresolvedThreads
+    const tabLabels = { overview: "Overview", discussion: "Discussion", files: "Files" }
+    const tabDescriptions = {
+        discussion: unresolvedCount > 0 ? `Discussion; ${unresolvedCount} unresolved ${unresolvedCount === 1 ? "thread" : "threads"}` : undefined,
+        files: fileTab ? `Files; ${fileTab.label}` : undefined,
+        overview: undefined,
+    }
     const goNextThread = () => {
         const thread = detail?.threads.find((item) => item.id === nextThread)
         if (thread) { jumpThread(thread) }
@@ -492,7 +498,7 @@ export function PullRequestView({
                     <IdentityTrailing>
                         <PullRequestReviewSheet reference={reference} detail={detail}
                             progress={progress} onJump={(target) => {
-                                workspace.choose("files")
+                                workspace.choose("files", "jump")
                                 setJumpNotice(null)
                                 setJump(target)
                             }} />
@@ -552,13 +558,6 @@ export function PullRequestView({
                         <span className="pr-status-label">Reviews</span>
                         <span>{reviewCellTitle(headed.review)}</span>
                     </button>
-                    <button type="button" className="pr-status-item" onClick={() => {
-                        setThreadFilter("unresolved")
-                        goSection("pr-thread-index")
-                    }}>
-                        <span className="pr-status-label">Threads</span>
-                        <span>{unresolvedCount} unresolved</span>
-                    </button>
                     {reviewed && (
                         <span className="pull-request-view-progress">
                             {reviewed.viewed}
@@ -592,7 +591,7 @@ export function PullRequestView({
                             type="button"
                             aria-selected={workspace.tab === tab}
                             aria-controls={`pr-panel-${tab}`}
-                            aria-label={tab === "files" && fileTab ? `Files; ${fileTab.label}` : undefined}
+                            aria-label={tabDescriptions[tab]}
                             title={tab === "files" ? fileTab?.label : undefined}
                             tabIndex={workspace.tab === tab ? 0 : -1}
                             onPointerDown={(event) => {
@@ -616,7 +615,10 @@ export function PullRequestView({
                                     ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus({ preventScroll: true })
                             }}
                         >
-                            {tab === "overview" ? "Overview" : "Files"}
+                            {tabLabels[tab]}
+                            {tab === "discussion" && unresolvedCount > 0 && (
+                                <span className="pr-workspace-tab-count">{unresolvedCount}</span>
+                            )}
                             {detail && tab === "files" && (
                                 <span className="pr-workspace-tab-count">
                                     {detail.files.length + detail.unlistedFiles}
@@ -701,6 +703,12 @@ export function PullRequestView({
                             </section>
                             <PullRequestStateActions listed={row !== null && !detail.noLongerListed} />
                         </aside>
+                    </div>
+                    </div>
+                    </PullRequestLoadingScope>
+                    <PullRequestLoadingScope visible={workspace.tab === "discussion"}>
+                    <div id="pr-panel-discussion" role="tabpanel" aria-labelledby="pr-tab-discussion"
+                        hidden={workspace.tab !== "discussion"} className="pull-request-view-body">
                         <PullRequestDiscussion threads={detail.threads} reference={reference} filter={threadFilter}
                             onFilter={setThreadFilter} onJump={jumpThread}>
                         <section className="pull-request-view-section">
@@ -720,7 +728,6 @@ export function PullRequestView({
                             </ol>
                         </section>
                         </PullRequestDiscussion>
-                    </div>
                     </div>
                     </PullRequestLoadingScope>
                     <PullRequestLoadingScope visible={workspace.tab === "files"}>
