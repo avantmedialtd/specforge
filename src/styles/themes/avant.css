@@ -159,6 +159,8 @@
     --diff-context-bg: var(--surface);
     --diff-added-bg: #e0f5ea;
     --diff-removed-bg: #fbe6e1;
+    --diff-added-num-bg: #bcddcd;
+    --diff-removed-num-bg: #e5c4bd;
     --diff-filler-bg: #efefef;
     --diff-added-ink: var(--ok-strong);
     --diff-removed-ink: var(--warn);
@@ -238,8 +240,10 @@
     --hl-type: #8fa8ff;
     --hl-comment-on-tint: #b0b0b0;
 
-    --diff-added-bg: #0c2a1c;
-    --diff-removed-bg: #331813;
+    --diff-added-bg: #0e2118;
+    --diff-removed-bg: #271612;
+    --diff-added-num-bg: #0a5532;
+    --diff-removed-num-bg: #5c2f26;
     --diff-filler-bg: #151515;
     --diff-image-check-a: #1a1a1a;
     --diff-image-check-b: #262626;
