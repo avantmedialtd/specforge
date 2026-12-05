@@ -5,7 +5,7 @@ import type {
 import { fileKey, type NavigatorReviewBadge } from "./diffFiles"
 import { progressWords, referenceKey, splitThreads } from "./pullRequestView"
 
-export const WORKSPACE_TABS = ["overview", "files"] as const
+export const WORKSPACE_TABS = ["overview", "discussion", "files"] as const
 export type WorkspaceTab = (typeof WORKSPACE_TABS)[number]
 export type WorkspaceSurface = "main" | "detached"
 export interface ReviewJump {
@@ -40,13 +40,10 @@ function storage(): StorageLike | null {
     }
 }
 
-/** A stored record as a presentation, or null when it is not one. Discussion
- * was a tab of its own before Overview absorbed it: a record saved there
- * reopens at Overview, keeping its file place. */
 function storedPresentation(value: unknown): WorkspacePresentation | null {
     if (!value || typeof value !== "object") { return null }
     const item = value as { tab?: unknown; place?: Partial<WorkspacePlace> | null }
-    const tab = item.tab === "discussion" ? "overview" : WORKSPACE_TABS.find((known) => known === item.tab)
+    const tab = WORKSPACE_TABS.find((known) => known === item.tab)
     if (!tab) { return null }
     const place = item.place
     if (place === null) { return { tab, place: null } }

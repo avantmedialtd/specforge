@@ -7175,7 +7175,7 @@ body[data-surface="image"] #root {
 }
 
 /* On a wide pane, reviews and checks sit in a side column beside the
-   description, the conversation and the thread index, pinned below the tab
+   description, pinned below the tab
    bar while the main column scrolls. Below that width the sections keep
    their one-column order. The frame is the container, so the threshold is
    the pane's width and never the window's. */
@@ -7199,7 +7199,7 @@ body[data-surface="image"] #root {
 
     .pull-request-view-body > .pr-overview-side {
         grid-column: 2;
-        grid-row: 1 / span 6;
+        grid-row: 1;
         position: sticky;
         top: calc(var(--diff-sticky-top, 0px) + var(--space-2));
         max-height: calc(100vh - var(--diff-sticky-top, 0px) - var(--space-6));

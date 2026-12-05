@@ -830,6 +830,72 @@ describe("review threads render where their line is", () => {
         g.localStorage = { getItem: () => null, setItem: () => {} }
     })
 
+    test("Discussion counts thread roots and drops the badge when the final thread is resolved", async () => {
+        const conversation = [{ review: null, comment: comment("general") }]
+        const open = thread("open", { comments: [comment("root"), comment("reply")] })
+        let detail = { ...detailWith([open]), conversation }
+        const transport = installFakeTransport(command => {
+            if (command === "get_pull_request_detail") { return { kind: "detail", detail } }
+            return null
+        })
+        const container = dom.document.createElement("div")
+        const root = createRoot(container as unknown as Element)
+        try {
+            await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
+                views={[]} links={null} pane={PANE} />))
+            await settle()
+            const tab = container.findAll("button").find(button => button.getAttribute("id") === "pr-tab-discussion")!
+            expect(tab.getAttribute("aria-label")).toBe("Discussion; 1 unresolved thread")
+            const refresh = container.findAll("button").find(button => button.getAttribute("aria-label") === "Refresh")!
+            detail = { ...detail, threads: [{ ...open, resolved: true }] }
+            await press(refresh)
+            await settle()
+            expect(tab.textContent).toBe("Discussion")
+            expect(tab.getAttribute("aria-label")).toBeNull()
+            expect(container.textContent).toContain("Body of general")
+        } finally {
+            await act(async () => root.unmount())
+            transport.uninstall()
+        }
+    })
+
+    test("status jumps open Overview and a vanished thread returns to Discussion", async () => {
+        let detail = detailWith([thread("target")])
+        const transport = installFakeTransport(command => command === "get_pull_request_detail" ? { kind: "detail", detail } : null)
+        const frames = new Set<FrameRequestCallback>()
+        const savedFrame = g.requestAnimationFrame
+        const savedCancel = g.cancelAnimationFrame
+        g.requestAnimationFrame = (frame: FrameRequestCallback) => { frames.add(frame); return frame }
+        g.cancelAnimationFrame = (frame: FrameRequestCallback) => frames.delete(frame)
+        const container = dom.document.createElement("div")
+        const root = createRoot(container as unknown as Element)
+        const tab = (name: string) => container.findAll("button").find(button => button.getAttribute("id") === `pr-tab-${name}`)!
+        try {
+            await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
+                views={[]} links={null} pane={PANE} />))
+            await settle()
+            for (const status of byClass(container, "pr-status-item")) {
+                await press(tab("discussion"))
+                await press(status)
+                expect(tab("overview").getAttribute("aria-selected")).toBe("true")
+            }
+            await press(tab("discussion"))
+            await press(byClass(container, "pr-thread-jump")[0])
+            expect(tab("files").getAttribute("aria-selected")).toBe("true")
+            detail = detailWith([])
+            await press(container.findAll("button").find(button => button.getAttribute("aria-label") === "Refresh")!)
+            await settle()
+            await act(async () => { for (const frame of Array.from(frames)) { frame(0) } })
+            expect(tab("discussion").getAttribute("aria-selected")).toBe("true")
+            expect(container.textContent).toContain("Check the review threads in Discussion.")
+        } finally {
+            await act(async () => root.unmount())
+            g.requestAnimationFrame = savedFrame
+            g.cancelAnimationFrame = savedCancel
+            transport.uninstall()
+        }
+    })
+
     test("Previous and Next show one file and skip viewed and skipped files in both directions", async () => {
         const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"].map(path => changedFile(path))
         const detail = detailWith([], files)

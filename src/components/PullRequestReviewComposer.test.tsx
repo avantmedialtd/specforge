@@ -1000,14 +1000,16 @@ describe("the composer in each presentation", () => {
             expect(tabs[1]!.getAttribute("aria-selected")).toBe("true")
             const panels = allElements(container).filter((element) => element.getAttribute("role") === "tabpanel")
             expect(panels.find((panel) => panel.getAttribute("id") === "pr-panel-overview")!.hasAttribute("hidden")).toBe(true)
-            expect(panels.find((panel) => panel.getAttribute("id") === "pr-panel-files")!.hasAttribute("hidden")).toBe(false)
-            // Conversation and the thread index live in Overview: two tabs, one
-            // panel each, and going back reads nothing.
-            expect(tabs.map((tab) => tab.textContent)).toEqual(["Overview", expect.stringContaining("Files")])
-            expect(panels).toHaveLength(2)
+            expect(panels.find((panel) => panel.getAttribute("id") === "pr-panel-files")!.hasAttribute("hidden")).toBe(true)
+            expect(tabs.map((tab) => tab.textContent)).toEqual(["Overview", "Discussion", expect.stringContaining("Files")])
             const overview = panels.find((panel) => panel.getAttribute("id") === "pr-panel-overview")!
-            expect(overview.textContent).toContain("Conversation")
-            expect(overview.textContent).toContain("Review threads")
+            const discussion = panels.find((panel) => panel.getAttribute("id") === "pr-panel-discussion")!
+            expect(discussion.hasAttribute("hidden")).toBe(false)
+            expect(discussion.textContent).toContain("Conversation")
+            expect(discussion.textContent).toContain("Review threads")
+            expect(overview.textContent).not.toContain("Conversation")
+            await fire(tabs[2]!, "onClick", {})
+            expect(discussion.hasAttribute("hidden")).toBe(true)
             await fire(tabs[0]!, "onClick", {})
             expect(tabs[0]!.getAttribute("aria-selected")).toBe("true")
             expect(overview.hasAttribute("hidden")).toBe(false)

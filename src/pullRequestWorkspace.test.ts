@@ -78,18 +78,20 @@ describe("workspace presentation records", () => {
         expect(readWorkspace("bounded-2", storage).tab).toBe("overview")
         expect(readWorkspace("bounded-1", storage)).toEqual({ tab: "files", place })
     })
-    test("a record saved on the former Discussion tab reopens at Overview with its place", () => {
+    test("saved Discussion and Overview selections retain their file place", () => {
         const place = { path: "src/a.ts", offset: 42, head: "h", base: "b" }
         const storage = store()
         storage.setItem("specforge.prWorkspace.v1", JSON.stringify([
+            ["summary", { tab: "overview", place }],
             ["old", { tab: "discussion", place }],
             ["bare", { tab: "discussion", place: null }],
             ["torn", { tab: "discussion", place: { path: "src/a.ts" } }],
         ]))
-        expect(readWorkspace("old", storage)).toEqual({ tab: "overview", place })
-        expect(readWorkspace("bare", storage)).toEqual({ tab: "overview", place: null })
+        expect(readWorkspace("summary", storage)).toEqual({ tab: "overview", place })
+        expect(readWorkspace("old", storage)).toEqual({ tab: "discussion", place })
+        expect(readWorkspace("bare", storage)).toEqual({ tab: "discussion", place: null })
         expect(readWorkspace("torn", storage)).toEqual({ tab: "overview", place: null })
-        expect(WORKSPACE_TABS).toEqual(["overview", "files"])
+        expect(WORKSPACE_TABS).toEqual(["overview", "discussion", "files"])
     })
     test("storage failure retains in-memory presentation", () => {
         const blocked = { getItem() { throw Error("blocked") }, setItem() { throw Error("blocked") } }
