@@ -17,7 +17,7 @@ The **pull-request view** SHALL render one pull request from the detail the appl
 
 - **a header** naming the pull request by its number, title and repository, with its head and base branch names, and carrying the signals its row shows in the workspace tree (see the *GitHub Pull Requests in the Workspace Tree* requirement in the `github-pull-requests` capability and the *BitBucket Pull Requests in the Workspace Tree* requirement in the `bitbucket-pull-requests` capability), expressed as readable actionable summaries under the *Actionable PR Status* requirement in the `pr-review-workspace` capability;
 - **the description**, rendered as untrusted content (see *Pull-Request Content Is Untrusted*), in Overview;
-- **the conversation**, in Overview below the checks: the pull request's own comments and every submitted review summary that has a body, as one list in submission order. A review without a body SHALL add no entry. A comment or review that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason;
+- **the conversation**, in Discussion before the review thread index: the pull request's own comments and every submitted review summary that has a body, as one list in submission order. A review without a body SHALL add no entry. A comment or review that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason;
 - **the checks**, in Overview, each listed by its name and its state, with a link out to its page when its provider gives one. On either host a check SHALL offer a link only for an absolute `http` or `https` URL with a host; a check whose URL is anything else SHALL show no link. The link SHALL open as a link in pull-request content does (see *Desktop Link Opener*): in the desktop application only through `open_pull_request_link`, and in the browser skin in a new opener-isolated tab;
 - **the changed files**, in Files (see *Changed Files in the Pull-Request View*).
 
@@ -47,7 +47,7 @@ The working views, counts and resumption SHALL follow the *PR Working Views and 
 #### Scenario: The conversation follows submission order
 
 - **WHEN** a pull request has a comment posted at 10:00, a review submitted at 10:05 with the body "Looks close", and a comment posted at 10:10
-- **THEN** the conversation in Overview lists the first comment, the review summary and the second comment, in that order
+- **THEN** the conversation in Discussion lists the first comment, the review summary and the second comment, in that order
 
 #### Scenario: A review without a body adds nothing to the conversation
 
