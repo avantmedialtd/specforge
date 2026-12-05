@@ -1471,3 +1471,13 @@ In unified layout a line slot SHALL be as wide as the section's visible width, n
 - **WHEN** a thread renders beneath line 1 of a file whose lines run past a 390px-wide screen
 - **THEN** its heading, Show conversation and its comments wrap within the visible width of the section
 - **AND** scrolling the lines sideways leaves the thread in place
+
+### Requirement: Dark Diff Contrast
+
+In the dark scheme the diff SHALL use deep green and red row tints, stronger corresponding gutter tints, and brighter source ink than the theme's ordinary code palette.
+
+#### Scenario: Reading changed source in either layout
+
+- **WHEN** the reader views additions and removals in a dark unified or side-by-side diff
+- **THEN** the source and its syntax colours, including comments, appear bright against their tinted rows
+- **AND** the line-number gutters and change markers distinguish the sides.

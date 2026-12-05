@@ -222,10 +222,10 @@
     --hl-type: #f0a6c8;
     --hl-comment-on-tint: #aea79c;
 
-    --diff-added-bg: #1a261f;
-    --diff-removed-bg: #2c1e1b;
-    --diff-added-num-bg: #304e3e;
-    --diff-removed-num-bg: #5c2a25;
+    --diff-added-bg: #111914;
+    --diff-removed-bg: #1d1412;
+    --diff-added-num-bg: #23382d;
+    --diff-removed-num-bg: #421e1b;
     --diff-filler-bg: #1f1d1b;
     --diff-image-check-a: #262421;
     --diff-image-check-b: #302d29;
