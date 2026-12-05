@@ -4618,6 +4618,10 @@ body[data-platform="mac"] .split-pane-far {
     --diff-control-height: 28px;
 }
 
+[data-scheme="dark"] .diff-view {
+    --diff-code-size: var(--text-base);
+}
+
 /* What the script measures: a hundred `ch` of the code font, and the
    navigator with its gap. Laid out but never painted, and clipped to nothing
    so neither can widen the scroll port. */
@@ -5540,8 +5544,9 @@ body[data-surface="image"] #root {
 
 /* Lift only source ink; markers, controls and document code keep their palette. */
 [data-scheme="dark"] .diff-text {
-    --diff-ink-lift: 24%;
-    color: color-mix(in srgb, var(--text), white var(--diff-ink-lift));
+    --diff-ink-lift: 4%;
+    color: color-mix(in srgb, var(--text) 45%, var(--text-muted));
+    font-weight: 600;
 }
 
 /* Tabs render at one width, in both layouts. */
@@ -5654,8 +5659,15 @@ body[data-surface="image"] #root {
 /* The sideways scroller holds the lines alone, as `.diff-block` did; the
    sticky header is outside it. Never a vertical scroller of its own. */
 .diff-unified {
+    --diff-number-columns: 2;
+    --diff-number-width: calc(var(--diff-num-ch, 3) * 1ch + 2 * var(--space-2));
+    --diff-code-inset: calc(var(--diff-number-columns) * var(--diff-number-width) + 2ch + var(--diff-action-room, 0px));
     overflow-x: auto;
     overflow-y: hidden;
+}
+
+.diff-unified[data-single-side] {
+    --diff-number-columns: 1;
 }
 
 /* As wide as the longest line and never narrower than the section, so every
@@ -5678,7 +5690,7 @@ body[data-surface="image"] #root {
 /* The gutter beside the code, which holds a row's line action. It widens by
    `--diff-action-room` where line actions show at rest (see the hover-less
    block), on every row, so the code column stays aligned. */
-.diff-unified .diff-num + .diff-num {
+.diff-unified .diff-num:has(+ .diff-code) {
     padding-right: calc(var(--space-2) + var(--diff-action-room, 0px));
 }
 
@@ -5693,10 +5705,10 @@ body[data-surface="image"] #root {
     white-space: pre;
 }
 
-/* The heading starts where the code does: past both gutters, any room made
+/* The heading starts where the code does: past the gutter, any room made
    for a line action, and the marker. */
 .diff-unified .diff-hunk {
-    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2) + var(--diff-action-room, 0px));
+    padding-left: var(--diff-code-inset);
 }
 
 /* ---- Side by side: one grid per file, two fixed and equal halves ------- */
@@ -5779,7 +5791,7 @@ body[data-surface="image"] #root {
 }
 
 .diff-unified .diff-hunk-end {
-    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2) + var(--diff-action-room, 0px));
+    padding-left: var(--diff-code-inset);
 }
 
 /* ---- Line slots (`diff-view`: *Provider-Neutral Diff Line Slots*) -------- */
@@ -5832,7 +5844,7 @@ body[data-surface="image"] #root {
     width: 100%;
     width: calc(100cqw - 2 * var(--border-width));
     border-top: var(--border-width) solid var(--border);
-    padding-left: calc((var(--diff-num-ch, 3) * 2 + 2) * 1ch + 4 * var(--space-2) + var(--diff-action-room, 0px));
+    padding-left: var(--diff-code-inset);
 }
 
 @container diff-view (min-width: 720px) {

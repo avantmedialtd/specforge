@@ -298,14 +298,12 @@
     --hl-title: #bcc5ff;
     --hl-comment-on-tint: #b9c2d0;
 
-    /* Diff view: --diff-context-bg follows --surface and --diff-added-ink
-       follows --ok-strong. The line tints are near-black steps of the same hues,
-       and the line-number gutter takes a brighter step of each.
-       --warn reads on the removal count here. */
-    --diff-added-bg: #0a1913;
-    --diff-removed-bg: #1d0f12;
-    --diff-added-num-bg: #143a2e;
-    --diff-removed-num-bg: #421c20;
+    /* Keep long runs of changed code on a quieter tint than the gutter. */
+    --diff-context-bg: #0f0f23;
+    --diff-added-bg: #0b1b1c;
+    --diff-removed-bg: #1f0f1b;
+    --diff-added-num-bg: #152e2d;
+    --diff-removed-num-bg: #331929;
     --diff-filler-bg: #1a1f27;
     --diff-removed-ink: var(--warn);
     --diff-image-check-a: #1b212b;
@@ -319,4 +317,46 @@
     --ws-text-orange: hsl(22  85% 46%);
     --ws-text-rose:   hsl(350 75% 59%);
     --ws-text-purple: hsl(280 60% 61%);
+}
+
+[data-theme="mycelium"][data-scheme="dark"] .diff-view {
+    --diff-code-size: 16px;
+}
+
+[data-theme="mycelium"][data-scheme="dark"] .diff-text {
+    --diff-ink-lift: 0%;
+    --hl-keyword: #c084fc;
+    --hl-string: #34d399;
+    --hl-number: #fbbf24;
+    --hl-title: #818cf8;
+    --hl-type: #22d3ee;
+    --diff-function: #6366f1;
+    --diff-property: #93c5fd;
+    --diff-source: #d1d5db;
+    /* Lift VS Code's comment grey enough to read on both diff tints. */
+    --hl-comment: #8993a2;
+    --hl-comment-on-tint: var(--hl-comment);
+    color: var(--diff-source);
+    font-weight: 400;
+}
+
+[data-theme="mycelium"][data-scheme="dark"] .diff-text :is(.hljs-attr, .hljs-attribute, .hljs-property) {
+    color: var(--diff-property);
+}
+
+[data-theme="mycelium"][data-scheme="dark"] .diff-text :is(.hljs-title.class_, .hljs-regexp) {
+    color: var(--hl-type);
+}
+
+[data-theme="mycelium"][data-scheme="dark"] .diff-text .hljs-title.function_ {
+    color: var(--diff-function);
+}
+
+[data-theme="mycelium"][data-scheme="dark"] .diff-text .hljs-literal {
+    color: var(--hl-number);
+    font-style: italic;
+}
+
+[data-theme="mycelium"][data-scheme="dark"] .diff-view .diff-num {
+    color: var(--text-muted);
 }

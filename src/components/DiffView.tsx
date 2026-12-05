@@ -2743,8 +2743,10 @@ function UnifiedHunks({
     language: string | null
     folds: HunkFolds
 }) {
+    const only = oneColumnSide(hunks)
+    const gutterSide = only ?? "new"
     return (
-        <div className="diff-unified">
+        <div className="diff-unified" data-single-side={only ?? undefined}>
             <div className="diff-unified-lines">
                 {hunks.map((hunk, h) => {
                     const folded = folds.folded(h)
@@ -2774,9 +2776,11 @@ function UnifiedHunks({
                                             data-old-line={identity.old ?? undefined}
                                             data-new-line={identity.new ?? undefined}
                                         >
-                                            <span className="diff-num" data-copy="skip">
-                                                {lineNumber("old", identity.old, line.kind)}
-                                            </span>
+                                            {only === null && (
+                                                <span className="diff-num" data-copy="skip">
+                                                    {lineNumber("old", identity.old, line.kind)}
+                                                </span>
+                                            )}
                                             <span
                                                 className={
                                                     action === null
@@ -2785,7 +2789,7 @@ function UnifiedHunks({
                                                 }
                                                 data-copy="skip"
                                             >
-                                                {lineNumber("new", identity.new, line.kind)}
+                                                {lineNumber(gutterSide, identity[gutterSide], line.kind)}
                                                 {action}
                                             </span>
                                             <span
