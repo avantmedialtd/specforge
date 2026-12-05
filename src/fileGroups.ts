@@ -1,7 +1,7 @@
 /// How the Settings view edits the review file groups (`pull-request-viewer`:
 /// *Review File Groups*): per repository, one name field per group, a pattern list under it
-/// edited as the skip patterns are (`skipPatterns.ts`), and an empty field
-/// that adds a group. Every commit and removal stores the whole list. Whether
+/// edited as the skip patterns are (`skipPatterns.ts`), controls that move a
+/// group up or down its list, and an empty field that adds a group. Every commit and removal stores the whole list. Whether
 /// a list is accepted is the service's to say, never this module's: names and
 /// patterns are validated and matched in Rust alone. Kept pure for the reason
 /// `settingsFields.ts` gives.
@@ -70,6 +70,32 @@ export function withGroupName(
 /// `groups` without the group at `index`.
 export function withoutGroup(groups: readonly ReviewFileGroup[], index: number): ReviewFileGroup[] {
     return groups.filter((_, at) => at !== index)
+}
+
+/// `groups` with the group at `index` moved one place up the list, or one
+/// down: it changes places with its neighbour. The first group moved up, the
+/// last moved down, and an index that names no group leave the order as it
+/// is.
+export function withMovedGroup(
+    groups: readonly ReviewFileGroup[],
+    index: number,
+    direction: MoveDirection,
+): ReviewFileGroup[] {
+    const to = movedPlace(groups.length, index, direction)
+    const moved = [...groups]
+    if (to !== index) { [moved[index], moved[to]] = [moved[to]!, moved[index]!] }
+    return moved
+}
+
+/// Which way a group moves in its list.
+export type MoveDirection = "up" | "down"
+
+/// Where the group at `index` of a list of `count` is after a move: one
+/// place along, or `index` itself when there is no place to move to.
+export function movedPlace(count: number, index: number, direction: MoveDirection): number {
+    if (!Number.isInteger(index) || index < 0 || index >= count) { return index }
+    const to = direction === "up" ? index - 1 : index + 1
+    return to < 0 || to >= count ? index : to
 }
 
 /// `groups` with a group named `name` added after its last, holding no

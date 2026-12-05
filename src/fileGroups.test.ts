@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
     groupErrorAt,
     groupRefusalText,
+    movedPlace,
     offeredRepositories,
     repositoryKey,
     repositoryLabel,
@@ -9,6 +10,7 @@ import {
     withAddedGroup,
     withGroupName,
     withGroupPatterns,
+    withMovedGroup,
     withoutGroup,
 } from "./fileGroups"
 import type { GroupError, ReviewFileGroup } from "./types"
@@ -28,6 +30,29 @@ describe("editing the file groups", () => {
     test("a group is added last without patterns, and removed by its place", () => {
         expect(withAddedGroup(groups, "Generated")).toEqual([...groups, { name: "Generated", patterns: [] }])
         expect(withoutGroup(groups, 0)).toEqual([groups[1]])
+    })
+
+    test("a group moves one place by changing places with its neighbour", () => {
+        const three = [...groups, { name: "Generated", patterns: [] }]
+        expect(withMovedGroup(three, 2, "up")).toEqual([three[0], three[2], three[1]])
+        expect(withMovedGroup(three, 0, "down")).toEqual([three[1], three[0], three[2]])
+        expect(withMovedGroup(three, 1, "down")).toEqual([three[0], three[2], three[1]])
+        expect(three.map((group) => group.name)).toEqual(["Tests", "Docs", "Generated"])
+    })
+
+    test("the ends of the list, and a place that names no group, move nothing", () => {
+        expect(withMovedGroup(groups, 0, "up")).toEqual(groups)
+        expect(withMovedGroup(groups, 1, "down")).toEqual(groups)
+        expect(withMovedGroup(groups, 2, "up")).toEqual(groups)
+        expect(withMovedGroup(groups, -1, "down")).toEqual(groups)
+        expect(withMovedGroup(groups, 0.5, "down")).toEqual(groups)
+        expect(withMovedGroup(groups, 0, "up")).not.toBe(groups)
+        expect(movedPlace(3, 1, "up")).toBe(0)
+        expect(movedPlace(3, 1, "down")).toBe(2)
+        expect(movedPlace(3, 0, "up")).toBe(0)
+        expect(movedPlace(3, 2, "down")).toBe(2)
+        expect(movedPlace(3, 3, "up")).toBe(3)
+        expect(movedPlace(0, 0, "down")).toBe(0)
     })
 
     test("a group's patterns are replaced, the others kept", () => {
