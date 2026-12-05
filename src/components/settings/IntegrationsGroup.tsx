@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
     getChatGptQuotaEnabled,
     getBitbucketPullRequests,
@@ -22,6 +22,8 @@ import {
 import {
     groupErrorAt,
     groupRefusalText,
+    movedPlace,
+    type MoveDirection,
     offeredRepositories,
     repositoryKey,
     repositoryLabel,
@@ -29,6 +31,7 @@ import {
     withAddedGroup,
     withGroupName,
     withGroupPatterns,
+    withMovedGroup,
     withoutGroup,
 } from "../../fileGroups"
 import {
@@ -961,11 +964,12 @@ function FileGroupsRow() {
     )
 }
 
-/// One repository's groups: per group a name field and a control that
-/// removes the group, its patterns edited as the skip patterns are, then an
+/// One repository's groups: per group a name field, controls that move the
+/// group one place up or down while there is more than one, and a control
+/// that removes it, its patterns edited as the skip patterns are, then an
 /// empty field that adds a group. Every field persists by the one rule, each
-/// commit and removal stores the repository's whole list, and a refused list
-/// stores nothing and is reported on the field that sent it.
+/// commit, move and removal stores the repository's whole list, and a refused
+/// list stores nothing and is reported on the field that sent it.
 function RepositoryGroups({
     index: r,
     entry,
@@ -981,6 +985,12 @@ function RepositoryGroups({
     // New add fields after each addition, so they start empty again.
     const [added, setAdded] = useState(0)
     const { repository, groups, errors } = entry
+    // The move controls, by `place:direction`, and the one to focus once the
+    // list of a move is shown: the moved group's, so it can be moved again.
+    const moveButtons = useRef(new Map<string, HTMLButtonElement>())
+    const focusAfterMove = useRef<{ place: number; direction: MoveDirection } | null>(null)
+    // What the last move did, for a screen reader.
+    const [announced, setAnnounced] = useState("")
     const titleId = `settings-file-groups-${r}-title`
 
     // Stores `next` and shows the list now stored; a refusal comes back as
@@ -1021,6 +1031,60 @@ function RepositoryGroups({
             {text}
         </p>
     )
+    const move = async (g: number, direction: MoveDirection) => {
+        const to = movedPlace(groups.length, g, direction)
+        const name = groups[g]?.name ?? ""
+        if (to === g) { return }
+        setBusy(true)
+        setFailure(null)
+        setAnnounced("")
+        let place = g
+        try {
+            const refusal = await store(withMovedGroup(groups, g, direction), null, null)
+            if (refusal === null) {
+                place = to
+                setAnnounced(`${name} moved to place ${to + 1} of ${groups.length}`)
+            } else {
+                setFailure({ at: `${g}`, text: `Couldn't move it — ${refusal}` })
+            }
+        } catch (err) {
+            setFailure({ at: `${g}`, text: `Couldn't move it — ${prettifyError(err)}` })
+        } finally {
+            focusAfterMove.current = { place, direction }
+            setBusy(false)
+        }
+    }
+
+    // A move's control is disabled while its list is stored, which drops the
+    // focus it had. Once the controls are live again, focus the moved group's:
+    // the same direction, or the other when it has reached that end.
+    useEffect(() => {
+        const pending = focusAfterMove.current
+        if (busy || pending === null) { return }
+        focusAfterMove.current = null
+        const { place, direction } = pending
+        const atEnd = movedPlace(groups.length, place, direction) === place
+        const other: MoveDirection = direction === "up" ? "down" : "up"
+        moveButtons.current.get(`${place}:${atEnd ? other : direction}`)?.focus()
+    }, [busy, groups])
+
+    const moveControl = (g: number, name: string, direction: MoveDirection) => (
+        <button
+            type="button"
+            className="btn-move"
+            ref={(button) => {
+                if (button) { moveButtons.current.set(`${g}:${direction}`, button) }
+                else { moveButtons.current.delete(`${g}:${direction}`) }
+            }}
+            aria-label={`Move group ${name} ${direction}`}
+            title={`Move ${direction}`}
+            disabled={busy || movedPlace(groups.length, g, direction) === g}
+            onClick={() => void move(g, direction)}
+        >
+            <span aria-hidden="true">{direction === "up" ? "↑" : "↓"}</span>
+        </button>
+    )
+
     const leftOut = (group: number, pattern: number | null) => {
         const reason = groupErrorAt(errors, group, pattern)
         return reason === undefined ? null : reported(`Left out of grouping: ${reason}`)
@@ -1043,6 +1107,8 @@ function RepositoryGroups({
                                     onCommit={(value) =>
                                         commit(withGroupName(groups, g, value), value === "" ? null : g, null)}
                                 />
+                                {groups.length > 1 && moveControl(g, group.name, "up")}
+                                {groups.length > 1 && moveControl(g, group.name, "down")}
                                 <button
                                     type="button"
                                     className="btn-remove"
@@ -1125,6 +1191,7 @@ function RepositoryGroups({
                     setAdded((n) => n + 1)
                 }}
             />
+            <p className="sr-only" role="status">{announced}</p>
         </div>
     )
 }

@@ -385,6 +385,103 @@ describe("the review file groups", () => {
         } finally { await mounted.unmount(); transport.uninstall() }
     })
 
+    test("move a group by storing the whole list reordered, keeping focus with it", async () => {
+        let groups = [
+            { name: "Tests", patterns: ["*.test.ts"] },
+            { name: "Docs", patterns: ["*.md"] },
+            { name: "Generated", patterns: [] as string[] },
+        ]
+        let answer: "store" | "refuse" | "fail" = "store"
+        const transport = installBrowser({
+            ...baseAnswers(() => githubConfig({ enabled: true }), () => bitbucketConfig()),
+            get_review_file_groups: () => ({
+                repositories: [{ repository: "github/acme/api", groups, errors: [] }],
+            }),
+            set_review_file_groups: (args) => {
+                if (answer === "fail") { throw new Error("the settings file is read-only") }
+                if (answer === "refuse") {
+                    return { kind: "refused", refused: [{ group: 0, pattern: null, reason: "the name is empty" }] }
+                }
+                groups = args.groups as typeof groups
+                return { kind: "stored", repository: args.repository, groups }
+            },
+        })
+        const mounted = await mount(false)
+        const labelled = (label: string) => {
+            const found = mounted.container.findAll("button").filter((button) => button.getAttribute("aria-label") === label)
+            if (found.length !== 1) { throw new Error(`expected one ${label} button, found ${found.length}`) }
+            return found[0]!
+        }
+        const disabled = (label: string) => reactProps(labelled(label)).disabled
+        const names = () => [0, 1, 2].map((g) => inputValue(inputById(mounted.container, `settings-file-group-0-${g}`)!))
+        try {
+            expect(disabled("Move group Tests up")).toBe(true)
+            expect(disabled("Move group Tests down")).toBe(false)
+            expect(disabled("Move group Docs up")).toBe(false)
+            expect(disabled("Move group Generated down")).toBe(true)
+
+            await fire(labelled("Move group Generated up"), "onClick", {})
+            await settle(1)
+            expect(transport.calls("set_review_file_groups")[0].args).toEqual({
+                repository: "github/acme/api",
+                groups: [
+                    { name: "Tests", patterns: ["*.test.ts"] },
+                    { name: "Generated", patterns: [] },
+                    { name: "Docs", patterns: ["*.md"] },
+                ],
+            })
+            expect(names()).toEqual(["Tests", "Generated", "Docs"])
+            expect(inputValue(inputById(mounted.container, "settings-file-group-0-2-pattern-0")!)).toBe("*.md")
+            expect(dom.document.activeElement).toBe(labelled("Move group Generated up"))
+            expect(mounted.container.textContent).toContain("Generated moved to place 2 of 3")
+
+            // At the top its Up control is spent, so focus takes the other.
+            await fire(labelled("Move group Generated up"), "onClick", {})
+            await settle(1)
+            expect(names()).toEqual(["Generated", "Tests", "Docs"])
+            expect(disabled("Move group Generated up")).toBe(true)
+            expect(dom.document.activeElement).toBe(labelled("Move group Generated down"))
+            expect(mounted.container.textContent).toContain("Generated moved to place 1 of 3")
+
+            await fire(labelled("Move group Tests down"), "onClick", {})
+            await settle(1)
+            expect(names()).toEqual(["Generated", "Docs", "Tests"])
+            expect(dom.document.activeElement).toBe(labelled("Move group Tests up"))
+
+            answer = "refuse"
+            await fire(labelled("Move group Docs up"), "onClick", {})
+            await settle(1)
+            expect(names()).toEqual(["Generated", "Docs", "Tests"])
+            expect(mounted.container.textContent).toContain("Couldn't move it — group 1: the name is empty")
+            expect(mounted.container.textContent).not.toContain("moved to place")
+            expect(dom.document.activeElement).toBe(labelled("Move group Docs up"))
+
+            answer = "fail"
+            await fire(labelled("Move group Docs down"), "onClick", {})
+            await settle(1)
+            expect(names()).toEqual(["Generated", "Docs", "Tests"])
+            expect(mounted.container.textContent).toContain("Couldn't move it — ")
+            expect(mounted.container.textContent).toContain("read-only")
+            expect(disabled("Move group Docs down")).toBe(false)
+            expect(transport.calls("set_review_file_groups")).toHaveLength(5)
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    test("a repository with one group offers no move controls", async () => {
+        const transport = installBrowser({
+            ...baseAnswers(() => githubConfig({ enabled: true }), () => bitbucketConfig()),
+            get_review_file_groups: () => ({
+                repositories: [{ repository: "github/acme/api", groups: [{ name: "Tests", patterns: [] }], errors: [] }],
+            }),
+        })
+        const mounted = await mount(false)
+        try {
+            const labels = mounted.container.findAll("button").map((button) => button.getAttribute("aria-label") ?? "")
+            expect(labels).toContain("Remove group Tests")
+            expect(labels.filter((label) => label.startsWith("Move group"))).toEqual([])
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
     test("offer the listed pull requests' other repositories, and add a block for the one chosen", async () => {
         const transport = installBrowser({
             ...baseAnswers(() => githubConfig({ enabled: true }), () => bitbucketConfig()),

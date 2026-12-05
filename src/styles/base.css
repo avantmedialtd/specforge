@@ -3423,6 +3423,31 @@ label.settings-row-title {
     font-family: inherit;
 }
 
+/* The controls that move a group up or down its list: as quiet as Remove,
+   each holding one arrow. */
+.btn-move {
+    flex: none;
+    border: var(--border-width) solid var(--border);
+    background: transparent;
+    color: var(--text);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-base);
+    cursor: pointer;
+    font-family: var(--font-ui);
+    box-shadow: var(--shadow-1);
+}
+
+.btn-move:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--surface);
+}
+
+.btn-move:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .file-groups-patterns {
     margin-left: var(--space-3);
     padding-left: var(--space-3);
@@ -4278,6 +4303,7 @@ label.settings-row-title {
    intentionally excluded here. */
 .btn-primary:focus-visible,
 .btn-remove:focus-visible,
+.btn-move:focus-visible,
 .btn-secondary:focus-visible,
 .settings-close:focus-visible,
 .palette-swatch:focus-visible,
