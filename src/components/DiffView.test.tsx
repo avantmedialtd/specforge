@@ -1328,6 +1328,9 @@ describe("a host's line action sits in its line's gutter", () => {
     test("unified offers one per row — a context line's new side first — and makes no slot row", async () => {
         const mounted = await mount([file()], actionsFor(() => true))
         try {
+            for (const row of byClass(mounted.container, "diff-row")) {
+                expect(byClass(row, "diff-num")).toHaveLength(2)
+            }
             expect(actionLabels(mounted.container)).toEqual(["new 20", "old 21", "new 22"])
             expect(slotLabels(mounted.container)).toEqual([])
             for (const box of allElements(mounted.container).filter((element) =>
@@ -1348,6 +1351,27 @@ describe("a host's line action sits in its line's gutter", () => {
             expect(actionLabels(oldOnly.container)).toEqual(["old 20", "old 21", "new 22"])
         } finally {
             await oldOnly.unmount()
+        }
+    })
+
+    test("one-sided unified rows keep the number and action in a single gutter", async () => {
+        for (const side of ["new", "old"] as const) {
+            const added = side === "new"
+            const single = {
+                oldStart: added ? 0 : 1, oldLines: added ? 0 : 1,
+                newStart: added ? 1 : 0, newLines: added ? 1 : 0,
+                section: null,
+                lines: [added ? line("added", null, 1, "new") : line("removed", 1, null, "old")],
+            }
+            const mounted = await mount([file({ content: { kind: "hunks", hunks: [single] } })], actionsFor(() => true))
+            try {
+                const gutters = byClass(mounted.container, "diff-num")
+                expect(gutters).toHaveLength(1)
+                expect(gutters[0]!.textContent).toContain("1")
+                expect(actionLabels(gutters[0]!)).toEqual([`${side} 1`])
+            } finally {
+                await mounted.unmount()
+            }
         }
     })
 
