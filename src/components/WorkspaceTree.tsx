@@ -1280,15 +1280,7 @@ const RepoNode = memo(function RepoNode({
     )
 })
 
-/// One branch group's rows: a `role="group"` named after the branch, the
-/// branch's changes (the children), then its pull requests. The tree stays two
-/// levels: the visible heading is hidden from assistive technology and is not
-/// a `treeitem`, so the keyboard walks straight from row to row and every row
-/// here keeps `aria-level` 2 (`spec-browser`: *Workspace Tree Hierarchy*).
-///
-/// The heading is left out for the lone group that is the repository's default
-/// branch, which the repository's own row already names, and for a merged
-/// group, whose one row's tooltip names the branch (`BranchGroup.heading`).
+/// Keep branch names accessible while presenting rows directly below their repository.
 function BranchGroupRows({
     group,
     containerId,
@@ -1316,19 +1308,6 @@ function BranchGroupRows({
             role="group"
             aria-label={branchGroupName(group, sayNotCheckedOut)}
         >
-            {group.heading && (
-                <div className="tree-branch-heading" aria-hidden="true">
-                    <span
-                        className="tree-branch-name"
-                        title={branchGroupName(group, sayNotCheckedOut)}
-                    >
-                        {group.label}
-                    </span>
-                    {!group.checkedOut && sayNotCheckedOut && (
-                        <span className="tree-branch-note">not checked out</span>
-                    )}
-                </div>
-            )}
             {children}
             {/* A merged group's pull request is in its one row (the child). */}
             {!group.merged && group.pullRequests.map((pr) => (
@@ -1509,8 +1488,7 @@ interface LogicalChangeRowProps {
 ///
 /// Two lines: the proposal title on line 1 (full width), status on line 2's
 /// trailing edge (*Two-Line Change-Row Layout*). The row names no branch: it
-/// sits in the branch group of its default instance's worktree, whose heading
-/// (or the repository's own row) does. A change living in several worktrees is
+/// sits in the branch group of its default instance's worktree. A change living in several worktrees is
 /// not a disclosure parent with a row per instance — it is this same row, in
 /// that one group, carrying an instance-count chip on line 2's leading edge,
 /// and the instance to read is chosen in the change header (*Instance Switcher
@@ -1547,8 +1525,7 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
     const complete = allTasksDone(instance.change)
 
     // Line 2 keeps its status on the trailing edge. Its leading edge is empty
-    // on a single-instance row, which carries no branch chip: its branch
-    // group's heading, or its repository's own row, names the branch.
+    // on a single-instance row, which carries no branch chip.
     const detail = (
         <>
             {isMulti && (

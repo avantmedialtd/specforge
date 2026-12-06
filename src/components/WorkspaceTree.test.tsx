@@ -179,21 +179,15 @@ describe("branch groups", () => {
         links: links([linked, spike], [linked]),
     })
 
-    test("each branch is a named group, and its heading is hidden from assistive technology", () => {        expect(tags(html, 'role="group"')).toEqual([
+    test("branches keep accessible names without visible headings", () => {
+        expect(tags(html, 'role="group"')).toEqual([
             '<div class="tree-branch" role="group" aria-label="main">',
             // One change and its one pull request: a merged row, no heading.
             '<div class="tree-branch tree-branch--merged" role="group" aria-label="feature">',
             '<div class="tree-branch" role="group" aria-label="fix/login, not checked out">',
         ])
-        const headings = tags(html, "tree-branch-heading")
-        expect(headings).toHaveLength(2)
-        for (const heading of headings) {
-            expect(heading).toContain('aria-hidden="true"')
-            expect(heading).not.toContain("role=")
-            expect(heading).not.toContain("tabindex")
-        }
-        expect(html).toContain('<span class="tree-branch-note">not checked out</span>')
-        expect(html.match(/tree-branch-note/g)).toHaveLength(1)
+        expect(html).not.toContain("tree-branch-heading")
+        expect(html).not.toContain("tree-branch-note")
     })
 
     test("the tree stays two levels: every row is level 1 or 2, and a heading is not a row", () => {
@@ -218,7 +212,7 @@ describe("branch groups", () => {
             `repo:${API}/pr:github:acme/api#44`,
         ])
         expect(both).toContain('<div class="tree-branch" role="group" aria-label="feature">')
-        expect(both).toContain('<span class="tree-branch-name" title="feature">feature</span>')
+        expect(both).not.toContain("tree-branch-heading")
     })
 
     test("a single-instance change row names no branch on its line", () => {
@@ -289,8 +283,8 @@ describe("merged row", () => {
         expect(row).toContain(`data-node-id="repo:${API}/pr:github:acme/api#42"`)
         expect(row).toContain(`data-alias-id="repo:${API}/lc:add-rate-limits"`)
         expect(row).toContain('aria-level="2"')
-        // The other branch keeps its heading and its change row.
-        expect(html).toContain('<span class="tree-branch-name" title="main">main</span>')
+        // The other branch keeps its change row.
+        expect(html).not.toContain("tree-branch-heading")
         expect(html).toContain(`data-node-id="repo:${API}/lc:fix-cache"`)
     })
 
@@ -378,7 +372,7 @@ describe("merged row", () => {
         expect(out).not.toContain("tree-branch--merged")
         expect(out).not.toContain("data-alias-id")
         expect(tags(out, 'role="treeitem"')).toHaveLength(3)
-        expect(out).toContain('<span class="tree-branch-name" title="feature">feature</span>')
+        expect(out).not.toContain("tree-branch-heading")
     })
 })
 
@@ -517,11 +511,11 @@ describe("other repositories", () => {
         expect(html.indexOf("tree-section")).toBeLessThan(html.lastIndexOf('role="treeitem"'))
     })
 
-    test("headings there are always rendered, without the words", () => {
+    test("other repositories omit branch headings too", () => {
         const html = render({ views: [repoView([ON_MAIN])], github: github([docs]) })
         const other = html.slice(html.indexOf("tree-section"))
         expect(tags(other, "tree-branch")[0]).toBe('<div class="tree-branch" role="group" aria-label="spike">')
-        expect(other).toContain('<span class="tree-branch-name" title="spike">spike</span>')
+        expect(other).not.toContain("tree-branch-heading")
         expect(other).not.toContain("not checked out")
     })
 

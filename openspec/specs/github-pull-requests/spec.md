@@ -548,7 +548,7 @@ Reuse SHALL NOT relax any part of the *GitHub Privacy and Safety* requirement:
 
 ### Requirement: GitHub Pull Requests in the Workspace Tree
 
-When the feature is enabled, the desktop application and the browser skin SHALL list every row of both lists of the GitHub snapshot, the authored rows and the review-requested rows, as pull-request rows of the workspace tree. Where a row sits, how rows are grouped and ordered, how one is opened and which one is selected are specified by the `spec-browser` capability (see its *Pull-Request Rows in the Workspace Tree*, *Branch Groups in a Repo Group* and *Other Repositories Section* requirements). The tree SHALL be the only place these rows are listed: there SHALL be no GitHub panel, no header carrying counts of them, and no position to choose for one. Neither the `set_github_panel_position` command nor the `pull-request-panel-moved` event SHALL be served on any transport, and a `github.panelPosition` that an earlier version stored SHALL have no effect (see the *A Damaged Settings File Is Never Overwritten by Defaults* requirement in the `settings-view` capability).
+When the feature is enabled, the desktop application and the browser skin SHALL list every row of both lists of the GitHub snapshot, the authored rows and the review-requested rows, as pull-request rows of the workspace tree. Where a row sits, how rows are grouped and ordered, how one is opened and which one is selected are specified by the `spec-browser` capability (see its *Pull-Request Rows in the Workspace Tree*, *Workspace Row Ordering by Branch* and *Other Repositories Section* requirements). The tree SHALL be the only place these rows are listed: there SHALL be no GitHub panel, no header carrying counts of them, and no position to choose for one. Neither the `set_github_panel_position` command nor the `pull-request-panel-moved` event SHALL be served on any transport, and a `github.panelPosition` that an earlier version stored SHALL have no effect (see the *A Damaged Settings File Is Never Overwritten by Defaults* requirement in the `settings-view` capability).
 
 The two lists SHALL NOT be rendered as sections. An authored row and a review-requested row of one repository sit in the same Repo group, placed by their branches, and are told apart by the "Review" tag. A URL listed as authored is never repeated as review-requested (see *One Constant Read-Only Query*), so a pull request has at most one GitHub row under each repository it sits under.
 
@@ -564,7 +564,7 @@ The two lists SHALL NOT be rendered as sections. An authored row and a review-re
 - the number of unresolved conversations when it is non-zero;
 - the updated time relative to now.
 
-An authored row SHALL show neither the "Review" tag nor its author. The row's tooltip SHALL name GitHub and the pull request as `owner/repo#number`. The repository and the head branch are named by the tree around the row, on its top-level row and its branch heading, and SHALL NOT be repeated on the row's lines.
+An authored row SHALL show neither the "Review" tag nor its author. The row's tooltip SHALL name GitHub and the pull request as `owner/repo#number`. The repository and the source branch SHALL NOT appear on the row's lines.
 
 **Stale.** While the snapshot is stale the rows of both lists SHALL remain listed and operable, and SHALL be rendered de-emphasised.
 
