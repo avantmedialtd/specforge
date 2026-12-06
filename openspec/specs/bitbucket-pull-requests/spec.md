@@ -613,7 +613,7 @@ Each line SHALL name the provider, the HTTP method, the request's path as a temp
 
 ### Requirement: BitBucket Pull Requests in the Workspace Tree
 
-When the feature is enabled, the desktop application and the browser skin SHALL list every row of the BitBucket snapshot as a pull-request row of the workspace tree. Where a row sits, how rows are grouped and ordered, how one is opened and which one is selected are specified by the `spec-browser` capability (see its *Pull-Request Rows in the Workspace Tree*, *Branch Groups in a Repo Group* and *Other Repositories Section* requirements). The tree SHALL be the only place these rows are listed: there SHALL be no BitBucket panel, no header carrying a count of them, and no position to choose for one. Neither the `set_bitbucket_panel_position` command nor the `pull-request-panel-moved` event SHALL be served on any transport, and a `bitbucket.panelPosition` that an earlier version stored SHALL have no effect (see the *A Damaged Settings File Is Never Overwritten by Defaults* requirement in the `settings-view` capability).
+When the feature is enabled, the desktop application and the browser skin SHALL list every row of the BitBucket snapshot as a pull-request row of the workspace tree. Where a row sits, how rows are grouped and ordered, how one is opened and which one is selected are specified by the `spec-browser` capability (see its *Pull-Request Rows in the Workspace Tree*, *Workspace Row Ordering by Branch* and *Other Repositories Section* requirements). The tree SHALL be the only place these rows are listed: there SHALL be no BitBucket panel, no header carrying a count of them, and no position to choose for one. Neither the `set_bitbucket_panel_position` command nor the `pull-request-panel-moved` event SHALL be served on any transport, and a `bitbucket.panelPosition` that an earlier version stored SHALL have no effect (see the *A Damaged Settings File Is Never Overwritten by Defaults* requirement in the `settings-view` capability).
 
 **The row.** A BitBucket row SHALL show the pull request's title on its first line and, on its second line:
 
@@ -624,7 +624,7 @@ When the feature is enabled, the desktop application and the browser skin SHALL 
 - the open-task count when it is non-zero;
 - the updated time relative to now.
 
-The BitBucket snapshot carries no checks state, no conflict flag and no review-requested rows, so a BitBucket row SHALL show no checks indicator, no conflict marker, no "Review" tag and no author. The row's tooltip SHALL name BitBucket and the pull request as `workspace/repo#id`. The repository's full name and the source branch are named by the tree around the row, on its top-level row and its branch heading, and SHALL NOT be repeated on the row's lines.
+The BitBucket snapshot carries no checks state, no conflict flag and no review-requested rows, so a BitBucket row SHALL show no checks indicator, no conflict marker, no "Review" tag and no author. The row's tooltip SHALL name BitBucket and the pull request as `workspace/repo#id`. The repository and the source branch SHALL NOT appear on the row's lines.
 
 **Stale.** While the snapshot is stale its rows SHALL remain listed and operable, and SHALL be rendered de-emphasised.
 

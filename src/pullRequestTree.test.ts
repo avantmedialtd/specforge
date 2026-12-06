@@ -190,7 +190,6 @@ function shape(groups: BranchGroup[]) {
     return groups.map((group) => ({
         key: group.key,
         label: group.label,
-        heading: group.heading,
         changes: group.changes.map((c) => c.name),
         pullRequests: group.pullRequests.map((pr) => `${pr.provider}#${pr.row.id}`),
     }))
@@ -383,9 +382,9 @@ describe("branchGroups: merged groups", () => {
     test("one change and its one pull request merge, and the group loses its heading", () => {
         const pr = linkedPr(42)
         const groups = branchGroups(REPO, [main, feature], [pr], toWorktree(pr))
-        expect(groups.map((g) => [g.label, g.merged, g.heading])).toEqual([
-            ["main", false, true],
-            ["feature", true, false],
+        expect(groups.map((g) => [g.label, g.merged])).toEqual([
+            ["main", false],
+            ["feature", true],
         ])
         // The pair is still the group's change and pull request.
         expect(shape(groups)[1]).toMatchObject({ changes: ["on-feature"], pullRequests: ["github#42"] })
@@ -394,9 +393,9 @@ describe("branchGroups: merged groups", () => {
     test("a group with no pull request, or with no change, is not merged", () => {
         const pr = linkedPr(42)
         expect(branchGroups(REPO, [main, feature], [], NO_LINKS).map((g) => g.merged)).toEqual([false, false])
-        expect(branchGroups(REPO, [main], [pr], toWorktree(pr)).map((g) => [g.label, g.merged, g.heading])).toEqual([
-            ["main", false, true],
-            ["feature", false, true],
+        expect(branchGroups(REPO, [main], [pr], toWorktree(pr)).map((g) => [g.label, g.merged])).toEqual([
+            ["main", false],
+            ["feature", false],
         ])
     })
 
@@ -404,19 +403,19 @@ describe("branchGroups: merged groups", () => {
         const first = linkedPr(42)
         const second = linkedPr(43)
         expect(
-            branchGroups(REPO, [feature], [first, second], toWorktree(first, second)).map((g) => [g.merged, g.heading]),
-        ).toEqual([[false, true]])
+            branchGroups(REPO, [feature], [first, second], toWorktree(first, second)).map((g) => g.merged),
+        ).toEqual([false])
         const also = change("also-on-feature", instance(API_WT, "feature"))
         expect(
-            branchGroups(REPO, [feature, also], [first], toWorktree(first)).map((g) => [g.merged, g.heading]),
-        ).toEqual([[false, true]])
+            branchGroups(REPO, [feature, also], [first], toWorktree(first)).map((g) => g.merged),
+        ).toEqual([false])
     })
 
     test("a change living in several worktrees is not merged", () => {
         const pr = linkedPr(42)
         const twice = change("twice", instance(API_WT, "feature"), instance("/code/api-2", "other"))
-        expect(branchGroups(REPO, [twice], [pr], toWorktree(pr)).map((g) => [g.merged, g.heading])).toEqual([
-            [false, true],
+        expect(branchGroups(REPO, [twice], [pr], toWorktree(pr)).map((g) => g.merged)).toEqual([
+            false,
         ])
     })
 
@@ -432,7 +431,7 @@ describe("branchGroups: merged groups", () => {
     test("a lone default-branch group that merges stays without a heading", () => {
         const pr = linkedPr(42)
         const onMain = links([], [[pr, [worktree(API, API_MAIN, "main")]]])
-        expect(branchGroups(REPO, [main], [pr], onMain).map((g) => [g.merged, g.heading])).toEqual([[true, false]])
+        expect(branchGroups(REPO, [main], [pr], onMain).map((g) => g.merged)).toEqual([true])
     })
 })
 
@@ -459,8 +458,8 @@ describe("branchGroups: membership and labels", () => {
             NO_LINKS,
         )
         expect(shape(groups)).toEqual([
-            { key: `wt:${API_MAIN}`, label: "main", heading: true, changes: ["on-main"], pullRequests: [] },
-            { key: `wt:${API_WT}`, label: "feature", heading: true, changes: ["on-feature"], pullRequests: [] },
+            { key: `wt:${API_MAIN}`, label: "main", changes: ["on-main"], pullRequests: [] },
+            { key: `wt:${API_WT}`, label: "feature", changes: ["on-feature"], pullRequests: [] },
         ])
         expect(groups.every((group) => group.checkedOut)).toBe(true)
     })
@@ -474,7 +473,7 @@ describe("branchGroups: membership and labels", () => {
             NO_LINKS,
         )
         expect(shape(groups)).toEqual([
-            { key: `wt:${API_MAIN}`, label: "main", heading: false, changes: ["both"], pullRequests: [] },
+            { key: `wt:${API_MAIN}`, label: "main", changes: ["both"], pullRequests: [] },
         ])
         // With no main-worktree instance the first one is the default.
         expect(
@@ -489,7 +488,7 @@ describe("branchGroups: membership and labels", () => {
 
     test("a detached worktree's group is labelled by its folder", () => {
         const groups = branchGroups(REPO, [change("spike", instance("/code/api-spike/", null))], [], NO_LINKS)
-        expect(groups.map((group) => [group.label, group.branch])).toEqual([["api-spike", null]])
+        expect(groups.map((group) => group.label)).toEqual(["api-spike"])
     })
 
     test("a change with no instance has no row, so it has no group", () => {
@@ -509,7 +508,6 @@ describe("branchGroups: membership and labels", () => {
                 key: `wt:${API_WT}`,
                 label: "feature",
                 // The pair is one merged row, which has no heading.
-                heading: false,
                 changes: ["feature-change"],
                 pullRequests: ["github#42"],
             },
@@ -519,15 +517,15 @@ describe("branchGroups: membership and labels", () => {
     test("a pull request linked to a worktree that hosts no change gets that worktree's group", () => {
         const pr = listed("github", 42)
         const groups = branchGroups(REPO, [], [pr], links([], [[pr, [worktree(API, API_WT, "feature")]]]))
-        expect(groups.map((g) => [g.key, g.label, g.checkedOut, g.branch])).toEqual([
-            [`wt:${API_WT}`, "feature", true, "feature"],
+        expect(groups.map((g) => [g.key, g.label, g.checkedOut])).toEqual([
+            [`wt:${API_WT}`, "feature", true],
         ])
         // A linked detached worktree is named by its folder.
         expect(
             branchGroups(REPO, [], [pr], links([], [[pr, [worktree(API, API_WT, null)]]])).map(
-                (g) => [g.label, g.branch],
+                (g) => g.label,
             ),
-        ).toEqual([["api-wt", null]])
+        ).toEqual(["api-wt"])
     })
 
     test("only a worktree of THIS repository counts, and the first of them wins", () => {
@@ -539,7 +537,7 @@ describe("branchGroups: membership and labels", () => {
         expect(branchGroups(REPO, [], [pr], linkedTo).map((g) => g.key)).toEqual([`wt:${API_WT}`])
         // Under another repository the same pull request joins that one's worktree.
         expect(
-            branchGroups({ repoId: WEB, defaultBranch: "main" }, [], [pr], linkedTo).map((g) => g.key),
+            branchGroups({ repoId: WEB }, [], [pr], linkedTo).map((g) => g.key),
         ).toEqual(["wt:/code/web"])
     })
 
@@ -548,8 +546,8 @@ describe("branchGroups: membership and labels", () => {
         const elsewhere = links([], [[pr, [worktree(WEB, "/code/web", "spike")]]])
         for (const snapshot of [NO_LINKS, elsewhere, null]) {
             const groups = branchGroups(REPO, [], [pr], snapshot)
-            expect(groups.map((g) => [g.key, g.label, g.checkedOut, g.branch])).toEqual([
-                ["head:spike", "spike", false, null],
+            expect(groups.map((g) => [g.key, g.label, g.checkedOut])).toEqual([
+                ["head:spike", "spike", false],
             ])
         }
     })
@@ -564,9 +562,9 @@ describe("branchGroups: membership and labels", () => {
             NO_LINKS,
         )
         expect(shape(groups)).toEqual([
-            { key: `wt:${API_MAIN}`, label: "main", heading: true, changes: ["on-main"], pullRequests: [] },
-            { key: "head:ada:main", label: "ada:main", heading: true, changes: [], pullRequests: ["github#42"] },
-            { key: "head:main", label: "main", heading: true, changes: [], pullRequests: ["github#43"] },
+            { key: `wt:${API_MAIN}`, label: "main", changes: ["on-main"], pullRequests: [] },
+            { key: "head:ada:main", label: "ada:main", changes: [], pullRequests: ["github#42"] },
+            { key: "head:main", label: "main", changes: [], pullRequests: ["github#43"] },
         ])
     })
 
@@ -597,7 +595,7 @@ describe("branchGroups: membership and labels", () => {
             NO_LINKS,
         )
         expect(shape(groups)).toEqual([
-            { key: "head:spike", label: "spike", heading: true, changes: [], pullRequests: ["bitbucket#1", "github#2"] },
+            { key: "head:spike", label: "spike", changes: [], pullRequests: ["bitbucket#1", "github#2"] },
         ])
     })
 })
@@ -646,9 +644,9 @@ describe("branchGroups: order", () => {
         // …and with `beta` a favorite: favorite-first floats its group up.
         const starred = branchGroups(REPO, [beta, alpha, gamma], [zero], linkedTo)
         expect(shape(starred)).toEqual([
-            { key: "wt:/code/two", label: "two", heading: true, changes: ["beta"], pullRequests: [] },
-            { key: "wt:/code/one", label: "one", heading: true, changes: ["alpha", "gamma"], pullRequests: [] },
-            { key: "wt:/code/zero", label: "zero", heading: true, changes: [], pullRequests: ["github#1"] },
+            { key: "wt:/code/two", label: "two", changes: ["beta"], pullRequests: [] },
+            { key: "wt:/code/one", label: "one", changes: ["alpha", "gamma"], pullRequests: [] },
+            { key: "wt:/code/zero", label: "zero", changes: [], pullRequests: ["github#1"] },
         ])
     })
 
@@ -695,7 +693,6 @@ describe("branchGroups: order", () => {
             {
                 key: `wt:${API_WT}`,
                 label: "feature",
-                heading: true,
                 changes: ["second", "first"],
                 pullRequests: ["bitbucket#30", "github#7", "github#12"],
             },
@@ -739,54 +736,7 @@ describe("branchGroups: order", () => {
     })
 })
 
-describe("branchGroups: the heading", () => {
-    const onMain = change("on-main", instance(API_MAIN, "main", true))
-
-    test("a lone worktree group on the default branch has no heading", () => {
-        expect(branchGroups(REPO, [onMain], [], NO_LINKS).map((g) => g.heading)).toEqual([false])
-        // The same for a lone group holding only a linked pull request.
-        const pr = listed("github", 1)
-        expect(
-            branchGroups(REPO, [], [pr], links([], [[pr, [worktree(API, API_MAIN, "main")]]])).map(
-                (g) => g.heading,
-            ),
-        ).toEqual([false])
-    })
-
-    test("a second group brings every heading back", () => {
-        const spike = listed("github", 1, { sourceBranch: "spike" })
-        expect(branchGroups(REPO, [onMain], [spike], NO_LINKS).map((g) => [g.label, g.heading])).toEqual([
-            ["main", true],
-            ["spike", true],
-        ])
-    })
-
-    test("a lone group off the default branch keeps its heading", () => {
-        expect(
-            branchGroups(REPO, [change("f", instance(API_WT, "feature"))], [], NO_LINKS).map((g) => g.heading),
-        ).toEqual([true])
-    })
-
-    test("a lone not-checked-out group keeps its heading, even when it is named for the default branch", () => {
-        const pr = listed("github", 1, { sourceBranch: "main" })
-        expect(branchGroups(REPO, [], [pr], NO_LINKS).map((g) => [g.label, g.heading])).toEqual([
-            ["main", true],
-        ])
-    })
-
-    test("a lone detached worktree keeps its heading, even when its folder is named for the default branch", () => {
-        const groups = branchGroups(REPO, [change("d", instance("/code/main", null))], [], NO_LINKS)
-        expect(groups.map((g) => [g.label, g.heading])).toEqual([["main", true]])
-    })
-
-    test("a repository whose default branch is unknown always shows its headings", () => {
-        const unknown = { repoId: API, defaultBranch: null }
-        expect(branchGroups(unknown, [onMain], [], NO_LINKS).map((g) => g.heading)).toEqual([true])
-        expect(
-            branchGroups(unknown, [change("d", instance("/code/x", null))], [], NO_LINKS).map((g) => g.heading),
-        ).toEqual([true])
-    })
-
+describe("empty branch groups", () => {
     test("no rows, no groups", () => {
         expect(branchGroups(REPO, [], [], NO_LINKS)).toEqual([])
     })
@@ -822,15 +772,14 @@ describe("otherRepositories", () => {
             count: 2,
         })
         expect(shape(others[0]!.groups)).toEqual([
-            { key: "head:a", label: "a", heading: true, changes: [], pullRequests: ["github#3"] },
-            { key: "head:b", label: "b", heading: true, changes: [], pullRequests: ["github#9"] },
+            { key: "head:a", label: "a", changes: [], pullRequests: ["github#3"] },
+            { key: "head:b", label: "b", changes: [], pullRequests: ["github#9"] },
         ])
     })
 
-    test("every group there is not checked out and always shows its heading", () => {
-        // A lone group named for a common default branch still has its heading.
+    test("every group there is not checked out", () => {
         const [only] = otherRepositories([listed("github", 1, { repoFullName: "acme/docs", sourceBranch: "main" })])
-        expect(only?.groups.map((g) => [g.label, g.checkedOut, g.heading])).toEqual([["main", false, true]])
+        expect(only?.groups.map((g) => [g.label, g.checkedOut])).toEqual([["main", false]])
     })
 
     test("inside a group, rows by ascending number; a fork's branch is owner:branch", () => {
@@ -840,8 +789,8 @@ describe("otherRepositories", () => {
             listed("github", 8, { repoFullName: "acme/docs", sourceRepoFullName: "ada/docs", sourceBranch: "s" }),
         ])
         expect(shape(docs!.groups)).toEqual([
-            { key: "head:ada:s", label: "ada:s", heading: true, changes: [], pullRequests: ["github#8"] },
-            { key: "head:s", label: "s", heading: true, changes: [], pullRequests: ["github#7", "github#12"] },
+            { key: "head:ada:s", label: "ada:s", changes: [], pullRequests: ["github#8"] },
+            { key: "head:s", label: "s", changes: [], pullRequests: ["github#7", "github#12"] },
         ])
     })
 

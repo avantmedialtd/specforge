@@ -4,7 +4,7 @@
 // belongs to, grouped by branch beside that branch's changes, and under an
 // "Other repositories" section when no registered repository claims them.
 // Which repository a row goes under, which branch group it joins, the order of
-// groups and rows, when a group's heading is dropped, a row's node id and
+// groups and rows, a row's node id and
 // reveal path, and what the providers have to say beneath the tree are all
 // decided here, as pure functions; `WorkspaceTree.tsx` only renders the result.
 // JSX is not exercised by `bun test` and a frontend-only diff skips the
@@ -173,11 +173,6 @@ export interface BranchGroup {
     /// Whether this is a tracked worktree's group. A worktree's group and a
     /// not-checked-out one never merge, even under one label.
     checkedOut: boolean
-    /// The worktree's branch: `null` when it is detached (the label is then
-    /// its folder name) and for a group that is not checked out.
-    branch: string | null
-    /// Whether the group shows its heading (see `branchGroups`).
-    heading: boolean
     /// Whether the group is one piece of work drawn as ONE row: a worktree's
     /// group holding exactly one single-instance change and exactly one pull
     /// request that can be opened. `changes[0]` and `pullRequests[0]` are then
@@ -265,29 +260,20 @@ function isMergedGroup(group: BranchGroup): boolean {
 /// appears; then pull-request-only groups, checked-out before not, by label.
 /// Inside a group the changes keep their order and the pull requests follow,
 /// by provider and number.
-///
-/// The heading is dropped in exactly one case: the repository has one group,
-/// it is a worktree's group, and that worktree's branch is the repository's
-/// default branch, which the repository's own row already names. A lone group
-/// that is not checked out, a detached worktree's (labelled by its folder,
-/// whatever that folder is called) and any group of a repository whose default
-/// branch is unknown keep theirs: branches are compared, never labels.
 export function branchGroups(
-    repo: Pick<RepoView, "repoId" | "defaultBranch">,
+    repo: Pick<RepoView, "repoId">,
     changes: LogicalChange[],
     pullRequests: TreePullRequest[],
     links: PullRequestLinks | null,
 ): BranchGroup[] {
     const groups = new Map<string, BranchGroup>()
-    const groupFor = (key: string, label: string, branch: string | null): BranchGroup => {
+    const groupFor = (key: string, label: string): BranchGroup => {
         let group = groups.get(key)
         if (!group) {
             group = {
                 key,
                 label,
                 checkedOut: key.startsWith("wt:"),
-                branch,
-                heading: true,
                 merged: false,
                 changes: [],
                 pullRequests: [],
@@ -297,7 +283,7 @@ export function branchGroups(
         return group
     }
     const worktreeGroup = (path: string, branch: string | null): BranchGroup =>
-        groupFor(`wt:${path}`, branch ?? worktreeBasename(path), branch)
+        groupFor(`wt:${path}`, branch ?? worktreeBasename(path))
     for (const change of changes) {
         const instance = defaultInstanceFor(change.instances)
         if (!instance) { continue }
@@ -310,7 +296,7 @@ export function branchGroups(
         const head = headBranchLabel(pr.row)
         const group = worktree
             ? worktreeGroup(worktree.worktreePath, worktree.branch)
-            : groupFor(`head:${head}`, head, null)
+            : groupFor(`head:${head}`, head)
         group.pullRequests.push(pr)
     }
     // A Map lists its entries in insertion order, and every change's group was
@@ -321,21 +307,12 @@ export function branchGroups(
         ...all.filter((group) => group.changes.length > 0),
         ...all.filter((group) => group.changes.length === 0).sort(compareGroups),
     ]
-    const only = ordered.length === 1 ? ordered[0] : undefined
-    if (only && only.branch !== null && only.branch === repo.defaultBranch) {
-        only.heading = false
-    }
-    for (const group of ordered) {
-        if (isMergedGroup(group)) {
-            group.merged = true
-            group.heading = false
-        }
-    }
+    for (const group of ordered) { group.merged = isMergedGroup(group) }
     return ordered
 }
 
 /// The accessible name of a branch group, which its `role="group"` carries
-/// while the visible heading is hidden from assistive technology. Under "Other
+/// without a visible heading. Under "Other
 /// repositories" every group is by definition not checked out, so the phrase
 /// is left out there (`sayNotCheckedOut` false).
 export function branchGroupName(
@@ -355,8 +332,7 @@ export interface OtherRepository {
     provider: PullRequestProvider
     /// `owner/repo`, as its first pull request spells it.
     name: string
-    /// Grouped by head branch; every group is not checked out and shows its
-    /// heading.
+    /// Grouped by head branch; every group is not checked out.
     groups: BranchGroup[]
     count: number
 }
@@ -392,11 +368,9 @@ export function otherRepositories(pullRequests: TreePullRequest[]): OtherReposit
 }
 
 /// An unregistered repository as `branchGroups` sees it: no worktree to link
-/// to and no default branch, so every group is a head-branch group with its
-/// heading shown.
-const OTHER_REPOSITORY: Pick<RepoView, "repoId" | "defaultBranch"> = {
+/// to and no default branch, so every group is a head-branch group.
+const OTHER_REPOSITORY: Pick<RepoView, "repoId"> = {
     repoId: "",
-    defaultBranch: null,
 }
 
 // ---- Node ids, selection and reveal --------------------------------------

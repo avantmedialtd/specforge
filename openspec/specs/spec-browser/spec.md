@@ -150,13 +150,13 @@ On macOS in the desktop application, while the sidebar is hidden the detail pane
 
 ### Requirement: Workspace Tree Hierarchy
 
-The tree pane SHALL display tracked workspaces grouped by repository where applicable, as a tree of exactly **two levels**: top-level rows and, beneath them, second-level rows of two kinds, change rows and pull-request rows. For each git repository with at least one tracked workspace, the tree SHALL render a top-level Repo group node containing one row per active logical change and one row per pull request that belongs to the repository (see *Pull-Request Rows in the Workspace Tree*), except that a change and a pull request that are the only rows of one branch group SHALL share a single **merged row** (see *Merged Change and Pull-Request Row*). Inside a Repo group the second-level rows SHALL be presented in branch groups, each under a heading naming its branch (see *Branch Groups in a Repo Group*). A heading is a label, not a row: it adds no level, and the tree SHALL stay two levels. For each non-git workspace, the tree SHALL render a top-level workspace node containing that workspace's changes directly, with no branch groups and no pull-request rows. Pull requests that belong to no registered repository are listed after the workspaces, under top-level rows of their own (see *Other Repositories Section*).
+The tree pane SHALL display tracked workspaces grouped by repository where applicable, as a tree of exactly **two levels**: top-level rows and, beneath them, second-level rows of two kinds, change rows and pull-request rows. For each git repository with at least one tracked workspace, the tree SHALL render a top-level Repo group node containing one row per active logical change and one row per pull request that belongs to the repository (see *Pull-Request Rows in the Workspace Tree*), except that a change and a pull request that are the only rows of one branch group SHALL share a single **merged row** (see *Merged Change and Pull-Request Row*). Inside a Repo group the second-level rows SHALL be presented in branch groups, without visible headings (see *Workspace Row Ordering by Branch*). For each non-git workspace, the tree SHALL render a top-level workspace node containing that workspace's changes directly, with no branch groups and no pull-request rows. Pull requests that belong to no registered repository are listed after the workspaces, under top-level rows of their own (see *Other Repositories Section*).
 
 A logical change groups every `ChangeInstance` in one repository that shares the same **logical change identifier**: the change's directory name for an active instance, and that directory name with at most one leading `YYYY-MM-DD-` prefix removed for an archived one. The two forms are grouped together deliberately, so that an active instance and an archived instance of one change are comparable — which is what the *Per-Instance Divergence Label* requirement needs in order to report `[stale]` at all.
 
 Grouping them, however, SHALL NOT put an archived instance in front of a consumer that renders active changes. Within a logical change, instances SHALL be partitioned by whether they are archived in their worktree, and only the non-archived partition counts as rendered. An archived instance is summarised from a directory listing rather than parsed — it carries no title, no task counts and no artifacts, because the archive is deliberately never read on the aggregation path (see *On-Demand, Off-Hot-Path Loading* in the `archive-browser` capability).
 
-Inside a Repo group, each logical change SHALL be rendered as exactly **one row**, whatever its rendered instance count: a change row, or the merged row it shares with its pull request (see *Merged Change and Pull-Request Row*), which is not a change row and which the rest of this paragraph and the next do not describe. A change with one rendered instance renders as a two-line row that names no branch, because its branch group's heading names it, or its repository's row does where that heading is omitted (see *Branch Groups in a Repo Group*). A change with two or more renders the same single row carrying an instance-count chip (see *Two-Line Change-Row Layout*). It sits in the branch group of its default instance, and the instance to read is chosen in the change header (see *Instance Switcher in the Change Header*). An archived instance SHALL NOT contribute to that count.
+Inside a Repo group, each logical change SHALL be rendered as exactly **one row**, whatever its rendered instance count: a change row, or the merged row it shares with its pull request (see *Merged Change and Pull-Request Row*), which is not a change row and which the rest of this paragraph and the next do not describe. A change with one rendered instance renders as a two-line row that names no branch (see *Workspace Row Ordering by Branch*). A change with two or more renders the same single row carrying an instance-count chip (see *Two-Line Change-Row Layout*). It sits in the branch group of its default instance, and the instance to read is chosen in the change header (see *Instance Switcher in the Change Header*). An archived instance SHALL NOT contribute to that count.
 
 A change row is a **leaf**. It SHALL expose no artifact, capability, section or task rows beneath it and no disclosure affordance. Activating a change row SHALL navigate to the change's **default artifact** of its **default instance**: the first artifact present on disk in the fixed order Proposal, Design, Tasks, then the first capability spec in listing order; and the main worktree's instance when it hosts the change, otherwise the first rendered instance in aggregation order. The change's other artifacts are reached from the change header (see *Artifact Tab Strip in the Change Header*). A change with no artifact present SHALL still be selectable, and the detail pane SHALL show its empty state.
 
@@ -263,9 +263,9 @@ When the row later reports OpenSpec present, the marker SHALL give way to the co
 
 #### Scenario: Branch headings add no level
 
-- **WHEN** a Repo group's rows are presented under two branch headings
+- **WHEN** a Repo group's rows are presented in two branch groups
 - **THEN** every change row and pull-request row beneath them is a second-level row
-- **AND** neither heading is a row of the tree
+- **AND** no branch heading is rendered
 
 #### Scenario: A repository with pull requests and no change is not a leaf
 
@@ -673,7 +673,7 @@ The Archive entrypoint SHALL NOT be rendered as a floating button overlaying the
 
 ### Requirement: Workspace Tree Keyboard Navigation
 
-The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree with a roving tabindex over its two levels: the tree occupies exactly one position in the window's Tab order, and within it a single current row carries focus, movable with the keyboard. Keyboard activation SHALL reuse the same selection contract as pointer clicks — a change row activated by keyboard navigates exactly as a click on it does, and a top-level row, whose click is disclosure-only, remains disclosure-only. The rows the keyboard walks are every row of the tree, in rendered order: top-level rows, the other-repository rows among them (see *Other Repositories Section*), change rows and pull-request rows (see *Pull-Request Rows in the Workspace Tree*). A pull-request row activated by keyboard opens its pull request exactly as a click on it does, and an other-repository row activated by keyboard toggles its disclosure. A branch group's heading (see *Branch Groups in a Repo Group*) and the "Other repositories" label are not rows: they SHALL never take focus, be a typeahead target or be activated, and the roving focus SHALL pass over them. Switching between a change's artifacts is not a tree operation: it is done in the change header's tab strip, whose keyboard model *Artifact Tab Strip in the Change Header* defines.
+The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree with a roving tabindex over its two levels: the tree occupies exactly one position in the window's Tab order, and within it a single current row carries focus, movable with the keyboard. Keyboard activation SHALL reuse the same selection contract as pointer clicks — a change row activated by keyboard navigates exactly as a click on it does, and a top-level row, whose click is disclosure-only, remains disclosure-only. The rows the keyboard walks are every row of the tree, in rendered order: top-level rows, the other-repository rows among them (see *Other Repositories Section*), change rows and pull-request rows (see *Pull-Request Rows in the Workspace Tree*). A pull-request row activated by keyboard opens its pull request exactly as a click on it does, and an other-repository row activated by keyboard toggles its disclosure. A branch group (see *Workspace Row Ordering by Branch*) and the "Other repositories" label are not rows: they SHALL never take focus, be a typeahead target or be activated, and the roving focus SHALL pass over them. Switching between a change's artifacts is not a tree operation: it is done in the change header's tab strip, whose keyboard model *Artifact Tab Strip in the Change Header* defines.
 
 #### Scenario: Tree is a single Tab stop with a roving current row
 
@@ -687,7 +687,7 @@ The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree 
 - **WHEN** the tree has focus and the user presses ArrowDown or ArrowUp
 - **THEN** focus moves to the next or previous visible row in rendered order, crossing workspace boundaries, without wrapping at either end
 - **AND** the newly focused row scrolls into view if it is outside the sidebar's viewport
-- **AND** a branch heading and the "Other repositories" label are passed over: focus moves from the row before one to the row after it
+- **AND** a branch group and the "Other repositories" label are passed over: focus moves from the row before one to the row after it
 
 #### Scenario: Home and End jump to the extremes
 
@@ -738,7 +738,7 @@ The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree 
 - **WHEN** the tree is rendered
 - **THEN** the container exposes `role="tree"`, every row exposes `role="treeitem"` with `aria-level` of `1` for a top-level row and `2` for a change row or a pull-request row, top-level rows with rows beneath them expose `aria-expanded` reflecting their disclosure state, the selected row exposes `aria-selected="true"`, and each top-level row's second-level rows are wrapped in a `role="group"` container
 - **AND** every rendered row responds to activation and exposes no `aria-disabled`, except a pull-request row that cannot be opened because it has no web URL (see *Pull-Request Rows in the Workspace Tree*), which does not respond to activation and MAY expose `aria-disabled`
-- **AND** a branch heading and the "Other repositories" label expose no `role="treeitem"`
+- **AND** a branch group and the "Other repositories" label expose no `role="treeitem"`
 
 #### Scenario: Focus survives the focused row disappearing
 
@@ -1348,9 +1348,9 @@ Favorite state SHALL additionally be togglable by keyboard: Cmd+D (macOS) / Ctrl
 
 ### Requirement: Favorite-First Change Ordering
 
-Within each top-level group — the logical changes under a Repo group, and the changes under a flat workspace — the **favorite-first order** SHALL place favorite changes before non-favorite changes, preserving the existing name order within each partition. Under a flat workspace the tree SHALL render the change rows in that order. Under a Repo group, whose rows are presented in branch groups (see *Branch Groups in a Repo Group*), that order SHALL decide two things: the order of the branch groups that hold a change, each placed by the first of its changes in the favorite-first order, and the order of the change rows inside each branch group. A favorite therefore leads its branch group and floats that group to the front, and a Repo group whose changes all sit in one branch group renders them exactly in the favorite-first order. Where a Repo group has several branch groups, a non-favorite change MAY precede a favorite of a later group, because a branch group's changes stay together. The partition SHALL introduce no divider, section header, or count row: the filled star on each floated row is the only indicator of the grouping.
+The tree SHALL order favorites first, then other changes, preserving name order within each partition. A flat workspace SHALL display that order directly. Under a repository, the first change in that order sets its group's position, and changes within each group follow the same order. This keeps a group's rows together even when a later group contains a favorite. The filled star SHALL be the only favorite indicator; the partition adds no divider, header or count row.
 
-This ordering governs the favoritable rows of the tree pane only. It SHALL NOT reorder top-level rows, pull-request rows (whose order *Branch Groups in a Repo Group* states), instance child rows (which keep their existing order), artifact nodes (fixed order per the *Workspace Tree Hierarchy* requirement), the Archive view (date-ordered), or the Dashboard's feeds. The terminal frontend is outside this capability and keeps the shared core's order.
+This ordering governs the favoritable rows of the tree pane only. It SHALL NOT reorder top-level rows, pull-request rows (whose order *Workspace Row Ordering by Branch* states), instance child rows (which keep their existing order), artifact nodes (fixed order per the *Workspace Tree Hierarchy* requirement), the Archive view (date-ordered), or the Dashboard's feeds. The terminal frontend is outside this capability and keeps the shared core's order.
 
 #### Scenario: Favorite changes float to the front of their group
 
@@ -1447,7 +1447,7 @@ While the detail pane's target is an OpenSpec artifact, the pane SHALL render a 
 
 **Branch chip colour.** The branch chip SHALL be **tinted to the owning workspace's palette colour** — chip text and border rendered in a contrast-safe (≥4.5:1) shade of that colour — so the artifact under the header reads as belonging to the workspace it came from. The workspace whose colour applies is the one owning the worktree the artifact was read from, which is the same worktree whose branch the chip names; no other workspace's colour SHALL be substituted. When the owning workspace has no configured palette colour, the chip SHALL render in the neutral ink it renders in today, and SHALL NOT fall back to an arbitrary or derived colour.
 
-The tree names a change's branch in a branch heading, or on its repository's row, and never in a chip on the change row (see the *Branch Groups in a Repo Group* and *Two-Line Change-Row Layout* requirements), so the tree holds no chip for the header's chip to agree with. The header's chip and an instance-switcher chip naming the same branch of the same change SHALL render **identically** — the same tint, weight, and treatment (see *Instance Switcher in the Change Header*). The two are visible simultaneously, so a single value SHALL NOT be presented two ways. This equivalence is a property of the rendered result and SHALL hold for every palette colour and for the untinted case, so that changing how one of them renders the chip cannot leave the other behind.
+The tree omits branch headings and change-row branch chips (see the *Workspace Row Ordering by Branch* and *Two-Line Change-Row Layout* requirements), so the tree holds no chip for the header's chip to agree with. The header's chip and an instance-switcher chip naming the same branch of the same change SHALL render **identically** — the same tint, weight, and treatment (see *Instance Switcher in the Change Header*). The two are visible simultaneously, so a single value SHALL NOT be presented two ways. This equivalence is a property of the rendered result and SHALL hold for every palette colour and for the untinted case, so that changing how one of them renders the chip cannot leave the other behind.
 
 **Last changed.** The header SHALL report **when the artifact currently rendered last changed**, as an interval elapsed since that moment, expressed in relative terms (for example `just now`, `9m ago`, `12d ago`) rather than as an absolute clock time. The detail pane is already refreshed live (see *Reactive Updates from Filesystem*), so this value does not report whether the view is current; it reports how long the artifact has stood.
 
@@ -1506,7 +1506,7 @@ The application SHALL perform the clipboard write itself. (This supersedes the p
 #### Scenario: The header chip and the tree chip agree
 
 - **WHEN** the tree and the detail pane are both visible, and the pane's header shows the branch chip of a change that has a row in the tree
-- **THEN** the tree shows no chip naming that branch: the row's branch heading names it, or its repository's row does where that heading is omitted
+- **THEN** the tree shows no chip naming that branch
 - **AND** where the header's instance switcher shows a chip naming the same branch, that chip and the identity row's chip render identically, in the same tint and treatment
 - **AND** this holds for every palette colour and for a workspace with none configured
 
@@ -2035,108 +2035,11 @@ A commit graph with nothing to show still occupies the rail. The rail SHALL NOT 
 - **THEN** the rail is rendered showing the commit graph's empty placeholder
 - **AND** selecting a change in a git repository leaves the rail's presence and width unchanged
 
-### Requirement: Branch Groups in a Repo Group
-
-Inside a Repo group, the second-level rows (change rows and pull-request rows) SHALL be partitioned into **branch groups**, so that a change and the pull request that carries it sit together under the branch they share. A branch group is a presentation of second-level rows and not a level of the tree: the tree stays two levels (see *Workspace Tree Hierarchy*). A flat workspace has no branch groups.
-
-**Membership.** Each second-level row of a Repo group SHALL belong to exactly one branch group:
-
-- A **change row** SHALL belong to the group of the worktree of its default instance, the instance a click on the row opens (see *Workspace Tree Hierarchy*). A change hosted in several worktrees therefore sits in one group only.
-- A **pull-request row** whose pull request is linked to one or more worktrees of this repository (see the *Matching a Pull Request to a Worktree* requirement in the `pull-request-worktree-links` capability) SHALL belong to the group of the first of them, in the order that requirement gives a pull request's linked worktrees.
-- A **pull-request row** whose pull request is linked to no worktree of this repository SHALL belong to a group for its head branch, marked **not checked out**.
-
-**Identity and label.** There SHALL be one group per worktree that has a row, and one not-checked-out group per distinct label:
-
-- A worktree's group SHALL be labelled with the worktree's branch, or with the worktree's folder basename when its branch is not known (detached HEAD, bare worktree).
-- A not-checked-out group SHALL be labelled with the pull request's head branch. When the pull request's head repository differs from its destination repository (a pull request from a fork), compared ignoring case, the label SHALL instead be `owner:branch`, where `owner` is the head repository's owner. When the provider reports no head repository, the label SHALL be the head branch alone.
-- A worktree's group and a not-checked-out group SHALL never be merged, even when their labels are equal, and two worktrees SHALL never share a group. A fork's `main` therefore never joins the local `main`.
-
-**Order.** The groups of a Repo group SHALL be ordered:
-
-1. first the groups that hold at least one change row, in the order in which their first change appears in the repository's favorite-first order (see *Favorite-First Change Ordering*);
-2. then the groups that hold pull-request rows only: the worktrees' groups, ordered by label, followed by the not-checked-out groups, ordered by label.
-
-Inside a group, change rows SHALL come first, in that same favorite-first order, followed by pull-request rows ordered by provider, BitBucket before GitHub, and then by ascending number. No part of this order SHALL depend on a pull request's updated time or on any of its signals.
-
-**Heading.** Each group SHALL render a heading above its rows, showing the group's label, followed by the words "not checked out" for a not-checked-out group. In a sidebar too narrow to show both, the heading SHALL keep the label and MAY drop those words, which its tooltip and the group's accessible name still state. The heading SHALL be quiet, visually subordinate to the rows it heads. It is a label: it SHALL NOT be a tree row, SHALL NOT be focusable or activatable, and SHALL NOT take the selection. The heading SHALL be omitted in exactly two cases. The first: the Repo group has exactly one branch group, that group is a worktree's group, and the worktree's branch is the repository's default branch, which the top-level row already names. The second: the group is drawn as a merged row (see *Merged Change and Pull-Request Row*), whose tooltip names the branch. A Repo group whose default branch is not known SHALL show the heading of every group that is not a merged row.
-
-**Accessibility.** Each branch group SHALL be exposed to assistive technology as a group whose accessible name is its label, with "not checked out" where that applies, whether or not its heading is shown. The visible heading SHALL be hidden from assistive technology, so the name is announced once. The rows inside a branch group SHALL remain level-2 tree rows (see *Workspace Tree Keyboard Navigation*).
-
-#### Scenario: A change and its pull request share a heading
-
-- **WHEN** a repository's main worktree, on `main`, hosts the change `fix-cache`, and a second worktree, on `add-rate-limits`, hosts the change `add-rate-limits` and is linked to GitHub pull requests 42 and 43
-- **THEN** the Repo group shows a heading `add-rate-limits` above that change's row followed by the rows of pull requests 42 and 43
-- **AND** it shows a heading `main` above `fix-cache`'s row
-
-#### Scenario: A branch that is not checked out gets its own heading
-
-- **WHEN** a pull request that belongs to the repository has the head branch `spike` and is linked to no worktree of it
-- **THEN** its row sits under a heading reading `spike` followed by "not checked out"
-- **AND** that group comes after every group that holds a change
-
-#### Scenario: A fork's branch never joins the local branch
-
-- **WHEN** a repository `acme/api` has its main worktree on `main` hosting a change, and a pull request into `acme/api` has the head branch `main` in the fork `ada/api` and is linked to no worktree
-- **THEN** the pull request's row sits under a not-checked-out heading labelled `ada:main`
-- **AND** the change's row stays under the heading `main`
-
-#### Scenario: A lone default-branch group has no heading
-
-- **WHEN** every second-level row of a Repo group belongs to the group of one worktree, and that worktree is on `main`, the repository's default branch
-- **THEN** no branch heading is rendered
-- **AND** the rows sit directly beneath the top-level row, which names `main`
-
-#### Scenario: A second group brings the headings back
-
-- **WHEN** that repository then lists a pull request whose head branch `spike` is not checked out
-- **THEN** a heading `main` is rendered above the first group's rows
-- **AND** a heading `spike` followed by "not checked out" is rendered above the pull request's row
-
-#### Scenario: A lone group off the default branch keeps its heading
-
-- **WHEN** a Repo group's only branch group is that of a worktree on `feature`, and the repository's default branch is `main`
-- **THEN** the heading `feature` is rendered above its rows
-
-#### Scenario: A detached worktree is labelled by its folder
-
-- **WHEN** a change's default instance is in a worktree with a detached HEAD whose folder is `api-spike`
-- **THEN** the change's row sits under a heading reading `api-spike`
-
-#### Scenario: A change in several worktrees sits in one group
-
-- **WHEN** a change is hosted in the repository's main worktree, on `main`, and in a feature worktree, on `feature`
-- **THEN** its one row sits in the `main` group, carrying its instance-count chip
-- **AND** no row for it is rendered under `feature`
-
-#### Scenario: Groups holding a change come first, and a favorite floats its group
-
-- **WHEN** a Repo group holds the change `alpha` in the group `one`, the change `beta` in the group `two`, and a pull request alone in the group of a worktree on `zero`, and `beta` is a favorite
-- **THEN** the groups render in the order `two`, `one`, `zero`
-
-#### Scenario: Pull-request rows follow the changes, by provider and number
-
-- **WHEN** one branch group holds a change, GitHub pull requests 12 and 7, and BitBucket pull request 30
-- **THEN** its rows render in the order: the change, BitBucket 30, GitHub 7, GitHub 12
-
-#### Scenario: A merged row's group has no heading
-
-- **WHEN** a repository's main worktree, on `main`, hosts the change `fix-cache`, and a second worktree, on `add-rate-limits`, hosts the change `add-rate-limits` alone and is linked to GitHub pull request 42 alone
-- **THEN** the Repo group shows a heading `main` above `fix-cache`'s row
-- **AND** it shows no heading reading `add-rate-limits`
-- **AND** the merged row sits in a group whose accessible name is `add-rate-limits`
-
-#### Scenario: A heading is not a row
-
-- **WHEN** a Repo group shows the heading `spike` followed by "not checked out"
-- **THEN** the heading takes no keyboard focus, does nothing when clicked, and is not exposed as a tree row
-- **AND** its rows are exposed in a group whose accessible name states `spike` and that it is not checked out
-- **AND** the visible heading is hidden from assistive technology
-
 ### Requirement: Pull-Request Rows in the Workspace Tree
 
 While the BitBucket or the GitHub pull-request feature is enabled, every pull request its snapshot lists SHALL be a **pull-request row** of the workspace tree, in the desktop application and the browser skin: every row of the BitBucket snapshot, and every row of both lists of the GitHub snapshot (see the *BitBucket Pull Requests in the Workspace Tree* requirement in the `bitbucket-pull-requests` capability and the *GitHub Pull Requests in the Workspace Tree* requirement in the `github-pull-requests` capability). A provider that is disabled, or whose snapshot has not been read yet, SHALL contribute no row. The tree SHALL be the only list of these pull requests, and SHALL offer no filter over them.
 
-**Placement.** A pull-request row is a second-level row and a leaf. A pull request SHALL have one row under **every** registered repository it belongs to (see the *Pull Requests Belong to Tracked Repositories* requirement in the `pull-request-worktree-links` capability), in that repository's Repo group, inside the branch group that *Branch Groups in a Repo Group* assigns it. A pull request that belongs to two registered clones therefore has two rows. A pull request that belongs to no registered repository SHALL have one row in the Other repositories section (see *Other Repositories Section*). A flat workspace SHALL hold no pull-request row. Where a pull request and a change are the only rows of one branch group, the pull request's row there SHALL be the merged row it shares with that change (see *Merged Change and Pull-Request Row*): it is placed, counted, opened and selected as this requirement states, and differs only where that requirement says so.
+**Placement.** A pull-request row is a second-level row and a leaf. A pull request SHALL have one row under **every** registered repository it belongs to (see the *Pull Requests Belong to Tracked Repositories* requirement in the `pull-request-worktree-links` capability), in that repository's Repo group, inside the branch group that *Workspace Row Ordering by Branch* assigns it. A pull request that belongs to two registered clones therefore has two rows. A pull request that belongs to no registered repository SHALL have one row in the Other repositories section (see *Other Repositories Section*). A flat workspace SHALL hold no pull-request row. Where a pull request and a change are the only rows of one branch group, the pull request's row there SHALL be the merged row it shares with that change (see *Merged Change and Pull-Request Row*): it is placed, counted, opened and selected as this requirement states, and differs only where that requirement says so.
 
 The pull-request snapshots and the links snapshot are separate reads that arrive in either order. A pull request a provider's snapshot lists and the links snapshot held does not name yet (see *The Pull-Request Links Snapshot* in the `pull-request-worktree-links` capability) SHALL have no row until the links snapshot names it. It SHALL NOT be shown in the Other repositories section meanwhile, and the selection SHALL NOT be revealed there. A pull request without a web URL has no entry to wait for and SHALL be listed at once.
 
@@ -2151,7 +2054,7 @@ A top-level row already names its repository's default branch, so a pull request
 
 When line 2's items do not fit the row's width they SHALL wrap beneath the number, and the row grows by a line; no item SHALL be clipped or dropped. The review cell, the checks indicator and the count SHALL wrap together, as one unit. Only the target and the author's login MAY ellipsize.
 
-The signals and markers SHALL use the same treatments as the pull-request view's header and the change header's chip (see the *Pull-Request View* requirement in the `pull-request-viewer` capability and the *Pull-Request Chip in the Change Header* requirement), so one pull request does not read two ways on one screen. The draft marker SHALL be a plain label with no outline; of a row's markers, the conflict marker alone SHALL be outlined, since it alone asks for action. The row SHALL name neither its head branch nor its repository on its lines: its branch heading and its top-level row name them. The row's tooltip SHALL name the provider and the full `owner/repo#number`, and SHALL NOT carry the provider's URL. A row of a stale snapshot SHALL be de-emphasised and SHALL remain operable.
+The signals and markers SHALL use the same treatments as the pull-request view's header and the change header's chip (see the *Pull-Request View* requirement in the `pull-request-viewer` capability and the *Pull-Request Chip in the Change Header* requirement), so one pull request does not read two ways on one screen. The draft marker SHALL be a plain label with no outline; of a row's markers, the conflict marker alone SHALL be outlined, since it alone asks for action. The row SHALL name neither its head branch nor its repository on its lines. The row's tooltip SHALL name the provider and the full `owner/repo#number`, and SHALL NOT carry the provider's URL. A row of a stale snapshot SHALL be de-emphasised and SHALL remain operable.
 
 **Opening.** A pull-request row SHALL open its pull request the way a document opens (see the *Opening a Pull Request Like a Document* requirement in the `pull-request-viewer` capability): a click, Enter or Space shows it in the center pane at its address, and a click held with the platform's new-window modifier opens its pull-request window. In the browser skin the row's title SHALL also be a link whose target is the pull request's SpecForge address, never the provider's page, so the browser's own middle-click, "Open Link in New Tab" and Copy Link work on it. That link SHALL NOT be a Tab stop: the row is reached through the tree's roving focus. In the desktop application the row SHALL carry no link. A row whose pull request has no web URL SHALL still be listed, SHALL NOT be opened by a click, a key or the new-window gesture, and SHALL say in its tooltip that it cannot be opened.
 
@@ -2161,7 +2064,7 @@ A pull-request row is not a favoritable row: it SHALL render no favorite toggle,
 
 **Selection.** The tree's selected row SHALL follow the address. While the address names a pull request that has a row in the tree, that row SHALL be the tree's selected row, shown with the selection treatment and exposed as selected to assistive technology, and its top-level row SHALL be shown open (see the *Navigation Reveal Is Transient* requirement in the `view-routing` capability). This SHALL hold however the pull request was opened: from its row, from a chip, from a link, by Back or Forward, or by loading the application at its address. The address SHALL be matched to a row as pull-request references are compared, ignoring ASCII case in the owner and the repository (see the *Pull-Request Addresses* requirement in the `view-routing` capability). When the pull request has several rows, the selected row SHALL be the first of them in the tree's order. While the address names a pull request that has no row in the tree, no row SHALL be selected.
 
-**Stability.** A provider refresh SHALL NOT reorder rows. The order of branch groups and of the rows within them depends on nothing a refresh routinely changes (see *Branch Groups in a Repo Group*), so a surviving row whose title, signals or updated time changed SHALL be updated in place, a row that holds keyboard focus SHALL keep it, and a newly listed row SHALL take its ordered place without changing the order of the others. A row SHALL move only when what places it changes: the repositories its pull request belongs to, the worktree it is linked to, or its head branch.
+**Stability.** A provider refresh SHALL NOT reorder rows. The order of branch groups and of the rows within them depends on nothing a refresh routinely changes (see *Workspace Row Ordering by Branch*), so a surviving row whose title, signals or updated time changed SHALL be updated in place, a row that holds keyboard focus SHALL keep it, and a newly listed row SHALL take its ordered place without changing the order of the others. A row SHALL move only when what places it changes: the repositories its pull request belongs to, the worktree it is linked to, or its head branch.
 
 #### Scenario: A pull request sits under its repository and its branch
 
@@ -2171,7 +2074,7 @@ A pull-request row is not a favoritable row: it SHALL render no favorite toggle,
 #### Scenario: A pull request with no checked-out branch still lands under its repository
 
 - **WHEN** a listed pull request belongs to a registered repository and its head branch is checked out in no worktree
-- **THEN** its row is rendered in that repository's Repo group, under a heading marked "not checked out"
+- **THEN** its row is rendered in that repository's Repo group, in a group whose accessible name includes "not checked out"
 - **AND** it is not listed in the Other repositories section
 
 #### Scenario: A newly listed pull request waits for the links
@@ -2309,7 +2212,7 @@ Pull requests that belong to no registered repository (see the *Pull Requests Be
 
 Nothing local stands behind an other-repository row, so it SHALL select nothing and open nothing: a click on it, and Enter or Space while it holds focus, SHALL toggle its disclosure and SHALL NOT change the detail pane, the tree's selection or the address. For the same reason it SHALL show no swatch, no dirty indicator and no change count.
 
-**Rows.** Beneath an other-repository row, its pull requests SHALL be pull-request rows as *Pull-Request Rows in the Workspace Tree* specifies, grouped by head branch as *Branch Groups in a Repo Group* groups the pull requests that are linked to no worktree: one group per label, the label being the head branch, or `owner:branch` for a pull request from a fork, with groups ordered by label and rows by ascending number. Every such group is not checked out, so its heading SHALL show the label alone, without the words "not checked out", and SHALL always be rendered.
+**Rows.** Beneath an other-repository row, its pull requests SHALL be pull-request rows as *Pull-Request Rows in the Workspace Tree* specifies, grouped by head branch as *Workspace Row Ordering by Branch* groups the pull requests that are linked to no worktree: one group per label, the label being the head branch, or `owner:branch` for a pull request from a fork, with groups ordered by label and rows by ascending number. Every such group is not checked out, so its accessible name SHALL be the label alone and it SHALL have no visible heading.
 
 **No workspace registered.** With no workspace registered, the tree's "No workspaces registered" empty state SHALL still be shown, and the section SHALL follow it while it has rows.
 
@@ -2318,7 +2221,7 @@ Nothing local stands behind an other-repository row, so it SHALL select nothing 
 - **WHEN** GitHub lists pull requests 3 and 9 into `acme/docs`, and no registered repository has a remote that agrees with `acme/docs`
 - **THEN** the tree shows the label "Other repositories" after the last workspace
 - **AND** beneath it a top-level row labelled `acme/docs`, naming GitHub, with the count two
-- **AND** beneath that row the rows of pull requests 3 and 9, each under a heading naming its head branch
+- **AND** beneath that row the rows of pull requests 3 and 9, without branch headings
 
 #### Scenario: The section is absent with nothing to list
 
@@ -2334,7 +2237,7 @@ Nothing local stands behind an other-repository row, so it SHALL select nothing 
 #### Scenario: Headings there omit "not checked out"
 
 - **WHEN** an other-repository row holds a pull request whose head branch is `spike`
-- **THEN** its heading reads `spike`
+- **THEN** its branch group’s accessible name is `spike`
 - **AND** it does not read "not checked out"
 
 #### Scenario: Two providers' repositories of one name stay apart
@@ -2441,7 +2344,7 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 
 **Line 2 (detail).** Line 2 SHALL render at the tree's dense meta type tier, visually subordinate, and SHALL be indented to begin at line 1's text origin (past the chevron) so it reads as belonging to the row above it. Line 2 SHALL place what identifies the row's worktrees or its change on its leading edge, where the row carries any, and status on its trailing edge:
 
-- **Leading edge.** For a git singleton row the leading edge SHALL be empty: the row SHALL show no branch chip, no worktree folder name and no other worktree identity, because its branch group's heading names its branch, or its repository's row does where that heading is omitted (see *Branch Groups in a Repo Group*). The status elements are then the only content of line 2. For a **logical-change row with two or more rendered instances** the leading edge SHALL show an **instance-count chip** (`2 worktrees`) as an outlined chip (per *visual-identity → Outlined Chip Badges*), untinted, and SHALL name no branch: the instances' branches are named in the change header's instance switcher (see *Instance Switcher in the Change Header*). A flat-workspace change row has no git worktree identity; in its place the leading edge SHALL show the change's identifier (`changeId`), the same identifier the row shows today.
+- **Leading edge.** For a git singleton row the leading edge SHALL be empty: the row SHALL show no branch chip, no worktree folder name and no other worktree identity (see *Workspace Row Ordering by Branch*). The status elements are then the only content of line 2. For a **logical-change row with two or more rendered instances** the leading edge SHALL show an **instance-count chip** (`2 worktrees`) as an outlined chip (per *visual-identity → Outlined Chip Badges*), untinted, and SHALL name no branch: the instances' branches are named in the change header's instance switcher (see *Instance Switcher in the Change Header*). A flat-workspace change row has no git worktree identity; in its place the leading edge SHALL show the change's identifier (`changeId`), the same identifier the row shows today.
 - **Status (trailing).** Line 2 SHALL carry the row's existing status elements, with their existing presence rules, on its trailing edge. For a **git singleton row** these are the task-progress meter while work is in progress or the completion ✓ when every task is complete (per *Change-Row Completion Glyph* and the *Task Progress Meter* requirement in `visual-identity`), the relative modification time, and the divergence label when present (per *Per-Instance Divergence Label*). For a **multi-instance logical-change row** the status elements are those of the change's **default instance** (see *Workspace Tree Hierarchy*), and no divergence label is shown on the row: divergence is a per-instance property and is shown per instance in the change header's switcher. For a **flat-workspace change row** the only status element is the completion ✓ when every task is complete; a flat-workspace row carries no progress meter, modification time, or divergence label.
 
 **Workspace-colour rail.** A sole change row SHALL tint its inline-start border — the 2px slot the selection bar occupies — with the owning workspace's palette colour, so each change reads as belonging to its workspace. While the row is selected the selection bar (the 2px `--accent` border, per *visual-identity → Tree Row Selection Model*) SHALL take precedence and replace the rail; the rail SHALL reappear when the row is deselected. A workspace with no configured palette colour renders no rail. Header rows and the other excluded row types do not render the rail.
@@ -2465,13 +2368,13 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 - **WHEN** a git singleton instance's worktree is on a named branch
 - **THEN** line 2 shows no branch chip and no other worktree identity
 - **AND** line 2 shows the task-progress meter (or completion ✓) and relative modification time on its trailing edge
-- **AND** the branch is named by the row's branch heading, or by its repository's row where that heading is omitted
+- **AND** no visible branch heading is rendered
 
 #### Scenario: A detached-HEAD singleton is named by its heading
 
 - **WHEN** a git singleton instance's worktree is not on a named branch
 - **THEN** line 2 shows no worktree folder name
-- **AND** the row's branch heading shows the worktree folder basename
+- **AND** the accessible group name is the worktree folder basename
 
 #### Scenario: Flat-workspace change row uses two lines with a meta-only detail line
 
@@ -2512,15 +2415,15 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 
 ### Requirement: Merged Change and Pull-Request Row
 
-A change and the pull request that carries it are one piece of work. Where they are the only rows of a branch group, the Repo group SHALL draw them as a single **merged row**, in the desktop application and the browser skin, in place of the group's heading, the change row and the pull-request row.
+A change and the pull request that carries it are one piece of work. Where they are the only rows of a branch group, the Repo group SHALL draw them as a single **merged row**, in the desktop application and the browser skin, in place of the change row and the pull-request row.
 
-**When.** A branch group (see *Branch Groups in a Repo Group*) SHALL be drawn as a merged row when, and only when, all of these hold:
+**When.** A branch group (see *Workspace Row Ordering by Branch*) SHALL be drawn as a merged row when, and only when, all of these hold:
 
 - it is a worktree's group, not a not-checked-out one;
 - it holds exactly one change, and that change has exactly one rendered instance;
 - it holds exactly one pull request, and that pull request has a web URL, so it can be opened.
 
-Every other group SHALL keep a row per change and a row per pull request under its heading. A group SHALL become a merged row, and stop being one, as its rows come and go, without a restart.
+Every other group SHALL keep a row per change and a row per pull request. A group SHALL become a merged row, and stop being one, as its rows come and go, without a restart.
 
 **What it is.** A merged row is a second-level row and a leaf, and the tree stays two levels. It is the pull request's row (see *Pull-Request Rows in the Workspace Tree*) that also stands for the change; it is not a change row. The top-level row's change count and pull-request count SHALL count the change and the pull request as they would with two rows.
 
@@ -2588,15 +2491,71 @@ The row SHALL carry the completion rail and wash of a completed change, and othe
 #### Scenario: A second pull request splits the row
 
 - **WHEN** a second pull request is linked to the worktree of a merged row
-- **THEN** the group shows its heading, the change's row and a row for each pull request
+- **THEN** the group shows the change's row and a row for each pull request
 
 #### Scenario: A change in several worktrees is not merged
 
 - **WHEN** a change has two rendered instances, and its default instance's worktree is linked to one pull request
-- **THEN** the change keeps its own row, carrying its instance-count chip, and the pull request keeps its own row beneath the group's heading
+- **THEN** the change keeps its own row, carrying its instance-count chip, and the pull request keeps its own row in the same group
 
 #### Scenario: A stale snapshot dims the signals only
 
 - **WHEN** the provider's snapshot is marked stale
 - **THEN** the merged row's pull-request signals are de-emphasised
 - **AND** its change status is not
+
+### Requirement: Workspace Row Ordering by Branch
+
+The workspace tree SHALL order second-level change and pull-request rows by branch without showing branch headings. Each row belongs to exactly one group. Groups add no tree level. A flat workspace has no branch groups.
+
+#### Scenario: Group membership follows the checkout
+
+- **WHEN** a repository contains changes and pull requests
+- **THEN** a change belongs to its default instance's worktree and a pull request belongs to its first linked worktree for this repository, in link order
+- **AND** a pull request without a linked checkout belongs to a separate group for its head-branch label, even when a local worktree has the same label
+
+#### Scenario: Branches remain named for assistive technology
+
+- **WHEN** the tree renders a worktree's rows
+- **THEN** their accessible group name is the branch, or the folder basename if the branch is unknown, and different worktrees have distinct groups
+- **AND** a registered repository's group without a checkout is named for the head branch followed by “not checked out”; prefix the branch with `owner:` when the provider reports a head repository different from the destination, comparing names without case sensitivity
+
+#### Scenario: Pull-request-only groups have stable positions
+
+- **WHEN** a repository lists groups containing only pull requests
+- **THEN** they follow every group with a change: checked-out groups first, then groups without a checkout, each set ordered by label
+- **AND** within each group, changes retain favorite-first order and pull requests follow by provider and ascending number, independent of updated time or signals
+
+#### Scenario: A lone feature branch has no heading
+
+- **WHEN** the only change is on `feature` and the default branch is `main`
+- **THEN** the change appears directly below the repository with no branch heading
+
+#### Scenario: Several branches have no headings
+
+- **WHEN** a repository contains changes on different branches and a pull request from a fork with no local checkout
+- **THEN** all rows appear without visible branch headings
+- **AND** the fork group retains its accessible name including the owner and checkout status
+
+#### Scenario: A change in several worktrees sits in one group
+
+- **WHEN** a change is hosted in the repository's main worktree, on `main`, and in a feature worktree, on `feature`
+- **THEN** its one row sits in the `main` group, carrying its instance-count chip
+- **AND** no row for it is rendered under `feature`
+
+#### Scenario: Groups holding a change come first, and a favorite floats its group
+
+- **WHEN** a Repo group holds the change `alpha` in the group `one`, the change `beta` in the group `two`, and a pull request alone in the group of a worktree on `zero`, and `beta` is a favorite
+- **THEN** the groups render in the order `two`, `one`, `zero`
+
+#### Scenario: Pull-request rows follow the changes, by provider and number
+
+- **WHEN** one branch group holds a change, GitHub pull requests 12 and 7, and BitBucket pull request 30
+- **THEN** its rows render in the order: the change, BitBucket 30, GitHub 7, GitHub 12
+
+#### Scenario: A merged row's group has no heading
+
+- **WHEN** a repository's main worktree, on `main`, hosts the change `fix-cache`, and a second worktree, on `add-rate-limits`, hosts the change `add-rate-limits` alone and is linked to GitHub pull request 42 alone
+- **THEN** the Repo group shows no heading above `fix-cache`'s row
+- **AND** it shows no heading reading `add-rate-limits`
+- **AND** the merged row sits in a group whose accessible name is `add-rate-limits`

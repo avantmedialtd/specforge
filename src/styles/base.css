@@ -1019,67 +1019,6 @@ body[data-platform="mac"] .pane-restore-far {
    around it do not already say. Everything reads existing tokens.
    ===================================================================== */
 
-/* Branch heading — a quiet label above a branch's rows, never a row: the
-   branch in the identifier face at the dense tier, muted, then a hairline
-   that fills the remaining width. Room above it sets one branch's rows apart
-   from the last; next to none below, so the heading belongs to the rows it
-   heads. Its leading edge is a second-level row's text origin: that row's
-   16px indent, its 2px rail slot and its 14px chevron gutter. */
-.tree-branch-heading {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-2) 2px calc(16px + 2px + 14px);
-    font-size: var(--text-2xs);
-    color: var(--text-muted);
-    white-space: nowrap;
-    cursor: default;
-}
-
-/* Directly beneath its top-level row the heading needs less room: that row
-   already separates it from what came before. */
-.tree-row--top-level + .tree-branch > .tree-branch-heading {
-    padding-top: var(--space-2);
-}
-
-/* A long branch name gives up width before the note and the rule do:
-   `min-width: 0` is what lets it shrink below its content and ellipsize. */
-.tree-branch-name {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-family: var(--font-mono);
-}
-
-/* "not checked out", after the branch and a separating dot. It never shrinks:
-   a long branch name ellipsizes instead, because the note is what tells this
-   group from a worktree's. Only the narrowest sidebar drops it (the container
-   query below), where the tooltip and the group's name still say it. */
-.tree-branch-note {
-    flex: none;
-    color: var(--text-faint);
-}
-
-.tree-branch-note::before {
-    content: "·";
-    margin-right: var(--space-2);
-}
-
-.tree-branch-heading::after {
-    content: "";
-    flex: 1 1 var(--space-4);
-    min-width: var(--space-3);
-    border-top: var(--border-width) solid var(--border);
-}
-
-/* A merged row stands for its whole branch and has no heading. After another
-   group, the room a heading would have given keeps it from reading as one
-   more row of the branch above. */
-.tree-branch + .tree-branch--merged {
-    margin-top: var(--space-2);
-}
-
 /* Line 2 of a merged row holds a pull request's signals and a change's
    status, which a narrow sidebar cannot fit side by side. The status then
    drops to a line of its own, still at the trailing edge, so the number is
@@ -1223,11 +1162,6 @@ body[data-platform="mac"] .pane-restore-far {
         display: none;
     }
 
-    /* A heading keeps its branch and drops "not checked out", which its
-       tooltip and its group's accessible name still say. */
-    .tree-branch-note {
-        display: none;
-    }
 }
 
 /* A top-level row's pull-request count, beside its change count: the count
