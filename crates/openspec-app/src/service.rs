@@ -1101,13 +1101,72 @@ impl AppService {
     /// has run with the opt-in feature enabled. A cheap mutex read — safe to
     /// call from a render path.
     pub fn bitbucket_pull_requests(&self) -> BitbucketPullRequestsState {
-        self.bitbucket.get()
+        let mut snapshot = self.bitbucket.get();
+        snapshot
+            .pull_requests
+            .retain(self.visible_pull_request("bitbucket"));
+        snapshot
     }
 
     /// The latest GitHub pull-request snapshot. `Disabled` until the poller has
     /// run with the opt-in feature enabled. A cheap mutex read.
     pub fn github_pull_requests(&self) -> GithubPullRequestsState {
-        self.github.get()
+        let mut snapshot = self.github.get();
+        let visible = self.visible_pull_request("github");
+        snapshot.authored.retain(&visible);
+        snapshot.review_requested.retain(visible);
+        snapshot
+    }
+
+    fn visible_pull_request(
+        &self,
+        provider: &'static str,
+    ) -> impl Fn(&crate::pull_requests::PullRequestSummary) -> bool {
+        let hidden = self.settings.hidden_draft_repositories();
+        move |row| {
+            !row.draft
+                || !hidden.contains(&format!(
+                    "{provider}/{}",
+                    row.repo_full_name.to_ascii_lowercase()
+                ))
+        }
+    }
+
+    pub fn draft_visibility(&self) -> std::collections::BTreeMap<String, bool> {
+        let mut visibility: std::collections::BTreeMap<_, _> = self
+            .settings
+            .hidden_draft_repositories()
+            .into_iter()
+            .map(|repository| (repository, false))
+            .collect();
+        let github = self.github.get();
+        let bitbucket = self.bitbucket.get();
+        for (provider, row) in github
+            .rows()
+            .map(|row| ("github", row))
+            .chain(bitbucket.pull_requests.iter().map(|row| ("bitbucket", row)))
+        {
+            visibility
+                .entry(format!(
+                    "{provider}/{}",
+                    row.repo_full_name.to_ascii_lowercase()
+                ))
+                .or_insert(true);
+        }
+        visibility
+    }
+
+    pub fn set_draft_visibility(&self, repository: &str, visible: bool) -> Result<(), String> {
+        let repository = review_groups::parse_repository(repository)?;
+        self.settings
+            .set_draft_visibility(&repository, visible)
+            .map_err(|error| error.to_string())?;
+        self.watcher.emit(if repository.starts_with("github/") {
+            CacheEvent::GithubPullRequestsUpdated
+        } else {
+            CacheEvent::BitbucketPullRequestsUpdated
+        });
+        Ok(())
     }
 
     /// Assembles the authorisation gate's current state for `reference`
@@ -4659,8 +4718,8 @@ impl AppService {
     /// blocking pool, as every other git-spawning read does, never on the
     /// desktop's main thread or inline on a tokio worker.
     pub async fn pull_request_links(&self) -> crate::pull_request_links::PullRequestLinks {
-        let bitbucket = self.bitbucket.get();
-        let github = self.github.get();
+        let bitbucket = self.bitbucket_pull_requests();
+        let github = self.github_pull_requests();
         if bitbucket.pull_requests.is_empty()
             && github.authored.is_empty()
             && github.review_requested.is_empty()
@@ -10020,6 +10079,57 @@ mod tests {
             review_requested: rows(review_requested),
             withheld: 0,
         }
+    }
+
+    #[tokio::test]
+    async fn draft_visibility_filters_only_drafts_of_the_selected_repository() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let mut github = github_listing(&["draft", "ready"], &["review", "other"]);
+        github.authored[0].draft = true;
+        github.review_requested[0].draft = true;
+        github.review_requested[1].draft = true;
+        github.review_requested[1].repo_full_name = "acme/other".into();
+        let mut bitbucket = listing(&["bb"]);
+        bitbucket.pull_requests[0].draft = true;
+        svc.github.set(github.clone());
+        svc.bitbucket.set(bitbucket.clone());
+        assert_eq!(svc.github_pull_requests(), github);
+        assert_eq!(svc.bitbucket_pull_requests(), bitbucket);
+        let mut updates = svc.subscribe();
+        svc.set_draft_visibility("GitHub/ACME/App", false).unwrap();
+        assert!(matches!(
+            updates.try_recv(),
+            Ok(CacheEvent::GithubPullRequestsUpdated)
+        ));
+        let filtered = svc.github_pull_requests();
+        assert_eq!(filtered.authored, github.authored[1..]);
+        assert_eq!(filtered.review_requested, github.review_requested[1..]);
+        assert_eq!(svc.bitbucket_pull_requests(), bitbucket);
+        svc.set_draft_visibility("bitbucket/acme/app", false)
+            .unwrap();
+        assert!(matches!(
+            updates.try_recv(),
+            Ok(CacheEvent::BitbucketPullRequestsUpdated)
+        ));
+        assert!(svc.bitbucket_pull_requests().pull_requests.is_empty());
+        let links = svc.pull_request_links().await;
+        assert_eq!(
+            links
+                .repositories
+                .iter()
+                .map(|entry| entry.url.as_str())
+                .collect::<Vec<_>>(),
+            ["ready", "other"]
+        );
+        let reopened = AppService::bootstrap(cfg.path().to_path_buf());
+        assert_eq!(
+            reopened.draft_visibility().get("bitbucket/acme/app"),
+            Some(&false)
+        );
+        svc.set_draft_visibility("github/acme/app", true).unwrap();
+        assert_eq!(svc.github_pull_requests(), github);
+        assert_eq!(svc.draft_visibility().get("github/acme/app"), Some(&true));
     }
 
     #[test]

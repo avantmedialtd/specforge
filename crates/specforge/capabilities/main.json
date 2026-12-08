@@ -52,6 +52,8 @@
         "allow-get-review-action-state",
         "allow-get-review-progress",
         "allow-get-review-file-groups",
+        "allow-get-draft-visibility",
+        "allow-set-draft-visibility",
         "allow-get-review-skip-patterns",
         "allow-get-web-config",
         "allow-get-workspace-views",

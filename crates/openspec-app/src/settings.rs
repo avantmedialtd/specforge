@@ -1,7 +1,7 @@
 use openspec_core::config_file::{preserve_corrupt_config, read_if_present, write_atomic};
 use openspec_core::{Author, IdentityConfig};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -145,6 +145,8 @@ pub struct AppSettings {
     /// of it. An absent block loads with the feature off. See `crate::github`.
     #[serde(default)]
     pub github: GithubConfig,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden_draft_repositories: BTreeSet<String>,
     /// The review skip patterns: the files of a pull request the reader does
     /// not intend to review (`pull-request-viewer`: *Review Skip Patterns*).
     ///
@@ -804,6 +806,7 @@ impl Default for AppSettings {
             github: GithubConfig::default(),
             review_skip_patterns: Vec::new(),
             review_file_groups: BTreeMap::new(),
+            hidden_draft_repositories: BTreeSet::new(),
             pr_content_loading: PrContentLoading::default(),
             default_file_filter: FileFilter::default(),
         }
@@ -1491,6 +1494,26 @@ impl SettingsStore {
         };
         self.update(|settings| settings.review_skip_patterns = stored)?;
         Ok(Vec::new())
+    }
+
+    pub fn hidden_draft_repositories(&self) -> BTreeSet<String> {
+        self.settings
+            .lock()
+            .unwrap()
+            .hidden_draft_repositories
+            .clone()
+    }
+
+    pub fn set_draft_visibility(&self, repository: &str, visible: bool) -> io::Result<()> {
+        self.update(|settings| {
+            if visible {
+                settings.hidden_draft_repositories.remove(repository);
+            } else {
+                settings
+                    .hidden_draft_repositories
+                    .insert(repository.to_owned());
+            }
+        })
     }
 
     /// The review file groups as `get_review_file_groups` answers them:

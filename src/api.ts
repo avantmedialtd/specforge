@@ -25,6 +25,7 @@ import type {
     DashboardData,
     DiffFile,
     DraftItemInput,
+    DraftVisibility,
     FileScope,
     GithubConfigView,
     GithubPullRequestsState,
@@ -767,6 +768,14 @@ export async function setFileIncluded(
     base: string,
 ): Promise<void> {
     return invokeLogged<void>("set_file_included", { reference, path, included, head, base })
+}
+
+export function getDraftVisibility(): Promise<DraftVisibility> {
+    return invokeLogged("get_draft_visibility")
+}
+
+export function setDraftVisibility(repository: string, visible: boolean): Promise<void> {
+    return invokeLogged("set_draft_visibility", { repository, visible })
 }
 
 /// The review file groups (`pull-request-viewer`: *Review File Groups*):

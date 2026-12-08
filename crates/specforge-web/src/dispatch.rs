@@ -499,6 +499,12 @@ pub async fn dispatch(
         // ---- Settings: review file groups --------------------------------
         // Served here as on the desktop, on the skip patterns' terms below.
         "get_review_file_groups" => to_val(svc.settings.review_file_groups())?,
+        "get_draft_visibility" => to_val(svc.draft_visibility())?,
+        "set_draft_visibility" => {
+            let a: DraftVisibilityArg = parse(args)?;
+            svc.set_draft_visibility(&a.repository, a.visible)?;
+            Value::Null
+        }
         "set_review_file_groups" => {
             let a: FileGroupsArg = parse(args)?;
             let outcome = svc.set_review_file_groups(&a.repository, a.groups)?;
@@ -810,6 +816,12 @@ struct FileIncludedArg {
 struct FileGroupsArg {
     repository: String,
     groups: Vec<ReviewFileGroup>,
+}
+
+#[derive(Deserialize)]
+struct DraftVisibilityArg {
+    repository: String,
+    visible: bool,
 }
 
 /// The list of skip patterns to store, the empty one included. Always a
