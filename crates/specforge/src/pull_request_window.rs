@@ -465,11 +465,11 @@ mod tests {
 
         assert_eq!(
             handlers.len(),
-            103,
+            105,
             "the 81 handlers that predate the capability and outlived the pull-request panels, \
              its nine review-action handlers, the appearance pair plus three PR loading \
              commands, the file-groups pair, the default-file-filter pair, the proxy \
-             setting's pair, and the two refresh-interval setters"
+             setting's pair, the two refresh-interval setters, and the draft visibility pair"
         );
         for review_command in [
             "act_on_pull_request",
