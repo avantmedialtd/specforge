@@ -652,3 +652,12 @@ An ok snapshot whose lists are both empty and whose withheld count is zero SHALL
 - **WHEN** a row's review summary holds no approvals, no change requests and no pending reviewer
 - **THEN** the row shows no review cell
 - **AND** it does not show the "unknown" treatment
+
+### Requirement: Visible Pending Checks
+
+The graphical pull-request row, detail header and linked pull-request chip SHALL show pending checks as a static `Pending` label in the theme's accent color.
+
+#### Scenario: Checks are in progress
+
+- **WHEN** a GitHub pull request has pending checks
+- **THEN** its checks indicator reads "Pending" without hovering or waiting for motion
