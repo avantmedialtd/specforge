@@ -57,7 +57,7 @@ function ReviewCell({ review }: { review: ReviewSummary | null }) {
     )
 }
 
-/// A pull request's signal cells: the review cell, the checks dot, and the
+/// A pull request's signal cells: the review cell, the checks indicator, and the
 /// open-task or unresolved-conversation count when it is not zero. A value a
 /// provider cannot know renders nothing. Phrasing content only.
 export function PullRequestSignalCells({ pr }: { pr: PullRequestSummary }) {
@@ -70,7 +70,9 @@ export function PullRequestSignalCells({ pr }: { pr: PullRequestSummary }) {
                     title={checksLabel(pr.checks)}
                     aria-label={checksLabel(pr.checks)}
                     role="img"
-                />
+                >
+                    {pr.checks === "pending" && "Pending"}
+                </span>
             )}
             {pr.openTasks > 0 && (
                 <span

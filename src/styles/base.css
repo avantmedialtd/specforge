@@ -1077,7 +1077,7 @@ body[data-platform="mac"] .pane-restore-far {
     flex: none;
 }
 
-/* The review cell, the checks dot and the count wrap as one unit, so a count
+/* The review cell, the checks indicator and the count wrap as one unit, so a count
    never sits on a line of its own. */
 .row-pr-cells {
     display: inline-flex;
@@ -1325,11 +1325,14 @@ body[data-platform="mac"] .pane-restore-far {
     letter-spacing: var(--label-tracking);
 }
 
-/* The latest commit's check rollup as a dot; the state is in words in its
-   title and accessible label. No rollup renders no dot. */
+/* Completed checks use a dot; pending checks show a visible label. */
 .pull-request-checks {
     flex-shrink: 0;
     align-self: center;
+}
+
+.pull-request-checks--passing,
+.pull-request-checks--failing {
     width: 7px;
     height: 7px;
     border-radius: 50%;
@@ -1343,30 +1346,9 @@ body[data-platform="mac"] .pane-restore-far {
     background: var(--warn);
 }
 
-/* Pending is a build in progress: a half-filled disc in the full ink, turning.
-   Neutral ink because it is not yet a verdict either way; half-filled and a
-   size up because a plain outline is indistinguishable from the review
-   cell's `○` glyph beside it. The half fill carries the state on its own
-   when motion is off. */
 .pull-request-checks--pending {
-    width: 9px;
-    height: 9px;
-    box-sizing: border-box;
-    background: linear-gradient(90deg, var(--text) 50%, transparent 50%);
-    border: var(--border-width) solid var(--text);
-    animation: pull-request-checks-turn 1.2s linear infinite;
-}
-
-@keyframes pull-request-checks-turn {
-    to {
-        transform: rotate(1turn);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .pull-request-checks--pending {
-        animation: none;
-    }
+    color: var(--accent);
+    font-weight: 600;
 }
 
 /* Unresolved review conversations — where the BitBucket task count sits. */

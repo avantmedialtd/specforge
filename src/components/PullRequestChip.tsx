@@ -64,7 +64,9 @@ export function PullRequestChip({
                 <span
                     className={`pull-request-checks pull-request-checks--${pr.checks}`}
                     aria-hidden="true"
-                />
+                >
+                    {pr.checks === "pending" && "Pending"}
+                </span>
             )}
             {pr.conflicting && <span className="pull-request-conflict">Conflicts</span>}
         </>
