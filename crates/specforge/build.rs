@@ -100,6 +100,8 @@ const APP_COMMANDS: &[&str] = &[
     "get_review_skip_patterns",
     "set_review_skip_patterns",
     "get_review_file_groups",
+    "get_draft_visibility",
+    "set_draft_visibility",
     "set_review_file_groups",
     "open_pull_request_link",
     "get_review_action_state",

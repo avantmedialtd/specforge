@@ -922,6 +922,9 @@ export interface ReviewSummary {
  *  on a row) when no checks ran, or when the provider reports none at all. */
 export type ChecksState = "passing" | "failing" | "pending"
 
+/** Whether drafts are visible, keyed by provider/owner/repo. */
+export type DraftVisibility = Record<string, boolean>
+
 /** One open pull request, shared by both providers' snapshots. A field a
  *  provider cannot know carries its "nothing to show" value: BitBucket rows
  *  have `author: null`, `checks: null`, `conflicting: false` and

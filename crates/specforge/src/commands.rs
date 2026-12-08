@@ -989,6 +989,22 @@ pub fn set_review_skip_patterns(
     Ok(outcome)
 }
 
+#[tauri::command]
+pub fn get_draft_visibility(
+    svc: State<'_, AppService>,
+) -> std::collections::BTreeMap<String, bool> {
+    svc.draft_visibility()
+}
+
+#[tauri::command]
+pub fn set_draft_visibility(
+    repository: String,
+    visible: bool,
+    svc: State<'_, AppService>,
+) -> Result<(), String> {
+    svc.set_draft_visibility(&repository, visible)
+}
+
 /// The review file groups the Settings view shows (`pull-request-viewer`:
 /// *Review File Groups*): every repository with stored groups, and each name
 /// and pattern a hand-edited settings file holds that a list would not be

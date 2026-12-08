@@ -2744,6 +2744,19 @@ fn quota_status_matches_the_declared_union() {
 
 /// `ChecksState` — `src/types.ts`: `"passing" | "failing" | "pending"`.
 #[test]
+fn draft_visibility_maps_provider_qualified_repositories_to_booleans() {
+    let config = tempfile::tempdir().unwrap();
+    let service = openspec_app::service::AppService::bootstrap(config.path().to_owned());
+    service
+        .set_draft_visibility("GitHub/Acme/API", false)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(service.draft_visibility()).unwrap(),
+        serde_json::json!({ "github/acme/api": false })
+    );
+}
+
+#[test]
 fn checks_state_matches_the_declared_union() {
     assert_wire_value("Passing", ChecksState::Passing, "passing");
     assert_wire_value("Failing", ChecksState::Failing, "failing");
