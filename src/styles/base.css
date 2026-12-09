@@ -6316,6 +6316,12 @@ body[data-surface="image"] #root {
     display: none;
 }
 
+/* An open reply editor takes the whole row, so it is as wide as the
+   comments it answers and Resolve conversation wraps beneath it. */
+.pull-request-thread-actions > .pull-request-composer-reply:has(.pull-request-composer-item-editor) {
+    flex-basis: 100%;
+}
+
 .pull-request-thread-resolution {
     display: inline-flex;
     flex-direction: column;
