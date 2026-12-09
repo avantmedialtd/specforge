@@ -87,10 +87,19 @@ pub const BUDGET_WORKSPACES: usize = 7;
 /// at its 60-second floor, for an account in up to [`BUDGET_WORKSPACES`]
 /// workspaces: `400 + 45 + 60 × 9 = 985`.
 pub const DETAIL_BUDGET: usize = 400;
-/// Page length of each workspace's list. Only the first page is fetched: a
-/// panel holding 50 open authored pull requests per workspace is already past
-/// what it is for (design D3).
+/// Page length of each workspace's list, and the most rows a workspace lists:
+/// 50 open authored pull requests per workspace is already past what the tree
+/// is for (design D3). BitBucket may answer with its default of ten a page
+/// instead, so further pages are followed up to this many rows.
 const PAGE_LEN: u32 = 50;
+/// The most pages of one workspace's pull-request list a refresh requests:
+/// five of BitBucket's default ten reach [`PAGE_LEN`] rows.
+const MAX_PULL_REQUEST_PAGES: usize = 5;
+/// The most requests a refresh sends before it stops following pull-request
+/// pages: the `2 + W` that [`DETAIL_BUDGET`] assumes for the documented
+/// [`BUDGET_WORKSPACES`]. First pages are never held back by it, so an account
+/// in more workspaces still sends its `2 + W`.
+const PAGING_REQUEST_BOUND: usize = 2 + BUDGET_WORKSPACES;
 /// Page length for `GET /2.0/user/workspaces`, whose default page holds only
 /// ten workspaces. The listing is followed through `next` up to
 /// [`MAX_WORKSPACE_PAGES`] pages, so an account in many workspaces is not
@@ -436,12 +445,38 @@ fn parse_workspace_slugs(body: &str) -> Option<(Vec<String>, Option<String>)> {
         .filter(|slug| !slug.is_empty())
         .map(str::to_string)
         .collect();
-    let next = json
-        .get("next")
+    Some((slugs, official_next(&json)))
+}
+
+/// A page's `next` link, kept only when it points back at [`API_BASE`]: it is
+/// followed with the credential attached, so a link anywhere else — however
+/// it got into the body — must never be requested. The root is matched with
+/// its trailing `/`, so `https://api.bitbucket.org/2.0.example` is refused.
+fn official_next(page: &Value) -> Option<String> {
+    page.get("next")
         .and_then(Value::as_str)
-        .filter(|next| next.starts_with(API_BASE))
-        .map(str::to_string);
-    Some((slugs, next))
+        .filter(|next| {
+            next.strip_prefix(API_BASE)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .map(str::to_string)
+}
+
+/// A pull-request page's `next` link with `fields` set to the encoded
+/// [`REVIEW_FIELDS`], replacing any `fields` it carries, and any fragment
+/// dropped. artifex does the same to every `next` link, because BitBucket may
+/// drop, echo or mis-encode the parameter there; the rest of the query is
+/// kept as the server wrote it.
+fn with_review_fields(next: &str) -> String {
+    let next = next.split('#').next().unwrap_or_default();
+    let (path, query) = next.split_once('?').unwrap_or((next, ""));
+    let mut params: Vec<&str> = query
+        .split('&')
+        .filter(|param| !param.is_empty() && !param.starts_with("fields="))
+        .collect();
+    let fields = format!("fields={}", encode(REVIEW_FIELDS));
+    params.push(&fields);
+    format!("{path}?{}", params.join("&"))
 }
 
 /// The first page of the workspace listing.
@@ -449,14 +484,16 @@ fn build_workspaces_url() -> String {
     format!("{API_BASE}/user/workspaces?pagelen={WORKSPACES_PAGE_LEN}")
 }
 
-/// One page of a workspace's pull-request list, as rows. `None` when the body
-/// is not a page at all (→ unavailable). Tolerant of a missing `participants`,
+/// One page of a workspace's pull-request list, as rows, and the page's
+/// official `next` link when there is one. `None` when the body is not a page
+/// at all (→ unavailable). Tolerant of a missing `participants`,
 /// `task_count`, `draft` or `links.html` on any entry; an entry without an `id`
 /// is skipped rather than failing the page.
-fn parse_pull_requests(body: &str) -> Option<Vec<PullRequestSummary>> {
+fn parse_pull_requests(body: &str) -> Option<(Vec<PullRequestSummary>, Option<String>)> {
     let json: Value = serde_json::from_str(body).ok()?;
     let values = json.get("values")?.as_array()?;
-    Some(values.iter().filter_map(parse_pull_request).collect())
+    let rows = values.iter().filter_map(parse_pull_request).collect();
+    Some((rows, official_next(&json)))
 }
 
 fn parse_pull_request(pr: &Value) -> Option<PullRequestSummary> {
@@ -760,11 +797,17 @@ fn read_reply(
 
 /// The chain itself, over an injected `get`, so every branch is testable
 /// without a network: the account, its workspaces (one page for up to a
-/// hundred of them), then each workspace's authored pull requests —
-/// sequentially, `2 + W` requests in all.
+/// hundred of them), then the first page of each workspace's authored pull
+/// requests, then further pages within [`PAGING_REQUEST_BOUND`] — sequentially,
+/// `2 + W` requests when every first page held its whole list.
 fn fetch_snapshot_with(
-    mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
+    mut send: impl FnMut(&str) -> Result<Reply, TransportFailure>,
 ) -> FetchResult {
+    let sent = std::cell::Cell::new(0_usize);
+    let mut get = |url: &str| {
+        sent.set(sent.get() + 1);
+        send(url)
+    };
     let unexpected = |request: Request| {
         FetchResult::Unavailable(request.failed(UnavailableReason::UnexpectedResponse))
     };
@@ -820,17 +863,63 @@ fn fetch_snapshot_with(
             Ok(body) => body,
             Err(stop) => return stop,
         };
-        let Some(rows) = parse_pull_requests(&page) else {
+        let Some(first) = parse_pull_requests(&page) else {
             return unexpected(Request::PullRequests);
         };
-        per_workspace.push(rows);
+        per_workspace.push(first);
     }
+
+    follow_pull_request_pages(&mut per_workspace, &mut get, || sent.get());
+    let per_workspace = per_workspace.into_iter().map(|(rows, _)| rows).collect();
 
     FetchResult::Ok {
         pull_requests: merge_newest_first(per_workspace),
         skipped_workspaces,
         skipped_statuses,
         identity,
+    }
+}
+
+/// Follow each workspace's `next` links, in workspace order, once every first
+/// page is in (`bitbucket-pull-requests`: *Pull-Request List Paging*). A
+/// workspace stops at [`PAGE_LEN`] rows, [`MAX_PULL_REQUEST_PAGES`] pages or
+/// the end of its list; all paging stops once `sent()` reaches
+/// [`PAGING_REQUEST_BOUND`] or a page answers 429. A page that fails or does
+/// not parse ends its workspace's paging and keeps the rows already listed.
+fn follow_pull_request_pages(
+    lists: &mut [(Vec<PullRequestSummary>, Option<String>)],
+    mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
+    sent: impl Fn() -> usize,
+) {
+    let rows_wanted = PAGE_LEN as usize;
+    'paging: for (rows, next) in lists {
+        // A counted `for` from the first page, which is already in: the bound
+        // is a property of the loop, as in the workspace listing.
+        for _ in 1..MAX_PULL_REQUEST_PAGES {
+            if rows.len() >= rows_wanted {
+                break;
+            }
+            let Some(url) = next.take() else {
+                break;
+            };
+            if sent() >= PAGING_REQUEST_BOUND {
+                break 'paging;
+            }
+            let body = match get(&with_review_fields(&url)) {
+                Ok(Reply::Read(body)) => body,
+                Ok(Reply::Status {
+                    verdict: Verdict::RateLimited { .. },
+                    ..
+                }) => break 'paging,
+                _ => break,
+            };
+            let Some((more, following)) = parse_pull_requests(&body) else {
+                break;
+            };
+            rows.extend(more);
+            *next = following;
+        }
+        rows.truncate(rows_wanted);
     }
 }
 
@@ -1326,6 +1415,11 @@ mod tests {
         json!({ "account_id": account_id, "uuid": uuid, "display_name": account_id })
     }
 
+    /// A pull-request page's rows alone.
+    fn rows_of(body: &str) -> Option<Vec<PullRequestSummary>> {
+        parse_pull_requests(body).map(|(rows, _)| rows)
+    }
+
     /// The identity a `{ "uuid": ... }` account reply parses into, when only
     /// the uuid and no display name are supplied.
     fn identity_of_uuid(uuid: &str) -> BitbucketActorIdentity {
@@ -1532,7 +1626,7 @@ mod tests {
     #[test]
     fn a_full_entry_parses_into_every_field() {
         let body = json!({ "values": [full_pull_request()] }).to_string();
-        let rows = parse_pull_requests(&body).expect("a page");
+        let rows = rows_of(&body).expect("a page");
         assert_eq!(
             rows,
             vec![PullRequestSummary {
@@ -1574,7 +1668,7 @@ mod tests {
             }]
         })
         .to_string();
-        let rows = parse_pull_requests(&body).expect("a page");
+        let rows = rows_of(&body).expect("a page");
         assert_eq!(rows.len(), 1);
         let pr = &rows[0];
         assert_eq!(pr.id, 7);
@@ -1597,20 +1691,20 @@ mod tests {
         ] {
             let body = json!({ "values": [{ "id": 1, "links": { "html": { "href": href } } }] })
                 .to_string();
-            assert_eq!(parse_pull_requests(&body).unwrap()[0].url, "", "{href}");
+            assert_eq!(rows_of(&body).unwrap()[0].url, "", "{href}");
         }
     }
 
     #[test]
     fn an_entry_without_an_id_is_skipped_and_a_non_page_is_none() {
         let body = json!({ "values": [{ "title": "no id" }, { "id": 9 }] }).to_string();
-        let rows = parse_pull_requests(&body).expect("a page");
+        let rows = rows_of(&body).expect("a page");
         assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![9]);
 
-        assert_eq!(parse_pull_requests("<html>"), None);
-        assert_eq!(parse_pull_requests(r#"{"values": {}}"#), None);
+        assert_eq!(rows_of("<html>"), None);
+        assert_eq!(rows_of(r#"{"values": {}}"#), None);
         assert_eq!(
-            parse_pull_requests(r#"{"values": []}"#),
+            rows_of(r#"{"values": []}"#),
             Some(Vec::new()),
             "an empty page is a page"
         );
@@ -1619,7 +1713,7 @@ mod tests {
     #[test]
     fn a_huge_task_count_saturates_instead_of_wrapping() {
         let body = json!({ "values": [{ "id": 1, "task_count": 5_000_000_000u64 }] }).to_string();
-        assert_eq!(parse_pull_requests(&body).unwrap()[0].open_tasks, u32::MAX);
+        assert_eq!(rows_of(&body).unwrap()[0].open_tasks, u32::MAX);
     }
 
     // ------------------------------------------------------------ the review
@@ -1879,6 +1973,306 @@ mod tests {
         }
     }
 
+    // ------------------------------------------------- pull-request paging
+
+    /// A scripted reply: `(status, body)`, or `None` for a transport error.
+    type ScriptedReply = Option<(u16, String)>;
+
+    /// A scripted BitBucket whose pull-request lists answer `per_page` rows a
+    /// page, with a `next` link under `next_base` while rows remain. The link
+    /// carries a stale `fields` the chain must replace. `broken` answers one
+    /// workspace's one page with its own reply instead.
+    struct PagedScript {
+        workspaces: Vec<(String, usize)>,
+        per_page: usize,
+        next_base: String,
+        broken: Option<(String, usize, ScriptedReply)>,
+    }
+
+    impl PagedScript {
+        fn new(workspaces: &[(&str, usize)], per_page: usize) -> Self {
+            Self {
+                workspaces: workspaces
+                    .iter()
+                    .map(|(slug, open)| (slug.to_string(), *open))
+                    .collect(),
+                per_page,
+                next_base: API_BASE.to_string(),
+                broken: None,
+            }
+        }
+
+        fn breaking(mut self, slug: &str, page: usize, reply: Option<(u16, String)>) -> Self {
+            self.broken = Some((slug.to_string(), page, reply));
+            self
+        }
+
+        fn linking_to(mut self, base: &str) -> Self {
+            self.next_base = base.to_string();
+            self
+        }
+
+        fn answer(&self, url: &str) -> Option<(u16, String)> {
+            if url == format!("{API_BASE}/user") {
+                return Some((200, json!({ "uuid": "{me}" }).to_string()));
+            }
+            if url.starts_with(&format!("{API_BASE}/user/workspaces")) {
+                let values: Vec<Value> = self
+                    .workspaces
+                    .iter()
+                    .map(|(slug, _)| json!({ "workspace": { "slug": slug } }))
+                    .collect();
+                return Some((200, json!({ "values": values }).to_string()));
+            }
+            let (index, (slug, open)) = self
+                .workspaces
+                .iter()
+                .enumerate()
+                .find(|(_, (slug, _))| {
+                    url.starts_with(&format!("{API_BASE}/workspaces/{slug}/pullrequests/"))
+                })
+                .unwrap_or_else(|| panic!("unscripted request: {url}"));
+            let page = page_of(url);
+            if let Some((broken_slug, broken_page, reply)) = &self.broken {
+                if broken_slug == slug && *broken_page == page {
+                    return reply.clone();
+                }
+            }
+            let first = (page - 1) * self.per_page;
+            let last = (first + self.per_page).min(*open);
+            let prs: Vec<Value> = (first..last)
+                .map(|row| a_pr((index * 1000 + row) as u64, "2026-09-01T10:00:00+00:00"))
+                .collect();
+            let mut body = json!({ "values": prs, "pagelen": self.per_page });
+            if last < *open {
+                body["next"] = json!(format!(
+                    "{}/workspaces/{slug}/pullrequests/%7Bme%7D?state=OPEN&sort=-updated_on\
+                     &fields=%2Bvalues.participants&page={}&pagelen={}",
+                    self.next_base,
+                    page + 1,
+                    self.per_page
+                ));
+            }
+            Some((200, body.to_string()))
+        }
+
+        /// The refresh's result and every URL it requested, in order.
+        fn fetch(&self) -> (FetchResult, Vec<String>) {
+            let mut requested = Vec::new();
+            let result = fetch_snapshot_with(|url| {
+                requested.push(url.to_string());
+                scripted(self.answer(url), &offline_failure())
+            });
+            (result, requested)
+        }
+    }
+
+    /// A request's `page`, 1 when it names none.
+    fn page_of(url: &str) -> usize {
+        url.split(['?', '&'])
+            .find_map(|param| param.strip_prefix("page="))
+            .map_or(1, |page| page.parse().expect("a page number"))
+    }
+
+    fn listed(result: &FetchResult) -> Vec<u64> {
+        match result {
+            FetchResult::Ok { pull_requests, .. } => {
+                let mut ids: Vec<u64> = pull_requests.iter().map(|row| row.id).collect();
+                ids.sort_unstable();
+                ids
+            }
+            other => panic!("expected rows, got {other:?}"),
+        }
+    }
+
+    /// The `(workspace, page)` of every pull-request request, in order.
+    fn pages(requested: &[String]) -> Vec<(String, usize)> {
+        requested
+            .iter()
+            .filter_map(|url| {
+                let rest = url.strip_prefix(&format!("{API_BASE}/workspaces/"))?;
+                let slug = rest.split('/').next()?.to_string();
+                Some((slug, page_of(url)))
+            })
+            .collect()
+    }
+
+    fn ws_pages(slug: &str, numbers: &[usize]) -> Vec<(String, usize)> {
+        numbers
+            .iter()
+            .map(|page| (slug.to_string(), *page))
+            .collect()
+    }
+
+    #[test]
+    fn a_list_paged_at_bitbuckets_default_is_followed_to_its_end() {
+        let (result, requested) = PagedScript::new(&[("w1", 23)], 10).fetch();
+
+        assert_eq!(listed(&result), (0..23).collect::<Vec<u64>>());
+        assert_eq!(pages(&requested), ws_pages("w1", &[1, 2, 3]));
+        assert_eq!(requested.len(), 5);
+        for url in &requested[3..] {
+            assert!(
+                url.ends_with("&fields=%2Bvalues.participants%2C%2Bvalues.reviewers"),
+                "the review fields are set again: {url}"
+            );
+            assert_eq!(url.matches("fields=").count(), 1, "{url}");
+            assert!(url.contains("?state=OPEN&sort=-updated_on&page="), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_workspace_stops_paging_at_fifty_rows() {
+        let (result, requested) = PagedScript::new(&[("w1", 80)], 25).fetch();
+        assert_eq!(listed(&result), (0..50).collect::<Vec<u64>>());
+        assert_eq!(pages(&requested), ws_pages("w1", &[1, 2]));
+    }
+
+    #[test]
+    fn a_workspace_lists_at_most_fifty_rows_whatever_its_pages_hold() {
+        let (result, requested) = PagedScript::new(&[("w1", 80)], 30).fetch();
+        assert_eq!(listed(&result), (0..50).collect::<Vec<u64>>());
+        assert_eq!(pages(&requested), ws_pages("w1", &[1, 2]));
+    }
+
+    #[test]
+    fn a_workspace_stops_paging_at_five_pages() {
+        let (result, requested) = PagedScript::new(&[("w1", 100)], 5).fetch();
+        assert_eq!(listed(&result), (0..25).collect::<Vec<u64>>());
+        assert_eq!(pages(&requested), ws_pages("w1", &[1, 2, 3, 4, 5]));
+    }
+
+    #[test]
+    fn a_first_page_holding_fifty_rows_is_the_only_page() {
+        let (result, requested) = PagedScript::new(&[("w1", 80)], 50).fetch();
+        assert_eq!(listed(&result).len(), 50);
+        assert_eq!(pages(&requested), ws_pages("w1", &[1]));
+    }
+
+    #[test]
+    fn every_first_page_comes_before_any_further_page() {
+        let (result, requested) = PagedScript::new(&[("w1", 23), ("w2", 4)], 10).fetch();
+        assert_eq!(listed(&result).len(), 23 + 4);
+        assert_eq!(
+            pages(&requested),
+            [
+                ws_pages("w1", &[1]),
+                ws_pages("w2", &[1]),
+                ws_pages("w1", &[2, 3])
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn further_pages_stay_within_the_documented_request_count() {
+        let six = ["w1", "w2", "w3", "w4", "w5", "w6"].map(|slug| (slug, 20));
+        let (result, requested) = PagedScript::new(&six, 10).fetch();
+        assert_eq!(requested.len(), PAGING_REQUEST_BOUND);
+        assert_eq!(PAGING_REQUEST_BOUND, 9);
+        assert_eq!(pages(&requested).last(), Some(&("w1".to_string(), 2)));
+        assert_eq!(listed(&result).len(), 6 * 10 + 10);
+    }
+
+    #[test]
+    fn first_pages_are_never_held_back_by_the_paging_bound() {
+        let eight = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"].map(|slug| (slug, 20));
+        let (result, requested) = PagedScript::new(&eight, 10).fetch();
+        assert_eq!(requested.len(), 2 + 8, "2 + W, and no further page");
+        assert_eq!(listed(&result).len(), 8 * 10);
+    }
+
+    #[test]
+    fn a_next_link_off_the_official_api_is_not_followed() {
+        for base in [
+            "https://evil.example/2.0",
+            "https://api.bitbucket.org/2.0.example",
+        ] {
+            let (result, requested) = PagedScript::new(&[("w1", 23)], 10).linking_to(base).fetch();
+            assert_eq!(listed(&result), (0..10).collect::<Vec<u64>>(), "{base}");
+            assert_eq!(requested.len(), 3, "{base}");
+        }
+    }
+
+    #[test]
+    fn a_failed_further_page_keeps_the_rows_and_ends_only_its_workspace() {
+        let failures = [
+            None,
+            Some((500, json!({ "type": "error" }).to_string())),
+            Some((403, json!({ "type": "error" }).to_string())),
+            Some((200, "<html>".to_string())),
+        ];
+        for reply in failures {
+            let (result, requested) = PagedScript::new(&[("w1", 23), ("w2", 23)], 10)
+                .breaking("w1", 2, reply.clone())
+                .fetch();
+            let rows = listed(&result);
+            assert_eq!(rows.len(), 10 + 23, "{reply:?}");
+            assert!(rows.contains(&1022), "w2 still pages: {reply:?}");
+            assert_eq!(
+                pages(&requested),
+                [
+                    ws_pages("w1", &[1]),
+                    ws_pages("w2", &[1]),
+                    ws_pages("w1", &[2]),
+                    ws_pages("w2", &[2, 3])
+                ]
+                .concat(),
+                "{reply:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rate_limited_further_page_ends_all_paging() {
+        let limited = Some((429, json!({ "type": "error" }).to_string()));
+        let (result, requested) = PagedScript::new(&[("w1", 23), ("w2", 23)], 10)
+            .breaking("w1", 2, limited)
+            .fetch();
+        assert_eq!(listed(&result).len(), 10 + 10);
+        assert_eq!(
+            pages(&requested),
+            [
+                ws_pages("w1", &[1]),
+                ws_pages("w2", &[1]),
+                ws_pages("w1", &[2])
+            ]
+            .concat()
+        );
+    }
+
+    #[test]
+    fn the_review_fields_replace_any_on_a_next_link() {
+        let fields = "fields=%2Bvalues.participants%2C%2Bvalues.reviewers";
+        assert_eq!(
+            with_review_fields(&format!(
+                "{API_BASE}/x?page=2&fields=values.id&pagelen=10#top"
+            )),
+            format!("{API_BASE}/x?page=2&pagelen=10&{fields}")
+        );
+        assert_eq!(
+            with_review_fields(&format!("{API_BASE}/x")),
+            format!("{API_BASE}/x?{fields}")
+        );
+        assert_eq!(
+            with_review_fields(&format!("{API_BASE}/x?&page=3")),
+            format!("{API_BASE}/x?page=3&{fields}")
+        );
+    }
+
+    #[test]
+    fn only_a_next_link_under_the_api_root_is_kept() {
+        let next = |link: Value| official_next(&json!({ "values": [], "next": link }));
+        assert_eq!(
+            next(json!(format!("{API_BASE}/x?page=2"))),
+            Some(format!("{API_BASE}/x?page=2"))
+        );
+        assert_eq!(next(json!("https://api.bitbucket.org/2.0.example/x")), None);
+        assert_eq!(next(json!("https://api.bitbucket.org/2.0")), None);
+        assert_eq!(next(json!(2)), None);
+        assert_eq!(official_next(&json!({ "values": [] })), None);
+    }
+
     #[test]
     fn an_inaccessible_workspace_is_skipped_and_named() {
         for status in [403, 404] {
@@ -1908,7 +2302,7 @@ mod tests {
             assert_eq!(
                 api.fetch(),
                 FetchResult::Ok {
-                    pull_requests: parse_pull_requests(
+                    pull_requests: rows_of(
                         &a_page(vec![a_pr(1, "2026-09-01T10:00:00+00:00")]).to_string()
                     )
                     .unwrap(),
