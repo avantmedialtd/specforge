@@ -1,0 +1,269 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { act } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { FakeElement, FakeNode, installFakeDom, type FakeDocument } from "../testing/fakeDom"
+import type {
+    ConversationEntry,
+    PullRequestAction,
+    PullRequestComment,
+    PullRequestProvider,
+    PullRequestReference,
+} from "../types"
+import { PullRequestConversation } from "./PullRequestConversation"
+import { type PullRequestOps, PullRequestOpsContext } from "./PullRequestStateActions"
+
+// `pr-review-workspace`: *The Conversation Takes Comments*.
+
+function reference(provider: PullRequestProvider): PullRequestReference {
+    return { provider, owner: "acme", repo: "api", number: 7 }
+}
+
+function entry(id: string, overrides: Partial<PullRequestComment> = {}): ConversationEntry {
+    return {
+        review: null,
+        comment: {
+            id,
+            author: "ada",
+            body: `Body of ${id}`,
+            postedAtUnix: 1_000,
+            url: null,
+            minimizedReason: null,
+            deleted: false,
+            viewerCanEdit: false,
+            viewerCanDelete: false,
+            ...overrides,
+        },
+    }
+}
+
+/// Ops that record every action and answer `answer` to each.
+function recordingOps(
+    provider: PullRequestProvider,
+    answer = true,
+    failure: PullRequestOps["failure"] = null,
+): PullRequestOps & { ran: [string, PullRequestAction][] } {
+    const ran: [string, PullRequestAction][] = []
+    return {
+        reference: reference(provider),
+        available: true,
+        busy: null,
+        failure,
+        ran,
+        run: async (key, action) => {
+            ran.push([key, action])
+            return answer
+        },
+    }
+}
+
+function markup(entries: ConversationEntry[], ops: PullRequestOps | null, provider: PullRequestProvider = "github") {
+    return renderToStaticMarkup(
+        <PullRequestOpsContext.Provider value={ops}>
+            <PullRequestConversation entries={entries} reference={reference(provider)} />
+        </PullRequestOpsContext.Provider>,
+    )
+}
+
+test("unavailable actions offer no box, Reply, Edit or Delete", () => {
+    const entries = [entry("c1", { viewerCanEdit: true, viewerCanDelete: true })]
+    for (const ops of [null, { ...recordingOps("github"), available: false }]) {
+        const html = markup(entries, ops)
+        expect(html).toContain("Body of c1")
+        for (const control of [">Reply<", ">Edit<", ">Delete<", "Add a comment"]) {
+            expect(html).not.toContain(control)
+        }
+    }
+})
+
+test("each comment offers Reply, and Edit and Delete only where it allows them", () => {
+    const html = markup([
+        entry("mine", { viewerCanEdit: true, viewerCanDelete: true }),
+        entry("summary", { viewerCanEdit: true }),
+        entry("theirs"),
+        entry("gone", { deleted: true, viewerCanEdit: true, viewerCanDelete: true }),
+    ], recordingOps("github"))
+    expect(html.match(/>Reply</g) ?? []).toHaveLength(3)
+    expect(html.match(/>Edit</g) ?? []).toHaveLength(2)
+    expect(html.match(/>Delete</g) ?? []).toHaveLength(1)
+    // The comment box follows the last entry.
+    expect(html.indexOf('aria-label="Add a comment"')).toBeGreaterThan(html.indexOf("This comment was deleted."))
+    expect(html).toContain(">Comment</button>")
+})
+
+test("an empty conversation still takes a comment", () => {
+    const html = markup([], recordingOps("bitbucket"), "bitbucket")
+    expect(html).toContain("No conversation yet.")
+    expect(html).toContain('aria-label="Add a comment"')
+})
+
+test("a failed post shows its refusal beside the box", () => {
+    const html = markup([], recordingOps("github", false, { key: "comment:new", text: "GitHub refused: no." }))
+    expect(html).toContain('role="alert">GitHub refused: no.</p>')
+})
+
+// ---- interaction, on the fake DOM ----
+
+const g = globalThis as Record<string, unknown>
+let dom: { document: FakeDocument; uninstall: () => void }
+let createRoot: typeof import("react-dom/client").createRoot
+
+function allElements(root: FakeElement): FakeElement[] {
+    const found: FakeElement[] = []
+    const walk = (node: FakeNode) => {
+        for (const child of node.childNodes) {
+            if (child instanceof FakeElement) {
+                found.push(child)
+                walk(child)
+            }
+        }
+    }
+    walk(root)
+    return found
+}
+
+function reactProps(element: FakeElement): Record<string, unknown> {
+    const holder = element as unknown as Record<string, unknown>
+    for (const key of Reflect.ownKeys(element)) {
+        if (typeof key === "string" && key.startsWith("__reactProps$")) {
+            return holder[key] as Record<string, unknown>
+        }
+    }
+    throw new Error("the element carries no React props")
+}
+
+function button(root: FakeElement, text: string, index = 0): FakeElement {
+    const found = allElements(root).filter((element) => element.localName === "button" && element.textContent === text)
+    const chosen = found[index]
+    if (!chosen) { throw new Error(`no button ${text}`) }
+    return chosen
+}
+
+function field(root: FakeElement, label: string): FakeElement {
+    const found = allElements(root).find((element) => element.localName === "textarea" &&
+        element.getAttribute("aria-label") === label)
+    if (!found) { throw new Error(`no field ${label}`) }
+    return found
+}
+
+async function press(element: FakeElement) {
+    await act(async () => { (reactProps(element).onClick as () => void)() })
+}
+
+async function type(element: FakeElement, value: string) {
+    await act(async () => {
+        (reactProps(element).onChange as (event: unknown) => void)({ currentTarget: { value } })
+    })
+}
+
+async function mount(entries: ConversationEntry[], ops: PullRequestOps, provider: PullRequestProvider) {
+    const container = dom.document.createElement("div")
+    const root = createRoot(container as unknown as Element)
+    await act(async () => root.render(
+        <PullRequestOpsContext.Provider value={ops}>
+            <PullRequestConversation entries={entries} reference={reference(provider)} />
+        </PullRequestOpsContext.Provider>,
+    ))
+    return { container, unmount: () => act(async () => root.unmount()) }
+}
+
+describe("the conversation's actions", () => {
+    beforeAll(async () => {
+        dom = installFakeDom()
+        g.IS_REACT_ACT_ENVIRONMENT = true
+        createRoot = (await import("react-dom/client")).createRoot
+        ;(FakeElement.prototype as unknown as { setSelectionRange: () => void }).setSelectionRange = () => {}
+    })
+
+    afterAll(() => {
+        delete g.IS_REACT_ACT_ENVIRONMENT
+        delete (FakeElement.prototype as unknown as { setSelectionRange?: () => void }).setSelectionRange
+        dom.uninstall()
+    })
+
+    test("posting empties the box; a failed post keeps its text", async () => {
+        const ops = recordingOps("github")
+        const mounted = await mount([], ops, "github")
+        try {
+            const box = field(mounted.container, "Add a comment")
+            await type(box, "Looks good.")
+            await press(button(mounted.container, "Comment"))
+            expect(ops.ran).toEqual([["comment:new", { kind: "addComment", body: "Looks good." }]])
+            expect(field(mounted.container, "Add a comment").value).toBe("")
+        } finally {
+            await mounted.unmount()
+        }
+        const refused = recordingOps("github", false)
+        const again = await mount([], refused, "github")
+        try {
+            await type(field(again.container, "Add a comment"), "Looks good.")
+            await press(button(again.container, "Comment"))
+            expect(field(again.container, "Add a comment").value).toBe("Looks good.")
+        } finally {
+            await again.unmount()
+        }
+    })
+
+    test("Reply on GitHub quotes the comment into the box after what is written", async () => {
+        const ops = recordingOps("github")
+        const mounted = await mount([entry("c1", { body: "Why a mutex?" })], ops, "github")
+        try {
+            await type(field(mounted.container, "Add a comment"), "Agreed.")
+            await press(button(mounted.container, "Reply"))
+            expect(field(mounted.container, "Add a comment").value)
+                .toBe("Agreed.\n\nada wrote:\n\n> Why a mutex?\n\n")
+            expect(ops.ran).toEqual([])
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("Reply on BitBucket threads a reply under the comment", async () => {
+        const ops = recordingOps("bitbucket")
+        const mounted = await mount([entry("41")], ops, "bitbucket")
+        try {
+            await press(button(mounted.container, "Reply"))
+            await type(field(mounted.container, "Reply to ada"), "Agreed.")
+            await press(button(mounted.container, "Reply"))
+            expect(ops.ran).toEqual([["reply:41", { kind: "addComment", body: "Agreed.", replyTo: "41" }]])
+            // A posted reply closes its box.
+            expect(allElements(mounted.container).some((element) =>
+                element.getAttribute("aria-label") === "Reply to ada")).toBe(false)
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("Edit opens an editor holding the body and saves the new one", async () => {
+        const ops = recordingOps("github")
+        const mounted = await mount([entry("c1", { viewerCanEdit: true })], ops, "github")
+        try {
+            await press(button(mounted.container, "Edit"))
+            const editor = field(mounted.container, "Edit comment")
+            expect(editor.value).toBe("Body of c1")
+            await type(editor, "Second pass.")
+            await press(button(mounted.container, "Save"))
+            expect(ops.ran).toEqual([["edit:c1", { kind: "editComment", commentId: "c1", body: "Second pass." }]])
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("Delete asks first, with focus on Cancel, and sends only on Delete", async () => {
+        const ops = recordingOps("github")
+        const mounted = await mount([entry("c1", { viewerCanDelete: true })], ops, "github")
+        try {
+            await press(button(mounted.container, "Delete"))
+            expect(mounted.container.textContent).toContain("Delete this comment?")
+            expect(dom.document.activeElement).toBe(button(mounted.container, "Cancel"))
+            await press(button(mounted.container, "Cancel"))
+            expect(ops.ran).toEqual([])
+            expect(mounted.container.textContent).not.toContain("Delete this comment?")
+
+            await press(button(mounted.container, "Delete"))
+            await press(button(mounted.container, "Delete"))
+            expect(ops.ran).toEqual([["delete:c1", { kind: "deleteComment", commentId: "c1" }]])
+        } finally {
+            await mounted.unmount()
+        }
+    })
+})

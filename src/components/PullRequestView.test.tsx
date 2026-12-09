@@ -535,6 +535,8 @@ function comment(id: string, overrides: Partial<PullRequestComment> = {}): PullR
         url: null,
         minimizedReason: null,
         deleted: false,
+        viewerCanEdit: false,
+        viewerCanDelete: false,
         ...overrides,
     }
 }

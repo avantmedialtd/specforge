@@ -1441,7 +1441,7 @@ mod authorisation_tests {
 /// body, excluding SpecForge's temporary reconciliation markers
 /// (`pull-request-actions`: *Draft Items and Decisions Are Explicit and
 /// Valid*).
-const MAX_BODY_BYTES: usize = 30 * 1024;
+pub(crate) const MAX_BODY_BYTES: usize = 30 * 1024;
 
 /// The bound on one draft's comment/reply items in total.
 const MAX_DRAFT_ITEMS: usize = 100;

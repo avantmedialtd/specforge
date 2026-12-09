@@ -72,13 +72,13 @@ pub(crate) const DETAIL_QUERY: &str = r#"query SpecForgePullRequestDetail($owner
       body author { login }
       baseRefName headRefName baseRefOid headRefOid
       reviews(first: 50, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
-        nodes { id author { login } state body submittedAt url isMinimized minimizedReason }
+        nodes { id author { login } state body submittedAt url isMinimized minimizedReason viewerCanUpdate }
       }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
         ... on CheckRun { name status conclusion detailsUrl }
         ... on StatusContext { context state targetUrl }
       } } } } } }
-      comments(first: 100) { nodes { id author { login } body createdAt url isMinimized minimizedReason } }
+      comments(first: 100) { nodes { id author { login } body createdAt url isMinimized minimizedReason viewerCanUpdate viewerCanDelete } }
       reviewThreads(first: 100) { nodes {
         id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide
         comments(first: 50) { nodes { id author { login } body createdAt url state isMinimized minimizedReason } }
@@ -648,7 +648,18 @@ fn comment(node: &Value, posted: &str) -> PullRequestComment {
             .map(str::to_string),
         minimized_reason: minimized.then(|| text(node, "/minimizedReason")),
         deleted: false,
+        // Only the conversation's nodes ask for these, so a thread comment
+        // reads `false`, and a review, never asked `viewerCanDelete`, is
+        // never deletable.
+        viewer_can_edit: flag(node, "viewerCanUpdate"),
+        viewer_can_delete: flag(node, "viewerCanDelete"),
+        author_ids: Vec::new(),
     }
+}
+
+/// A boolean field GitHub states as `true`; anything else is `false`.
+fn flag(node: &Value, field: &str) -> bool {
+    node.get(field).and_then(Value::as_bool) == Some(true)
 }
 
 /// A submitted review's state. A pending review, should one appear despite
@@ -675,7 +686,10 @@ fn conversation(pull_request: &Value) -> Vec<ConversationEntry> {
     });
     let reviews = nodes(pull_request, "/reviews/nodes").filter_map(|node| {
         let review = review_state(node.get("state")?.as_str()?)?;
-        let comment = comment(node, "submittedAt");
+        let mut comment = comment(node, "submittedAt");
+        // A submitted review is never deleted, only its summary edited,
+        // whatever its node says.
+        comment.viewer_can_delete = false;
         // A review without a body, such as a bare approval, adds nothing.
         (!comment.body.trim().is_empty()).then_some(ConversationEntry {
             review: Some(review),
@@ -709,7 +723,6 @@ fn threads(pull_request: &Value) -> Vec<ReviewThread> {
             if comments.is_empty() {
                 return None;
             }
-            let flag = |field: &str| node.get(field).and_then(Value::as_bool) == Some(true);
             Some(ReviewThread {
                 id: text(node, "/id"),
                 path: text(node, "/path"),
@@ -719,8 +732,8 @@ fn threads(pull_request: &Value) -> Vec<ReviewThread> {
                 start_line: line(node, "startLine"),
                 original_line: line(node, "originalLine"),
                 original_start_line: line(node, "originalStartLine"),
-                resolved: flag("isResolved"),
-                outdated: flag("isOutdated"),
+                resolved: flag(node, "isResolved"),
+                outdated: flag(node, "isOutdated"),
                 // GitHub accepts a reply on every thread it lists, resolved
                 // and outdated alike; its target is the node id.
                 replyable: true,
@@ -1879,6 +1892,46 @@ mod tests {
             .collect()
     }
 
+    /// `pull-request-actions`: *Conversation Comment Actions* — who may edit
+    /// or delete is GitHub's own word, a review's summary is never
+    /// deletable, and the query asks for both flags.
+    #[test]
+    fn the_conversation_carries_githubs_permissions() {
+        let mut mine = issue_comment("c1", "Mine.", "2026-09-01T10:00:00Z");
+        mine["viewerCanUpdate"] = json!(true);
+        mine["viewerCanDelete"] = json!(true);
+        let mut editable = issue_comment("c2", "Editable.", "2026-09-01T10:01:00Z");
+        editable["viewerCanUpdate"] = json!(true);
+        editable["viewerCanDelete"] = json!(false);
+        let theirs = issue_comment("c3", "Theirs.", "2026-09-01T10:02:00Z");
+        let mut summary = review("r1", "COMMENTED", "Summary.", "2026-09-01T10:03:00Z");
+        summary["viewerCanUpdate"] = json!(true);
+        summary["viewerCanDelete"] = json!(true);
+        let entries = conversation_of(vec![mine, editable, theirs], vec![summary]);
+        let flags: Vec<(bool, bool)> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.comment.viewer_can_edit,
+                    entry.comment.viewer_can_delete,
+                )
+            })
+            .collect();
+        assert_eq!(
+            flags,
+            [(true, true), (true, false), (false, false), (true, false)]
+        );
+        assert!(entries
+            .iter()
+            .all(|entry| entry.comment.author_ids.is_empty()));
+        assert!(DETAIL_QUERY.contains(
+            "comments(first: 100) { nodes { id author { login } body createdAt url isMinimized minimizedReason viewerCanUpdate viewerCanDelete } }"
+        ));
+        assert!(DETAIL_QUERY.contains(
+            "nodes { id author { login } state body submittedAt url isMinimized minimizedReason viewerCanUpdate }"
+        ));
+    }
+
     /// `pull-request-viewer`: *The conversation follows submission order*.
     #[test]
     fn the_conversation_follows_submission_order() {
@@ -1907,6 +1960,9 @@ mod tests {
                 url: Some("https://github.com/acme/api/pull/42#issuecomment-c1".to_string()),
                 minimized_reason: None,
                 deleted: false,
+                viewer_can_edit: false,
+                viewer_can_delete: false,
+                author_ids: Vec::new(),
             }
         );
     }

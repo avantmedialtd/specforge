@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { minimisedText, reviewStateLabel } from "../pullRequestView"
 import type { PullRequestComment, PullRequestReference, ReviewState } from "../types"
 import { MarkdownView } from "./MarkdownView"
@@ -7,15 +8,21 @@ import { RelativeTime } from "./RelativeTime"
 /// and its body as untrusted content. A comment GitHub reports as minimised is
 /// collapsed behind its stated reason, as a conversation entry and as a thread
 /// comment alike (`pull-request-viewer`: *A minimised comment stays collapsed*,
-/// *A minimised thread comment stays collapsed*).
+/// *A minimised thread comment stays collapsed*). `body`, when given, stands
+/// in for the rendered body, as an editor does while the comment is edited;
+/// `children` follow the body, as its controls do.
 export function CommentBlock({
     comment,
     review,
     reference,
+    body,
+    children,
 }: {
     comment: PullRequestComment
     review: ReviewState | null
     reference: PullRequestReference
+    body?: ReactNode
+    children?: ReactNode
 }) {
     return (
         <article className="pull-request-view-comment">
@@ -39,7 +46,8 @@ export function CommentBlock({
                     </span>
                 )}
             </div>
-            <CommentBody comment={comment} reference={reference} />
+            {body ?? <CommentBody comment={comment} reference={reference} />}
+            {children}
         </article>
     )
 }

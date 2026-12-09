@@ -154,6 +154,7 @@ import {
     usePullRequestOps,
 } from "./PullRequestStateActions"
 import { CommentBlock } from "./PullRequestComment"
+import { PullRequestConversation } from "./PullRequestConversation"
 import {
     DraftItemCard,
     DraftItemEditor,
@@ -716,22 +717,7 @@ export function PullRequestView({
                         hidden={workspace.tab !== "discussion"} className="pull-request-view-body">
                         <PullRequestDiscussion threads={detail.threads} files={detail.files} reference={reference} filter={threadFilter}
                             onFilter={setThreadFilter} onJump={jumpThread}>
-                        <section className="pull-request-view-section">
-                            <h2 className="pull-request-view-heading">
-                                Conversation
-                                {detail.conversation.length > 0 && <>
-                                    {" "}<span className="pr-section-count">{detail.conversation.length}</span>
-                                </>}
-                            </h2>
-                            {detail.conversation.length === 0 && <p className="pull-request-view-empty">No conversation yet.</p>}
-                            <ol className="pull-request-view-entries">
-                                {detail.conversation.map((entry) => (
-                                    <li key={entry.comment.id}>
-                                        <CommentBlock comment={entry.comment} review={entry.review} reference={reference} />
-                                    </li>
-                                ))}
-                            </ol>
-                        </section>
+                        <PullRequestConversation entries={detail.conversation} reference={reference} />
                         </PullRequestDiscussion>
                     </div>
                     </PullRequestLoadingScope>

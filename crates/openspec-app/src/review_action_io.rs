@@ -103,6 +103,19 @@ pub trait ActionIo: Send + Sync {
     fn bitbucket_delete(&self, _username: &str, _token: &str, _url: &str) -> Option<ActionReply> {
         None
     }
+    /// One PUT carrying the JSON an edit built, to the BitBucket URL given,
+    /// already vetted to the official host and path: editing a conversation
+    /// comment. A transport error is no reply. Test doubles that never edit
+    /// keep this default, which sends nothing and answers no reply.
+    fn bitbucket_put(
+        &self,
+        _username: &str,
+        _token: &str,
+        _url: &str,
+        _json: String,
+    ) -> Option<ActionReply> {
+        None
+    }
 }
 
 /// The real I/O: the wall clock and HTTPS, over the agents no redirect and
@@ -154,6 +167,21 @@ impl ActionIo for LiveActionIo {
             .header("Accept", "application/json")
             .header("User-Agent", crate::bitbucket::USER_AGENT)
             .call()
+            .ok()?;
+        reply_of(response)
+    }
+    fn bitbucket_put(
+        &self,
+        username: &str,
+        token: &str,
+        url: &str,
+        json: String,
+    ) -> Option<ActionReply> {
+        let response = usage_http::put(url, Auth::Basic { username, token })
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("User-Agent", crate::bitbucket::USER_AGENT)
+            .send(json)
             .ok()?;
         reply_of(response)
     }
@@ -574,10 +602,18 @@ impl<'a> BitbucketTransport<'a> {
         })
     }
 
-    /// One DELETE of `url`: reopening a review thread.
+    /// One DELETE of `url`: reopening a review thread, or deleting a
+    /// conversation comment.
     pub fn delete(&self, url: &str) -> ActionFlow {
         self.send(url, |username, token, url| {
             self.io.bitbucket_delete(username, token, url)
+        })
+    }
+
+    /// One PUT of `url` carrying `json`: editing a conversation comment.
+    pub fn put(&self, url: &str, json: String) -> ActionFlow {
+        self.send(url, |username, token, url| {
+            self.io.bitbucket_put(username, token, url, json)
         })
     }
 
@@ -1442,5 +1478,51 @@ mod tests {
         );
         assert_eq!(header(&head, "accept"), Some("application/json"));
         assert!(sent.is_empty());
+    }
+
+    /// Editing a conversation comment: one PUT of the URL given, its JSON as
+    /// the body, the credential in its one header, never redirected.
+    #[test]
+    fn the_live_bitbucket_put_sends_its_json_and_answers_its_reply() {
+        let (base, server) = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\n{\"id\":41}"
+                .to_string(),
+        );
+        let answered = LiveActionIo.bitbucket_put(
+            "user",
+            "tok",
+            &format!("{base}/2.0/repositories/ws/repo/pullrequests/7/comments/41"),
+            "{\"content\":{\"raw\":\"b\"}}".to_string(),
+        );
+        assert_eq!(answered, reply(200, None, None, None, body("{\"id\":41}")));
+        let (head, sent) = server.join().unwrap();
+        assert!(
+            head.starts_with(
+                "PUT /2.0/repositories/ws/repo/pullrequests/7/comments/41 HTTP/1.1\r\n"
+            ),
+            "{head}"
+        );
+        assert_eq!(
+            header(&head, "authorization"),
+            Some(basic("user", "tok").as_str())
+        );
+        assert_eq!(header(&head, "content-type"), Some("application/json"));
+        assert_eq!(header(&head, "accept"), Some("application/json"));
+        assert_eq!(sent, b"{\"content\":{\"raw\":\"b\"}}");
+    }
+
+    /// A redirect answering an edit is a reply, never followed: the body and
+    /// the credential go only to the URL given.
+    #[test]
+    fn the_live_bitbucket_put_never_follows_a_redirect() {
+        let (base, server) = serve_once(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://elsewhere.example/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_string(),
+        );
+        let answered = LiveActionIo
+            .bitbucket_put("user", "tok", &format!("{base}/2.0/x"), "{}".to_string())
+            .expect("a reply");
+        assert_eq!(answered.status, 307);
+        server.join().unwrap();
     }
 }

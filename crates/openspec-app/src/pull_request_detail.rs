@@ -202,6 +202,19 @@ pub struct PullRequestComment {
     pub minimized_reason: Option<String>,
     /// BitBucket reports it deleted.
     pub deleted: bool,
+    /// Whether the reader may edit it (`pull-request-actions`: *Conversation
+    /// Comment Actions*): GitHub's own `viewerCanUpdate`; on BitBucket the
+    /// service stamps it when it answers a detail, from [`Self::author_ids`].
+    /// Only conversation entries ever carry `true`.
+    pub viewer_can_edit: bool,
+    /// Whether the reader may delete it: GitHub's own `viewerCanDelete`,
+    /// never for a review's summary; stamped like the edit flag on BitBucket.
+    pub viewer_can_delete: bool,
+    /// BitBucket: the author's `uuid` and `account_id`, whichever the comment
+    /// names, compared with the authenticated account to stamp the two flags.
+    /// Never on the wire.
+    #[serde(skip)]
+    pub author_ids: Vec<String>,
 }
 
 /// One entry of the conversation: the pull request's own comment, or a

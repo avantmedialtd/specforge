@@ -1057,6 +1057,9 @@ mod tests {
             url: None,
             minimized_reason: None,
             deleted,
+            viewer_can_edit: false,
+            viewer_can_delete: false,
+            author_ids: Vec::new(),
         };
         let pr = github(42);
         let source = "https://images.example/a.png";

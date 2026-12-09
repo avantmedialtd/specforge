@@ -1,6 +1,8 @@
 //! Immediate pull-request actions (`pull-request-actions`: *Immediate
-//! Pull-Request Actions*): resolving or reopening one review thread, and
-//! merging, closing or reopening the pull request itself.
+//! Pull-Request Actions*): resolving or reopening one review thread,
+//! merging, closing or reopening the pull request itself, and adding,
+//! editing or deleting one conversation comment (*Conversation Comment
+//! Actions*).
 //!
 //! Unlike a review, none of these is drafted, frozen or journalled. One
 //! action is one provider request, sent at once through the same cleared
@@ -19,8 +21,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bitbucket_review::{pull_request_url, CommitRead};
+use crate::events::PullRequestProvider;
 use crate::github_review::request;
-use crate::pull_request_detail::PullRequestReference;
+use crate::pull_request_detail::{ConversationEntry, PullRequestReference};
 use crate::review_action_io::{permission_reason, ActionFlow, ActionVerdict, CredentialRefused};
 use crate::review_actions::BlockedReason;
 use crate::review_actions::CommitBasis;
@@ -57,6 +60,18 @@ pub enum PullRequestAction {
     Close,
     /// Reopen a closed pull request. GitHub only.
     Reopen,
+    /// Post one conversation comment. On BitBucket `reply_to` names the
+    /// conversation comment it answers; GitHub's conversation has no
+    /// threads, so there it must be absent.
+    AddComment {
+        body: String,
+        #[serde(default)]
+        reply_to: Option<String>,
+    },
+    /// Replace one conversation comment's body.
+    EditComment { comment_id: String, body: String },
+    /// Delete one conversation comment.
+    DeleteComment { comment_id: String },
 }
 
 impl PullRequestAction {
@@ -66,9 +81,43 @@ impl PullRequestAction {
             Self::ResolveThread { thread_id } | Self::UnresolveThread { thread_id } => {
                 Some(thread_id)
             }
-            Self::Merge { .. } | Self::Close | Self::Reopen => None,
+            _ => None,
         }
     }
+
+    /// The conversation comment this action is about: the one it edits,
+    /// deletes or answers.
+    pub fn comment_id(&self) -> Option<&str> {
+        match self {
+            Self::AddComment { reply_to, .. } => reply_to.as_deref(),
+            Self::EditComment { comment_id, .. } | Self::DeleteComment { comment_id } => {
+                Some(comment_id)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Whether an action's comment body may be sent: refused when it is empty
+/// after whitespace is ignored or longer than a review body may be. An
+/// action without a body passes.
+pub fn check_body(action: &PullRequestAction) -> Result<(), PullRequestActionRefusal> {
+    let body = match action {
+        PullRequestAction::AddComment { body, .. }
+        | PullRequestAction::EditComment { body, .. } => body,
+        _ => return Ok(()),
+    };
+    if body.trim().is_empty() {
+        return Err(PullRequestActionRefusal::InvalidBody {
+            reason: "a comment cannot be empty".to_string(),
+        });
+    }
+    if body.len() > crate::review_actions::MAX_BODY_BYTES {
+        return Err(PullRequestActionRefusal::InvalidBody {
+            reason: "a comment can be at most 30 KiB".to_string(),
+        });
+    }
+    Ok(())
 }
 
 /// Why an immediate action did not take effect, or may not have.
@@ -83,6 +132,12 @@ pub enum PullRequestActionRefusal {
     Blocked { reason: BlockedReason },
     /// The thread is not in the pull request as last read.
     UnknownThread,
+    /// The comment is not in the pull request's conversation as last read.
+    UnknownComment,
+    /// The comment is not one the reader may edit or delete.
+    NotPermitted,
+    /// The comment's body cannot be sent; nothing was.
+    InvalidBody { reason: String },
     /// The provider offers no such action; nothing was sent.
     Unsupported { reason: String },
     /// The provider refused the credential, or its permission.
@@ -169,13 +224,44 @@ pub const REOPEN_MUTATION: &str = r#"mutation SpecForgeReopen($input: ReopenPull
   reopenPullRequest(input: $input) { pullRequest { id state } }
 }"#;
 
+/// Posts one comment on the pull request's conversation.
+pub const ADD_COMMENT_MUTATION: &str = r#"mutation SpecForgeAddComment($input: AddCommentInput!) {
+  addComment(input: $input) { commentEdge { node { id } } }
+}"#;
+
+/// Replaces one conversation comment's body.
+pub const UPDATE_COMMENT_MUTATION: &str = r#"mutation SpecForgeUpdateComment($input: UpdateIssueCommentInput!) {
+  updateIssueComment(input: $input) { issueComment { id } }
+}"#;
+
+/// Replaces one submitted review's summary.
+pub const UPDATE_REVIEW_MUTATION: &str = r#"mutation SpecForgeUpdateReview($input: UpdatePullRequestReviewInput!) {
+  updatePullRequestReview(input: $input) { pullRequestReview { id } }
+}"#;
+
+/// Deletes one conversation comment.
+pub const DELETE_COMMENT_MUTATION: &str = r#"mutation SpecForgeDeleteComment($input: DeleteIssueCommentInput!) {
+  deleteIssueComment(input: $input) { clientMutationId }
+}"#;
+
+/// What a conversation entry an action names is on GitHub, as the cached
+/// detail says: a comment, or a submitted review's summary. It decides which
+/// edit document applies, never the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConversationTarget {
+    Comment,
+    ReviewSummary,
+}
+
 /// One GitHub action's wire body and the `data` field its answer sits
-/// under. `pull_request_node` is the snapshot's trusted node id and `head`
-/// the cached detail's head commit; a thread action needs neither.
+/// under. `pull_request_node` is the snapshot's trusted node id, `head` the
+/// cached detail's head commit and `target` what a comment action's entry
+/// is; a thread action needs none of them.
 pub fn github_request(
     action: &PullRequestAction,
     pull_request_node: Option<&str>,
     head: &str,
+    target: ConversationTarget,
 ) -> Result<(String, &'static str), PullRequestActionRefusal> {
     let node = || {
         pull_request_node.ok_or(PullRequestActionRefusal::Blocked {
@@ -226,7 +312,93 @@ pub fn github_request(
             ),
             "reopenPullRequest",
         ),
+        PullRequestAction::AddComment {
+            reply_to: Some(_), ..
+        } => return Err(github_threadless()),
+        PullRequestAction::AddComment {
+            body,
+            reply_to: None,
+        } => (
+            request(
+                ADD_COMMENT_MUTATION,
+                json!({ "input": { "subjectId": node()?, "body": body } }),
+            ),
+            "addComment",
+        ),
+        PullRequestAction::EditComment { comment_id, body } => match target {
+            ConversationTarget::Comment => (
+                request(
+                    UPDATE_COMMENT_MUTATION,
+                    json!({ "input": { "id": comment_id, "body": body } }),
+                ),
+                "updateIssueComment",
+            ),
+            ConversationTarget::ReviewSummary => (
+                request(
+                    UPDATE_REVIEW_MUTATION,
+                    json!({ "input": { "pullRequestReviewId": comment_id, "body": body } }),
+                ),
+                "updatePullRequestReview",
+            ),
+        },
+        PullRequestAction::DeleteComment { comment_id } => match target {
+            ConversationTarget::Comment => (
+                request(
+                    DELETE_COMMENT_MUTATION,
+                    json!({ "input": { "id": comment_id } }),
+                ),
+                "deleteIssueComment",
+            ),
+            ConversationTarget::ReviewSummary => {
+                return Err(PullRequestActionRefusal::NotPermitted)
+            }
+        },
     })
+}
+
+/// What GitHub refuses before anything is authorised: a threaded reply,
+/// which its conversation does not have.
+pub fn github_precheck(action: &PullRequestAction) -> Result<(), PullRequestActionRefusal> {
+    match action {
+        PullRequestAction::AddComment {
+            reply_to: Some(_), ..
+        } => Err(github_threadless()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether `action` may change `entry`, the cached conversation entry it
+/// names. A reply only answers it. An edit or a delete follows GitHub's own
+/// flags there; on BitBucket, which states none, the comment must be the
+/// actor's own and not deleted.
+pub fn may_change(
+    action: &PullRequestAction,
+    entry: &ConversationEntry,
+    provider: PullRequestProvider,
+    actor: &str,
+) -> bool {
+    let comment = &entry.comment;
+    let own = || !comment.deleted && comment.author_ids.iter().any(|id| id == actor);
+    match (action, provider) {
+        (PullRequestAction::EditComment { .. }, PullRequestProvider::Github) => {
+            comment.viewer_can_edit
+        }
+        (PullRequestAction::DeleteComment { .. }, PullRequestProvider::Github) => {
+            comment.viewer_can_delete
+        }
+        (
+            PullRequestAction::EditComment { .. } | PullRequestAction::DeleteComment { .. },
+            PullRequestProvider::Bitbucket,
+        ) => own(),
+        _ => true,
+    }
+}
+
+/// The refusal of a threaded reply on GitHub, whose conversation has none.
+fn github_threadless() -> PullRequestActionRefusal {
+    PullRequestActionRefusal::Unsupported {
+        reason: "GitHub's conversation has no threaded replies".to_string(),
+    }
 }
 
 /// What one GitHub reply to an action means. A reply whose `errors` name a
@@ -279,6 +451,7 @@ pub fn read_github(flow: ActionFlow, field: &str) -> Result<(), PullRequestActio
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BitbucketMethod {
     Post,
+    Put,
     Delete,
 }
 
@@ -295,6 +468,15 @@ pub fn bitbucket_request(
             return Err(PullRequestActionRefusal::UnknownThread);
         }
         Ok(format!("{base}/comments/{thread_id}/resolve"))
+    };
+    // A conversation comment is named by its number, as a thread is.
+    let comment_number = |comment_id: &str| {
+        if comment_id.is_empty() || !comment_id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(PullRequestActionRefusal::UnknownComment);
+        }
+        comment_id
+            .parse::<u64>()
+            .map_err(|_| PullRequestActionRefusal::UnknownComment)
     };
     Ok(match action {
         PullRequestAction::ResolveThread { thread_id } => (
@@ -327,6 +509,27 @@ pub fn bitbucket_request(
                 reason: "BitBucket cannot reopen a declined pull request".to_string(),
             })
         }
+        PullRequestAction::AddComment { body, reply_to } => {
+            let mut json = json!({ "content": { "raw": body } });
+            if let Some(parent) = reply_to {
+                json["parent"] = json!({ "id": comment_number(parent)? });
+            }
+            (
+                BitbucketMethod::Post,
+                format!("{base}/comments"),
+                json.to_string(),
+            )
+        }
+        PullRequestAction::EditComment { comment_id, body } => (
+            BitbucketMethod::Put,
+            format!("{base}/comments/{}", comment_number(comment_id)?),
+            json!({ "content": { "raw": body } }).to_string(),
+        ),
+        PullRequestAction::DeleteComment { comment_id } => (
+            BitbucketMethod::Delete,
+            format!("{base}/comments/{}", comment_number(comment_id)?),
+            String::new(),
+        ),
     })
 }
 
@@ -402,6 +605,7 @@ mod tests {
             },
             None,
             "",
+            ConversationTarget::Comment,
         )
         .unwrap();
         let body = wire(&body);
@@ -415,6 +619,7 @@ mod tests {
             },
             None,
             "",
+            ConversationTarget::Comment,
         )
         .unwrap();
         let body = wire(&body);
@@ -430,9 +635,13 @@ mod tests {
             (MergeMethod::Squash, "SQUASH"),
             (MergeMethod::Rebase, "REBASE"),
         ] {
-            let (body, field) =
-                github_request(&PullRequestAction::Merge { method }, Some("PR_9"), "abc123")
-                    .unwrap();
+            let (body, field) = github_request(
+                &PullRequestAction::Merge { method },
+                Some("PR_9"),
+                "abc123",
+                ConversationTarget::Comment,
+            )
+            .unwrap();
             let body = wire(&body);
             assert_eq!(field, "mergePullRequest");
             assert_eq!(body["query"], MERGE_MUTATION);
@@ -453,7 +662,8 @@ mod tests {
                 "reopenPullRequest",
             ),
         ] {
-            let (body, its_field) = github_request(&action, Some("PR_9"), "h").unwrap();
+            let (body, its_field) =
+                github_request(&action, Some("PR_9"), "h", ConversationTarget::Comment).unwrap();
             let body = wire(&body);
             assert_eq!(its_field, field);
             assert_eq!(body["query"], document);
@@ -471,7 +681,7 @@ mod tests {
             PullRequestAction::Reopen,
         ] {
             assert_eq!(
-                github_request(&action, None, "h"),
+                github_request(&action, None, "h", ConversationTarget::Comment),
                 Err(PullRequestActionRefusal::Blocked {
                     reason: BlockedReason::NotListed
                 })
@@ -802,5 +1012,301 @@ mod tests {
         })
         .unwrap();
         assert_eq!(refusal, json!({ "kind": "rateLimited", "untilUnix": 1 }));
+    }
+
+    // ---- conversation comments (*Conversation Comment Actions*) ----
+
+    fn add(body: &str, reply_to: Option<&str>) -> PullRequestAction {
+        PullRequestAction::AddComment {
+            body: body.to_string(),
+            reply_to: reply_to.map(str::to_string),
+        }
+    }
+
+    fn edit(id: &str, body: &str) -> PullRequestAction {
+        PullRequestAction::EditComment {
+            comment_id: id.to_string(),
+            body: body.to_string(),
+        }
+    }
+
+    fn delete(id: &str) -> PullRequestAction {
+        PullRequestAction::DeleteComment {
+            comment_id: id.to_string(),
+        }
+    }
+
+    #[test]
+    fn comment_actions_cross_the_wire_in_camel_case() {
+        let added: PullRequestAction =
+            serde_json::from_value(json!({ "kind": "addComment", "body": "Hi" })).unwrap();
+        assert_eq!(added, add("Hi", None));
+        let reply: PullRequestAction =
+            serde_json::from_value(json!({ "kind": "addComment", "body": "Hi", "replyTo": "41" }))
+                .unwrap();
+        assert_eq!(reply, add("Hi", Some("41")));
+        let edited: PullRequestAction = serde_json::from_value(
+            json!({ "kind": "editComment", "commentId": "IC_1", "body": "B" }),
+        )
+        .unwrap();
+        assert_eq!(edited, edit("IC_1", "B"));
+        let deleted: PullRequestAction =
+            serde_json::from_value(json!({ "kind": "deleteComment", "commentId": "IC_1" }))
+                .unwrap();
+        assert_eq!(deleted, delete("IC_1"));
+        for (refusal, wire) in [
+            (
+                PullRequestActionRefusal::UnknownComment,
+                json!({ "kind": "unknownComment" }),
+            ),
+            (
+                PullRequestActionRefusal::NotPermitted,
+                json!({ "kind": "notPermitted" }),
+            ),
+            (
+                PullRequestActionRefusal::InvalidBody {
+                    reason: "r".to_string(),
+                },
+                json!({ "kind": "invalidBody", "reason": "r" }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(refusal).unwrap(), wire);
+        }
+    }
+
+    #[test]
+    fn a_comment_action_names_its_comment() {
+        assert_eq!(add("b", None).comment_id(), None);
+        assert_eq!(add("b", Some("41")).comment_id(), Some("41"));
+        assert_eq!(edit("IC_1", "b").comment_id(), Some("IC_1"));
+        assert_eq!(delete("IC_2").comment_id(), Some("IC_2"));
+        assert_eq!(PullRequestAction::Close.comment_id(), None);
+        assert_eq!(
+            PullRequestAction::ResolveThread {
+                thread_id: "T".to_string()
+            }
+            .comment_id(),
+            None
+        );
+        assert_eq!(add("b", Some("41")).thread_id(), None);
+    }
+
+    #[test]
+    fn a_body_must_hold_something_and_fit() {
+        let limit = crate::review_actions::MAX_BODY_BYTES;
+        let empty = Err(PullRequestActionRefusal::InvalidBody {
+            reason: "a comment cannot be empty".to_string(),
+        });
+        let large = Err(PullRequestActionRefusal::InvalidBody {
+            reason: "a comment can be at most 30 KiB".to_string(),
+        });
+        assert_eq!(check_body(&add(" \n\t", None)), empty);
+        assert_eq!(check_body(&edit("1", "")), empty);
+        assert_eq!(check_body(&add(&"a".repeat(limit), None)), Ok(()));
+        assert_eq!(check_body(&add(&"a".repeat(limit + 1), None)), large);
+        assert_eq!(check_body(&edit("1", &"a".repeat(limit + 1))), large);
+        // Bytes, not characters: 'é' is two.
+        assert_eq!(check_body(&add(&"é".repeat(limit / 2 + 1), None)), large);
+        assert_eq!(check_body(&delete("1")), Ok(()));
+        assert_eq!(check_body(&PullRequestAction::Close), Ok(()));
+    }
+
+    #[test]
+    fn github_comment_documents_name_their_target() {
+        let (body, field) = github_request(
+            &add("Hi", None),
+            Some("PR_9"),
+            "",
+            ConversationTarget::Comment,
+        )
+        .unwrap();
+        assert_eq!(field, "addComment");
+        let body = wire(&body);
+        assert_eq!(body["query"], ADD_COMMENT_MUTATION);
+        assert_eq!(
+            body["variables"]["input"],
+            json!({ "subjectId": "PR_9", "body": "Hi" })
+        );
+
+        let (body, field) =
+            github_request(&edit("IC_1", "B"), None, "", ConversationTarget::Comment).unwrap();
+        assert_eq!(field, "updateIssueComment");
+        let body = wire(&body);
+        assert_eq!(body["query"], UPDATE_COMMENT_MUTATION);
+        assert_eq!(
+            body["variables"]["input"],
+            json!({ "id": "IC_1", "body": "B" })
+        );
+
+        let (body, field) = github_request(
+            &edit("PRR_1", "B"),
+            None,
+            "",
+            ConversationTarget::ReviewSummary,
+        )
+        .unwrap();
+        assert_eq!(field, "updatePullRequestReview");
+        let body = wire(&body);
+        assert_eq!(body["query"], UPDATE_REVIEW_MUTATION);
+        assert_eq!(
+            body["variables"]["input"],
+            json!({ "pullRequestReviewId": "PRR_1", "body": "B" })
+        );
+
+        let (body, field) =
+            github_request(&delete("IC_1"), None, "", ConversationTarget::Comment).unwrap();
+        assert_eq!(field, "deleteIssueComment");
+        let body = wire(&body);
+        assert_eq!(body["query"], DELETE_COMMENT_MUTATION);
+        assert_eq!(body["variables"]["input"], json!({ "id": "IC_1" }));
+    }
+
+    #[test]
+    fn github_refuses_a_reply_a_summary_delete_and_an_unlisted_add() {
+        let threadless = Err(PullRequestActionRefusal::Unsupported {
+            reason: "GitHub's conversation has no threaded replies".to_string(),
+        });
+        assert_eq!(
+            github_precheck(&add("Hi", Some("IC_1"))),
+            threadless.clone().map(|_: ()| ())
+        );
+        assert_eq!(github_precheck(&add("Hi", None)), Ok(()));
+        assert_eq!(github_precheck(&PullRequestAction::Close), Ok(()));
+        assert_eq!(
+            github_request(
+                &add("Hi", Some("IC_1")),
+                Some("PR_9"),
+                "",
+                ConversationTarget::Comment
+            )
+            .map(|_| ()),
+            threadless
+        );
+        assert_eq!(
+            github_request(
+                &delete("PRR_1"),
+                None,
+                "",
+                ConversationTarget::ReviewSummary
+            ),
+            Err(PullRequestActionRefusal::NotPermitted)
+        );
+        assert_eq!(
+            github_request(&add("Hi", None), None, "", ConversationTarget::Comment),
+            Err(PullRequestActionRefusal::Blocked {
+                reason: BlockedReason::NotListed
+            })
+        );
+    }
+
+    #[test]
+    fn a_deleted_github_comment_reads_as_done() {
+        let flow = read(json!({ "data": { "deleteIssueComment": { "clientMutationId": null } } }));
+        assert_eq!(read_github(flow, "deleteIssueComment"), Ok(()));
+    }
+
+    #[test]
+    fn bitbucket_comment_requests_sit_beneath_the_pull_request() {
+        let base = pull_request_url(&reference());
+        let (method, url, body) = bitbucket_request(&add("Hi", None), &reference()).unwrap();
+        assert_eq!(
+            (method, url),
+            (BitbucketMethod::Post, format!("{base}/comments"))
+        );
+        assert_eq!(wire(&body), json!({ "content": { "raw": "Hi" } }));
+
+        let (method, url, body) = bitbucket_request(&add("Hi", Some("41")), &reference()).unwrap();
+        assert_eq!(
+            (method, url),
+            (BitbucketMethod::Post, format!("{base}/comments"))
+        );
+        assert_eq!(
+            wire(&body),
+            json!({ "content": { "raw": "Hi" }, "parent": { "id": 41 } })
+        );
+
+        let (method, url, body) = bitbucket_request(&edit("41", "B"), &reference()).unwrap();
+        assert_eq!(
+            (method, url),
+            (BitbucketMethod::Put, format!("{base}/comments/41"))
+        );
+        assert_eq!(wire(&body), json!({ "content": { "raw": "B" } }));
+
+        assert_eq!(
+            bitbucket_request(&delete("41"), &reference()).unwrap(),
+            (
+                BitbucketMethod::Delete,
+                format!("{base}/comments/41"),
+                String::new()
+            )
+        );
+    }
+
+    #[test]
+    fn a_bitbucket_comment_is_named_by_its_number() {
+        // `+41` parses as a u64: only the digit check refuses it.
+        for id in ["", "4a", "../41", "-1", "+41", "99999999999999999999999"] {
+            for action in [add("Hi", Some(id)), edit(id, "B"), delete(id)] {
+                assert_eq!(
+                    bitbucket_request(&action, &reference()),
+                    Err(PullRequestActionRefusal::UnknownComment),
+                    "{action:?}"
+                );
+            }
+        }
+    }
+
+    fn conversation_entry(
+        review: bool,
+        can_edit: bool,
+        can_delete: bool,
+        deleted: bool,
+        author_ids: &[&str],
+    ) -> ConversationEntry {
+        ConversationEntry {
+            review: review.then_some(crate::pull_request_detail::ReviewState::Commented),
+            comment: crate::pull_request_detail::PullRequestComment {
+                id: "1".to_string(),
+                author: None,
+                body: "b".to_string(),
+                posted_at_unix: 0,
+                url: None,
+                minimized_reason: None,
+                deleted,
+                viewer_can_edit: can_edit,
+                viewer_can_delete: can_delete,
+                author_ids: author_ids.iter().map(|id| id.to_string()).collect(),
+            },
+        }
+    }
+
+    #[test]
+    fn github_changes_follow_its_own_flags() {
+        let github = PullRequestProvider::Github;
+        let edit_only = conversation_entry(false, true, false, false, &["me"]);
+        assert!(may_change(&edit("1", "b"), &edit_only, github, "me"));
+        assert!(!may_change(&delete("1"), &edit_only, github, "me"));
+        let delete_only = conversation_entry(false, false, true, false, &[]);
+        assert!(!may_change(&edit("1", "b"), &delete_only, github, "me"));
+        assert!(may_change(&delete("1"), &delete_only, github, "me"));
+        // Answering needs no permission over the comment answered.
+        let neither = conversation_entry(false, false, false, false, &[]);
+        assert!(may_change(&add("b", Some("1")), &neither, github, "me"));
+    }
+
+    #[test]
+    fn bitbucket_changes_only_the_actors_live_comments() {
+        let bitbucket = PullRequestProvider::Bitbucket;
+        // BitBucket's flags are a display stamp; authorship decides.
+        let own = conversation_entry(false, false, false, false, &["{other}", "me"]);
+        assert!(may_change(&edit("1", "b"), &own, bitbucket, "me"));
+        assert!(may_change(&delete("1"), &own, bitbucket, "me"));
+        let other = conversation_entry(false, true, true, false, &["{other}"]);
+        assert!(!may_change(&edit("1", "b"), &other, bitbucket, "me"));
+        assert!(!may_change(&delete("1"), &other, bitbucket, "me"));
+        let gone = conversation_entry(false, false, false, true, &["me"]);
+        assert!(!may_change(&edit("1", "b"), &gone, bitbucket, "me"));
+        assert!(!may_change(&delete("1"), &gone, bitbucket, "me"));
+        assert!(may_change(&add("b", Some("1")), &other, bitbucket, "me"));
     }
 }

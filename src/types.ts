@@ -1119,6 +1119,12 @@ export interface PullRequestComment {
     minimizedReason: string | null
     /** BitBucket reports it deleted. */
     deleted: boolean
+    /** Whether the reader may edit it: GitHub's own word, or on BitBucket
+     *  that it is the reader's own. Only conversation entries are ever
+     *  editable. */
+    viewerCanEdit: boolean
+    /** Whether the reader may delete it; never a review's summary. */
+    viewerCanDelete: boolean
 }
 
 /** One conversation entry: a comment, or a submitted review's summary,
@@ -1392,6 +1398,11 @@ export type PullRequestAction =
     | { kind: "merge"; method: MergeMethod }
     | { kind: "close" }
     | { kind: "reopen" }
+    /** A conversation comment; `replyTo` threads it under one on BitBucket
+     *  and is refused on GitHub, whose conversation has no threads. */
+    | { kind: "addComment"; body: string; replyTo?: string }
+    | { kind: "editComment"; commentId: string; body: string }
+    | { kind: "deleteComment"; commentId: string }
 
 /** Why an immediate action did not take effect, or may not have
  *  (`PullRequestActionRefusal`). `uncertain` means no readable answer
@@ -1399,6 +1410,9 @@ export type PullRequestAction =
 export type PullRequestActionRefusal =
     | { kind: "blocked"; reason: BlockedReason }
     | { kind: "unknownThread" }
+    | { kind: "unknownComment" }
+    | { kind: "notPermitted" }
+    | { kind: "invalidBody"; reason: string }
     | { kind: "unsupported"; reason: string }
     | { kind: "permission"; reason: string }
     | { kind: "rateLimited"; untilUnix: number | null }

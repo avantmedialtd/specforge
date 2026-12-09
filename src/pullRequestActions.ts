@@ -15,7 +15,8 @@ import type {
 const PROVIDER: Record<PullRequestProvider, string> = { github: "GitHub", bitbucket: "BitBucket" }
 
 const REFUSAL_KINDS = new Set([
-    "blocked", "unknownThread", "unsupported", "permission", "rateLimited", "provider", "uncertain",
+    "blocked", "unknownThread", "unknownComment", "notPermitted", "invalidBody",
+    "unsupported", "permission", "rateLimited", "provider", "uncertain",
 ])
 
 /// The structured refusal an immediate action rejected with, or null for any
@@ -45,6 +46,12 @@ export function actionRefusalText(
             return blockedReasonText(refusal.reason)
         case "unknownThread":
             return "This thread is not in the pull request as last read. Refresh and try again."
+        case "unknownComment":
+            return "This comment is not in the pull request as last read. Refresh and try again."
+        case "notPermitted":
+            return "You can't change this comment."
+        case "invalidBody":
+            return sentence(refusal.reason)
         case "unsupported":
         case "permission":
             return sentence(refusal.reason)
@@ -104,4 +111,29 @@ export function closeLabel(provider: PullRequestProvider): string {
 /// reopen a declined one.
 export function canReopen(provider: PullRequestProvider): boolean {
     return provider === "github"
+}
+
+/// A GitHub conversation reply's opening (`pr-review-workspace`: *The
+/// Conversation Takes Comments*): GitHub's conversation has no threads, so a
+/// reply is a new comment quoting the one it answers, attributed by name and
+/// never by an @-mention, which would notify its author.
+export function quoteReply(author: string | null, body: string): string {
+    const quoted = body
+        .replace(/\s+$/, "")
+        .split("\n")
+        .map((line) => line.trim() === "" ? ">" : `> ${line}`)
+        .join("\n")
+    return `${author ?? "A deleted account"} wrote:\n\n${quoted}\n\n`
+}
+
+/// `text` joined to what the reader has written so far, as a paragraph of
+/// its own after it, so a quote never replaces an unfinished comment.
+export function appendParagraph(current: string, text: string): string {
+    return current.trim() === "" ? text : `${current.replace(/\s+$/, "")}\n\n${text}`
+}
+
+/// Whether a conversation reply on `provider` is threaded under the comment
+/// it answers (BitBucket) or quotes it in a new comment (GitHub).
+export function repliesThread(provider: PullRequestProvider): boolean {
+    return provider === "bitbucket"
 }

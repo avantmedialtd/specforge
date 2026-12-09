@@ -295,6 +295,15 @@ pub(crate) fn delete(url: &str, auth: Auth<'_>) -> RequestBuilder<WithoutBody> {
         .header("Authorization", auth.header_value())
 }
 
+/// A PUT builder from the [`NO_REDIRECT`] agent, with [`post`]'s posture: its
+/// body and credential only ever go to the one URL the caller passed.
+/// Editing a BitBucket conversation comment is its one use.
+pub(crate) fn put(url: &str, auth: Auth<'_>) -> RequestBuilder<WithBody> {
+    agent(Redirects::Never)
+        .put(url)
+        .header("Authorization", auth.header_value())
+}
+
 /// A POST builder with the same posture as [`get`], plus redirects turned off,
 /// from the [`NO_REDIRECT`] agent.
 ///
