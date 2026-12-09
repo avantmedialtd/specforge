@@ -767,6 +767,16 @@ impl Posted {
                     .map(str::to_string),
                 minimized_reason: None,
                 deleted: value.get("deleted").and_then(Value::as_bool) == Some(true),
+                // BitBucket states no permission: the service stamps both
+                // flags from these when it answers the detail.
+                viewer_can_edit: false,
+                viewer_can_delete: false,
+                author_ids: ["/user/uuid", "/user/account_id"]
+                    .iter()
+                    .filter_map(|field| value.pointer(field).and_then(Value::as_str))
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                    .collect(),
             },
         })
     }
@@ -857,6 +867,20 @@ fn conversation_and_threads(comments: &[Value]) -> (Vec<ConversationEntry>, Vec<
         }
     }
     (conversation, threads)
+}
+
+/// BitBucket states no permission on a comment, so the reader may edit and
+/// delete exactly the conversation comments that name one of `actor_ids` as
+/// their author and are not deleted (`pull-request-actions`: *Conversation
+/// Comment Actions*). Every other comment, and every review thread's, reads
+/// `false`; with no actor id nothing is the reader's.
+pub(crate) fn stamp_ownership(conversation: &mut [ConversationEntry], actor_ids: &[String]) {
+    for entry in conversation {
+        let comment = &mut entry.comment;
+        let own = !comment.deleted && comment.author_ids.iter().any(|id| actor_ids.contains(id));
+        comment.viewer_can_edit = own;
+        comment.viewer_can_delete = own;
+    }
 }
 
 // ---- checks ----
@@ -1744,6 +1768,86 @@ mod tests {
 
     /// General comments, their replies included, are the conversation in
     /// submission order, a tie broken by id.
+    /// `pull-request-actions`: *Conversation Comment Actions* — a comment
+    /// keeps whichever stable ids its author is named by, never its display
+    /// name, and states no permission until the service stamps one.
+    #[test]
+    fn a_comment_keeps_its_authors_stable_ids() {
+        let mut both = comment(1, "2026-09-01T10:00:00Z", None, None);
+        both["user"] = json!({ "display_name": "Ada", "uuid": "{ada}", "account_id": "557:ada" });
+        let mut empty = comment(2, "2026-09-01T10:01:00Z", None, None);
+        empty["user"] = json!({ "display_name": "Grace", "uuid": "", "account_id": "557:grace" });
+        let nameless = comment(3, "2026-09-01T10:02:00Z", None, None);
+        let (conversation, _) = conversation_and_threads(&[both, empty, nameless]);
+        let ids: Vec<Vec<String>> = conversation
+            .iter()
+            .map(|entry| entry.comment.author_ids.clone())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                vec!["{ada}".to_string(), "557:ada".to_string()],
+                vec!["557:grace".to_string()],
+                Vec::new(),
+            ]
+        );
+        assert!(conversation
+            .iter()
+            .all(|entry| !entry.comment.viewer_can_edit && !entry.comment.viewer_can_delete));
+    }
+
+    #[test]
+    fn the_readers_own_live_comments_are_stamped_theirs() {
+        let entry = |ids: &[&str], deleted: bool| ConversationEntry {
+            review: None,
+            comment: PullRequestComment {
+                id: "1".to_string(),
+                author: None,
+                body: "b".to_string(),
+                posted_at_unix: 0,
+                url: None,
+                minimized_reason: None,
+                deleted,
+                viewer_can_edit: true,
+                viewer_can_delete: true,
+                author_ids: ids.iter().map(|id| id.to_string()).collect(),
+            },
+        };
+        let mut conversation = vec![
+            entry(&["{ada}"], false),
+            entry(&["{grace}", "557:ada"], false),
+            entry(&["{grace}"], false),
+            entry(&["{ada}"], true),
+            entry(&[], false),
+        ];
+        let actor = ["{ada}".to_string(), "557:ada".to_string()];
+        stamp_ownership(&mut conversation, &actor);
+        let flags: Vec<(bool, bool)> = conversation
+            .iter()
+            .map(|entry| {
+                (
+                    entry.comment.viewer_can_edit,
+                    entry.comment.viewer_can_delete,
+                )
+            })
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                (true, true),
+                (true, true),
+                (false, false),
+                (false, false),
+                (false, false)
+            ]
+        );
+        // With no actor id, nothing is the reader's.
+        stamp_ownership(&mut conversation, &[]);
+        assert!(conversation
+            .iter()
+            .all(|entry| !entry.comment.viewer_can_edit && !entry.comment.viewer_can_delete));
+    }
+
     #[test]
     fn general_comments_are_the_conversation_in_submission_order() {
         let parts = placed_of(vec![
@@ -1773,6 +1877,9 @@ mod tests {
                 ),
                 minimized_reason: None,
                 deleted: false,
+                viewer_can_edit: false,
+                viewer_can_delete: false,
+                author_ids: Vec::new(),
             }
         );
         assert!(parts.threads.is_empty());

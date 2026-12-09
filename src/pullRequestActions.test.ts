@@ -4,9 +4,12 @@ import {
     actionRefusal,
     actionRefusalText,
     actionsAvailable,
+    appendParagraph,
     canReopen,
     closeLabel,
     mergeMethods,
+    quoteReply,
+    repliesThread,
     threadResolution,
 } from "./pullRequestActions"
 import { blockedReasonText } from "./reviewActions"
@@ -77,4 +80,38 @@ test("each provider names its merge methods, closing and reopening its own way",
     expect(closeLabel("bitbucket")).toBe("Decline pull request")
     expect(canReopen("github")).toBe(true)
     expect(canReopen("bitbucket")).toBe(false)
+})
+
+test("the comment refusals are recognised and worded", () => {
+    for (const refusal of [
+        { kind: "unknownComment" },
+        { kind: "notPermitted" },
+        { kind: "invalidBody", reason: "a comment cannot be empty" },
+    ] as const) {
+        expect(actionRefusal(refusal)).toEqual(refusal)
+    }
+    expect(actionRefusalText({ kind: "unknownComment" }, "github"))
+        .toBe("This comment is not in the pull request as last read. Refresh and try again.")
+    expect(actionRefusalText({ kind: "notPermitted" }, "bitbucket")).toBe("You can't change this comment.")
+    expect(actionRefusalText({ kind: "invalidBody", reason: "a comment cannot be empty" }, "github"))
+        .toBe("A comment cannot be empty.")
+})
+
+test("a GitHub reply quotes the comment it answers, by name", () => {
+    expect(quoteReply("ada", "Why a mutex?\n\nContention is low.\n\n")).toBe(
+        "ada wrote:\n\n> Why a mutex?\n>\n> Contention is low.\n\n",
+    )
+    expect(quoteReply(null, "Gone.")).toBe("A deleted account wrote:\n\n> Gone.\n\n")
+    expect(quoteReply("ada", "x")).not.toContain("@")
+})
+
+test("a quote joins what the reader has written as a paragraph of its own", () => {
+    expect(appendParagraph("", "q")).toBe("q")
+    expect(appendParagraph("  \n", "q")).toBe("q")
+    expect(appendParagraph("Agreed.\n\n", "q")).toBe("Agreed.\n\nq")
+})
+
+test("only BitBucket threads a conversation reply", () => {
+    expect(repliesThread("bitbucket")).toBe(true)
+    expect(repliesThread("github")).toBe(false)
 })

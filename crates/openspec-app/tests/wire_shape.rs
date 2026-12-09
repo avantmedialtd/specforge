@@ -1192,6 +1192,9 @@ fn pull_request_comment(id: &str) -> PullRequestComment {
         )),
         minimized_reason: Some("outdated".to_string()),
         deleted: true,
+        viewer_can_edit: true,
+        viewer_can_delete: true,
+        author_ids: vec!["{ada}".to_string()],
     }
 }
 
@@ -1516,8 +1519,13 @@ fn pull_request_detail_keys_match_the_declared_mirror() {
             "url",
             "minimizedReason",
             "deleted",
+            "viewerCanEdit",
+            "viewerCanDelete",
         ])
     );
+    // A BitBucket author's stable ids decide ownership in the service and
+    // never cross the wire.
+    assert_eq!(wire["conversation"][0]["comment"].get("authorIds"), None);
     assert_eq!(keys(&wire["checks"][0]), sorted(&["name", "state", "url"]));
     assert_eq!(
         keys(&wire["threads"][0]),

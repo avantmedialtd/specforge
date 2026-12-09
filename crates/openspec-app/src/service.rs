@@ -2082,10 +2082,15 @@ impl AppService {
         use crate::pull_request_actions as pra;
         use pra::PullRequestActionRefusal as Refusal;
 
-        // An action BitBucket does not offer, or a thread id that is no
-        // comment number, is refused before anything is authorised.
-        if reference.provider == PullRequestProvider::Bitbucket {
-            pra::bitbucket_request(action, reference)?;
+        // A comment body that cannot be sent, an action the provider does
+        // not offer, or a thread or comment id that is no comment number, is
+        // refused before anything is authorised.
+        pra::check_body(action)?;
+        match reference.provider {
+            PullRequestProvider::Bitbucket => {
+                pra::bitbucket_request(action, reference)?;
+            }
+            PullRequestProvider::Github => pra::github_precheck(action)?,
         }
         let (resolved, state) = self.review_resolution(reference);
         let granted = review_actions::authorise_creation(
@@ -2115,11 +2120,35 @@ impl AppService {
                 return Err(Refusal::UnknownThread);
             }
         }
+        // A comment action names a comment of the cached conversation read
+        // under the same credential, and an edit or delete one the reader
+        // may change: GitHub's own flags, or on BitBucket a comment whose
+        // author is the actor the gate stamped.
+        let mut target = pra::ConversationTarget::Comment;
+        if let Some(comment_id) = action.comment_id() {
+            let entry = self
+                .pull_request_details
+                .with_fingerprinted_entry(&key, credential.context().fingerprint(), |detail, _| {
+                    detail
+                        .conversation
+                        .iter()
+                        .find(|entry| entry.comment.id == comment_id)
+                        .cloned()
+                })
+                .flatten()
+                .ok_or(Refusal::UnknownComment)?;
+            if entry.review.is_some() {
+                target = pra::ConversationTarget::ReviewSummary;
+            }
+            if !pra::may_change(action, &entry, reference.provider, &granted.stamp.actor) {
+                return Err(Refusal::NotPermitted);
+            }
+        }
         let io = self.review_action_io();
         match reference.provider {
             PullRequestProvider::Github => {
                 let node = self.github.trusted_pr_node_id(&key);
-                let (body, field) = pra::github_request(action, node.as_deref(), &head)?;
+                let (body, field) = pra::github_request(action, node.as_deref(), &head, target)?;
                 let enabled = || provider_enabled(&self.settings, PullRequestProvider::Github);
                 let authority = GithubRequestAuthority {
                     service: self,
@@ -2162,6 +2191,7 @@ impl AppService {
                 }
                 let flow = match method {
                     pra::BitbucketMethod::Post => transport.post(&url, json),
+                    pra::BitbucketMethod::Put => transport.put(&url, json),
                     pra::BitbucketMethod::Delete => transport.delete(&url),
                 };
                 pra::read_bitbucket(flow)?;
@@ -4730,6 +4760,33 @@ impl AppService {
     /// [`Self::pull_request_detail`] over `io`: the clock, the credential's
     /// sources and the transport, which tests script.
     pub(crate) async fn pull_request_detail_with(
+        &self,
+        reference: PullRequestReference,
+        manual: bool,
+        cached_only: bool,
+        io: Arc<dyn DetailIo>,
+    ) -> PullRequestDetailOutcome {
+        let provider = reference.provider;
+        let mut outcome = self
+            .unstamped_detail(reference, manual, cached_only, io)
+            .await;
+        // BitBucket states no permission on a comment: which conversation
+        // comments are the reader's own is decided here, against the account
+        // the current refresh read (`pull-request-actions`: *Conversation
+        // Comment Actions*). GitHub's come with the detail.
+        if provider == PullRequestProvider::Bitbucket {
+            if let PullRequestDetailOutcome::Detail { detail } = &mut outcome {
+                crate::bitbucket_detail::stamp_ownership(
+                    &mut detail.conversation,
+                    &self.bitbucket.actor_ids(),
+                );
+            }
+        }
+        outcome
+    }
+
+    /// [`Self::pull_request_detail_with`] before BitBucket's ownership stamp.
+    async fn unstamped_detail(
         &self,
         reference: PullRequestReference,
         manual: bool,
@@ -19767,6 +19824,15 @@ mod tests {
                 fn bitbucket_delete(&self, _u: &str, _t: &str, url: &str) -> Option<ActionReply> {
                     self.record("DELETE", url, "")
                 }
+                fn bitbucket_put(
+                    &self,
+                    _u: &str,
+                    _t: &str,
+                    url: &str,
+                    json: String,
+                ) -> Option<ActionReply> {
+                    self.record("PUT", url, &json)
+                }
             }
 
             fn resolve(thread: &str) -> PullRequestAction {
@@ -20016,6 +20082,338 @@ mod tests {
                     serde_json::from_str::<Value>(&body).unwrap()["merge_strategy"],
                     "fast_forward"
                 );
+            }
+
+            // ---- conversation comments (*Conversation Comment Actions*) ----
+
+            /// One conversation entry: a review summary when `review`, with
+            /// the permission flags and BitBucket author ids given.
+            fn entry(
+                id: &str,
+                review: bool,
+                can_edit: bool,
+                can_delete: bool,
+                author_ids: &[&str],
+            ) -> crate::pull_request_detail::ConversationEntry {
+                crate::pull_request_detail::ConversationEntry {
+                    review: review.then_some(crate::pull_request_detail::ReviewState::Commented),
+                    comment: crate::pull_request_detail::PullRequestComment {
+                        id: id.to_string(),
+                        author: Some("ada".to_string()),
+                        body: "First pass.".to_string(),
+                        posted_at_unix: 1_000,
+                        url: None,
+                        minimized_reason: None,
+                        deleted: false,
+                        viewer_can_edit: can_edit,
+                        viewer_can_delete: can_delete,
+                        author_ids: author_ids.iter().map(|id| id.to_string()).collect(),
+                    },
+                }
+            }
+
+            /// Replaces the cached detail of `reference` with one holding
+            /// `conversation`, under the provider's current credential.
+            fn converse(
+                svc: &AppService,
+                reference: &PullRequestReference,
+                conversation: Vec<crate::pull_request_detail::ConversationEntry>,
+            ) {
+                let fingerprint = match reference.provider {
+                    PullRequestProvider::Github => crate::github::resolve_credential(
+                        |name| std::env::var(name).ok(),
+                        svc.settings.github_stored_credential(),
+                    )
+                    .unwrap()
+                    .context()
+                    .fingerprint(),
+                    PullRequestProvider::Bitbucket => crate::bitbucket::resolve_credential(
+                        |name| std::env::var(name).ok(),
+                        svc.settings.bitbucket_stored_credential(),
+                    )
+                    .unwrap()
+                    .context()
+                    .fingerprint(),
+                };
+                let generation = svc.pull_request_details.generation(reference.provider);
+                let mut read = read_detail(
+                    &reference.key(),
+                    generation,
+                    fingerprint,
+                    Vec::new(),
+                    Vec::new(),
+                );
+                read.detail.conversation = conversation;
+                svc.pull_request_details.invalidate(&reference.key());
+                assert!(svc.pull_request_details.store(read, || true));
+            }
+
+            fn add(body: &str, reply_to: Option<&str>) -> PullRequestAction {
+                PullRequestAction::AddComment {
+                    body: body.to_string(),
+                    reply_to: reply_to.map(str::to_string),
+                }
+            }
+
+            fn edit(id: &str) -> PullRequestAction {
+                PullRequestAction::EditComment {
+                    comment_id: id.to_string(),
+                    body: "Second pass.".to_string(),
+                }
+            }
+
+            fn delete(id: &str) -> PullRequestAction {
+                PullRequestAction::DeleteComment {
+                    comment_id: id.to_string(),
+                }
+            }
+
+            fn query(body: &str) -> String {
+                serde_json::from_str::<Value>(body).unwrap()["query"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            }
+
+            #[test]
+            fn github_adds_a_conversation_comment_on_the_trusted_node() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), Vec::new(), false);
+                let io = OneReply::answering(
+                    200,
+                    json!({ "data": { "addComment": { "commentEdge": { "node": { "id": "IC_1" } } } } }),
+                );
+                svc.set_action_io_for_tests(io.clone());
+
+                svc.act_on_pull_request(&reference(), &add("Looks good.", None))
+                    .unwrap();
+
+                let sent = io.sent();
+                assert_eq!(sent.len(), 1, "{sent:?}");
+                assert_eq!(
+                    query(&sent[0].2),
+                    crate::pull_request_actions::ADD_COMMENT_MUTATION
+                );
+                let input = &variables(&sent[0].2)["input"];
+                assert_eq!(input["subjectId"], "PR_node7");
+                assert_eq!(input["body"], "Looks good.");
+                assert!(!cached(&svc, &reference()), "the detail is read again");
+            }
+
+            #[test]
+            fn github_edits_by_what_the_cached_entry_is() {
+                use crate::pull_request_actions::{
+                    UPDATE_COMMENT_MUTATION, UPDATE_REVIEW_MUTATION,
+                };
+                for (id, review, document, id_field) in [
+                    ("IC_1", false, UPDATE_COMMENT_MUTATION, "id"),
+                    ("PRR_1", true, UPDATE_REVIEW_MUTATION, "pullRequestReviewId"),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = seeded(dir.path(), Vec::new(), Vec::new(), false);
+                    converse(
+                        &svc,
+                        &reference(),
+                        vec![entry(id, review, true, false, &[])],
+                    );
+                    let field = if review {
+                        "updatePullRequestReview"
+                    } else {
+                        "updateIssueComment"
+                    };
+                    let io = OneReply::answering(200, json!({ "data": { field: { "id": id } } }));
+                    svc.set_action_io_for_tests(io.clone());
+
+                    svc.act_on_pull_request(&reference(), &edit(id)).unwrap();
+
+                    let sent = io.sent();
+                    assert_eq!(query(&sent[0].2), document);
+                    let input = &variables(&sent[0].2)["input"];
+                    assert_eq!(input[id_field], id);
+                    assert_eq!(input["body"], "Second pass.");
+                }
+            }
+
+            #[test]
+            fn github_deletes_a_comment_it_allows() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), Vec::new(), false);
+                converse(
+                    &svc,
+                    &reference(),
+                    vec![entry("IC_1", false, true, true, &[])],
+                );
+                let io = OneReply::answering(
+                    200,
+                    json!({ "data": { "deleteIssueComment": { "clientMutationId": null } } }),
+                );
+                svc.set_action_io_for_tests(io.clone());
+
+                svc.act_on_pull_request(&reference(), &delete("IC_1"))
+                    .unwrap();
+
+                let sent = io.sent();
+                assert_eq!(
+                    query(&sent[0].2),
+                    crate::pull_request_actions::DELETE_COMMENT_MUTATION
+                );
+                assert_eq!(variables(&sent[0].2)["input"]["id"], "IC_1");
+            }
+
+            #[test]
+            fn github_refuses_what_it_does_not_allow_before_sending() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), Vec::new(), false);
+                converse(
+                    &svc,
+                    &reference(),
+                    vec![
+                        entry("IC_2", false, false, false, &[]),
+                        entry("PRR_1", true, true, false, &[]),
+                    ],
+                );
+                let io = OneReply::silent();
+                svc.set_action_io_for_tests(io.clone());
+
+                for (action, refusal) in [
+                    (edit("IC_2"), PullRequestActionRefusal::NotPermitted),
+                    (delete("IC_2"), PullRequestActionRefusal::NotPermitted),
+                    (delete("PRR_1"), PullRequestActionRefusal::NotPermitted),
+                    (edit("IC_9"), PullRequestActionRefusal::UnknownComment),
+                    (
+                        add("Agreed.", Some("IC_2")),
+                        PullRequestActionRefusal::Unsupported {
+                            reason: "GitHub's conversation has no threaded replies".to_string(),
+                        },
+                    ),
+                ] {
+                    assert_eq!(
+                        svc.act_on_pull_request(&reference(), &action),
+                        Err(refusal),
+                        "{action:?}"
+                    );
+                }
+                assert!(io.sent().is_empty());
+                assert!(cached(&svc, &reference()), "a refusal keeps the detail");
+            }
+
+            #[test]
+            fn an_invalid_body_is_refused_before_the_gate() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), Vec::new(), false);
+                let io = OneReply::silent();
+                svc.set_action_io_for_tests(io.clone());
+                svc.set_github_enabled(false).unwrap();
+
+                assert_eq!(
+                    svc.act_on_pull_request(&reference(), &add(" \n\t", None)),
+                    Err(PullRequestActionRefusal::InvalidBody {
+                        reason: "a comment cannot be empty".to_string()
+                    })
+                );
+                assert!(io.sent().is_empty());
+            }
+
+            #[test]
+            fn bitbucket_changes_only_the_actors_own_comments() {
+                let own = || entry("41", false, false, false, &["bb-uuid-1"]);
+                let other = entry("42", false, false, false, &["bb-uuid-2"]);
+
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                converse(&svc, &bitbucket, vec![own(), other.clone()]);
+                let io = OneReply::answering(200, json!({ "id": 41 }));
+                svc.set_action_io_for_tests(io.clone());
+                svc.act_on_pull_request(&bitbucket, &edit("41")).unwrap();
+                let (method, url, body) = io.sent()[0].clone();
+                assert_eq!((method.as_str(), url), ("PUT", format!("{BB}/comments/41")));
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap(),
+                    json!({ "content": { "raw": "Second pass." } })
+                );
+
+                let again = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(again.path());
+                converse(&svc, &bitbucket, vec![own(), other]);
+                let io = OneReply::answering(204, json!(null));
+                svc.set_action_io_for_tests(io.clone());
+                for action in [edit("42"), delete("42")] {
+                    assert_eq!(
+                        svc.act_on_pull_request(&bitbucket, &action),
+                        Err(PullRequestActionRefusal::NotPermitted)
+                    );
+                }
+                assert!(io.sent().is_empty());
+                svc.act_on_pull_request(&bitbucket, &delete("41")).unwrap();
+                assert_eq!(
+                    io.sent(),
+                    [(
+                        "DELETE".to_string(),
+                        format!("{BB}/comments/41"),
+                        String::new()
+                    )]
+                );
+            }
+
+            #[test]
+            fn bitbucket_threads_a_reply_under_a_conversation_comment() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                converse(
+                    &svc,
+                    &bitbucket,
+                    vec![entry("41", false, false, false, &["bb-uuid-2"])],
+                );
+                let io = OneReply::answering(201, json!({ "id": 43 }));
+                svc.set_action_io_for_tests(io.clone());
+
+                // A review thread's root is not a conversation comment.
+                assert_eq!(
+                    svc.act_on_pull_request(&bitbucket, &add("Agreed.", Some("11"))),
+                    Err(PullRequestActionRefusal::UnknownComment)
+                );
+                svc.act_on_pull_request(&bitbucket, &add("Agreed.", Some("41")))
+                    .unwrap();
+                let (method, url, body) = io.sent()[0].clone();
+                assert_eq!((method.as_str(), url), ("POST", format!("{BB}/comments")));
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap(),
+                    json!({ "content": { "raw": "Agreed." }, "parent": { "id": 41 } })
+                );
+            }
+
+            #[tokio::test]
+            async fn a_bitbucket_detail_names_the_readers_own_comments() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                let mut deleted = entry("43", false, false, false, &["bb-uuid-1"]);
+                deleted.comment.deleted = true;
+                converse(
+                    &svc,
+                    &bitbucket,
+                    vec![
+                        entry("41", false, false, false, &["bb-uuid-1"]),
+                        entry("42", false, false, false, &["bb-uuid-2"]),
+                        deleted,
+                    ],
+                );
+
+                let PullRequestDetailOutcome::Detail { detail } =
+                    svc.pull_request_detail(bitbucket, false, true).await
+                else {
+                    panic!("the cached detail");
+                };
+                let flags: Vec<(bool, bool)> = detail
+                    .conversation
+                    .iter()
+                    .map(|entry| {
+                        (
+                            entry.comment.viewer_can_edit,
+                            entry.comment.viewer_can_delete,
+                        )
+                    })
+                    .collect();
+                assert_eq!(flags, [(true, true), (false, false), (false, false)]);
             }
 
             fn commits(head: &str, base: &str) -> Value {

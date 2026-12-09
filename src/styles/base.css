@@ -7623,6 +7623,33 @@ body[data-surface="image"] #root {
     background: var(--surface);
 }
 
+/* A conversation comment's controls follow its body, as a thread's follow
+   its last comment; the question Delete asks sits in their place. */
+.pull-request-comment-actions,
+.pull-request-comment-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+}
+
+.pull-request-comment-reply {
+    margin-top: var(--space-2);
+}
+
+.pull-request-comment-editor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: 100%;
+}
+
+/* The conversation's own comment box, after its last entry. */
+.pull-request-conversation > .pull-request-comment-editor {
+    margin-top: var(--space-3);
+}
+
 .pull-request-view-comment-head {
     display: flex;
     flex-wrap: wrap;

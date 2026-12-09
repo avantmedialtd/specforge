@@ -241,6 +241,22 @@ impl BitbucketPullRequestsHandle {
         self.0.lock().unwrap().credential.clone()
     }
 
+    /// Every stable id the authenticated account goes by, its `uuid` and
+    /// its `account_id`, as the refresh that read the current rows parsed
+    /// them: empty when it read no identity. A conversation comment whose
+    /// author names one of them is the reader's own (`pull-request-actions`:
+    /// *Conversation Comment Actions*).
+    pub(crate) fn actor_ids(&self) -> Vec<String> {
+        self.identity()
+            .map(|identity| {
+                [identity.uuid, identity.account_id]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// The stable actor identity the refresh that read the current rows
     /// parsed: `None` when the rows carry no identity context — every action
     /// capability then fails closed.
