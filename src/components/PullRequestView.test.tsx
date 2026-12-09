@@ -93,7 +93,7 @@ test("the discussion list shows every comment of a thread, replies included", ()
         ],
     })
     const html = renderToStaticMarkup(<PullRequestDiscussion threads={[conversation]}
-        reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+        files={[]} reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
         <p>General conversation</p>
     </PullRequestDiscussion>)
     expect(html).toContain("Why a mutex here?")
@@ -117,7 +117,7 @@ test("the discussion list offers Resolve conversation after a thread's last comm
     const render = (value: PullRequestOps | null) => renderToStaticMarkup(
         <PullRequestOpsContext.Provider value={value}>
             <PullRequestDiscussion threads={[conversation]}
-                reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+                files={[]} reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
                 <p>General conversation</p>
             </PullRequestDiscussion>
         </PullRequestOpsContext.Provider>)
@@ -135,7 +135,7 @@ test("the discussion list offers Resolve conversation after a thread's last comm
 test("the discussion list folds a resolved thread to its heading", () => {
     const html = renderToStaticMarkup(<PullRequestDiscussion
         threads={[thread("done", { resolved: true, comments: [comment("only", { body: "Settled." })] })]}
-        reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+        files={[]} reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
         <p>General conversation</p>
     </PullRequestDiscussion>)
     expect(html).toContain("Resolved")
@@ -143,6 +143,63 @@ test("the discussion list folds a resolved thread to its heading", () => {
     expect(html).toContain(">Show conversation</button>")
     expect(html).toContain("Jump to thread")
     expect(html).toMatch(/<div class="pr-thread-body" id="[^"]+" hidden="">/)
+})
+
+/// The thread index under a draft editor, as the view renders it.
+function discussionWith(threads: ReviewThread[], editor: ReviewDraftEditor): string {
+    return renderToStaticMarkup(<DraftItemsEditorContext.Provider value={editor}>
+        <PullRequestDiscussion threads={threads} files={[changedFile("src/a.ts")]}
+            reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+            <p>General conversation</p>
+        </PullRequestDiscussion>
+    </DraftItemsEditorContext.Provider>)
+}
+
+test("the discussion list offers Reply and the reader's draft replies as Files does", () => {
+    const html = discussionWith(
+        [thread("t1", { comments: [comment("c1", { body: "Why a mutex here?" })] }),
+            thread("t2", { replyable: false })],
+        fakeEditor({ draft: draftWith([placedReplyItem("r1", "t1")]) }),
+    )
+    const draft = html.indexOf("Reply r1")
+    expect(draft).toBeGreaterThan(html.indexOf("Why a mutex here?"))
+    expect(html).toContain("Your reply")
+    for (const control of [">Edit</button>", ">Delete</button>", ">Move</button>"]) {
+        expect(html).toContain(control)
+    }
+    // Reply follows the thread's draft replies; a thread the detail does not
+    // report as replyable offers none.
+    const replies = html.match(/aria-label="Reply to thread on src\/a\.ts, new line 22"/g) ?? []
+    expect(replies).toHaveLength(1)
+    expect(html.indexOf('aria-label="Reply to thread on')).toBeGreaterThan(draft)
+})
+
+test("the discussion list withholds Reply where Files does", () => {
+    const threads = [thread("t1")]
+    for (const editor of [fakeEditor({ canReply: false }), fakeEditor({ atItemLimit: true })]) {
+        expect(discussionWith(threads, editor)).not.toContain('aria-label="Reply to thread on')
+    }
+})
+
+test("the discussion list offers Place reply here while a reply is placed", () => {
+    const html = discussionWith([thread("t1"), thread("t2", { replyable: false })], fakeEditor({
+        draft: draftWith([unplacedReplyItem("u1", "gone")]),
+        placing: { kind: "reply", itemId: "u1" },
+    }))
+    expect(html.match(/>Place reply here</g) ?? []).toHaveLength(1)
+    expect(html).not.toContain('aria-label="Reply to thread on')
+})
+
+test("the discussion list shows a resolved thread holding a draft reply, and thread-less replies after it", () => {
+    const html = discussionWith(
+        [thread("t1", { resolved: true, comments: [comment("c1", { body: "Settled." })] })],
+        fakeEditor({ draft: draftWith([placedReplyItem("r1", "t1"), unplacedReplyItem("u1", "gone")]) }),
+    )
+    expect(html).toContain(">Hide conversation</button>")
+    expect(html).not.toMatch(/<div class="pr-thread-body" id="[^"]+" hidden="">/)
+    expect(html).toContain("Draft replies without a thread")
+    expect(html.indexOf("Former reply u1")).toBeGreaterThan(html.indexOf("Reply r1"))
+    expect(html).toContain("Choose a replyable thread")
 })
 
 test("the discussion list keeps minimized bodies collapsed and deleted bodies out", () => {
@@ -153,7 +210,7 @@ test("the discussion list keeps minimized bodies collapsed and deleted bodies ou
         comments: [comment("gone", { body: "DELETED BODY", deleted: true })],
     })
     const html = renderToStaticMarkup(<PullRequestDiscussion threads={[minimized, deleted]}
-        reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+        files={[]} reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
         <p>General conversation</p>
     </PullRequestDiscussion>)
     expect(html).toContain(`<details class="pull-request-view-minimised"><summary>${minimisedText("outdated")}</summary>`)
