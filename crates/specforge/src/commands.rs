@@ -702,6 +702,18 @@ pub fn set_bitbucket_credentials(
         .map_err(|e| e.to_string())
 }
 
+/// Set how often (seconds) the BitBucket poller refreshes, the twin of
+/// [`set_github_refresh_secs`].
+#[tauri::command]
+pub fn set_bitbucket_refresh_secs(
+    secs: u64,
+    settings: State<'_, SharedSettings>,
+) -> Result<(), String> {
+    settings
+        .set_bitbucket_refresh_secs(secs)
+        .map_err(|e| e.to_string())
+}
+
 /// The latest BitBucket pull-request snapshot; `Disabled` while the feature is
 /// off. The frontend re-reads this on each `bitbucket-pull-requests-updated`
 /// event.
@@ -724,6 +736,18 @@ pub fn get_github_config(settings: State<'_, SharedSettings>) -> Result<GithubCo
 #[tauri::command]
 pub fn set_github_enabled(enabled: bool, svc: State<'_, AppService>) -> Result<(), String> {
     svc.set_github_enabled(enabled).map_err(|e| e.to_string())
+}
+
+/// Set how often (seconds) the GitHub poller refreshes. The poller re-reads
+/// the setting on its next tick. A value outside the accepted range is refused.
+#[tauri::command]
+pub fn set_github_refresh_secs(
+    secs: u64,
+    settings: State<'_, SharedSettings>,
+) -> Result<(), String> {
+    settings
+        .set_github_refresh_secs(secs)
+        .map_err(|e| e.to_string())
 }
 
 /// Replace the stored GitHub token; an empty one clears it. The poller's next

@@ -11,9 +11,11 @@ import {
     onReviewSkipPatternsChanged,
     setBitbucketCredentials,
     setBitbucketEnabled,
+    setBitbucketRefreshSecs,
     setChatGptQuotaEnabled,
     setClaudeQuotaEnabled,
     setGithubEnabled,
+    setGithubRefreshSecs,
     setGithubToken,
     setUseEnvProxy,
     setReviewFileGroups,
@@ -54,6 +56,7 @@ import type {
 } from "../../types"
 import { prettifyError } from "../errors"
 import { CommittedField } from "./CommittedField"
+import { parseRefreshSeconds, REFRESH_SECONDS_MIN } from "../../settingsFields"
 import {
     credentialSourceLabel,
     CredentialForm,
@@ -317,14 +320,60 @@ function storedCredentialLabel(
     return `A ${credential} is still stored in ${where}.`
 }
 
+/// How often one pull-request integration refreshes (`settings-view`: *Each
+/// Pull-Request Card Sets Its Own Refresh Interval*). A numeric field that
+/// persists by the one rule, on both hosts, since an interval is no
+/// credential. Each card holds its own: the two providers' intervals are
+/// separate settings, and writing one never touches the other.
+function RefreshIntervalRow({
+    id,
+    host,
+    stored,
+    save,
+    onSaved,
+}: {
+    id: string
+    /// The API host the description names.
+    host: string
+    stored: number
+    save: (secs: number) => Promise<void>
+    onSaved: (secs: number) => void
+}) {
+    return (
+        <SettingsRow
+            title="Refresh interval (seconds)"
+            controlId={id}
+            layout="stacked"
+            description={
+                <>
+                    How often the list is read from <code>{host}</code>, from {REFRESH_SECONDS_MIN}{" "}
+                    seconds to a day. A rate limit can make a refresh wait longer.
+                </>
+            }
+            control={
+                <CommittedField
+                    id={id}
+                    stored={stored}
+                    format={String}
+                    parse={parseRefreshSeconds}
+                    numeric
+                    onCommit={async (secs) => {
+                        await save(secs)
+                        onSaved(secs)
+                    }}
+                />
+            }
+        />
+    )
+}
+
 /// GitHub pull requests: the opt-in switch, the write-only token and its
 /// instructions (`github-pull-requests`: *The GitHub Token Is Stored
 /// Write-Only*). The token field is never pre-filled — no command returns the
-/// token — and the configuration says only whether one is set. The refresh
-/// interval is deliberately not exposed. The credential editor and its source
-/// state render only on the desktop; the browser keeps the switch and the
-/// description (`settings-view`: *Provider Credential Editing Is
-/// Desktop-Only*).
+/// token — and the configuration says only whether one is set. The credential
+/// editor and its source state render only on the desktop; the browser keeps
+/// the switch, the description and the refresh interval (`settings-view`:
+/// *Provider Credential Editing Is Desktop-Only*).
 function GithubCard({
     provider,
     desktop,
@@ -479,6 +528,13 @@ function GithubCard({
                     </details>
                 </>
             )}
+            <RefreshIntervalRow
+                id="settings-github-refresh"
+                host="api.github.com"
+                stored={config.refreshSecs}
+                save={setGithubRefreshSecs}
+                onSaved={(refreshSecs) => setConfig((c) => (c ? { ...c, refreshSecs } : c))}
+            />
         </IntegrationCard>
     )
 }
@@ -486,9 +542,9 @@ function GithubCard({
 /// BitBucket pull requests: the opt-in switch, the write-only credential pair
 /// and its instructions (`bitbucket-pull-requests`: *Credentials Are Stored
 /// Write-Only*). The token field is never pre-filled and shows only whether
-/// one is set. The refresh interval is deliberately not exposed. The credential
-/// editor and its source state render only on the desktop; the browser keeps
-/// the switch and the description.
+/// one is set. The credential editor and its source state render only on the
+/// desktop; the browser keeps the switch, the description and the refresh
+/// interval.
 function BitbucketCard({
     provider,
     desktop,
@@ -650,6 +706,13 @@ function BitbucketCard({
                     </details>
                 </>
             )}
+            <RefreshIntervalRow
+                id="settings-bitbucket-refresh"
+                host="api.bitbucket.org"
+                stored={config.refreshSecs}
+                save={setBitbucketRefreshSecs}
+                onSaved={(refreshSecs) => setConfig((c) => (c ? { ...c, refreshSecs } : c))}
+            />
         </IntegrationCard>
     )
 }

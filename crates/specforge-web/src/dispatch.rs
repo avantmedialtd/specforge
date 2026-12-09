@@ -317,6 +317,16 @@ pub async fn dispatch(
                 .map_err(|e| e.to_string())?;
             Value::Null
         }
+        // Not a credential, so it is served here as the switch is. The store
+        // refuses a value outside its range; the poller reads the setting on
+        // its next tick.
+        "set_bitbucket_refresh_secs" => {
+            let a: SecsArg = parse(args)?;
+            svc.settings
+                .set_bitbucket_refresh_secs(a.secs)
+                .map_err(|e| e.to_string())?;
+            Value::Null
+        }
         // Renamed from the provider-less `get_my_pull_requests`, which now
         // answers `unknown command` (`bitbucket-pull-requests`: *The
         // Snapshot Is Announced on the Cache Stream*).
@@ -330,6 +340,13 @@ pub async fn dispatch(
         "set_github_enabled" => {
             let a: EnabledArg = parse(args)?;
             svc.set_github_enabled(a.enabled)
+                .map_err(|e| e.to_string())?;
+            Value::Null
+        }
+        "set_github_refresh_secs" => {
+            let a: SecsArg = parse(args)?;
+            svc.settings
+                .set_github_refresh_secs(a.secs)
                 .map_err(|e| e.to_string())?;
             Value::Null
         }
@@ -2085,6 +2102,40 @@ mod tests {
             PullRequestWindowGeometry::default(),
             "the remembered size is untouched"
         );
+    }
+
+    /// Each provider's refresh interval is set from the browser on its own,
+    /// read back through that provider's getter, and a value outside the
+    /// accepted range is refused with the stored one kept.
+    #[tokio::test]
+    async fn each_providers_refresh_interval_is_set_on_its_own() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let (tx, _rx) = broadcast::channel(8);
+
+        for (setter, secs) in [
+            ("set_github_refresh_secs", 600),
+            ("set_bitbucket_refresh_secs", 90),
+        ] {
+            dispatch(&svc, &tx, setter, json!({ "secs": secs }))
+                .await
+                .expect("an accepted interval is stored");
+        }
+
+        for (setter, getter, stored) in [
+            ("set_github_refresh_secs", "get_github_config", 600),
+            ("set_bitbucket_refresh_secs", "get_bitbucket_config", 90),
+        ] {
+            let err = dispatch(&svc, &tx, setter, json!({ "secs": 59 }))
+                .await
+                .expect_err("below the floor");
+            assert_eq!(
+                err, "the refresh interval must be between 60 and 86400 seconds",
+                "{setter}"
+            );
+            let view = dispatch(&svc, &tx, getter, json!({})).await.unwrap();
+            assert_eq!(view["refreshSecs"], stored, "{getter}");
+        }
     }
 
     /// A provider toggle from the browser goes through the service, which

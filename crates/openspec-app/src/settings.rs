@@ -491,6 +491,27 @@ enum GithubCredentialTransaction {
     Cleaning { retired: Vec<String> },
 }
 
+/// The poll cadences (seconds) a pull-request provider's setter accepts
+/// (`bitbucket-pull-requests`, `github-pull-requests`: *The Refresh Interval
+/// Is a Setting*): from the pollers' own 60-second floor, so a stored value
+/// is never one the poller would silently raise, to one day.
+pub const PULL_REQUEST_REFRESH_SECS: std::ops::RangeInclusive<u64> = 60..=86_400;
+
+/// Refuses a cadence outside [`PULL_REQUEST_REFRESH_SECS`].
+fn check_pull_request_refresh_secs(value: u64) -> io::Result<()> {
+    if PULL_REQUEST_REFRESH_SECS.contains(&value) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!(
+            "the refresh interval must be between {} and {} seconds",
+            PULL_REQUEST_REFRESH_SECS.start(),
+            PULL_REQUEST_REFRESH_SECS.end()
+        ),
+    ))
+}
+
 /// The opt-in BitBucket pull-request list's persisted configuration.
 ///
 /// The credential pair lives here, in the user-only settings file beside every
@@ -1245,9 +1266,20 @@ impl SettingsStore {
     }
 
     /// The pull-request poll cadence (seconds); the poller floors this so a
-    /// very small value can't hammer the API. Not exposed in Settings.
+    /// very small value in a hand-edited file can't hammer the API.
     pub fn bitbucket_refresh_secs(&self) -> u64 {
         self.settings.lock().unwrap().bitbucket.refresh_secs
+    }
+
+    /// Sets BitBucket's poll cadence (seconds), GitHub's being its own
+    /// setting. A value outside [`PULL_REQUEST_REFRESH_SECS`] is refused and
+    /// nothing is written. The poller reads the setting on every tick, so the
+    /// new cadence applies to the wait already under way.
+    pub fn set_bitbucket_refresh_secs(&self, value: u64) -> io::Result<()> {
+        check_pull_request_refresh_secs(value)?;
+        self.update(|settings| {
+            settings.bitbucket.refresh_secs = value;
+        })
     }
 
     /// Replace the BitBucket pair through a recoverable secure-store/settings
@@ -1348,10 +1380,18 @@ impl SettingsStore {
         })
     }
 
-    /// The GitHub poll cadence (seconds); the poller floors this. Not exposed
-    /// in Settings.
+    /// The GitHub poll cadence (seconds); the poller floors this.
     pub fn github_refresh_secs(&self) -> u64 {
         self.settings.lock().unwrap().github.refresh_secs
+    }
+
+    /// Sets GitHub's poll cadence (seconds), the twin of
+    /// [`Self::set_bitbucket_refresh_secs`] on the same terms.
+    pub fn set_github_refresh_secs(&self, value: u64) -> io::Result<()> {
+        check_pull_request_refresh_secs(value)?;
+        self.update(|settings| {
+            settings.github.refresh_secs = value;
+        })
     }
 
     /// Replace the GitHub token through a recoverable secure-store/settings
@@ -3105,6 +3145,68 @@ mod tests {
         // The neighbouring block is untouched by the new default.
         assert!(store.bitbucket_enabled());
         assert_eq!(store.bitbucket_refresh_secs(), 300);
+    }
+
+    /// `bitbucket-pull-requests`, `github-pull-requests`: *The Refresh
+    /// Interval Is a Setting*. Each provider's cadence is stored on its own,
+    /// survives a reload, and leaves the other's alone.
+    #[test]
+    fn each_providers_refresh_interval_is_stored_on_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let store = SettingsStore::load(path.clone());
+
+        store.set_bitbucket_refresh_secs(300).unwrap();
+        assert_eq!(store.bitbucket_refresh_secs(), 300);
+        assert_eq!(store.github_refresh_secs(), 120, "GitHub's is untouched");
+
+        store.set_github_refresh_secs(900).unwrap();
+        assert_eq!(store.github_refresh_secs(), 900);
+        assert_eq!(store.bitbucket_refresh_secs(), 300, "BitBucket's is kept");
+
+        let reloaded = SettingsStore::load(path);
+        assert_eq!(reloaded.bitbucket_refresh_secs(), 300);
+        assert_eq!(reloaded.github_refresh_secs(), 900);
+        assert_eq!(
+            reloaded.bitbucket_config_view_with(|_| None).refresh_secs,
+            300
+        );
+        assert_eq!(reloaded.github_config_view_with(|_| None).refresh_secs, 900);
+    }
+
+    /// The setters accept exactly the range's two ends and refuse the values
+    /// just outside them, writing nothing: the stored cadence stays.
+    #[test]
+    fn a_refresh_interval_outside_the_range_is_refused_unwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path().join("settings.json"));
+        type Set = fn(&SettingsStore, u64) -> io::Result<()>;
+        type Get = fn(&SettingsStore) -> u64;
+        let providers: [(Set, Get); 2] = [
+            (
+                SettingsStore::set_bitbucket_refresh_secs,
+                SettingsStore::bitbucket_refresh_secs,
+            ),
+            (
+                SettingsStore::set_github_refresh_secs,
+                SettingsStore::github_refresh_secs,
+            ),
+        ];
+        for (set, get) in providers {
+            for accepted in [60, 86_400] {
+                set(&store, accepted).unwrap();
+                assert_eq!(get(&store), accepted);
+            }
+            for refused in [0, 59, 86_401, u64::MAX] {
+                let err = set(&store, refused).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{refused}");
+                assert_eq!(
+                    err.to_string(),
+                    "the refresh interval must be between 60 and 86400 seconds"
+                );
+                assert_eq!(get(&store), 86_400, "{refused} was not written");
+            }
+        }
     }
 
     /// A `github` block missing `refreshSecs` loads at 120, not at a derived

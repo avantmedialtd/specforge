@@ -45,6 +45,25 @@ export function parsePollSeconds(raw: string): Parsed<number> {
     return { ok: true, value }
 }
 
+/// The refresh intervals a pull-request integration accepts, in seconds: from
+/// the pollers' one-minute floor to one day. A mirror of
+/// `PULL_REQUEST_REFRESH_SECS` in `openspec-app`'s `settings.rs`, which refuses
+/// the same values on every transport.
+export const REFRESH_SECONDS_MIN = 60
+export const REFRESH_SECONDS_MAX = 86_400
+
+/// A pull-request refresh interval in whole seconds, within the range above.
+export function parseRefreshSeconds(raw: string): Parsed<number> {
+    const value = wholeNumber(raw)
+    if (value === null || value < REFRESH_SECONDS_MIN || value > REFRESH_SECONDS_MAX) {
+        return {
+            ok: false,
+            message: `The interval must be a whole number of seconds from ${REFRESH_SECONDS_MIN} to ${REFRESH_SECONDS_MAX}.`,
+        }
+    }
+    return { ok: true, value }
+}
+
 /// Free text, trimmed, where an empty field means "no value" — the convention
 /// every optional text setting already follows (a cleared display name falls
 /// back to its default).

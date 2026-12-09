@@ -889,7 +889,7 @@ export interface BitbucketConfigView {
     credentialAvailable: boolean
     activeSource: CredentialSource
     storedSource: StoredCredentialSource
-    /** The poll cadence in seconds (not exposed in Settings). */
+    /** The poll cadence in seconds, edited on the integration's card. */
     refreshSecs: number
 }
 
@@ -900,7 +900,7 @@ export interface GithubConfigView {
     credentialAvailable: boolean
     activeSource: CredentialSource
     storedSource: StoredCredentialSource
-    /** The poll cadence in seconds (not exposed in Settings). */
+    /** The poll cadence in seconds, edited on the integration's card. */
     refreshSecs: number
 }
 

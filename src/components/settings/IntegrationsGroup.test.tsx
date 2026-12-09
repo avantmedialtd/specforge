@@ -760,6 +760,93 @@ describe("the native credential editor", () => {
     })
 })
 
+// `settings-view`: *Each Pull-Request Card Sets Its Own Refresh Interval*.
+describe("the refresh intervals", () => {
+    const field = (container: FakeElement, provider: "github" | "bitbucket") => {
+        const found = inputById(container, `settings-${provider}-refresh`)
+        if (!found) { throw new Error(`expected the ${provider} refresh field`) }
+        return found
+    }
+    const commit = async (input: () => FakeElement, value: string) => {
+        await fire(input(), "onChange", { target: { value } })
+        await fire(input(), "onBlur", {})
+        await settle()
+    }
+
+    for (const host of ["desktop", "browser"] as const) {
+        test(`each card stores its own interval on the ${host}, and refuses one out of range`, async () => {
+            const github = githubConfig({ enabled: true, refreshSecs: 120 })
+            const bitbucket = bitbucketConfig({ enabled: true, refreshSecs: 300 })
+            const answers = baseAnswers(() => github, () => bitbucket)
+            const transport = host === "desktop" ? installDesktop(answers) : installBrowser(answers)
+            const mounted = await mount(host === "desktop")
+            try {
+                const { container } = mounted
+                expect(inputValue(field(container, "github"))).toBe("120")
+                expect(inputValue(field(container, "bitbucket"))).toBe("300")
+
+                await commit(() => field(container, "github"), "600")
+                expect(transport.calls("set_github_refresh_secs").map((call) => call.args)).toEqual([
+                    { secs: 600 },
+                ])
+                expect(transport.calls("set_bitbucket_refresh_secs")).toHaveLength(0)
+                expect(inputValue(field(container, "bitbucket"))).toBe("300")
+
+                await commit(() => field(container, "bitbucket"), "90")
+                expect(
+                    transport.calls("set_bitbucket_refresh_secs").map((call) => call.args),
+                ).toEqual([{ secs: 90 }])
+                expect(transport.calls("set_github_refresh_secs")).toHaveLength(1)
+
+                // Below the pollers' floor: refused on the field, nothing sent.
+                await commit(() => field(container, "github"), "30")
+                expect(transport.calls("set_github_refresh_secs")).toHaveLength(1)
+                expect(container.textContent).toContain(
+                    "The interval must be a whole number of seconds from 60 to 86400.",
+                )
+            } finally {
+                await mounted.unmount()
+                transport.uninstall()
+            }
+        })
+    }
+
+    test("a refused write is reported on its field, which shows the stored interval", async () => {
+        const answers = {
+            ...baseAnswers(
+                () => githubConfig({ enabled: true, refreshSecs: 120 }),
+                () => bitbucketConfig(),
+            ),
+            set_github_refresh_secs: () => {
+                throw new Error("the settings file is read-only")
+            },
+        }
+        const desktop = installDesktop(answers)
+        const mounted = await mount(true)
+        try {
+            await commit(() => field(mounted.container, "github"), "600")
+            expect(desktop.calls("set_github_refresh_secs")).toHaveLength(1)
+            expect(mounted.container.textContent).toContain("the settings file is read-only")
+            expect(inputValue(field(mounted.container, "github"))).toBe("120")
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("a card that is off offers no interval", async () => {
+        const desktop = installDesktop(baseAnswers(() => githubConfig(), () => bitbucketConfig()))
+        const mounted = await mount(true)
+        try {
+            expect(inputById(mounted.container, "settings-github-refresh")).toBeUndefined()
+            expect(inputById(mounted.container, "settings-bitbucket-refresh")).toBeUndefined()
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+})
+
 describe("the proxy setting", () => {
     function statusOf(container: FakeElement): string | undefined {
         return container
