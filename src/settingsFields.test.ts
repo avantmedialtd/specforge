@@ -3,6 +3,7 @@ import {
     commitDecision,
     parseList,
     parsePollSeconds,
+    parseRefreshSeconds,
     parsePort,
     parseText,
     sameList,
@@ -47,6 +48,23 @@ describe("parsePollSeconds", () => {
     test("refuses zero, fractions and non-numbers", () => {
         for (const raw of ["0", "", "1.5", "-1", "ten"]) {
             expect(parsePollSeconds(raw).ok).toBe(false)
+        }
+    })
+})
+
+describe("parseRefreshSeconds", () => {
+    test("accepts one minute to one day", () => {
+        expect(parseRefreshSeconds("60")).toEqual({ ok: true, value: 60 })
+        expect(parseRefreshSeconds(" 300 ")).toEqual({ ok: true, value: 300 })
+        expect(parseRefreshSeconds("86400")).toEqual({ ok: true, value: 86400 })
+    })
+
+    test("refuses what the poller would not honour, and non-numbers", () => {
+        for (const raw of ["59", "0", "86401", "", "90.5", "-60", "two minutes"]) {
+            expect(parseRefreshSeconds(raw)).toEqual({
+                ok: false,
+                message: "The interval must be a whole number of seconds from 60 to 86400.",
+            })
         }
     })
 })

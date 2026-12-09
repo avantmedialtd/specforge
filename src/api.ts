@@ -549,6 +549,12 @@ export async function setBitbucketEnabled(enabled: boolean): Promise<void> {
     return invokeLogged<void>("set_bitbucket_enabled", { enabled })
 }
 
+/// How often, in seconds, BitBucket's pull requests are refreshed. A value
+/// outside 60 to 86400 is refused. GitHub's interval is its own setting.
+export async function setBitbucketRefreshSecs(secs: number): Promise<void> {
+    return invokeLogged<void>("set_bitbucket_refresh_secs", { secs })
+}
+
 /// Replace the stored BitBucket credential pair; an empty token clears the
 /// stored one. Desktop-only: the web transport has no credential setter and
 /// the browser skin offers none (`settings-view`: *Provider Credential Editing
@@ -579,6 +585,12 @@ export async function getGithubConfig(): Promise<GithubConfigView> {
 
 export async function setGithubEnabled(enabled: boolean): Promise<void> {
     return invokeLogged<void>("set_github_enabled", { enabled })
+}
+
+/// How often, in seconds, GitHub's pull requests are refreshed, on the same
+/// terms as `setBitbucketRefreshSecs`.
+export async function setGithubRefreshSecs(secs: number): Promise<void> {
+    return invokeLogged<void>("set_github_refresh_secs", { secs })
 }
 
 /// Replace the stored GitHub token; an empty token clears it. Desktop-only, as
