@@ -1247,6 +1247,7 @@ fn pull_request_detail() -> PullRequestDetail {
         .map(|(n, review)| ConversationEntry {
             review,
             comment: pull_request_comment(&n.to_string()),
+            resolved: None,
         })
         .collect(),
         checks: states
@@ -1507,7 +1508,7 @@ fn pull_request_detail_keys_match_the_declared_mirror() {
     );
     assert_eq!(
         keys(&wire["conversation"][0]),
-        sorted(&["review", "comment"])
+        sorted(&["review", "comment", "resolved"])
     );
     assert_eq!(
         keys(&wire["conversation"][0]["comment"]),
@@ -1565,9 +1566,11 @@ fn pull_request_detail_absent_values_cross_as_null() {
     let entry = serde_json::to_value(ConversationEntry {
         review: None,
         comment,
+        resolved: None,
     })
     .unwrap();
     assert_eq!(entry.get("review"), Some(&Value::Null));
+    assert_eq!(entry.get("resolved"), Some(&Value::Null));
     let thread = serde_json::to_value(ReviewThread {
         line: None,
         start_side: None,

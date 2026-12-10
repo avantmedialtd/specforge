@@ -16,12 +16,18 @@ export function CommentBlock({
     review,
     reference,
     body,
+    status,
+    folded = false,
     children,
 }: {
     comment: PullRequestComment
     review: ReviewState | null
     reference: PullRequestReference
     body?: ReactNode
+    /// Follows the author and any review state in the heading.
+    status?: ReactNode
+    /// Shows the heading alone: no body, no controls.
+    folded?: boolean
     children?: ReactNode
 }) {
     return (
@@ -37,6 +43,7 @@ export function CommentBlock({
                         {reviewStateLabel(review)}
                     </span>
                 )}
+                {status}
                 {comment.postedAtUnix > 0 && (
                     <span
                         className="pull-request-view-comment-time"
@@ -46,8 +53,8 @@ export function CommentBlock({
                     </span>
                 )}
             </div>
-            {body ?? <CommentBody comment={comment} reference={reference} />}
-            {children}
+            {!folded && (body ?? <CommentBody comment={comment} reference={reference} />)}
+            {!folded && children}
         </article>
     )
 }

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useRef, useState, type RefObject } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { appendParagraph, quoteReply, repliesThread } from "../pullRequestActions"
 import { bodyBytes, MAX_BODY_BYTES, nearByteLimit } from "../reviewActions"
 import type { ConversationEntry, PullRequestAction, PullRequestReference } from "../types"
@@ -76,7 +76,10 @@ type Mode = "read" | "reply" | "edit" | "delete"
 /// One conversation entry and, while the actions are available, its
 /// controls after its body. Reply threads a box under it on BitBucket and
 /// quotes it into the comment box on GitHub; Edit replaces the body with an
-/// editor; Delete asks in place, focus on Cancel.
+/// editor; Delete asks in place, focus on Cancel. A comment that carries a
+/// resolution offers Resolve or Unresolve, and starts folded to its heading
+/// while resolved, as bitbucket.org shows it (`pr-review-workspace`: *The
+/// Conversation Resolves General Comments*).
 function ConversationComment({
     entry,
     reference,
@@ -91,8 +94,38 @@ function ConversationComment({
     const { comment } = entry
     const [mode, setMode] = useState<Mode>("read")
     const [text, setText] = useState("")
-    const keys = { reply: `reply:${comment.id}`, edit: `edit:${comment.id}`, delete: `delete:${comment.id}` }
+    const keys = {
+        reply: `reply:${comment.id}`,
+        edit: `edit:${comment.id}`,
+        delete: `delete:${comment.id}`,
+        resolve: `resolve:${comment.id}`,
+    }
     const busy = ops !== null && ops.busy !== null
+    const resolved = entry.resolved === true
+    const [fold, setFold] = useState({ resolved, shown: false })
+    let shown = fold.shown
+    if (fold.resolved !== resolved) {
+        // React's adjust-on-prop-change: a read that changes the resolution
+        // starts the fold over, so resolving folds and unresolving opens.
+        shown = false
+        setFold({ resolved, shown })
+    }
+    const folded = resolved && !shown
+    // Resolving removes the control that had focus; it moves to Show comment.
+    const toggle = useRef<HTMLButtonElement>(null)
+    const resolving = useRef(false)
+    useLayoutEffect(() => {
+        if (folded && resolving.current) { toggle.current?.focus() }
+        if (folded) { resolving.current = false }
+    }, [folded])
+    const resolveLabel = resolved ? "Unresolve" : "Resolve"
+    const status = resolved && <>
+        <span className="pull-request-comment-resolved">Resolved</span>
+        <button ref={toggle} type="button" className="pr-thread-toggle" aria-expanded={!folded}
+            onClick={() => setFold({ resolved, shown: folded })}>
+            {folded ? "Show comment" : "Hide comment"}
+        </button>
+    </>
     const run = async (key: string, action: PullRequestAction) => {
         if (ops && await ops.run(key, action)) { setMode("read") }
     }
@@ -111,7 +144,8 @@ function ConversationComment({
         />
     ) : undefined
     return (
-        <CommentBlock comment={comment} review={entry.review} reference={reference} body={body}>
+        <CommentBlock comment={comment} review={entry.review} reference={reference} body={body}
+            status={status} folded={folded}>
             {ops && !comment.deleted && mode === "read" && (
                 <div className="pull-request-comment-actions">
                     <button type="button" className="pull-request-view-action" disabled={busy}
@@ -128,6 +162,18 @@ function ConversationComment({
                         <button type="button" className="pull-request-view-action" disabled={busy}
                             onClick={() => setMode("delete")}>
                             Delete
+                        </button>
+                    )}
+                    {entry.resolved !== null && (
+                        <button type="button" className="pull-request-view-action" disabled={busy}
+                            aria-busy={ops.busy === keys.resolve || undefined}
+                            onClick={() => {
+                                resolving.current = !resolved
+                                void ops.run(keys.resolve, resolved
+                                    ? { kind: "unresolveThread", threadId: comment.id }
+                                    : { kind: "resolveThread", threadId: comment.id })
+                            }}>
+                            {ops.busy === keys.resolve ? "Working…" : resolveLabel}
                         </button>
                     )}
                 </div>
@@ -156,7 +202,7 @@ function ConversationComment({
                     />
                 </div>
             )}
-            {ops && <Failure ops={ops} keys={[keys.delete]} />}
+            {ops && <Failure ops={ops} keys={[keys.delete, keys.resolve]} />}
         </CommentBlock>
     )
 }

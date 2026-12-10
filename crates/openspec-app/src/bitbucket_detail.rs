@@ -827,7 +827,8 @@ fn thread(root: &Posted, inline: &Value) -> ReviewThread {
 /// belongs where its root does, the comment its chain of parents leads to: a
 /// root with an inline anchor starts a review thread holding every comment
 /// rooted in it, its replies included, and every other comment is the
-/// conversation's. Both are in submission order, a tie broken by id.
+/// conversation's, a top-level one with its resolution. Both are in
+/// submission order, a tie broken by id.
 fn conversation_and_threads(comments: &[Value]) -> (Vec<ConversationEntry>, Vec<ReviewThread>) {
     let mut posted: Vec<Posted> = comments.iter().filter_map(Posted::read).collect();
     posted.sort_by_key(|posted| (posted.comment.posted_at_unix, posted.id));
@@ -860,9 +861,11 @@ fn conversation_and_threads(comments: &[Value]) -> (Vec<ConversationEntry>, Vec<
                 });
                 threads[held].comments.push(comment.comment.clone());
             }
+            // BitBucket resolves a top-level comment, never a reply.
             None => conversation.push(ConversationEntry {
                 review: None,
                 comment: comment.comment.clone(),
+                resolved: (root_at == at).then_some(comment.resolved),
             }),
         }
     }
@@ -1766,6 +1769,23 @@ mod tests {
         comments.iter().map(|comment| comment.id.as_str()).collect()
     }
 
+    /// `pull-request-actions`: *BitBucket General Comments Resolve* — a
+    /// top-level general comment carries its resolution, resolved or not; a
+    /// reply carries none, whichever its root's state.
+    #[test]
+    fn a_top_level_general_comment_carries_its_resolution() {
+        let mut resolved = comment(1, "2026-09-01T10:00:00Z", None, None);
+        resolved["resolution"] = json!({ "type": "comment_resolution" });
+        let open = comment(2, "2026-09-01T10:01:00Z", None, None);
+        let mut cleared = comment(3, "2026-09-01T10:02:00Z", None, None);
+        cleared["resolution"] = Value::Null;
+        let mut reply = comment(4, "2026-09-01T10:03:00Z", Some(1), None);
+        reply["resolution"] = json!({ "type": "comment_resolution" });
+        let (conversation, _) = conversation_and_threads(&[resolved, open, cleared, reply]);
+        let states: Vec<Option<bool>> = conversation.iter().map(|entry| entry.resolved).collect();
+        assert_eq!(states, [Some(true), Some(false), Some(false), None]);
+    }
+
     /// General comments, their replies included, are the conversation in
     /// submission order, a tie broken by id.
     /// `pull-request-actions`: *Conversation Comment Actions* — a comment
@@ -1812,6 +1832,7 @@ mod tests {
                 viewer_can_delete: true,
                 author_ids: ids.iter().map(|id| id.to_string()).collect(),
             },
+            resolved: None,
         };
         let mut conversation = vec![
             entry(&["{ada}"], false),

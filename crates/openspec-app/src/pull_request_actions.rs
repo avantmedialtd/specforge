@@ -1277,6 +1277,7 @@ mod tests {
                 viewer_can_delete: can_delete,
                 author_ids: author_ids.iter().map(|id| id.to_string()).collect(),
             },
+            resolved: None,
         }
     }
 

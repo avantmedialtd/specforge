@@ -683,6 +683,7 @@ fn conversation(pull_request: &Value) -> Vec<ConversationEntry> {
     let comments = nodes(pull_request, "/comments/nodes").map(|node| ConversationEntry {
         review: None,
         comment: comment(node, "createdAt"),
+        resolved: None,
     });
     let reviews = nodes(pull_request, "/reviews/nodes").filter_map(|node| {
         let review = review_state(node.get("state")?.as_str()?)?;
@@ -694,6 +695,7 @@ fn conversation(pull_request: &Value) -> Vec<ConversationEntry> {
         (!comment.body.trim().is_empty()).then_some(ConversationEntry {
             review: Some(review),
             comment,
+            resolved: None,
         })
     });
     let mut entries: Vec<ConversationEntry> = comments.chain(reviews).collect();

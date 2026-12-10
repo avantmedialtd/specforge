@@ -225,6 +225,10 @@ pub struct ConversationEntry {
     /// The review's state; `None` for a comment.
     pub review: Option<ReviewState>,
     pub comment: PullRequestComment,
+    /// Whether it is resolved, for a comment its provider can resolve: a
+    /// BitBucket top-level comment. `None` for a reply, every GitHub entry
+    /// and every review summary.
+    pub resolved: Option<bool>,
 }
 
 /// One check of the head commit: a GitHub check run or status context, or a

@@ -761,6 +761,7 @@ describe("the conversation's and the checks' words", () => {
                 id: `${author}:${review}`, author, body: "", postedAtUnix: 0, url: null,
                 minimizedReason: null, deleted: false,
             } as ConversationEntry["comment"],
+            resolved: null,
         })
         expect(reviewerStates([
             entry("ada", "changesRequested"), entry("grace", "commented"), entry("me", "approved"),
