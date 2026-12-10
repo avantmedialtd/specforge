@@ -2173,6 +2173,10 @@ impl AppService {
                 .pull_request_details
                 .with_fingerprinted_entry(&key, credential.context().fingerprint(), |detail, _| {
                     detail.threads.iter().any(|thread| thread.id == thread_id)
+                        || detail
+                            .conversation
+                            .iter()
+                            .any(|entry| entry.resolved.is_some() && entry.comment.id == thread_id)
                 })
                 .unwrap_or(false);
             if !known {
@@ -20219,6 +20223,7 @@ mod tests {
                         viewer_can_delete: can_delete,
                         author_ids: author_ids.iter().map(|id| id.to_string()).collect(),
                     },
+                    resolved: None,
                 }
             }
 
@@ -20489,6 +20494,64 @@ mod tests {
                 assert_eq!(
                     serde_json::from_str::<Value>(&body).unwrap(),
                     json!({ "content": { "raw": "Agreed." }, "parent": { "id": 41 } })
+                );
+            }
+
+            /// `pull-request-actions`: *BitBucket General Comments Resolve* —
+            /// a top-level conversation comment resolves and reopens on its
+            /// own number; a reply, which carries no resolution, is no
+            /// thread and sends nothing.
+            #[test]
+            fn bitbucket_resolves_a_top_level_conversation_comment_only() {
+                let resolvable = |id: &str, resolved: Option<bool>| {
+                    crate::pull_request_detail::ConversationEntry {
+                        resolved,
+                        ..entry(id, false, false, false, &[])
+                    }
+                };
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                converse(
+                    &svc,
+                    &bitbucket,
+                    vec![resolvable("41", Some(false)), resolvable("42", None)],
+                );
+                let io = OneReply::answering(200, json!({ "type": "comment_resolution" }));
+                svc.set_action_io_for_tests(io.clone());
+                assert_eq!(
+                    svc.act_on_pull_request(&bitbucket, &resolve("42")),
+                    Err(PullRequestActionRefusal::UnknownThread)
+                );
+                assert!(io.sent().is_empty());
+                svc.act_on_pull_request(&bitbucket, &resolve("41")).unwrap();
+                assert_eq!(
+                    io.sent(),
+                    [(
+                        "POST".to_string(),
+                        format!("{BB}/comments/41/resolve"),
+                        "{}".to_string()
+                    )]
+                );
+
+                let again = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(again.path());
+                converse(&svc, &bitbucket, vec![resolvable("41", Some(true))]);
+                let io = OneReply::answering(204, json!(null));
+                svc.set_action_io_for_tests(io.clone());
+                svc.act_on_pull_request(
+                    &bitbucket,
+                    &PullRequestAction::UnresolveThread {
+                        thread_id: "41".to_string(),
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    io.sent(),
+                    [(
+                        "DELETE".to_string(),
+                        format!("{BB}/comments/41/resolve"),
+                        String::new()
+                    )]
                 );
             }
 

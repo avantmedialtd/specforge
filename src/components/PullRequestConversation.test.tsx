@@ -33,7 +33,12 @@ function entry(id: string, overrides: Partial<PullRequestComment> = {}): Convers
             viewerCanDelete: false,
             ...overrides,
         },
+        resolved: null,
     }
+}
+
+function resolvable(id: string, resolved: boolean): ConversationEntry {
+    return { ...entry(id), resolved }
 }
 
 /// Ops that record every action and answer `answer` to each.
@@ -73,6 +78,28 @@ test("unavailable actions offer no box, Reply, Edit or Delete", () => {
             expect(html).not.toContain(control)
         }
     }
+})
+
+// `pr-review-workspace`: *The Conversation Resolves General Comments*.
+test("a comment that carries a resolution offers Resolve; a resolved one starts folded", () => {
+    const html = markup([resolvable("41", false), resolvable("43", true), entry("42")],
+        recordingOps("bitbucket"), "bitbucket")
+    expect(html.match(/>Resolve</g) ?? []).toHaveLength(1)
+    expect(html).not.toContain(">Unresolve<")
+    expect(html).toContain("Body of 41")
+    expect(html).toContain("Body of 42")
+    // Folded to its heading: Resolved and Show comment, no body, no controls.
+    expect(html).not.toContain("Body of 43")
+    expect(html).toContain(">Resolved<")
+    expect(html).toContain('aria-expanded="false">Show comment<')
+    expect(html.match(/>Reply</g) ?? []).toHaveLength(2)
+})
+
+test("unavailable actions still fold a resolved comment but offer no Resolve", () => {
+    const html = markup([resolvable("41", false), resolvable("43", true)], null, "bitbucket")
+    expect(html).not.toContain(">Resolve<")
+    expect(html).not.toContain("Body of 43")
+    expect(html).toContain(">Show comment<")
 })
 
 test("each comment offers Reply, and Edit and Delete only where it allows them", () => {
@@ -158,12 +185,13 @@ async function type(element: FakeElement, value: string) {
 async function mount(entries: ConversationEntry[], ops: PullRequestOps, provider: PullRequestProvider) {
     const container = dom.document.createElement("div")
     const root = createRoot(container as unknown as Element)
-    await act(async () => root.render(
+    const render = (shown: ConversationEntry[]) => act(async () => root.render(
         <PullRequestOpsContext.Provider value={ops}>
-            <PullRequestConversation entries={entries} reference={reference(provider)} />
+            <PullRequestConversation entries={shown} reference={reference(provider)} />
         </PullRequestOpsContext.Provider>,
     ))
-    return { container, unmount: () => act(async () => root.unmount()) }
+    await render(entries)
+    return { container, rerender: render, unmount: () => act(async () => root.unmount()) }
 }
 
 describe("the conversation's actions", () => {
@@ -243,6 +271,37 @@ describe("the conversation's actions", () => {
             await type(editor, "Second pass.")
             await press(button(mounted.container, "Save"))
             expect(ops.ran).toEqual([["edit:c1", { kind: "editComment", commentId: "c1", body: "Second pass." }]])
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("Resolve resolves the comment by its number; resolving folds it, focus on Show comment", async () => {
+        const ops = recordingOps("bitbucket")
+        const mounted = await mount([resolvable("41", false)], ops, "bitbucket")
+        try {
+            await press(button(mounted.container, "Resolve"))
+            expect(ops.ran).toEqual([["resolve:41", { kind: "resolveThread", threadId: "41" }]])
+            // The re-read shows it resolved.
+            await mounted.rerender([resolvable("41", true)])
+            expect(mounted.container.textContent).not.toContain("Body of 41")
+            expect(dom.document.activeElement).toBe(button(mounted.container, "Show comment"))
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("Show comment opens a resolved comment, whose Unresolve reopens it", async () => {
+        const ops = recordingOps("bitbucket")
+        const mounted = await mount([resolvable("41", true)], ops, "bitbucket")
+        try {
+            expect(mounted.container.textContent).not.toContain("Body of 41")
+            await press(button(mounted.container, "Show comment"))
+            expect(mounted.container.textContent).toContain("Body of 41")
+            await press(button(mounted.container, "Unresolve"))
+            expect(ops.ran).toEqual([["resolve:41", { kind: "unresolveThread", threadId: "41" }]])
+            await press(button(mounted.container, "Hide comment"))
+            expect(mounted.container.textContent).not.toContain("Body of 41")
         } finally {
             await mounted.unmount()
         }

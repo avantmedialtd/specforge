@@ -7638,6 +7638,13 @@ body[data-surface="image"] #root {
     margin-top: var(--space-2);
 }
 
+/* A resolved conversation comment's heading says so, and offers Show or Hide
+   comment (pr-review-workspace: The Conversation Resolves General Comments). */
+.pull-request-comment-resolved {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+}
+
 .pull-request-comment-editor {
     display: flex;
     flex-direction: column;

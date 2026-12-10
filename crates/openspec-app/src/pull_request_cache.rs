@@ -1071,10 +1071,12 @@ mod tests {
             ConversationEntry {
                 review: None,
                 comment: comment(&general, false),
+                resolved: None,
             },
             ConversationEntry {
                 review: None,
                 comment: comment(&deleted, true),
+                resolved: None,
             },
         ];
         original.detail.threads = vec![ReviewThread {

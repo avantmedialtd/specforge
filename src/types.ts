@@ -1135,6 +1135,10 @@ export interface PullRequestComment {
 export interface ConversationEntry {
     review: ReviewState | null
     comment: PullRequestComment
+    /** Whether it is resolved, for a comment its provider can resolve: a
+     *  BitBucket top-level comment. Null for a reply, every GitHub entry and
+     *  every review summary. */
+    resolved: boolean | null
 }
 
 /** One check of the head commit. `url` is as its provider gives it, whatever
