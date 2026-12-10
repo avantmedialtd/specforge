@@ -403,18 +403,23 @@ pub(crate) struct GithubPrIdentity {
 /// (`github-pull-requests`: *The GitHub Token Is Stored Write-Only*). `None`
 /// means unauthenticated.
 ///
+/// `stored` is called only when the environment supplies no token, so an
+/// environment override never reads the operating-system credential store,
+/// whose read can stop on a keychain dialog (*An Environment Token Leaves the
+/// Credential Store Unread*).
+///
 /// `env` is the environment lookup, injected so the rule is testable without
 /// mutating the process environment. The detail reads resolve their token by
 /// the same rule.
 pub(crate) fn resolve_credential(
     env: impl Fn(&str) -> Option<String>,
-    stored: Option<GithubCredential>,
+    stored: impl FnOnce() -> Option<GithubCredential>,
 ) -> Option<GithubCredential> {
     let var = |name: &str| env(name).filter(|value| !value.is_empty());
     var(ENV_GH_TOKEN)
         .or_else(|| var(ENV_GITHUB_TOKEN))
         .map(|token| GithubCredential::new(token, CredentialSource::Environment))
-        .or(stored)
+        .or_else(stored)
 }
 
 // ---- rate limits and the verdict ----
@@ -1138,7 +1143,7 @@ fn run_poller(
         if refresh_due(last_poll, limits.holds_poller(now_unix()), interval, now) {
             let credential = resolve_credential(
                 |name| std::env::var(name).ok(),
-                settings.github_stored_credential(),
+                || settings.github_stored_credential(),
             );
             let result = match &credential {
                 None => FetchResult::Unauthenticated,
@@ -1473,33 +1478,57 @@ mod tests {
     #[test]
     fn gh_token_wins_over_everything() {
         let env = env_of(&[("GH_TOKEN", "gh"), ("GITHUB_TOKEN", "github")]);
-        let credential = resolve_credential(
-            env,
+        let credential = resolve_credential(env, || {
             Some(GithubCredential::new(
                 "stored".into(),
                 CredentialSource::Legacy,
-            )),
-        )
+            ))
+        })
         .unwrap();
         assert_eq!(credential.token(), "gh");
         assert_eq!(credential.context().source(), CredentialSource::Environment);
     }
 
     #[test]
+    fn an_environment_token_never_reads_the_store() {
+        for pairs in [[("GH_TOKEN", "gh")], [("GITHUB_TOKEN", "github")]] {
+            let credential = resolve_credential(env_of(&pairs), || -> Option<GithubCredential> {
+                panic!("an environment token must not read the credential store")
+            });
+            assert!(credential.is_some());
+        }
+    }
+
+    #[test]
+    fn an_empty_environment_reads_the_store_once() {
+        let reads = std::cell::Cell::new(0);
+        let credential =
+            resolve_credential(env_of(&[("GH_TOKEN", ""), ("GITHUB_TOKEN", "")]), || {
+                reads.set(reads.get() + 1);
+                Some(GithubCredential::new(
+                    "stored".into(),
+                    CredentialSource::Secure,
+                ))
+            })
+            .unwrap();
+        assert_eq!(credential.token(), "stored");
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[test]
     fn an_empty_gh_token_falls_to_github_token() {
         let env = env_of(&[("GH_TOKEN", ""), ("GITHUB_TOKEN", "github")]);
-        let credential = resolve_credential(
-            env,
+        let credential = resolve_credential(env, || {
             Some(GithubCredential::new(
                 "stored".into(),
                 CredentialSource::Legacy,
-            )),
-        )
+            ))
+        })
         .unwrap();
         assert_eq!(credential.token(), "github");
         assert_eq!(credential.context().source(), CredentialSource::Environment);
         let env = env_of(&[("GITHUB_TOKEN", "github")]);
-        let credential = resolve_credential(env, None).unwrap();
+        let credential = resolve_credential(env, || None).unwrap();
         assert_eq!(credential.token(), "github");
         assert_eq!(credential.context().source(), CredentialSource::Environment);
     }
@@ -1507,13 +1536,12 @@ mod tests {
     #[test]
     fn without_the_environment_the_stored_token_is_used() {
         let env = env_of(&[("GITHUB_TOKEN", "")]);
-        let credential = resolve_credential(
-            env,
+        let credential = resolve_credential(env, || {
             Some(GithubCredential::new(
                 "stored".into(),
                 CredentialSource::Legacy,
-            )),
-        )
+            ))
+        })
         .unwrap();
         assert_eq!(credential.token(), "stored");
         assert_eq!(credential.context().source(), CredentialSource::Legacy);
@@ -1521,7 +1549,7 @@ mod tests {
 
     #[test]
     fn with_no_source_there_is_no_token() {
-        assert_eq!(resolve_credential(env_of(&[]), None), None);
+        assert_eq!(resolve_credential(env_of(&[]), || None), None);
     }
 
     // ------------------------------------------------------------ rate limits

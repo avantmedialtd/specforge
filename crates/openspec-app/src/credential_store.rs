@@ -374,6 +374,7 @@ impl CredentialStore for OsCredentialStore {
 struct MemoryState {
     entries: HashMap<CredentialEntryId, String>,
     failures: Vec<InjectedFailure>,
+    reads: usize,
 }
 
 struct InjectedFailure {
@@ -425,6 +426,13 @@ impl InMemoryCredentialStore {
             .contains_key(id)
     }
 
+    /// How many reads were attempted, failed ones included: the count a test
+    /// asserts to prove a path never asked the operating system's store, whose
+    /// read can stop on a keychain dialog.
+    pub fn read_count(&self) -> usize {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).reads
+    }
+
     pub fn entry_count(&self) -> usize {
         self.state
             .lock()
@@ -456,6 +464,7 @@ impl InMemoryCredentialStore {
 impl CredentialStore for InMemoryCredentialStore {
     fn read(&self, id: &CredentialEntryId) -> Result<Option<String>, CredentialStoreError> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.reads += 1;
         Self::maybe_fail(&mut state, CredentialStoreOperation::Read)?;
         Ok(state.entries.get(id).cloned())
     }

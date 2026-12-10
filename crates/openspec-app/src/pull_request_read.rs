@@ -89,14 +89,14 @@ impl DetailIo for LiveIo {
     fn github_credential(&self, settings: &SettingsStore) -> Option<GithubCredential> {
         github::resolve_credential(
             |name| std::env::var(name).ok(),
-            settings.github_stored_credential(),
+            || settings.github_stored_credential(),
         )
     }
 
     fn bitbucket_credential(&self, settings: &SettingsStore) -> Option<BitbucketCredential> {
         bitbucket::resolve_credential(
             |name| std::env::var(name).ok(),
-            settings.bitbucket_stored_credential(),
+            || settings.bitbucket_stored_credential(),
         )
     }
 

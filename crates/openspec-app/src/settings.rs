@@ -1338,13 +1338,18 @@ impl SettingsStore {
         env: impl Fn(&str) -> Option<String>,
     ) -> BitbucketConfigView {
         let config = self.settings.lock().unwrap().bitbucket.clone();
-        let stored_credential = self.bitbucket_stored_credential();
-        let secure_available = stored_credential
-            .as_ref()
-            .is_some_and(|credential| credential.context().source() == CredentialSource::Secure);
+        let environment_available = bitbucket_environment_available(env);
+        // The secret is read only when the environment leaves it in play: the
+        // read can stop on a keychain dialog (*An Environment Pair Leaves the
+        // Credential Store Unread*), and the stored source below needs none.
+        let secure_available = !environment_available
+            && self
+                .bitbucket_stored_credential()
+                .is_some_and(|credential| {
+                    credential.context().source() == CredentialSource::Secure
+                });
         let legacy_available = config.username.is_some() && config.api_token.is_some();
         let legacy_stored = config.username.is_some() || config.api_token.is_some();
-        let environment_available = bitbucket_environment_available(env);
         let active_source = if environment_available {
             CredentialSource::Environment
         } else if secure_available {
@@ -1433,12 +1438,15 @@ impl SettingsStore {
 
     fn github_config_view_with(&self, env: impl Fn(&str) -> Option<String>) -> GithubConfigView {
         let config = self.settings.lock().unwrap().github.clone();
-        let stored_credential = self.github_stored_credential();
-        let secure_available = stored_credential
-            .as_ref()
-            .is_some_and(|credential| credential.context().source() == CredentialSource::Secure);
-        let legacy_available = config.token.is_some();
         let environment_available = github_environment_available(env);
+        // As in the BitBucket view: no secret is read while the environment
+        // supplies the token (*An Environment Token Leaves the Credential
+        // Store Unread*).
+        let secure_available = !environment_available
+            && self.github_stored_credential().is_some_and(|credential| {
+                credential.context().source() == CredentialSource::Secure
+            });
+        let legacy_available = config.token.is_some();
         let active_source = if environment_available {
             CredentialSource::Environment
         } else if secure_available {
@@ -3620,6 +3628,49 @@ mod tests {
             complete_environment.stored_source,
             StoredCredentialSource::Secure
         );
+    }
+
+    #[test]
+    fn an_environment_credential_leaves_the_store_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let credentials = memory_credentials();
+        let store = load_with_credentials(path, &credentials);
+        store.set_github_token("stored-gh".into()).unwrap();
+        store
+            .set_bitbucket_credentials("stored-user".into(), "stored-bb".into())
+            .unwrap();
+
+        let before = credentials.read_count();
+        let github = store.github_config_view_with(|name| {
+            (name == "GITHUB_TOKEN").then(|| "environment-gh".to_string())
+        });
+        let bitbucket = store.bitbucket_config_view_with(|name| match name {
+            "BITBUCKET_USERNAME" => Some("environment-user".to_string()),
+            "BITBUCKET_API_TOKEN" => Some("environment-token".to_string()),
+            _ => None,
+        });
+        assert_eq!(credentials.read_count(), before, "no secret was read");
+        assert_eq!(github.active_source, CredentialSource::Environment);
+        assert_eq!(github.stored_source, StoredCredentialSource::Secure);
+        assert!(github.credential_available);
+        assert_eq!(bitbucket.active_source, CredentialSource::Environment);
+        assert_eq!(bitbucket.stored_source, StoredCredentialSource::Secure);
+        assert!(bitbucket.credential_available);
+
+        // Without the environment the views read the store, as before.
+        let github = store.github_config_view_with(|_| None);
+        let after_github = credentials.read_count();
+        assert!(after_github > before, "the GitHub view read the store");
+        assert_eq!(github.active_source, CredentialSource::Secure);
+        let bitbucket = store.bitbucket_config_view_with(|name| {
+            (name == "BITBUCKET_API_TOKEN").then(|| "environment-token".to_string())
+        });
+        assert!(
+            credentials.read_count() > after_github,
+            "a partial pair leaves the BitBucket store in play"
+        );
+        assert_eq!(bitbucket.active_source, CredentialSource::Secure);
     }
 
     #[test]
