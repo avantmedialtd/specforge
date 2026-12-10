@@ -1222,12 +1222,12 @@ impl AppService {
         let resolved = match reference.provider {
             PullRequestProvider::Github => crate::github::resolve_credential(
                 |name| std::env::var(name).ok(),
-                self.settings.github_stored_credential(),
+                || self.settings.github_stored_credential(),
             )
             .map(ReviewCredential::Github),
             PullRequestProvider::Bitbucket => crate::bitbucket::resolve_credential(
                 |name| std::env::var(name).ok(),
-                self.settings.bitbucket_stored_credential(),
+                || self.settings.bitbucket_stored_credential(),
             )
             .map(ReviewCredential::Bitbucket),
         };
@@ -13992,7 +13992,7 @@ mod tests {
             // sides of every comparison are spelled by this crate only.
             let context = crate::github::resolve_credential(
                 |name| std::env::var(name).ok(),
-                svc.settings.github_stored_credential(),
+                || svc.settings.github_stored_credential(),
             )
             .unwrap()
             .context()
@@ -14112,7 +14112,7 @@ mod tests {
             svc.set_github_enabled(true).unwrap();
             let context = crate::github::resolve_credential(
                 |name| std::env::var(name).ok(),
-                svc.settings.github_stored_credential(),
+                || svc.settings.github_stored_credential(),
             )
             .unwrap()
             .context()
@@ -14374,7 +14374,7 @@ mod tests {
             svc.set_github_enabled(true).unwrap();
             let context = crate::github::resolve_credential(
                 |name| std::env::var(name).ok(),
-                svc.settings.github_stored_credential(),
+                || svc.settings.github_stored_credential(),
             )
             .unwrap()
             .context()
@@ -14448,7 +14448,7 @@ mod tests {
         fn resolved_of(svc: &AppService) -> ResolvedCredentialContext {
             crate::github::resolve_credential(
                 |name| std::env::var(name).ok(),
-                svc.settings.github_stored_credential(),
+                || svc.settings.github_stored_credential(),
             )
             .unwrap()
             .context()
@@ -17541,7 +17541,7 @@ mod tests {
             svc.set_bitbucket_enabled(true).unwrap();
             let context = crate::bitbucket::resolve_credential(
                 |name| std::env::var(name).ok(),
-                svc.settings.bitbucket_stored_credential(),
+                || svc.settings.bitbucket_stored_credential(),
             )
             .unwrap()
             .context()
@@ -20237,14 +20237,14 @@ mod tests {
                 let fingerprint = match reference.provider {
                     PullRequestProvider::Github => crate::github::resolve_credential(
                         |name| std::env::var(name).ok(),
-                        svc.settings.github_stored_credential(),
+                        || svc.settings.github_stored_credential(),
                     )
                     .unwrap()
                     .context()
                     .fingerprint(),
                     PullRequestProvider::Bitbucket => crate::bitbucket::resolve_credential(
                         |name| std::env::var(name).ok(),
-                        svc.settings.bitbucket_stored_credential(),
+                        || svc.settings.bitbucket_stored_credential(),
                     )
                     .unwrap()
                     .context()

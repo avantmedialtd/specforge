@@ -373,12 +373,17 @@ impl BitbucketActorIdentity {
 /// stored pair, else none (→ unauthenticated). A partial environment never
 /// overrides — half a pair from each source would authenticate as nobody.
 ///
+/// `stored` is called only when the environment supplies no complete pair, so
+/// an environment override never reads the operating-system credential store,
+/// whose read can stop on a keychain dialog (*An Environment Pair Leaves the
+/// Credential Store Unread*).
+///
 /// `env` is the environment lookup, injected so the rule is testable without
 /// mutating the process environment. The detail reads resolve their
 /// credential by the same rule.
 pub(crate) fn resolve_credential(
     env: impl Fn(&str) -> Option<String>,
-    stored: Option<BitbucketCredential>,
+    stored: impl FnOnce() -> Option<BitbucketCredential>,
 ) -> Option<BitbucketCredential> {
     let var = |name: &str| env(name).filter(|value| !value.is_empty());
     match (var(ENV_USERNAME), var(ENV_API_TOKEN)) {
@@ -387,7 +392,7 @@ pub(crate) fn resolve_credential(
             token,
             CredentialSource::Environment,
         )),
-        _ => stored,
+        _ => stored(),
     }
 }
 
@@ -1223,7 +1228,7 @@ fn run_poller(
         if refresh_due(last_poll, limits.holds_poller(now_unix()), interval, now) {
             let credential = resolve_credential(
                 |name| std::env::var(name).ok(),
-                settings.bitbucket_stored_credential(),
+                || settings.bitbucket_stored_credential(),
             );
             let result = match &credential {
                 None => Some(FetchResult::Unauthenticated(None)),
@@ -1484,10 +1489,34 @@ mod tests {
             ("BITBUCKET_USERNAME", "env-user"),
             ("BITBUCKET_API_TOKEN", "env-token"),
         ]);
-        let credential = resolve_credential(env, stored()).unwrap();
+        let credential = resolve_credential(env, stored).unwrap();
         assert_eq!(credential.username(), "env-user");
         assert_eq!(credential.api_token(), "env-token");
         assert_eq!(credential.context().source(), CredentialSource::Environment);
+    }
+
+    #[test]
+    fn a_complete_environment_pair_never_reads_the_store() {
+        let env = env_of(&[
+            ("BITBUCKET_USERNAME", "env-user"),
+            ("BITBUCKET_API_TOKEN", "env-token"),
+        ]);
+        let credential = resolve_credential(env, || -> Option<BitbucketCredential> {
+            panic!("an environment pair must not read the credential store")
+        });
+        assert!(credential.is_some());
+    }
+
+    #[test]
+    fn a_partial_environment_reads_the_store_once() {
+        let reads = std::cell::Cell::new(0);
+        let credential =
+            resolve_credential(env_of(&[("BITBUCKET_API_TOKEN", "env-token")]), || {
+                reads.set(reads.get() + 1);
+                stored()
+            });
+        assert_eq!(credential, stored());
+        assert_eq!(reads.get(), 1);
     }
 
     #[test]
@@ -1496,20 +1525,20 @@ mod tests {
             [("BITBUCKET_USERNAME", "env-user")],
             [("BITBUCKET_API_TOKEN", "env-token")],
         ] {
-            assert_eq!(resolve_credential(env_of(&pairs), stored()), stored());
+            assert_eq!(resolve_credential(env_of(&pairs), stored), stored());
         }
         // An empty value is as good as unset.
         let env = env_of(&[
             ("BITBUCKET_USERNAME", "env-user"),
             ("BITBUCKET_API_TOKEN", ""),
         ]);
-        assert_eq!(resolve_credential(env, stored()), stored());
+        assert_eq!(resolve_credential(env, stored), stored());
     }
 
     #[test]
     fn with_neither_source_there_is_no_credential() {
-        assert_eq!(resolve_credential(env_of(&[]), stored()), stored());
-        assert_eq!(resolve_credential(env_of(&[]), None), None);
+        assert_eq!(resolve_credential(env_of(&[]), stored), stored());
+        assert_eq!(resolve_credential(env_of(&[]), || None), None);
     }
 
     // ------------------------------------------------------------ the account
