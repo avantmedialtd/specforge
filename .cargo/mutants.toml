@@ -126,6 +126,17 @@ exclude_re = [
     # the module found exactly these five survivors and no others.
     "github.rs.*\\b(send|now_unix|run_poller|spawn_poller)\\b",
 
+    # crates/openspec-app/src/{quota,chatgpt_quota}.rs — the two usage pollers'
+    # glue, on the same terms. `claude_config_dir` / `codex_home_dir` read the
+    # real environment and home directory, `resolve_token` /
+    # `resolve_credentials` read the real clock, credential file and Keychain,
+    # `send` is the one real HTTPS request to a compile-time URL, and
+    # `run_poller` never returns. Every decision behind them is tested over
+    # injected values: `config_dir_from` / `home_dir_from`, `resolve_token_in`
+    # / `credentials_in`, `request`, `read_reply` and `tick`. The same lines
+    # sit in `coverage:off` blocks for the same reason.
+    "quota\\.rs.*\\b(claude_config_dir|codex_home_dir|resolve_token|resolve_credentials|send|run_poller|spawn_poller)\\b",
+
     # crates/openspec-app/src/{github,bitbucket}_detail.rs — the pull-request
     # viewer's detail reads. Each `send_get` is one real HTTPS GET: every
     # decision it feeds is made in its module's `read_with`, tested over an
