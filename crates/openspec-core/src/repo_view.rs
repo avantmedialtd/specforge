@@ -4255,6 +4255,7 @@ mod tests {
         assert_eq!(named.name, "api");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_file_walk_lists_regular_files_only_and_nothing_for_a_missing_root() {
         let tmp = TempDir::new().unwrap();
