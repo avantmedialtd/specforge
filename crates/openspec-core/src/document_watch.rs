@@ -38,6 +38,7 @@
 //! no timer, no polling, and no window in which a restored document silently
 //! stops updating.
 
+use crate::native_watch::new_native_debouncer;
 use crate::paths::{canonicalize, deepest_existing_dir};
 use notify::{RecursiveMode, Watcher};
 #[cfg(target_os = "windows")]
@@ -744,12 +745,10 @@ fn arm(
         Backend::Native => {
             if state.debouncer.is_none() {
                 let tx = events_tx.clone();
-                state.debouncer = Some(crate::native_watch::new_native_debouncer(
-                    debounce,
-                    move |result| {
-                        let _ = tx.send(result);
-                    },
-                )?);
+                let forward = move |result: DebounceEventResult| {
+                    let _ = tx.send(result);
+                };
+                state.debouncer = Some(new_native_debouncer(debounce, forward)?);
             }
             state
                 .debouncer
