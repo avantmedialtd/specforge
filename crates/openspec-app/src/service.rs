@@ -24367,7 +24367,18 @@ mod tests {
                     token: &str,
                     url: &str,
                 ) -> Option<ActionReply> {
-                    self.sent.lock().unwrap().push(format!("GET {url}"));
+                    {
+                        // A rule made with `gets` answers for ever, so the
+                        // read's own page bound is all that ends it. Should
+                        // that bound stop holding, fail here at once rather
+                        // than let the test run until something kills it.
+                        let mut sent = self.sent.lock().unwrap();
+                        sent.push(format!("GET {url}"));
+                        assert!(
+                            sent.len() <= 64 * crate::review_action_io::MAX_RECONCILIATION_PAGES,
+                            "a read is paging without end: {url}"
+                        );
+                    }
                     match self.pick(false, target_of(url)) {
                         None => self.world.bitbucket_get(username, token, url),
                         Some(Answer::Status(status)) => status_reply(status),
