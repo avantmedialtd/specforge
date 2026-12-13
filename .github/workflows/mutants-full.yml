@@ -21,6 +21,10 @@ name: Mutants (full sweep)
 #   sweep on record. The record is written only after every shard passed.
 
 on:
+  # TEMPORARY (remove before landing): sweeps of the branch while it clears
+  # the backlog.
+  push:
+    branches: [coverage-gate]
   schedule:
     # 02:17 UTC: off the top of the hour, when scheduled runs queue longest.
     - cron: "17 2 * * *"
