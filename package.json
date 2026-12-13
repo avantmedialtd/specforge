@@ -8,6 +8,7 @@
         "build": "tsc --noEmit && vite build",
         "test": "bun test",
         "lint": "oxlint",
+        "coverage": "cargo llvm-cov -p openspec-core -p openspec-app --lcov --output-path target/coverage.lcov && bun scripts/coverage-gate.ts target/coverage.lcov",
         "preview": "vite preview",
         "tauri": "tauri",
         "tauri:devtools": "SPECFORGE_OPEN_DEVTOOLS=1 tauri dev",
