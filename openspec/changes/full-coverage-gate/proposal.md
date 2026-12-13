@@ -32,6 +32,13 @@ than by a one-off effort.
 - **The surviving-mutant backlog is cleared.** Every survivor of a full sweep is
   killed by an assertion or excluded in `.cargo/mutants.toml` with a written
   reason. Survivors stop being a tolerated backlog.
+- **A watcher defect that failed the test baseline at random is closed.** On
+  Linux the pinned `notify` stack delivers an event with no path for a watch
+  that was just removed, and the debouncer panics on it, killing its event
+  thread. A sweep cannot gate on a baseline that fails at random, and the same
+  panic silences file watching in the running app, so every native debouncer
+  is now built over a watcher that drops such events
+  (`crates/openspec-core/src/native_watch.rs`).
 - The per-push changed-lines mutation gate is unchanged.
 
 ```mermaid
@@ -68,8 +75,11 @@ flowchart LR
 - `crates/openspec-core` and `crates/openspec-app`: new tests throughout, a few
   behaviour-preserving seams, and `coverage:off` blocks around real I/O.
   `.cargo/mutants.toml` gains or loses exclusions as survivors are resolved.
+  `crates/openspec-core/src/native_watch.rs` is new; `watcher.rs`,
+  `document_watch.rs` and `repo_monitor.rs` build their debouncers through it.
 - `README.md`, `CLAUDE.md`: commands and the testing section.
-- **Not in scope:** the three frontend crates (`specforge`, `specforge-tui`,
+- **Not in scope:** the `notify` and `notify-debouncer-full` versions stay
+  pinned. The three frontend crates (`specforge`, `specforge-tui`,
   `specforge-web`) and the TypeScript frontend are neither measured nor mutated
   by this change. They stay covered by ordinary tests; bringing them under the
   same gates is later work. No product behaviour changes.
