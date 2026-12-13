@@ -1,0 +1,166 @@
+name: Mutants (full sweep)
+
+# The whole mutation picture, nightly.
+#
+# `mutants.yml` gates each push on the lines that push changed. That is fast,
+# but it is incremental: a mutant can start surviving on a line nobody touched
+# (a test is deleted or weakened, a helper it relied on changes, a run was
+# cancelled or timed out before it reported). This workflow closes that gap by
+# sweeping every mutant in scope and failing on any survivor or timeout, so
+# "no surviving mutants" is a property of master rather than of each diff.
+#
+# Scope, exclusions, profile and timeouts all come from `.cargo/mutants.toml`,
+# exactly as for the per-push gate. An excluded mutant carries a written reason
+# there; nothing is excluded here.
+#
+# COST AND THE SKIP
+#   A sweep is several thousand mutants at roughly five seconds each, split
+#   across SHARDS parallel jobs. Most nights nothing in scope has changed since
+#   the last green sweep, so the `plan` job fingerprints everything a verdict
+#   depends on and skips the shards when that fingerprint already has a green
+#   sweep on record. The record is written only after every shard passed.
+
+on:
+  # TEMPORARY (remove before landing): the first sweep, to find the backlog.
+  push:
+    branches: [coverage-gate]
+  schedule:
+    # 02:17 UTC: off the top of the hour, when scheduled runs queue longest.
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Sweep even if this tree already has a green sweep on record."
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # One sweep at a time; a newer one supersedes an older one still running.
+  group: mutants-full
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.fingerprint.outputs.key }}
+      swept: ${{ steps.record.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fingerprint what a verdict depends on
+        id: fingerprint
+        run: |
+          set -euo pipefail
+          # The two in-scope crates (sources and tests), the mutation
+          # configuration, the dependency lock and the workspace manifest. A
+          # change to anything else cannot change a mutant's verdict.
+          key="$(git rev-parse \
+            HEAD:crates/openspec-core \
+            HEAD:crates/openspec-app \
+            HEAD:.cargo/mutants.toml \
+            HEAD:Cargo.lock \
+            HEAD:Cargo.toml \
+            HEAD:.github/workflows/mutants-full.yml | sha256sum | cut -d' ' -f1)"
+          echo "key=${key}" >> "$GITHUB_OUTPUT"
+          echo "Fingerprint: ${key}"
+
+      - name: Look for a green sweep of this fingerprint
+        id: record
+        uses: actions/cache/restore@v6
+        with:
+          path: .mutants-full-green
+          key: mutants-full-green-${{ steps.fingerprint.outputs.key }}
+          lookup-only: true
+
+  sweep:
+    name: Sweep (shard ${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.swept != 'true' || inputs.force
+    runs-on: ubuntu-latest
+    # A shard is roughly 570 mutants: about an hour with -j2. The per-mutant
+    # timeouts in .cargo/mutants.toml are the first line of defence against a
+    # hung mutant; this is the backstop.
+    timeout-minutes: 150
+    strategy:
+      # Every shard reports. One shard's survivors must not hide another's.
+      fail-fast: false
+      matrix:
+        # Keep in step with SHARDS below.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      SHARDS: 8
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          # The per-push gate's cache: same profile, same two crates.
+          shared-key: mutants
+          save-if: false
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+
+      - name: cargo mutants (one shard of everything)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          # -j2 and --no-shuffle for the reasons given in mutants.yml.
+          # Round-robin sharding deals the (unshuffled) mutant list out one at a
+          # time, so every shard gets an even share of each file: the
+          # shards are disjoint and together cover every mutant exactly once.
+          cargo mutants --no-shuffle -j2 --sharding round-robin --shard "${SHARD}/${SHARDS}"
+
+      - name: Summarise survivors
+        if: failure()
+        run: |
+          {
+            echo "### Surviving mutants (shard ${{ matrix.shard }})"
+            echo
+            echo '```'
+            cat mutants.out/missed.txt 2>/dev/null || echo "(none)"
+            echo '```'
+            echo
+            echo "### Timed out"
+            echo
+            echo '```'
+            cat mutants.out/timeout.txt 2>/dev/null || echo "(none)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload mutants.out
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants-full-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}
+          path: mutants.out/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  record:
+    name: Record a green sweep
+    needs: [plan, sweep]
+    # Only when every shard passed. A skipped sweep (already on record) and a
+    # failed one both leave the record as it was.
+    if: needs.sweep.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write the record
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > .mutants-full-green
+
+      - uses: actions/cache/save@v6
+        with:
+          path: .mutants-full-green
+          key: mutants-full-green-${{ needs.plan.outputs.key }}
