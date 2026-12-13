@@ -7,10 +7,15 @@ incremental (changed lines per push). There is no coverage measurement.
 
 Baseline at the start of the change, both crates' tests running:
 
-| | Production lines | Uncovered |
-|---|---|---|
-| `openspec-app` | 12,430 | 1,350 |
-| `openspec-core` | 6,815 | 308 |
+| | Uncovered production lines |
+|---|---|
+| `openspec-app` | 1,362 |
+| `openspec-core` | 296 |
+| Both, of 19,245 | 1,658 |
+
+The first full mutation sweep of the same tree missed 125 mutants and timed out
+on 6, with an eighth of the mutants unswept because the test baseline failed at
+random on the runner (see the proposal).
 
 ## Goals / Non-Goals
 
