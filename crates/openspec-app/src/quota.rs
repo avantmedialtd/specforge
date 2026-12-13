@@ -557,6 +557,23 @@ mod tests {
         assert_eq!(state.seven_day.expect("weekly window").utilization, 18);
     }
 
+    /// An RFC 3339 instant is read to its Unix second, whatever offset it is
+    /// written in. One before the epoch clamps to zero, and text that is no
+    /// instant is none.
+    #[test]
+    fn an_rfc3339_instant_is_read_to_its_unix_second() {
+        assert_eq!(
+            parse_rfc3339_to_unix("2026-01-01T00:00:00Z"),
+            Some(1_767_225_600)
+        );
+        assert_eq!(
+            parse_rfc3339_to_unix("2026-01-01T01:00:00+01:00"),
+            Some(1_767_225_600)
+        );
+        assert_eq!(parse_rfc3339_to_unix("1969-12-31T23:59:59Z"), Some(0));
+        assert_eq!(parse_rfc3339_to_unix("tomorrow"), None);
+    }
+
     #[test]
     fn tolerates_a_missing_weekly_window() {
         let body = r#"{"five_hour": {"utilization": 100}}"#;

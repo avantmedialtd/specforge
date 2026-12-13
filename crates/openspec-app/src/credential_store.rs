@@ -549,6 +549,21 @@ mod tests {
         assert!(debug.contains("entry_count: 1"), "{debug}");
     }
 
+    /// Every attempted read is counted, a failed one included; a write is
+    /// not a read.
+    #[test]
+    fn the_memory_store_counts_every_attempted_read() {
+        let store = InMemoryCredentialStore::default();
+        let id = new_github_entry_id();
+        assert_eq!(store.read_count(), 0);
+        store.write(&id, "secret").unwrap();
+        assert_eq!(store.read_count(), 0);
+        store.read(&id).unwrap();
+        store.fail_next(CredentialStoreOperation::Read);
+        assert!(store.read(&id).is_err());
+        assert_eq!(store.read_count(), 2);
+    }
+
     #[test]
     fn a_delayed_failure_lets_the_counted_calls_through_first() {
         let store = InMemoryCredentialStore::default();
@@ -564,6 +579,50 @@ mod tests {
         // The failure fires once.
         store.write(&id, "fourth").unwrap();
         assert_eq!(store.read(&id).unwrap().as_deref(), Some("fourth"));
+    }
+
+    /// The digest an authorisation stamp persists spells the fingerprint's
+    /// 32 bytes as 64 lowercase hex digits, each byte two digits wide, so two
+    /// credentials never share one.
+    #[test]
+    fn the_action_digest_spells_the_fingerprint_in_lowercase_hex() {
+        let mut bytes = [0u8; 32];
+        bytes[0] = 0x0a;
+        bytes[1] = 0xff;
+        bytes[31] = 0x10;
+        assert_eq!(
+            CredentialFingerprint(bytes).action_digest(),
+            format!("0aff{}10", "00".repeat(29))
+        );
+
+        let digest_of = |token: &str| {
+            GithubCredential::new(token.into(), CredentialSource::Secure)
+                .context()
+                .fingerprint()
+                .action_digest()
+        };
+        assert_eq!(digest_of("ghp-one").len(), 64);
+        assert_eq!(digest_of("ghp-one"), digest_of("ghp-one"));
+        assert_ne!(digest_of("ghp-one"), digest_of("ghp-two"));
+    }
+
+    /// A resolved credential hands back exactly what it was built from: the
+    /// token, and for BitBucket the username as it was written — only its
+    /// normalised form enters the context — beside the source it came from.
+    #[test]
+    fn a_resolved_credential_returns_the_values_it_was_built_from() {
+        let github = GithubCredential::new("ghp-token".into(), CredentialSource::Secure);
+        assert_eq!(github.token(), "ghp-token");
+        assert_eq!(github.context().source(), CredentialSource::Secure);
+
+        let bitbucket = BitbucketCredential::new(
+            " Ada ".into(),
+            "bb-token".into(),
+            CredentialSource::Environment,
+        );
+        assert_eq!(bitbucket.username(), " Ada ");
+        assert_eq!(bitbucket.api_token(), "bb-token");
+        assert_eq!(bitbucket.context().source(), CredentialSource::Environment);
     }
 
     #[test]
