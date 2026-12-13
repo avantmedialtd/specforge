@@ -13071,9 +13071,16 @@ mod tests {
         let Admission::Admitted(read) = admit_or_fail(limits, true, READ_AT) else {
             panic!("an idle provider admits a read");
         };
-        while limits.spent(READ_AT) < limits.budget() {
+        // Bounded by the room left, never by the count reaching the budget:
+        // a count that stopped rising would otherwise spin here for ever.
+        for _ in limits.spent(READ_AT)..limits.budget() {
             read.request(READ_AT).unwrap();
         }
+        assert_eq!(
+            limits.spent(READ_AT),
+            limits.budget(),
+            "the budget is spent"
+        );
         drop(read);
         let sent = io.requests().len();
         assert!(matches!(
@@ -13315,9 +13322,16 @@ mod tests {
         let Admission::Admitted(read) = admit_or_fail(limits, true, READ_AT) else {
             panic!("an idle provider admits a read");
         };
-        while limits.spent(READ_AT) < limits.budget() {
+        // Bounded by the room left, never by the count reaching the budget:
+        // a count that stopped rising would otherwise spin here for ever.
+        for _ in limits.spent(READ_AT)..limits.budget() {
             read.request(READ_AT).unwrap();
         }
+        assert_eq!(
+            limits.spent(READ_AT),
+            limits.budget(),
+            "the budget is spent"
+        );
     }
 
     /// `pull-request-viewer`: *An image read counts against the budget*, on
@@ -14864,6 +14878,7 @@ mod tests {
         let ws = roots.path().join("ws");
         std::fs::create_dir_all(ws.join("openspec/changes")).unwrap();
         let cap = usize::try_from(MAX_WORKSPACE_FILE_BYTES).unwrap();
+        assert_eq!(cap, 5_242_880, "five mebibytes");
         std::fs::write(ws.join("at-cap.md"), "a".repeat(cap)).unwrap();
         std::fs::write(ws.join("over-cap.md"), "a".repeat(cap + 1)).unwrap();
         let ws = openspec_core::canonicalize(&ws).unwrap();

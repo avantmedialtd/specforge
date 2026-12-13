@@ -1869,6 +1869,33 @@ mod tests {
         assert_eq!(last_of(vec![]), None);
     }
 
+    /// The first operation a journal accepts takes sequence one, and each
+    /// later one the sequence after the highest it holds, whatever order it
+    /// holds them in.
+    #[test]
+    fn the_next_sequence_follows_the_highest_the_journal_holds() {
+        let mut documents = ActionDocuments::default();
+        assert_eq!(documents.next_sequence(), 1);
+        for (id, sequence) in [("o-a", 7), ("o-b", 3)] {
+            let mut operation = running_operation();
+            operation.id = id.to_string();
+            operation.sequence = sequence;
+            documents.operations.insert(operation.id.clone(), operation);
+        }
+        assert_eq!(documents.next_sequence(), 8);
+    }
+
+    /// A record id is a fresh UUID v4 each time, in the hyphenated grammar
+    /// the store's records are created under.
+    #[test]
+    fn a_record_id_is_a_fresh_uuid_v4() {
+        let (first, second) = (new_record_id(), new_record_id());
+        assert_ne!(first, second);
+        let parsed = Uuid::parse_str(&first).expect("a UUID");
+        assert_eq!(parsed.get_version_num(), 4);
+        assert_eq!(first, parsed.hyphenated().to_string());
+    }
+
     /// An I/O failure is a local one, in the error's own words, never the
     /// corruption boundary.
     #[test]

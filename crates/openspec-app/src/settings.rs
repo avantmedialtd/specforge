@@ -2635,6 +2635,59 @@ mod tests {
         assert!(AppSettings::default().commit_history_enabled);
     }
 
+    /// A file written before these settings existed loads each at its
+    /// default: the documented web port, the WSL polling interval, and both
+    /// usage gauges off, since each is opt-in.
+    #[test]
+    fn the_web_port_the_wsl_interval_and_the_usage_gauges_default_when_absent() {
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.web.port, 4317);
+        assert_eq!(defaults.wsl_poll_interval_secs, 10);
+        assert!(!defaults.claude_quota_enabled);
+        assert!(!defaults.chatgpt_quota_enabled);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"notificationsEnabled": false, "web": {}}"#).unwrap();
+        let store = SettingsStore::load(path);
+        assert_eq!(store.web_config().port, 4317);
+        assert_eq!(store.wsl_poll_interval_secs(), 10);
+        assert!(!store.claude_quota_enabled());
+        assert!(!store.chatgpt_quota_enabled());
+    }
+
+    /// A repository's drafts are hidden by naming it and shown again by
+    /// forgetting it, each change durable; showing one that was never hidden
+    /// changes nothing.
+    #[test]
+    fn draft_visibility_hides_and_shows_a_repository_durably() {
+        let named =
+            |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let store = SettingsStore::load(path.clone());
+        assert_eq!(store.hidden_draft_repositories(), named(&[]));
+
+        store
+            .set_draft_visibility("github/acme/app", false)
+            .unwrap();
+        store
+            .set_draft_visibility("bitbucket/acme/api", false)
+            .unwrap();
+        let both = named(&["bitbucket/acme/api", "github/acme/app"]);
+        assert_eq!(store.hidden_draft_repositories(), both);
+        assert_eq!(
+            SettingsStore::load(path.clone()).hidden_draft_repositories(),
+            both
+        );
+
+        store.set_draft_visibility("github/acme/app", true).unwrap();
+        store.set_draft_visibility("github/acme/web", true).unwrap();
+        let one = named(&["bitbucket/acme/api"]);
+        assert_eq!(store.hidden_draft_repositories(), one);
+        assert_eq!(SettingsStore::load(path).hidden_draft_repositories(), one);
+    }
+
     /// The proxy setting is off by default and for a file written before it
     /// existed, and round-trips as `useEnvProxy`.
     #[test]

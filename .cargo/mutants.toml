@@ -201,6 +201,28 @@ exclude_re = [
     # flag is asserted directly, and the shared corpus includes a pipe that
     # changes image recognition without GFM tables.
     "pr_content_image\\.rs.*replace \\| with \\^ in image_markdown_options",
+
+    # crates/openspec-app/src/chatgpt_quota.rs — `base64_url_decode` joins the
+    # sextets of a group with `|`, and each pair it joins shares no bit: a
+    # sextet is at most 63, so `sx[0] << 2` leaves the two low bits that
+    # `sx[1] >> 4` fills, `(sx[1] & 0x0F) << 4` the four that `sx[2] >> 2`
+    # fills, and `(sx[2] & 0x03) << 6` the six of `sx[3]`. OR and XOR of
+    # disjoint bits are the same byte, so these replacements decode every
+    # input identically. The `&` replacements stay in scope, and the decoder
+    # is pinned by `base64_url_round_trips` and
+    # `base64_url_decodes_its_two_url_safe_characters`.
+    "chatgpt_quota\\.rs.*replace \\| with \\^ in base64_url_decode",
+
+    # crates/openspec-app/src/service.rs — `spawn_quota_poller` and
+    # `spawn_chatgpt_quota_poller` each only hand the service's settings,
+    # watcher and snapshot handle to their module's `spawn_poller`, excluded
+    # above: the spawn of a poll loop that never returns, and whose enabled
+    # path reads this machine's real credential and sends the real usage
+    # request. Emptying one starts no thread, which a test could tell only by
+    # starting the real loop. Each pass of the loop is `tick`, tested in
+    # `quota.rs` and `chatgpt_quota.rs`. The same lines sit in `coverage:off`
+    # blocks for the same reason.
+    "service\\.rs.*replace AppService::spawn_(chatgpt_)?quota_poller with \\(\\)",
 ]
 
 # ------------------------------------------------------------ build and test
