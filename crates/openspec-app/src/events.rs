@@ -642,6 +642,82 @@ mod tests {
         assert_eq!(payload["worktreePath"], "/r/wt");
     }
 
+    /// The rest of the cache stream's wire contract, one frame per variant:
+    /// its name as `src/types.ts` spells it, and exactly the camelCase keys the
+    /// frontend reads, each carrying the variant's own value.
+    #[test]
+    fn every_other_cache_event_maps_to_its_name_and_its_camel_case_payload() {
+        use serde_json::json;
+
+        assert_eq!(
+            event_envelope(&CacheEvent::ChangeAdded {
+                workspace: PathBuf::from("/ws"),
+                change_id: "add-web-ui".into(),
+            }),
+            (
+                "change-added",
+                json!({ "workspace": "/ws", "changeId": "add-web-ui" })
+            )
+        );
+        assert_eq!(
+            event_envelope(&CacheEvent::ChangeArchived {
+                workspace: PathBuf::from("/ws"),
+                change_id: "add-web-ui".into(),
+            }),
+            (
+                "change-archived",
+                json!({ "workspace": "/ws", "changeId": "add-web-ui" })
+            )
+        );
+        assert_eq!(
+            event_envelope(&CacheEvent::WorkspaceRemoved {
+                workspace: PathBuf::from("/r/wt"),
+            }),
+            ("workspace-removed", json!({ "workspace": "/r/wt" }))
+        );
+        assert_eq!(
+            event_envelope(&CacheEvent::LogicalChangeAdded {
+                repo_id: PathBuf::from("/r/.git"),
+                change_name: "add-web-ui".into(),
+            }),
+            (
+                "logical-change-added",
+                json!({ "repoId": "/r/.git", "changeName": "add-web-ui" })
+            )
+        );
+        assert_eq!(
+            event_envelope(&CacheEvent::LogicalChangeArchived {
+                repo_id: PathBuf::from("/r/.git"),
+                change_name: "add-web-ui".into(),
+            }),
+            (
+                "logical-change-archived",
+                json!({ "repoId": "/r/.git", "changeName": "add-web-ui" })
+            )
+        );
+        assert_eq!(
+            event_envelope(&CacheEvent::InstanceRemoved {
+                repo_id: PathBuf::from("/r/.git"),
+                change_name: "add-web-ui".into(),
+                worktree_path: PathBuf::from("/r/wt"),
+            }),
+            (
+                "instance-removed",
+                json!({
+                    "repoId": "/r/.git",
+                    "changeName": "add-web-ui",
+                    "worktreePath": "/r/wt",
+                })
+            )
+        );
+        assert_eq!(
+            event_envelope(&CacheEvent::GraphChanged {
+                repo_id: PathBuf::from("/r/.git"),
+            }),
+            ("graph-changed", json!({ "repoId": "/r/.git" }))
+        );
+    }
+
     #[test]
     fn quota_updated_has_null_payload() {
         let (name, payload) = event_envelope(&CacheEvent::QuotaUpdated);

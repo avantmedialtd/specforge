@@ -81,6 +81,13 @@ pub(crate) trait DetailIo: Send + Sync {
 /// The real I/O: the wall clock, the process environment, and HTTPS.
 pub(crate) struct LiveIo;
 
+// coverage:off — the real I/O behind the seam every detail read goes
+// through, with no decision of its own: the wall clock (`now_unix`), the
+// process environment a credential may come from (read by each provider's
+// `resolve_credential`, tested over an injected environment), the
+// real HTTPS sends (`github::send` and the two modules' `send_get`s, whose
+// replies are read by code tested on built responses), and standard error.
+// Every read is tested over `fake::FakeIo` through the same seam.
 impl DetailIo for LiveIo {
     fn now(&self) -> u64 {
         now_unix()
@@ -126,6 +133,7 @@ impl DetailIo for LiveIo {
         eprintln!("{line}");
     }
 }
+// coverage:on
 
 /// The wall clock, as Unix epoch seconds.
 pub(crate) fn now_unix() -> u64 {
@@ -663,6 +671,7 @@ pub(crate) mod fake {
         hook: Mutex<Option<Hook>>,
         pushed: Mutex<Pushed>,
         bitbucket_failure: Mutex<Option<TransportFailure>>,
+        github_gone: AtomicBool,
         reported: Mutex<Vec<String>>,
     }
 
@@ -675,6 +684,7 @@ pub(crate) mod fake {
                 hook: Mutex::new(None),
                 pushed: Mutex::new(Pushed::default()),
                 bitbucket_failure: Mutex::new(None),
+                github_gone: AtomicBool::new(false),
                 reported: Mutex::new(Vec::new()),
             })
         }
@@ -683,6 +693,13 @@ pub(crate) mod fake {
         /// `failure`.
         pub(crate) fn fail_bitbucket(&self, failure: TransportFailure) {
             *self.bitbucket_failure.lock().unwrap() = Some(failure);
+        }
+
+        /// GitHub resolves no pull request from now on, as when one was
+        /// deleted or its repository moved: every later detail query is
+        /// answered with a null `pullRequest`.
+        pub(crate) fn delete_github_pull_request(&self) {
+            self.github_gone.store(true, Ordering::SeqCst);
         }
 
         /// Every line written to standard error so far, in order.
@@ -781,6 +798,9 @@ pub(crate) mod fake {
         /// The detail query of any pull request, at the pushed head.
         fn github_post(&self, _: &str, url: &str, body: String) -> Option<github::Reply> {
             self.record(format!("POST {url} {body}"));
+            if self.github_gone.load(Ordering::SeqCst) {
+                return ok(json!({ "data": { "repository": { "pullRequest": null } } }));
+            }
             let pushed = self.pushed();
             let total = pushed.github_files.as_array().map_or(0, Vec::len);
             ok(json!({ "data": { "repository": { "pullRequest": {
@@ -894,8 +914,10 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
+    use super::fake::{FakeIo, BASE, HEAD};
     use super::*;
     use crate::bitbucket::BitbucketDeadline;
+    use crate::pull_request_cache::FileAnswer;
     use crate::pull_request_limits::admit_or_fail;
 
     const NOW: u64 = 1_800_000_000;
@@ -945,5 +967,365 @@ mod tests {
         settings.set_github_enabled(false).unwrap();
         assert!(!provider_enabled(&settings, PullRequestProvider::Github));
         assert!(provider_enabled(&settings, PullRequestProvider::Bitbucket));
+    }
+
+    // ---- the reads, over the scripted I/O ----
+
+    /// A read's world: a settings file with both providers enabled, fresh
+    /// limits and an empty cache.
+    fn enabled_context() -> (tempfile::TempDir, ReadContext) {
+        let cfg = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(cfg.path().join("settings.json"));
+        settings.set_github_enabled(true).unwrap();
+        settings.set_bitbucket_enabled(true).unwrap();
+        let context = ReadContext {
+            settings: Arc::new(settings),
+            github_limits: GithubLimits::new(),
+            bitbucket_limits: BitbucketLimits::new(),
+            details: PullRequestDetails::default(),
+        };
+        (cfg, context)
+    }
+
+    /// The row of `acme/api#42`, as a snapshot lists it.
+    fn row() -> PullRequestSummary {
+        PullRequestSummary {
+            id: 42,
+            title: "Add rate limits".to_string(),
+            repo_full_name: "acme/api".to_string(),
+            source_branch: "feature".to_string(),
+            destination_branch: "main".to_string(),
+            url: "https://github.com/acme/api/pull/42".to_string(),
+            draft: false,
+            updated_at_unix: NOW - 60,
+            review: None,
+            open_tasks: 0,
+            author: None,
+            checks: None,
+            conflicting: false,
+            unresolved_threads: 0,
+            source_repo_full_name: "acme/api".to_string(),
+        }
+    }
+
+    fn acme(provider: PullRequestProvider) -> PullRequestReference {
+        PullRequestReference::of_row(provider, &row()).unwrap()
+    }
+
+    /// Makes the world move under a read as its `last` request is answered —
+    /// after that request was cleared to send, before what the read found is
+    /// stored — by running `then`.
+    fn as_request_is_answered(io: &FakeIo, last: usize, then: impl Fn() + Send + 'static) {
+        io.before_request(move |number| {
+            if number == last {
+                then();
+            }
+        });
+    }
+
+    #[test]
+    fn a_row_without_an_owner_is_unavailable_and_sends_nothing() {
+        let (_cfg, context) = enabled_context();
+        let io = FakeIo::new(NOW);
+        let ownerless = PullRequestSummary {
+            repo_full_name: "api".to_string(),
+            ..row()
+        };
+        for provider in [PullRequestProvider::Github, PullRequestProvider::Bitbucket] {
+            assert_eq!(
+                read_pull_request(&context, provider, ownerless.clone(), false, &*io),
+                PullRequestDetailOutcome::Unavailable
+            );
+        }
+        assert!(io.requests().is_empty());
+    }
+
+    /// `pull-request-viewer`: *Detail Reads Are Scoped to the Snapshot*. What
+    /// a read found is cached and returned only while its provider is still
+    /// enabled under the credential generation it started with, checked
+    /// again as it is stored.
+    #[test]
+    fn a_detail_read_that_ends_under_another_credential_is_transient_and_not_cached() {
+        for provider in [PullRequestProvider::Github, PullRequestProvider::Bitbucket] {
+            // Undisturbed, the read is the detail, cached.
+            let (_cfg, context) = enabled_context();
+            let io = FakeIo::new(NOW);
+            let read = read_pull_request(&context, provider, row(), false, &*io);
+            assert!(
+                matches!(read, PullRequestDetailOutcome::Detail { .. }),
+                "{provider:?}: {read:?}"
+            );
+            let key = acme(provider).key();
+            assert!(context.details.cached(&key, false).is_some());
+            let requests = io.requests().len();
+
+            // A credential saved as the last request is answered: the same
+            // requests are sent, and nothing of them is kept.
+            let (_cfg, context) = enabled_context();
+            let io = FakeIo::new(NOW);
+            let details = context.details.clone();
+            as_request_is_answered(&io, requests, move || details.forget(provider));
+            assert_eq!(
+                read_pull_request(&context, provider, row(), false, &*io),
+                PullRequestDetailOutcome::Transient,
+                "{provider:?}"
+            );
+            assert_eq!(io.requests().len(), requests, "{provider:?}");
+            assert!(context.details.cached(&key, false).is_none());
+
+            // The provider disabled at that moment instead: refused.
+            let (_cfg, context) = enabled_context();
+            let io = FakeIo::new(NOW);
+            let settings = context.settings.clone();
+            as_request_is_answered(&io, requests, move || match provider {
+                PullRequestProvider::Github => settings.set_github_enabled(false).unwrap(),
+                PullRequestProvider::Bitbucket => settings.set_bitbucket_enabled(false).unwrap(),
+            });
+            assert_eq!(
+                read_pull_request(&context, provider, row(), false, &*io),
+                PullRequestDetailOutcome::Refused,
+                "{provider:?}"
+            );
+            assert!(context.details.cached(&key, false).is_none());
+        }
+    }
+
+    /// A pull request GitHub no longer resolves — deleted, or its repository
+    /// moved — is unavailable after the one request that said so, and
+    /// nothing is cached for it.
+    #[test]
+    fn a_pull_request_github_no_longer_resolves_is_unavailable() {
+        let (_cfg, context) = enabled_context();
+        let io = FakeIo::new(NOW);
+        io.delete_github_pull_request();
+        assert_eq!(
+            read_pull_request(&context, PullRequestProvider::Github, row(), false, &*io),
+            PullRequestDetailOutcome::Unavailable
+        );
+        assert_eq!(io.requests().len(), 1);
+        let key = acme(PullRequestProvider::Github).key();
+        assert!(context.details.cached(&key, false).is_none());
+    }
+
+    /// A context whose cache holds the detail of `acme/api#42` on GitHub with
+    /// `page.tsx`, sent without its patch, and what a file read of it needs.
+    fn with_a_patchless_page() -> (tempfile::TempDir, ReadContext, Arc<FakeIo>, FileFetch) {
+        let (cfg, context) = enabled_context();
+        let io = FakeIo::new(NOW);
+        io.push(|pushed| {
+            fake::patchless(
+                pushed,
+                "page.tsx",
+                "modified",
+                Some(b"a\nb\nc\n"),
+                Some(b"a\nB\nc\n"),
+            )
+        });
+        let read = read_pull_request(&context, PullRequestProvider::Github, row(), false, &*io);
+        assert!(matches!(read, PullRequestDetailOutcome::Detail { .. }));
+        let key = acme(PullRequestProvider::Github).key();
+        let fetch = match context.details.file(&key, "page.tsx", HEAD, BASE) {
+            Ok(FileAnswer::Fetch(fetch)) => fetch,
+            other => panic!("a file to fetch, got {other:?}"),
+        };
+        (cfg, context, io, fetch)
+    }
+
+    /// A file read keeps and returns what it found on the same terms as a
+    /// detail read: not under a credential saved, nor a provider disabled,
+    /// as it ends.
+    #[test]
+    fn a_file_read_that_ends_under_another_credential_is_transient_and_not_kept() {
+        let github = PullRequestProvider::Github;
+        let reference = acme(github);
+        let key = reference.key();
+
+        // Undisturbed, the file is read and kept: the cache answers it next.
+        let (_cfg, context, io, fetch) = with_a_patchless_page();
+        let before = io.requests().len();
+        let read = read_pull_request_file(&context, &reference, fetch, &*io);
+        let PullRequestFileOutcome::File { file } = read else {
+            panic!("the file, got {read:?}");
+        };
+        assert_eq!(file.new_path.as_deref(), Some("page.tsx"));
+        let total = io.requests().len();
+        assert!(total > before, "a file read sends requests");
+        assert!(matches!(
+            context.details.file(&key, "page.tsx", HEAD, BASE),
+            Ok(FileAnswer::Ready(_))
+        ));
+
+        // A credential saved as its last request is answered.
+        let (_cfg, context, io, fetch) = with_a_patchless_page();
+        let details = context.details.clone();
+        as_request_is_answered(&io, total, move || details.forget(github));
+        assert_eq!(
+            read_pull_request_file(&context, &reference, fetch, &*io),
+            PullRequestFileOutcome::Failed {
+                reason: FileReadFailure::Transient,
+                until_unix: None,
+            }
+        );
+        assert_eq!(io.requests().len(), total);
+
+        // The provider disabled at that moment instead.
+        let (_cfg, context, io, fetch) = with_a_patchless_page();
+        let settings = context.settings.clone();
+        as_request_is_answered(&io, total, move || {
+            settings.set_github_enabled(false).unwrap()
+        });
+        assert_eq!(
+            read_pull_request_file(&context, &reference, fetch, &*io),
+            PullRequestFileOutcome::Failed {
+                reason: FileReadFailure::Refused,
+                until_unix: None,
+            }
+        );
+        assert!(
+            matches!(
+                context.details.file(&key, "page.tsx", HEAD, BASE),
+                Ok(FileAnswer::Fetch(_))
+            ),
+            "what the refused read found was not kept"
+        );
+    }
+
+    const PNG: &[u8] = include_bytes!("../../openspec-core/tests/fixtures/images/three-by-two.png");
+
+    /// A context whose cache holds the detail of `acme/api#42` on GitHub with
+    /// the added image `icons/new.png`, and what an image read of it needs.
+    fn with_an_added_image() -> (tempfile::TempDir, ReadContext, Arc<FakeIo>, ImageFetch) {
+        let (cfg, context) = enabled_context();
+        let io = FakeIo::new(NOW);
+        io.push(|pushed| fake::image(pushed, "icons/new.png", "added", None, Some(PNG)));
+        let read = read_pull_request(&context, PullRequestProvider::Github, row(), false, &*io);
+        assert!(matches!(read, PullRequestDetailOutcome::Detail { .. }));
+        let key = acme(PullRequestProvider::Github).key();
+        let fetch = context
+            .details
+            .image_fetch(&key, "icons/new.png", HEAD, BASE)
+            .expect("the image is one of the detail's files");
+        (cfg, context, io, fetch)
+    }
+
+    /// An image read returns its versions, and keeps the merge base it read
+    /// by, on the same terms.
+    #[test]
+    fn an_image_read_that_ends_under_another_credential_is_transient_and_keeps_nothing() {
+        let github = PullRequestProvider::Github;
+        let reference = acme(github);
+        let key = reference.key();
+        let kept_merge_base = |context: &ReadContext| {
+            context
+                .details
+                .image_fetch(&key, "icons/new.png", HEAD, BASE)
+                .expect("still cached")
+                .merge_base
+        };
+
+        // Undisturbed: the versions, and the merge base kept for the next.
+        let (_cfg, context, io, fetch) = with_an_added_image();
+        assert_eq!(fetch.merge_base, None);
+        let before = io.requests().len();
+        assert_eq!(
+            read_pull_request_image(&context, &reference, fetch, &*io),
+            PullRequestImageOutcome::Images {
+                old: ImageSide::Absent,
+                new: ImageSide::of(PNG),
+            }
+        );
+        let total = io.requests().len();
+        assert!(total > before, "an image read sends requests");
+        assert_eq!(kept_merge_base(&context).as_deref(), Some(fake::MERGE_BASE));
+
+        // The provider disabled as its last request is answered: refused,
+        // and the merge base it read by is not kept.
+        let (_cfg, context, io, fetch) = with_an_added_image();
+        let settings = context.settings.clone();
+        as_request_is_answered(&io, total, move || {
+            settings.set_github_enabled(false).unwrap()
+        });
+        assert_eq!(
+            read_pull_request_image(&context, &reference, fetch, &*io),
+            PullRequestImageOutcome::Failed {
+                reason: FileReadFailure::Refused,
+                until_unix: None,
+            }
+        );
+        assert_eq!(io.requests().len(), total);
+        assert_eq!(kept_merge_base(&context), None);
+
+        // A credential saved at that moment instead: transient.
+        let (_cfg, context, io, fetch) = with_an_added_image();
+        let details = context.details.clone();
+        as_request_is_answered(&io, total, move || details.forget(github));
+        assert_eq!(
+            read_pull_request_image(&context, &reference, fetch, &*io),
+            PullRequestImageOutcome::Failed {
+                reason: FileReadFailure::Transient,
+                until_unix: None,
+            }
+        );
+    }
+
+    /// How a file read or an image read that ended without a result is
+    /// answered, end by end: only an abandoned read asks whether the
+    /// provider is still enabled, and only a deferred one says when.
+    #[test]
+    fn each_way_a_read_ends_is_its_own_failure() {
+        use FileReadFailure as F;
+        let ends = [
+            (ReadEnd::Abandoned, true, F::Transient, None),
+            (ReadEnd::Abandoned, false, F::Refused, None),
+            (ReadEnd::Transient, true, F::Transient, None),
+            (ReadEnd::Transient, false, F::Transient, None),
+            (ReadEnd::Unauthenticated, true, F::Unauthenticated, None),
+            (ReadEnd::Unauthenticated, false, F::Unauthenticated, None),
+            (ReadEnd::Unavailable, true, F::Unavailable, None),
+            (ReadEnd::Unavailable, false, F::Unavailable, None),
+            (ReadEnd::Redirected, true, F::Redirected, None),
+            (ReadEnd::Redirected, false, F::Redirected, None),
+            (
+                ReadEnd::Deferred { until: NOW + 60 },
+                true,
+                F::Deferred,
+                Some(NOW + 60),
+            ),
+            (
+                ReadEnd::Deferred { until: NOW + 60 },
+                false,
+                F::Deferred,
+                Some(NOW + 60),
+            ),
+        ];
+        for (end, enabled, reason, until_unix) in ends {
+            assert_eq!(
+                file_failure(end, enabled),
+                PullRequestFileOutcome::Failed { reason, until_unix },
+                "{end:?}, enabled: {enabled}"
+            );
+            assert_eq!(
+                image_failure(end, enabled),
+                PullRequestImageOutcome::Failed { reason, until_unix },
+                "{end:?}, enabled: {enabled}"
+            );
+        }
+    }
+
+    /// A read with no credential to send ends unauthenticated before any
+    /// request.
+    #[test]
+    fn a_file_read_without_a_credential_is_unauthenticated_and_sends_nothing() {
+        let (_cfg, context, io, fetch) = with_a_patchless_page();
+        let before = io.requests().len();
+        io.withhold_credentials();
+        assert_eq!(
+            read_pull_request_file(&context, &acme(PullRequestProvider::Github), fetch, &*io),
+            PullRequestFileOutcome::Failed {
+                reason: FileReadFailure::Unauthenticated,
+                until_unix: None,
+            }
+        );
+        assert_eq!(io.requests().len(), before);
     }
 }

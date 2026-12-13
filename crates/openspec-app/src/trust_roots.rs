@@ -384,8 +384,14 @@ mod tests {
     /// here only quiets this test process.
     #[test]
     fn silencing_the_report_lasts() {
+        // Until it is silenced a line is written, and afterwards none is.
+        // Only this test turns the switch, so these two calls are the ones
+        // sure to find it off and then on; what reaches standard error is
+        // not observable from here, so they prove only that neither panics.
+        report("specforge: trust roots: a test's line, written before the report is silenced");
         silence_report();
         assert!(SILENT.load(Ordering::Relaxed));
+        report("specforge: trust roots: a test's line, never written");
         silence_report();
         assert!(SILENT.load(Ordering::Relaxed), "and stays on");
     }

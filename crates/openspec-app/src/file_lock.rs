@@ -91,7 +91,13 @@ impl PathLock {
             // which std does not map to `WouldBlock`. Matching the kind alone
             // would report another process's lock as a failure there.
             Err(error) if is_contended(&error) => Ok(None),
+            // coverage:off — an OS error other than contention from a
+            // non-blocking lock on a regular file just opened (out of memory,
+            // a bad descriptor): none can be provoked from a test. Which code
+            // means contention is pinned by
+            // `only_the_platforms_contention_code_means_held`.
             Err(error) => Err(error),
+            // coverage:on
         }
     }
 }
@@ -229,5 +235,45 @@ mod tests {
 
         let _held = first.lock().unwrap();
         assert!(second.try_lock().unwrap().is_some());
+    }
+
+    /// A holder that panicked leaves the process-local half poisoned: what it
+    /// guarded may be half-written, so both ways of acquiring the lock report
+    /// a failure instead of handing the store over, or calling it held.
+    #[test]
+    fn a_lock_whose_holder_panicked_fails_instead_of_locking() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = PathLock::for_resource(dir.path().join("state.json"));
+        let holder = lock.clone();
+        let panicked = std::thread::spawn(move || {
+            let _held = holder.lock().unwrap();
+            panic!("the holder panics with the lock held");
+        })
+        .join();
+        assert!(panicked.is_err());
+
+        let waited = lock.lock().err().expect("a poisoned lock is not acquired");
+        assert_eq!(waited.to_string(), "path lock was poisoned");
+        let tried = lock
+            .try_lock()
+            .err()
+            .expect("a poisoned lock is a failure, not a live holder");
+        assert_eq!(tried.to_string(), "path lock was poisoned");
+    }
+
+    /// A lock file is opened under its parent directory, created when
+    /// missing. The filesystem root has no parent and is a directory, so it
+    /// opens as no lock file, and nothing is created on the way.
+    #[test]
+    fn a_lock_file_is_created_with_its_parents_and_the_root_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("a/b/state.json.lock");
+        open_lock_file(&nested).unwrap();
+        assert!(nested.is_file());
+
+        let root = dir.path().ancestors().last().unwrap();
+        assert_eq!(root.parent(), None);
+        assert!(open_lock_file(root).is_err());
+        assert!(PathLock::new(root).lock().is_err());
     }
 }

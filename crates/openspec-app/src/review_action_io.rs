@@ -127,6 +127,13 @@ impl ActionIo for LiveActionIo {
         now_unix()
     }
 
+    // coverage:off — the one real HTTPS POST of a GitHub review action. Its
+    // destination is the compile-time constant `GITHUB_GRAPHQL_URL`, fixed so
+    // the token can reach only api.github.com, so no test can point it at a
+    // loopback server. What it feeds is tested: `reply_of` on built responses
+    // and over loopback through the BitBucket sends below, and everything
+    // around the send through `GithubTransport::graphql` over an injected
+    // `ActionIo`.
     fn github_post(&self, token: &str, body: String) -> Option<ActionReply> {
         let response = usage_http::post(GITHUB_GRAPHQL_URL, Auth::Bearer(token))
             .header("Content-Type", "application/json")
@@ -136,6 +143,7 @@ impl ActionIo for LiveActionIo {
             .ok()?;
         reply_of(response)
     }
+    // coverage:on
 
     fn bitbucket_get(&self, username: &str, token: &str, url: &str) -> Option<ActionReply> {
         let response = usage_http::get_without_redirects(url, Auth::Basic { username, token })
@@ -1259,6 +1267,124 @@ mod tests {
             }
         );
         assert!(io.sents().is_empty(), "recording a limit sends nothing");
+    }
+
+    /// An io that lets a test act between a request's admission and its
+    /// pre-send re-check: each reads the clock once, in that order, so `then`
+    /// runs as the clock is read the second time. Everything else is the
+    /// `TestIo` it wraps.
+    struct Between<'a> {
+        io: &'a TestIo,
+        clock_reads: std::sync::atomic::AtomicUsize,
+        then: &'a (dyn Fn() + Sync),
+    }
+
+    impl<'a> Between<'a> {
+        fn new(io: &'a TestIo, then: &'a (dyn Fn() + Sync)) -> Self {
+            Self {
+                io,
+                clock_reads: std::sync::atomic::AtomicUsize::new(0),
+                then,
+            }
+        }
+    }
+
+    impl ActionIo for Between<'_> {
+        fn now(&self) -> u64 {
+            let earlier = self
+                .clock_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if earlier == 1 {
+                (self.then)();
+            }
+            self.io.now()
+        }
+
+        fn github_post(&self, token: &str, body: String) -> Option<ActionReply> {
+            self.io.github_post(token, body)
+        }
+
+        fn bitbucket_get(&self, username: &str, token: &str, url: &str) -> Option<ActionReply> {
+            self.io.bitbucket_get(username, token, url)
+        }
+
+        fn bitbucket_post(
+            &self,
+            username: &str,
+            token: &str,
+            url: &str,
+            json: String,
+        ) -> Option<ActionReply> {
+            self.io.bitbucket_post(username, token, url, json)
+        }
+    }
+
+    /// A deadline another request sets after this one was admitted — a
+    /// detail read's 429 landing meanwhile — still holds it back: the
+    /// re-check before the send defers it to that deadline, and nothing is
+    /// sent.
+    #[test]
+    fn a_github_deadline_set_after_admission_defers_the_request_unsent() {
+        let io = TestIo::new(NOW);
+        let limits = GithubLimits::new();
+        let authority = TestGithubAuthority::grant("tok");
+        io.hand_github(reply(200, None, None, None, body("mark")));
+        let lands = || {
+            limits.update_deadlines(|deadlines| {
+                *deadlines = github::GithubDeadlines {
+                    graphql: NOW + 600,
+                    ..github::GithubDeadlines::default()
+                }
+            })
+        };
+        let between = Between::new(&io, &lands);
+        let flow = GithubTransport::new(&limits, &between, &|| true, &authority)
+            .graphql("body".to_string());
+        assert_eq!(flow, ActionFlow::Deferred { until: NOW + 600 });
+        assert!(io.sents().is_empty(), "admitted, but never sent");
+        assert_eq!(authority.asked(), 1);
+    }
+
+    /// The same re-check holds a BitBucket request back.
+    #[test]
+    fn a_bitbucket_deadline_set_after_admission_defers_the_request_unsent() {
+        let io = TestIo::new(NOW);
+        let limits = BitbucketLimits::new();
+        let authority = TestBitbucketAuthority::grant("user", "tok");
+        io.hand_bitbucket(reply(200, None, None, None, body("{\"values\":[]}")));
+        let lands = || {
+            limits.update_deadlines(|deadlines| {
+                *deadlines = crate::bitbucket::BitbucketDeadline { until: NOW + 600 }
+            })
+        };
+        let between = Between::new(&io, &lands);
+        let url = "https://api.bitbucket.org/2.0/repositories/ws/repo/pullrequests/7/comments";
+        let flow = BitbucketTransport::new(&limits, &between, &|| true, &authority).get(url);
+        assert_eq!(flow, ActionFlow::Deferred { until: NOW + 600 });
+        assert!(io.sents().is_empty(), "admitted, but never sent");
+        assert_eq!(authority.asked(), 1);
+    }
+
+    /// An io that never reopens a thread or edits a comment keeps the
+    /// trait's own DELETE and PUT, which send nothing and answer no reply:
+    /// through the transport, a request with no reply.
+    #[test]
+    fn an_io_without_a_delete_or_a_put_sends_nothing_and_answers_no_reply() {
+        let io = TestIo::new(NOW);
+        let url = "https://api.bitbucket.org/2.0/repositories/ws/repo/pullrequests/7/comments/3";
+        assert!(io.bitbucket_delete("user", "tok", url).is_none());
+        assert!(io
+            .bitbucket_put("user", "tok", url, "{\"content\":\"c\"}".to_string())
+            .is_none());
+        assert!(io.sents().is_empty());
+
+        let limits = BitbucketLimits::new();
+        let authority = TestBitbucketAuthority::grant("user", "tok");
+        let transport = bitbucket_transport(&io, &limits, &authority);
+        let no_reply = ActionFlow::Sent(classify(None, NOW));
+        assert_eq!(transport.delete(url), no_reply);
+        assert_eq!(transport.put(url, "{}".to_string()), no_reply);
+        assert!(io.sents().is_empty());
     }
 
     // ------------------------------------------------------------ the live I/O
