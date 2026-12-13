@@ -2830,11 +2830,15 @@ impl AppService {
                 match reviews.into_iter().find(|r| r.id == review_id) {
                     Some(review) => Ok(PendingLook::Found(review)),
                     None => {
+                        // coverage:off — `gh::adopt` only ever names the id of a review in
+                        // the list it was handed, so this lookup cannot miss; `adopt`'s own
+                        // choice is tested in `github_review`.
                         self.pause_operation(
                             &operation,
                             "the pending-review read named a review it did not list",
                         )?;
                         Ok(PendingLook::Stopped)
+                        // coverage:on
                     }
                 }
             }
@@ -3311,8 +3315,11 @@ impl AppService {
                 _ => continue,
             };
             let Some(item) = frozen_item(&operation.frozen_draft, item_id) else {
+                // coverage:off — the steps walked here were derived, just above, from this
+                // same frozen draft's items, so each names an item the lookup finds.
                 self.fail_step(operation, step, "the frozen step names no frozen item")?;
                 return Ok(false);
+                // coverage:on
             };
             let clean = item_body(item).to_string();
             let marker = gh::item_marker(&operation.id, item_id);
@@ -4286,11 +4293,9 @@ impl AppService {
                 continue;
             }
             match &step {
-                review_actions::LedgerStep::InlineComment { .. }
-                | review_actions::LedgerStep::Reply { .. } => {
-                    let Some(marker) = step_marker(&current.id, &step) else {
-                        continue;
-                    };
+                review_actions::LedgerStep::InlineComment { item }
+                | review_actions::LedgerStep::Reply { item } => {
+                    let marker = gh::item_marker(&current.id, item);
                     self.reconcile_github_item(&current, &step, &marker, &sender, &node_id)?;
                 }
                 review_actions::LedgerStep::Decision => {
@@ -16697,6 +16702,2118 @@ mod tests {
         use serde_json::{json, Value};
         use std::collections::{HashMap, HashSet};
         use std::sync::{mpsc, Arc, Mutex};
+
+        // ------------------------------------- the GitHub run's failure arms
+
+        /// The GitHub run's stops: every refusal, rate limit, stale answer,
+        /// lost reply and vanished review the runner may meet at each of its
+        /// requests, and what the journal says afterwards
+        /// (`pull-request-actions`: *Review Operations Respect Provider
+        /// Failure Boundaries*, *GitHub Submission Owns a Commit-Pinned
+        /// Pending Review*).
+        mod github_run_failures {
+            use super::super::review_drafts::inline_input;
+            use super::*;
+            use crate::github_review as gh;
+            use crate::pull_request_detail::DiffSide;
+            use crate::review_action_io::{permission_reason, CredentialRefused};
+            use crate::review_action_store::ActionOperation;
+            use crate::review_actions::worded;
+            use openspec_core::{DiffContent, DiffFile, FileStatus, Hunk, Line, LineKind};
+            use std::sync::atomic::{AtomicBool, Ordering};
+
+            /// The node id the seeded snapshot trusts for the pull request.
+            const NODE: &str = "PR_node7";
+            const PENDING: &str = "SpecForgePendingReviews";
+            const CREATE: &str = "SpecForgeCreatePendingReview";
+            const ADD_REPLY: &str = "SpecForgeAddReply";
+            const ADD_THREAD: &str = "SpecForgeAddThread";
+            const CLEANUP: &str = "SpecForgeCommentCleanup";
+            const SUBMIT: &str = "SpecForgeSubmitReview";
+            const STATE: &str = "SpecForgeReviewState";
+            const DELETE: &str = "SpecForgeDeleteReview";
+
+            const GONE: &str = "the owned pending review is no longer pending on GitHub";
+
+            /// What a stage does with one request: `None` hands it to the
+            /// scripted provider, `Some` answers in its place — and
+            /// `Some(None)` is a request that changed nothing and whose reply
+            /// never arrived.
+            type Staged = Option<Option<ActionReply>>;
+
+            /// One test's own turn of events: the request's operation name
+            /// and which of that name's requests this is, counted from one.
+            type Stage = dyn Fn(&ScriptedIo, &str, usize) -> Staged + Send + Sync;
+
+            /// The scripted provider behind one test's stage, which may
+            /// answer any request itself or change the world before the
+            /// provider answers it.
+            struct StagedIo {
+                world: Arc<ScriptedIo>,
+                stage: Box<Stage>,
+                seen: Mutex<HashMap<String, usize>>,
+                sent: Mutex<Vec<(String, Value)>>,
+            }
+
+            impl StagedIo {
+                /// Every request this run sent, by operation name, whoever
+                /// answered it.
+                fn calls(&self) -> Vec<String> {
+                    self.sent
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|(op, _)| op.clone())
+                        .collect()
+                }
+
+                /// The variables of the one request sent under `op`.
+                fn variables(&self, op: &str) -> Value {
+                    let sent = self.sent.lock().unwrap();
+                    let mut matching = sent.iter().filter(|(name, _)| name == op);
+                    let (_, variables) = matching.next().expect("the request was sent");
+                    assert!(matching.next().is_none(), "sent once");
+                    variables.clone()
+                }
+            }
+
+            impl ActionIo for StagedIo {
+                fn now(&self) -> u64 {
+                    self.world.now()
+                }
+
+                fn github_post(&self, token: &str, body: String) -> Option<ActionReply> {
+                    let value: Value = serde_json::from_str(&body).unwrap();
+                    let op = operation_name(value["query"].as_str().unwrap()).to_string();
+                    let nth = {
+                        let mut seen = self.seen.lock().unwrap();
+                        let nth = seen.entry(op.clone()).or_insert(0);
+                        *nth += 1;
+                        *nth
+                    };
+                    self.sent
+                        .lock()
+                        .unwrap()
+                        .push((op.clone(), value["variables"].clone()));
+                    match (self.stage)(&self.world, &op, nth) {
+                        Some(answer) => answer,
+                        None => self.world.github_post(token, body),
+                    }
+                }
+
+                fn bitbucket_get(&self, _: &str, _: &str, _: &str) -> Option<ActionReply> {
+                    None
+                }
+
+                fn bitbucket_post(
+                    &self,
+                    _: &str,
+                    _: &str,
+                    _: &str,
+                    _: String,
+                ) -> Option<ActionReply> {
+                    None
+                }
+            }
+
+            /// One answer a stage gives in the provider's place.
+            #[derive(Clone)]
+            enum Answer {
+                /// A 200 whose errors all name this kind.
+                Names(&'static str),
+                /// No reply at all, and no effect.
+                Lost,
+                /// A 200 carrying this body.
+                Body(Value),
+            }
+
+            const RATE_LIMITED: Answer = Answer::Names("RATE_LIMITED");
+            const FORBIDDEN: Answer = Answer::Names("FORBIDDEN");
+            const UNPROCESSABLE: Answer = Answer::Names("UNPROCESSABLE");
+
+            impl Answer {
+                fn staged(&self) -> Staged {
+                    match self {
+                        Answer::Names(kind) => Some(reply_json(json!({
+                            "errors": [{ "type": kind, "message": "scripted" }]
+                        }))),
+                        Answer::Lost => Some(None),
+                        Answer::Body(body) => Some(reply_json(body.clone())),
+                    }
+                }
+            }
+
+            /// The submit's own answer naming the review in `state`.
+            fn submit_answer(state: &str) -> Answer {
+                Answer::Body(json!({
+                    "data": { "submitPullRequestReview": { "pullRequestReview": {
+                        "id": "RV_1",
+                        "state": state,
+                        "body": "The summary.",
+                    } } }
+                }))
+            }
+
+            /// The by-id state read's answer naming the review in `state`.
+            fn state_answer(state: &str) -> Answer {
+                Answer::Body(json!({
+                    "data": { "node": { "id": "RV_1", "state": state, "body": "The summary." } }
+                }))
+            }
+
+            /// The sentence a 200 naming `FORBIDDEN` is worded with.
+            fn not_permitted() -> &'static str {
+                permission_reason(CredentialRefused::NotPermitted)
+            }
+
+            /// The sentence a request refused after [`credential_replacer`]
+            /// ran is worded with.
+            fn credential_changed() -> String {
+                worded(BlockedReason::CredentialChanged)
+            }
+
+            /// A seeded service whose one thread is replyable.
+            fn service(dir: &std::path::Path) -> (AppService, ResolvedCredentialContext) {
+                seeded(dir, Vec::new(), vec![thread("PRRT_1", true)], false)
+            }
+
+            /// Installs the scripted provider behind `stage`.
+            fn stage(
+                svc: &AppService,
+                stage: impl Fn(&ScriptedIo, &str, usize) -> Staged + Send + Sync + 'static,
+            ) -> Arc<StagedIo> {
+                let io = Arc::new(StagedIo {
+                    world: ScriptedIo::github_only(),
+                    stage: Box::new(stage),
+                    seen: Mutex::new(HashMap::new()),
+                    sent: Mutex::new(Vec::new()),
+                });
+                svc.set_action_io_for_tests(io.clone());
+                io
+            }
+
+            /// The scripted provider with nothing staged.
+            fn unstaged(svc: &AppService) -> Arc<StagedIo> {
+                stage(svc, |_, _, _| None)
+            }
+
+            /// A stage answering the `nth` request named `op` with `answer`.
+            fn answering(
+                svc: &AppService,
+                op: &'static str,
+                nth: usize,
+                answer: Answer,
+            ) -> Arc<StagedIo> {
+                stage(svc, move |_, name, at| {
+                    (name == op && at == nth).then(|| answer.staged()).flatten()
+                })
+            }
+
+            /// Replaces the stored credential when called: every later
+            /// request's clearance refuses, since the operation was stamped
+            /// under the credential before it.
+            fn credential_replacer(svc: &AppService) -> impl Fn() + Send + Sync + 'static {
+                let settings = svc.settings.clone();
+                move || {
+                    settings
+                        .set_github_token("ghpReplaced".to_string())
+                        .unwrap()
+                }
+            }
+
+            /// A stage that replaces the credential while the `nth` request
+            /// named `op` is on its way, so the request after it is refused
+            /// unsent.
+            fn refusing_after(svc: &AppService, op: &'static str, nth: usize) -> Arc<StagedIo> {
+                let replace = credential_replacer(svc);
+                stage(svc, move |_, name, at| {
+                    if name == op && at == nth {
+                        replace();
+                    }
+                    None
+                })
+            }
+
+            /// The current draft frozen and accepted, its run never started:
+            /// the operation as a crash right after acceptance leaves it.
+            fn accepted(svc: &AppService) -> ActionOperation {
+                let draft = current_draft(svc);
+                let (_, freeze) = svc
+                    .freeze_review_draft(&reference(), draft.revision)
+                    .unwrap();
+                svc.accept_review_confirmation(freeze, |_svc, _operation| ())
+                    .unwrap();
+                last_operation(svc)
+            }
+
+            /// The operation, which the run left paused.
+            fn paused(svc: &AppService) -> ActionOperation {
+                let operation = last_operation(svc);
+                assert_eq!(operation.phase, OperationPhase::Paused, "{operation:?}");
+                operation
+            }
+
+            /// The runner's own sender over the installed provider, as each
+            /// run builds it.
+            fn with_sender<R>(
+                svc: &AppService,
+                operation: &ActionOperation,
+                f: impl FnOnce(&gh::GithubReviewSender<'_>) -> R,
+            ) -> R {
+                let io = svc.review_action_io();
+                let enabled = || provider_enabled(&svc.settings, PullRequestProvider::Github);
+                let authority = GithubRequestAuthority {
+                    service: svc,
+                    reference: reference(),
+                    stamp: operation.stamp.clone(),
+                };
+                let sender =
+                    gh::GithubReviewSender::new(&svc.github_limits, &*io, &enabled, &authority);
+                f(&sender)
+            }
+
+            /// The snapshot as a failed refresh leaves it: the same rows,
+            /// credential and identities, marked stale, so no node id in it
+            /// is trusted.
+            fn snapshot_goes_stale(svc: &AppService) {
+                svc.github.set_with_context(
+                    GithubPullRequestsState {
+                        status: PullRequestsStatus::Ok,
+                        stale: true,
+                        fetched_at_unix: Some(1_000),
+                        authored: Vec::new(),
+                        review_requested: vec![row(7)],
+                        withheld: 0,
+                    },
+                    svc.github.credential_context(),
+                    svc.github.identity(),
+                );
+            }
+
+            /// A run paused with its owned review `RV_1` pending and nothing
+            /// in its ledger: the reply's write was lost and proven absent.
+            fn paused_with_an_empty_review(svc: &AppService, io: &StagedIo) -> ActionOperation {
+                io.world.loss(ADD_REPLY, Loss::ReplyWithoutEffect);
+                seeded_comment_draft(svc);
+                submit_current(svc).unwrap();
+                let operation = paused(svc);
+                assert_eq!(operation.pending_review_id.as_deref(), Some("RV_1"));
+                assert!(operation.ledger.is_empty(), "{:?}", operation.ledger);
+                operation
+            }
+
+            /// A run paused with its reply confirmed as `C_1` on the pending
+            /// review `RV_1`, still carrying its marker: the write's answer
+            /// was lost and a reconciliation read found it.
+            fn paused_with_a_confirmed_reply(
+                svc: &AppService,
+                io: &StagedIo,
+            ) -> (ActionOperation, LedgerStep) {
+                io.world.loss(ADD_REPLY, Loss::Reply);
+                let draft = seeded_comment_draft(svc);
+                submit_current(svc).unwrap();
+                let operation = paused(svc);
+                let step = reply_step(&draft, 0);
+                assert_eq!(
+                    outcome_of(&operation, &step),
+                    Some(LedgerOutcome::Confirmed {
+                        provider_id: Some("C_1".to_string())
+                    })
+                );
+                (operation, step)
+            }
+
+            /// Abandons the paused operation and answers its receipt and the
+            /// sentence beside it.
+            fn abandoned(svc: &AppService) -> (ReviewReceipt, Option<String>) {
+                svc.abandon_review_operation(&reference()).unwrap();
+                let operation = last_operation(svc);
+                assert_eq!(operation.phase, OperationPhase::Abandoned);
+                (operation.receipt.unwrap(), operation.last_error)
+            }
+
+            /// The receipt of a cleanup that could not delete `RV_1`.
+            fn remains() -> ReviewReceipt {
+                ReviewReceipt {
+                    review_id: None,
+                    decision: None,
+                    remaining_pending_review: Some("RV_1".to_string()),
+                }
+            }
+
+            // ------------------------------------------------- the run's start
+
+            /// A run whose pull request has no trusted node id in the current
+            /// snapshot pauses before its first request.
+            #[test]
+            fn a_run_without_a_trusted_node_id_pauses_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                seeded_comment_draft(&svc);
+                let operation = accepted(&svc);
+                snapshot_goes_stale(&svc);
+
+                assert_eq!(svc.run_github_operation(&operation, None), Ok(()));
+
+                assert_eq!(
+                    paused(&svc).last_error.as_deref(),
+                    Some("the pull request's trusted provider identity is not in the current snapshot")
+                );
+                assert!(io.calls().is_empty(), "nothing was sent");
+            }
+
+            /// A journal that loses the operation under its own run ends the
+            /// run with no operation, after the one pass that was under way.
+            #[test]
+            fn an_operation_removed_under_its_run_ends_the_run() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let armed = Arc::new(AtomicBool::new(false));
+                let io = {
+                    let armed = armed.clone();
+                    let store = svc.action_store.clone();
+                    stage(&svc, move |_, name, _| {
+                        if name == PENDING && armed.load(Ordering::SeqCst) {
+                            store
+                                .transact(|documents| {
+                                    documents.operations.clear();
+                                    ((), true)
+                                })
+                                .unwrap();
+                        }
+                        None
+                    })
+                };
+                let (operation, _) = paused_with_a_confirmed_reply(&svc, &io);
+                let before = io.calls().len();
+                armed.store(true, Ordering::SeqCst);
+
+                assert_eq!(
+                    svc.run_github_operation(&operation, None),
+                    Err(DraftMutationRefusal::NoOperation)
+                );
+                assert_eq!(io.calls()[before..], [PENDING]);
+            }
+
+            /// A run that meets a confirmed step skips it, and one that finds
+            /// every step confirmed finishes from the ledger's own decision:
+            /// one pass over the owned review, no write and no state read.
+            #[test]
+            fn a_run_over_a_fully_confirmed_journal_finishes_from_the_ledger() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                let (operation, _) = paused_with_a_confirmed_reply(&svc, &io);
+                for (step, provider_id) in [
+                    (LedgerStep::Summary, None),
+                    (LedgerStep::Decision, Some("RV_1".to_string())),
+                ] {
+                    svc.action_store
+                        .journal_outcome(
+                            &operation.id,
+                            &step,
+                            LedgerOutcome::Confirmed { provider_id },
+                            OperationPhase::Paused,
+                            None,
+                        )
+                        .unwrap();
+                }
+                let before = io.calls().len();
+
+                assert_eq!(svc.run_github_operation(&operation, None), Ok(()));
+
+                let finished = last_operation(&svc);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                assert_eq!(
+                    finished.receipt,
+                    Some(ReviewReceipt {
+                        review_id: Some("RV_1".to_string()),
+                        decision: Some(ReviewDecision::Comment),
+                        remaining_pending_review: None,
+                    })
+                );
+                assert_eq!(io.calls()[before..], [PENDING]);
+            }
+
+            /// A run that meets a step still uncertain pauses in front of it
+            /// and writes nothing: no reconciliation read has decided it.
+            #[test]
+            fn a_run_stops_in_front_of_an_uncertain_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                // The reply's answer is lost, and so is the read after it.
+                let io = answering(&svc, PENDING, 3, FORBIDDEN);
+                io.world.loss(ADD_REPLY, Loss::ReplyWithoutEffect);
+                let draft = seeded_comment_draft(&svc);
+                submit_current(&svc).unwrap();
+                let operation = paused(&svc);
+                assert_eq!(
+                    outcome_of(&operation, &reply_step(&draft, 0)),
+                    Some(LedgerOutcome::Uncertain)
+                );
+                let before = io.calls().len();
+
+                assert_eq!(svc.run_github_operation(&operation, None), Ok(()));
+
+                let after = paused(&svc);
+                assert_eq!(
+                    after.last_error.as_deref(),
+                    Some("the step has an attempt no reconciliation read has decided")
+                );
+                assert_eq!(after.ledger, operation.ledger);
+                assert_eq!(io.calls()[before..], [PENDING]);
+            }
+
+            /// A run that meets a failed step pauses in front of it, naming
+            /// the failure, and never sends the write again.
+            #[test]
+            fn a_run_stops_in_front_of_a_failed_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = answering(&svc, ADD_REPLY, 1, FORBIDDEN);
+                let draft = seeded_comment_draft(&svc);
+                submit_current(&svc).unwrap();
+                let operation = paused(&svc);
+                assert_eq!(
+                    outcome_of(&operation, &reply_step(&draft, 0)),
+                    Some(LedgerOutcome::Failed {
+                        reason: not_permitted().to_string()
+                    })
+                );
+                let before = io.calls().len();
+
+                assert_eq!(svc.run_github_operation(&operation, None), Ok(()));
+
+                let after = paused(&svc);
+                assert_eq!(
+                    after.last_error,
+                    Some(format!(
+                        "the step failed and is not retried under this credential: {}",
+                        not_permitted()
+                    ))
+                );
+                assert_eq!(after.ledger, operation.ledger);
+                assert_eq!(io.calls()[before..], [PENDING]);
+            }
+
+            // ------------------------------------------ the owned pending review
+
+            /// A run whose recorded review is no longer pending, and whose
+            /// submit was attempted, lets the review's own state decide: a
+            /// review submitted as the frozen decision finishes the operation.
+            #[test]
+            fn a_run_finding_its_attempted_review_gone_reads_its_state() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                // The submit lands, its answer is lost, and so is the state
+                // read after it.
+                let io = answering(&svc, STATE, 1, Answer::Lost);
+                io.world.loss(SUBMIT, Loss::Reply);
+                seeded_comment_draft(&svc);
+                submit_current(&svc).unwrap();
+                let operation = paused(&svc);
+                assert_eq!(
+                    outcome_of(&operation, &LedgerStep::Decision),
+                    Some(LedgerOutcome::Uncertain)
+                );
+                let before = io.calls().len();
+
+                assert_eq!(svc.run_github_operation(&operation, None), Ok(()));
+
+                let finished = last_operation(&svc);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                assert_eq!(
+                    finished
+                        .receipt
+                        .as_ref()
+                        .and_then(|receipt| receipt.review_id.clone()),
+                    Some("RV_1".to_string())
+                );
+                assert_eq!(io.calls()[before..], [PENDING, STATE]);
+            }
+
+            /// Resume's first pass over a recorded review is refused: the run
+            /// stops there, paused with the refusal, and sends nothing else.
+            #[test]
+            fn a_refused_pass_over_the_recorded_review_stops_the_resume() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = answering(&svc, PENDING, 4, FORBIDDEN);
+                paused_with_an_empty_review(&svc, &io);
+                let before = io.calls().len();
+
+                assert_eq!(svc.resume_review_operation(&reference()), Ok(()));
+
+                let after = paused(&svc);
+                assert_eq!(after.last_error.as_deref(), Some(not_permitted()));
+                assert_eq!(after.pending_review_id.as_deref(), Some("RV_1"));
+                assert_eq!(io.calls()[before..], [PENDING]);
+            }
+
+            /// A create whose answer was lost, and whose reconciling pass
+            /// failed too, leaves no review recorded; Resume's first pass
+            /// then adopts the marked review the create left, and never
+            /// creates a second.
+            #[test]
+            fn resume_adopts_the_marked_review_a_lost_create_left() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = answering(&svc, PENDING, 2, FORBIDDEN);
+                io.world.loss(CREATE, Loss::Reply);
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(stopped.pending_review_id, None);
+                assert_eq!(stopped.last_error.as_deref(), Some(not_permitted()));
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING]);
+
+                assert_eq!(svc.resume_review_operation(&reference()), Ok(()));
+
+                let finished = last_operation(&svc);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                assert_eq!(finished.pending_review_id.as_deref(), Some("RV_1"));
+                assert_eq!(count(&io.calls(), CREATE), 1, "adopted, not created again");
+                assert!(io.world.submitted("RV_1").is_some());
+            }
+
+            /// A create the provider rate-limits, refuses or calls stale
+            /// pauses the run with that sentence, no review recorded and no
+            /// second attempt.
+            #[test]
+            fn a_create_the_provider_turns_down_pauses_with_its_reason() {
+                for (answer, reason) in [
+                    (
+                        RATE_LIMITED,
+                        "the provider rate-limited the pending review's creation; the deadline holds until it passes",
+                    ),
+                    (FORBIDDEN, not_permitted()),
+                    (
+                        UNPROCESSABLE,
+                        "GitHub does not accept the frozen head commit for a new pending review",
+                    ),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = answering(&svc, CREATE, 1, answer);
+                    seeded_comment_draft(&svc);
+
+                    submit_current(&svc).unwrap();
+
+                    let stopped = paused(&svc);
+                    assert_eq!(stopped.last_error.as_deref(), Some(reason));
+                    assert_eq!(stopped.pending_review_id, None);
+                    assert!(stopped.ledger.is_empty());
+                    assert_eq!(io.calls(), [PENDING, CREATE], "{reason}");
+                }
+            }
+
+            /// A create whose clearance refuses is never sent, and the run
+            /// pauses with the gate's own sentence.
+            #[test]
+            fn a_create_refused_by_its_clearance_is_not_sent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = refusing_after(&svc, PENDING, 1);
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(stopped.last_error, Some(credential_changed()));
+                assert_eq!(stopped.pending_review_id, None);
+                assert_eq!(io.calls(), [PENDING]);
+                assert!(io.world.reviews().is_empty());
+            }
+
+            /// A create lost without effect is retried exactly once, after a
+            /// whole pass proved no marked review exists; the retry's review
+            /// is recorded and the run goes on.
+            #[test]
+            fn a_create_proven_absent_is_retried_once() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = answering(&svc, CREATE, 1, Answer::Lost);
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let finished = last_operation(&svc);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                assert_eq!(finished.pending_review_id.as_deref(), Some("RV_1"));
+                assert_eq!(io.calls()[..4], [PENDING, CREATE, PENDING, CREATE]);
+                assert_eq!(count(&io.calls(), CREATE), 2);
+            }
+
+            /// A create lost twice is not attempted a third time: the run
+            /// pauses, unable to prove the creation either way.
+            #[test]
+            fn a_create_lost_twice_pauses_unproven() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = stage(&svc, |_, name, nth| {
+                    // A run that never stops retrying fails here, not by
+                    // running for ever.
+                    assert!(name != CREATE || nth <= 2, "a third create was sent");
+                    (name == CREATE).then(|| Answer::Lost.staged()).flatten()
+                });
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("the pending review's creation could not be proven either way")
+                );
+                assert_eq!(stopped.pending_review_id, None);
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING, CREATE]);
+            }
+
+            // ------------------------------------------------- the whole pass
+
+            /// A pass asked for an operation the journal does not hold reads
+            /// nothing and reports no operation.
+            #[test]
+            fn a_pass_for_an_unknown_operation_reads_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                seeded_comment_draft(&svc);
+                let operation = accepted(&svc);
+
+                let look = with_sender(&svc, &operation, |sender| {
+                    svc.github_look("no-such-operation", sender, NODE)
+                });
+
+                assert!(matches!(look, Err(DraftMutationRefusal::NoOperation)));
+                assert!(io.calls().is_empty());
+            }
+
+            /// A pass whose comment connections did not end within its page
+            /// budget proves nothing: the run pauses before the write the
+            /// pass stood in front of.
+            #[test]
+            fn a_pass_that_reached_its_bound_pauses_before_the_write() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                io.world.github.lock().unwrap().truncate_after = Some(CREATE.to_string());
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("the pending-review read reached its ten-page bound and proved nothing")
+                );
+                assert!(stopped.ledger.is_empty());
+                assert_eq!(count(&io.calls(), ADD_REPLY), 0);
+            }
+
+            /// An unrelated pending review appearing beside the owned one
+            /// pauses the run with the sentence naming both, before any
+            /// content write.
+            #[test]
+            fn an_unrelated_review_beside_the_owned_one_pauses_the_run() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = stage(&svc, |world, name, _| {
+                    if name == CREATE {
+                        world.github.lock().unwrap().reviews.push(ScriptReview {
+                            id: "RV_other".to_string(),
+                            author: Some("U_viewer".to_string()),
+                            body: "a review started on github.com".to_string(),
+                            comments: Vec::new(),
+                        });
+                    }
+                    None
+                });
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("the pending review carries foreign content beside unrelated pending reviews; handle it on GitHub")
+                );
+                assert!(stopped.ledger.is_empty());
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING]);
+            }
+
+            /// A pass the provider rate-limits, calls stale or never answers
+            /// pauses the run with that sentence, before the write it stood
+            /// in front of.
+            #[test]
+            fn a_pass_the_provider_turns_down_pauses_with_its_reason() {
+                for (answer, reason) in [
+                    (
+                        RATE_LIMITED,
+                        "the provider rate-limited the pending-review read; the deadline holds until it passes",
+                    ),
+                    (
+                        UNPROCESSABLE,
+                        "the pull request's provider state is no longer current",
+                    ),
+                    (Answer::Lost, "the pending-review read proved nothing"),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = answering(&svc, PENDING, 2, answer);
+                    seeded_comment_draft(&svc);
+
+                    submit_current(&svc).unwrap();
+
+                    let stopped = paused(&svc);
+                    assert_eq!(stopped.last_error.as_deref(), Some(reason));
+                    assert_eq!(stopped.pending_review_id.as_deref(), Some("RV_1"));
+                    assert!(stopped.ledger.is_empty());
+                    assert_eq!(io.calls(), [PENDING, CREATE, PENDING], "{reason}");
+                }
+            }
+
+            /// A pass whose clearance refuses is never sent, and the run
+            /// pauses with the gate's own sentence.
+            #[test]
+            fn a_pass_refused_by_its_clearance_pauses_with_the_gates_reason() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = refusing_after(&svc, CREATE, 1);
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(stopped.last_error, Some(credential_changed()));
+                assert!(stopped.ledger.is_empty());
+                assert_eq!(io.calls(), [PENDING, CREATE]);
+            }
+
+            /// A pass that read its reviews is no reason to stop; handed one
+            /// all the same, the stop words it as an answer it could not
+            /// trust rather than as any refusal.
+            #[test]
+            fn stopping_over_a_read_pass_says_it_could_not_be_trusted() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                unstaged(&svc);
+                seeded_comment_draft(&svc);
+                let operation = accepted(&svc);
+
+                assert_eq!(
+                    svc.stop_github_read(
+                        &operation,
+                        gh::PendingPass::Read {
+                            reviews: Vec::new(),
+                            complete: true,
+                        },
+                    ),
+                    Ok(())
+                );
+
+                assert_eq!(
+                    paused(&svc).last_error.as_deref(),
+                    Some("the pending-review read answered no reviews it could trust")
+                );
+            }
+
+            // ------------------------------------------------- the item write
+
+            /// A step that carries no content has no item write: nothing is
+            /// read or sent, and the run goes on.
+            #[test]
+            fn a_step_without_content_writes_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                seeded_comment_draft(&svc);
+                let operation = accepted(&svc);
+
+                let went_on = with_sender(&svc, &operation, |sender| {
+                    svc.write_github_item(&operation, sender, "RV_1", NODE, &LedgerStep::Summary)
+                });
+
+                assert_eq!(went_on, Ok(true));
+                assert!(io.calls().is_empty());
+                assert_eq!(last_operation(&svc), operation);
+            }
+
+            /// A step naming an item the frozen draft does not hold fails
+            /// before any request.
+            #[test]
+            fn a_step_naming_no_frozen_item_fails_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                seeded_comment_draft(&svc);
+                let operation = accepted(&svc);
+                let ghost = LedgerStep::Reply {
+                    item: "no-such-item".to_string(),
+                };
+
+                let went_on = with_sender(&svc, &operation, |sender| {
+                    svc.write_github_item(&operation, sender, "RV_1", NODE, &ghost)
+                });
+
+                assert_eq!(went_on, Ok(false));
+                let stopped = paused(&svc);
+                assert_eq!(
+                    outcome_of(&stopped, &ghost),
+                    Some(LedgerOutcome::Failed {
+                        reason: "the frozen step names no item of the frozen draft".to_string()
+                    })
+                );
+                assert!(io.calls().is_empty());
+            }
+
+            /// An item whose marker the review already carries twice is not
+            /// written again: the pass before the write pauses the run.
+            #[test]
+            fn an_item_whose_marker_is_already_duplicated_is_not_written() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                let (operation, step) = paused_with_a_confirmed_reply(&svc, &io);
+                let LedgerStep::Reply { item } = &step else {
+                    panic!("the seeded draft's item is a reply");
+                };
+                let marker = gh::item_marker(&operation.id, item);
+                io.world.github.lock().unwrap().reviews[0].comments[0].body =
+                    format!("{marker}{marker}Agreed.");
+                let before = io.calls().len();
+
+                let went_on = with_sender(&svc, &operation, |sender| {
+                    svc.write_github_item(&operation, sender, "RV_1", NODE, &step)
+                });
+
+                assert_eq!(went_on, Ok(false));
+                assert_eq!(
+                    paused(&svc).last_error.as_deref(),
+                    Some("the item's marker is already in the review in a form nothing may repeat")
+                );
+                assert_eq!(io.calls()[before..], [PENDING]);
+            }
+
+            /// A review deleted elsewhere before an item's write pauses the
+            /// run in front of that write.
+            #[test]
+            fn a_review_gone_before_an_item_write_pauses_unwritten() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                io.world.github.lock().unwrap().delete_after = Some(CREATE.to_string());
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(stopped.last_error.as_deref(), Some(GONE));
+                assert!(stopped.ledger.is_empty());
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING]);
+            }
+
+            /// An inline comment is written as a review thread on its frozen
+            /// path, side and line, carrying its provisional body, and the
+            /// thread's first comment confirms it.
+            #[test]
+            fn an_inline_comment_is_written_as_a_thread_on_its_frozen_line() {
+                let files = vec![DiffFile {
+                    old_path: None,
+                    new_path: Some("src/added.rs".to_string()),
+                    old_mode: None,
+                    new_mode: None,
+                    status: FileStatus::Added,
+                    additions: None,
+                    deletions: None,
+                    content: DiffContent::Hunks {
+                        hunks: vec![Hunk {
+                            old_start: 1,
+                            old_lines: 1,
+                            new_start: 1,
+                            new_lines: 1,
+                            section: None,
+                            lines: vec![Line {
+                                kind: LineKind::Added,
+                                old_no: None,
+                                new_no: Some(9),
+                                text: "the line".to_string(),
+                                no_newline: false,
+                            }],
+                        }],
+                    },
+                }];
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), files, Vec::new(), false);
+                let io = unstaged(&svc);
+                svc.create_review_draft(&reference()).unwrap();
+                let draft = svc
+                    .edit_review_draft(
+                        &reference(),
+                        1,
+                        ReviewDecision::Comment,
+                        None,
+                        vec![inline_input(
+                            "On the line.",
+                            "src/added.rs",
+                            DiffSide::New,
+                            9,
+                        )],
+                    )
+                    .unwrap();
+                let item = item_ids(&draft)[0].clone();
+
+                submit_current(&svc).unwrap();
+
+                let finished = last_operation(&svc);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                assert_eq!(
+                    outcome_of(&finished, &LedgerStep::InlineComment { item: item.clone() }),
+                    Some(LedgerOutcome::Confirmed {
+                        provider_id: Some("C_1".to_string())
+                    })
+                );
+                assert_eq!(count(&io.calls(), ADD_REPLY), 0);
+                let marker = gh::item_marker(&finished.id, &item);
+                assert_eq!(
+                    io.variables(ADD_THREAD),
+                    json!({ "input": {
+                        "pullRequestReviewId": "RV_1",
+                        "path": "src/added.rs",
+                        "line": 9,
+                        "side": "RIGHT",
+                        "body": gh::provisional_body(&marker, "On the line."),
+                    } })
+                );
+            }
+
+            /// A frozen item that is unplaced has no line or thread a write
+            /// could name: its step fails, and nothing is sent for it.
+            #[test]
+            fn an_unplaced_frozen_item_fails_its_step_unwritten() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                let draft = seeded_comment_draft(&svc);
+                let step = reply_step(&draft, 0);
+                let mut operation = accepted(&svc);
+                let review_id = with_sender(&svc, &operation, |sender| {
+                    svc.ensure_github_review(&operation, sender, NODE)
+                });
+                assert_eq!(review_id, Ok(Some("RV_1".to_string())));
+                let DraftItem::PlacedReply { id, body, target } =
+                    operation.frozen_draft.items[0].clone()
+                else {
+                    panic!("the seeded draft's item is a placed reply");
+                };
+                operation.frozen_draft.items[0] = DraftItem::UnplacedReply { id, body, target };
+
+                let went_on = with_sender(&svc, &operation, |sender| {
+                    svc.write_github_item(&operation, sender, "RV_1", NODE, &step)
+                });
+
+                assert_eq!(went_on, Ok(false));
+                assert_eq!(
+                    outcome_of(&paused(&svc), &step),
+                    Some(LedgerOutcome::Failed {
+                        reason: "a frozen step names an unplaced item, which no write may invent"
+                            .to_string()
+                    })
+                );
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING]);
+            }
+
+            /// The pass after a confirmed write finds the review gone, or is
+            /// itself refused: the write stays confirmed and the run pauses
+            /// before the cleanup.
+            #[test]
+            fn a_confirmed_write_whose_following_pass_fails_pauses_the_run() {
+                for (deleted, reason) in [(true, GONE), (false, not_permitted())] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = if deleted {
+                        let io = unstaged(&svc);
+                        io.world.github.lock().unwrap().delete_after = Some(ADD_REPLY.to_string());
+                        io
+                    } else {
+                        answering(&svc, PENDING, 3, FORBIDDEN)
+                    };
+                    let draft = seeded_comment_draft(&svc);
+
+                    submit_current(&svc).unwrap();
+
+                    let stopped = paused(&svc);
+                    assert_eq!(stopped.last_error.as_deref(), Some(reason));
+                    assert_eq!(
+                        outcome_of(&stopped, &reply_step(&draft, 0)),
+                        Some(LedgerOutcome::Confirmed {
+                            provider_id: Some("C_1".to_string())
+                        })
+                    );
+                    assert_eq!(
+                        io.calls(),
+                        [PENDING, CREATE, PENDING, ADD_REPLY, PENDING],
+                        "{reason}"
+                    );
+                }
+            }
+
+            /// A rate-limited item write may or may not have landed: its
+            /// step stays uncertain and no read is sent across the deadline.
+            #[test]
+            fn a_rate_limited_item_write_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = answering(&svc, ADD_REPLY, 1, RATE_LIMITED);
+                let draft = seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("the provider rate-limited the item write; a read must decide it before any resume")
+                );
+                assert_eq!(
+                    outcome_of(&stopped, &reply_step(&draft, 0)),
+                    Some(LedgerOutcome::Uncertain)
+                );
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING, ADD_REPLY]);
+            }
+
+            /// An item write GitHub calls unprocessable fails its step for
+            /// good: a stale anchor is never tried against another line.
+            #[test]
+            fn an_unprocessable_item_write_fails_its_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = answering(&svc, ADD_REPLY, 1, UNPROCESSABLE);
+                let draft = seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let reason = "GitHub refused the item's anchor as unprocessable; a stale anchor is never retried against another line";
+                let stopped = paused(&svc);
+                assert_eq!(stopped.last_error.as_deref(), Some(reason));
+                assert_eq!(
+                    outcome_of(&stopped, &reply_step(&draft, 0)),
+                    Some(LedgerOutcome::Failed {
+                        reason: reason.to_string()
+                    })
+                );
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING, ADD_REPLY]);
+            }
+
+            /// An item write whose clearance refuses was never sent: its
+            /// attempting marker is removed, and the pause carries the gate's
+            /// sentence.
+            #[test]
+            fn an_item_write_refused_by_its_clearance_is_proven_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = refusing_after(&svc, PENDING, 2);
+                let draft = seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(stopped.last_error, Some(credential_changed()));
+                assert_eq!(outcome_of(&stopped, &reply_step(&draft, 0)), None);
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING]);
+            }
+
+            /// An item write's lost answer cannot be reconciled without a
+            /// recorded review: the step stays uncertain, and nothing is read.
+            #[test]
+            fn a_lost_item_answer_without_a_recorded_review_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                let draft = seeded_comment_draft(&svc);
+                let step = reply_step(&draft, 0);
+                let operation = accepted(&svc);
+                assert_eq!(operation.pending_review_id, None);
+
+                let reconciled = with_sender(&svc, &operation, |sender| {
+                    svc.reconcile_github_item(&operation, &step, "marker", sender, NODE)
+                });
+
+                assert_eq!(reconciled, Ok(()));
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("the item write's answer was lost and no pending review is recorded")
+                );
+                assert_eq!(outcome_of(&stopped, &step), Some(LedgerOutcome::Uncertain));
+                assert!(io.calls().is_empty());
+            }
+
+            /// An item write's lost answer whose reconciliation read is
+            /// refused stays uncertain, whether or not the write landed.
+            #[test]
+            fn a_lost_item_answer_with_a_refused_reconciliation_read_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = answering(&svc, PENDING, 3, FORBIDDEN);
+                io.world.loss(ADD_REPLY, Loss::Reply);
+                let draft = seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("the item write's answer was lost and the reconciliation read proved nothing")
+                );
+                assert_eq!(
+                    outcome_of(&stopped, &reply_step(&draft, 0)),
+                    Some(LedgerOutcome::Uncertain)
+                );
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING, ADD_REPLY, PENDING]);
+            }
+
+            // ---------------------------------------------------- the submit
+
+            /// The review is gone at the submit's first pass, with no submit
+            /// attempted: the decision is left untouched, and neither a
+            /// cleanup nor a state read is sent.
+            #[test]
+            fn a_review_gone_at_the_submits_first_pass_leaves_the_decision_untouched() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = stage(&svc, |world, name, nth| {
+                    if name == PENDING && nth == 4 {
+                        world.github.lock().unwrap().reviews.clear();
+                    }
+                    None
+                });
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(stopped.last_error.as_deref(), Some(GONE));
+                assert_eq!(outcome_of(&stopped, &LedgerStep::Decision), None);
+                assert_eq!(
+                    io.calls(),
+                    [PENDING, CREATE, PENDING, ADD_REPLY, PENDING, PENDING]
+                );
+            }
+
+            /// Either pass in front of the submit being refused stops the
+            /// run there: before the cleanup, or after it and before the
+            /// submit.
+            #[test]
+            fn a_refused_pass_in_front_of_the_submit_stops_the_run() {
+                for (nth, cleanups) in [(4, 0), (5, 1)] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = answering(&svc, PENDING, nth, FORBIDDEN);
+                    seeded_comment_draft(&svc);
+
+                    submit_current(&svc).unwrap();
+
+                    let stopped = paused(&svc);
+                    assert_eq!(stopped.last_error.as_deref(), Some(not_permitted()));
+                    assert_eq!(outcome_of(&stopped, &LedgerStep::Decision), None);
+                    assert_eq!(count(&io.calls(), PENDING), nth);
+                    assert_eq!(count(&io.calls(), CLEANUP), cleanups);
+                    assert_eq!(count(&io.calls(), SUBMIT), 0);
+                }
+            }
+
+            /// A journal that loses the operation right before its submit
+            /// ends the run with no operation, and the submit is not sent.
+            #[test]
+            fn an_operation_removed_before_its_submit_is_not_submitted() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = {
+                    let store = svc.action_store.clone();
+                    stage(&svc, move |_, name, nth| {
+                        if name == PENDING && nth == 5 {
+                            store
+                                .transact(|documents| {
+                                    documents.operations.clear();
+                                    ((), true)
+                                })
+                                .unwrap();
+                        }
+                        None
+                    })
+                };
+                seeded_comment_draft(&svc);
+
+                assert_eq!(submit_current(&svc), Err(DraftMutationRefusal::NoOperation));
+                assert_eq!(count(&io.calls(), SUBMIT), 0);
+                assert_eq!(io.world.reviews().len(), 1, "the review is still pending");
+            }
+
+            /// A run paused because its submit did not land, the review
+            /// still pending with its comment already clean.
+            fn paused_with_an_unlanded_submit(
+                svc: &AppService,
+            ) -> (Arc<StagedIo>, ActionOperation) {
+                let io = answering(svc, SUBMIT, 1, submit_answer("PENDING"));
+                seeded_comment_draft(svc);
+                submit_current(svc).unwrap();
+                let operation = paused(svc);
+                assert_eq!(outcome_of(&operation, &LedgerStep::Decision), None);
+                (io, operation)
+            }
+
+            /// Journals the decision's outcome as some earlier submit left it.
+            fn journal_decision(
+                svc: &AppService,
+                operation: &ActionOperation,
+                outcome: LedgerOutcome,
+            ) {
+                svc.action_store
+                    .journal_outcome(
+                        &operation.id,
+                        &LedgerStep::Decision,
+                        outcome,
+                        OperationPhase::Paused,
+                        None,
+                    )
+                    .unwrap();
+            }
+
+            /// The submit step run over the recorded review, directly.
+            fn submit_step(
+                svc: &AppService,
+                operation: &ActionOperation,
+            ) -> Result<(), DraftMutationRefusal> {
+                with_sender(svc, operation, |sender| {
+                    svc.submit_github_operation(operation, sender, "RV_1", NODE)
+                })
+            }
+
+            /// A submit step that finds its decision already confirmed
+            /// finishes from the journal, and submits nothing.
+            #[test]
+            fn a_submit_step_over_a_confirmed_decision_finishes_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let (io, operation) = paused_with_an_unlanded_submit(&svc);
+                journal_decision(
+                    &svc,
+                    &operation,
+                    LedgerOutcome::Confirmed {
+                        provider_id: Some("RV_1".to_string()),
+                    },
+                );
+                let before = io.calls().len();
+
+                assert_eq!(submit_step(&svc, &operation), Ok(()));
+
+                let finished = last_operation(&svc);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                assert_eq!(
+                    finished
+                        .receipt
+                        .as_ref()
+                        .and_then(|receipt| receipt.review_id.clone()),
+                    Some("RV_1".to_string())
+                );
+                assert_eq!(io.calls()[before..], [PENDING, PENDING]);
+            }
+
+            /// A submit step that finds its decision uncertain submits
+            /// nothing: the review's own state decides, and a review still
+            /// pending proves the earlier submit absent.
+            #[test]
+            fn a_submit_step_over_an_uncertain_decision_reads_the_state() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let (io, operation) = paused_with_an_unlanded_submit(&svc);
+                journal_decision(&svc, &operation, LedgerOutcome::Uncertain);
+                let before = io.calls().len();
+
+                assert_eq!(submit_step(&svc, &operation), Ok(()));
+
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("the submission was proven absent; Resume may submit it again")
+                );
+                assert_eq!(outcome_of(&stopped, &LedgerStep::Decision), None);
+                assert_eq!(io.calls()[before..], [PENDING, PENDING, STATE]);
+            }
+
+            /// A submit step that finds its decision failed pauses naming
+            /// the failure, and neither submits nor reads the state.
+            #[test]
+            fn a_submit_step_over_a_failed_decision_is_not_retried() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let (io, operation) = paused_with_an_unlanded_submit(&svc);
+                journal_decision(
+                    &svc,
+                    &operation,
+                    LedgerOutcome::Failed {
+                        reason: "it was dismissed".to_string(),
+                    },
+                );
+                let before = io.calls().len();
+
+                assert_eq!(submit_step(&svc, &operation), Ok(()));
+
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("the decision failed and is not retried: it was dismissed")
+                );
+                assert_eq!(
+                    outcome_of(&stopped, &LedgerStep::Decision),
+                    Some(LedgerOutcome::Failed {
+                        reason: "it was dismissed".to_string()
+                    })
+                );
+                assert_eq!(io.calls()[before..], [PENDING, PENDING]);
+            }
+
+            /// A submit step that finds the review gone after a submit was
+            /// attempted lets the review's state decide: submitted as the
+            /// frozen decision, it finishes the operation.
+            #[test]
+            fn a_submit_step_finding_its_attempted_review_gone_reads_its_state() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let (io, operation) = paused_with_an_unlanded_submit(&svc);
+                journal_decision(&svc, &operation, LedgerOutcome::Uncertain);
+                {
+                    let mut world = io.world.github.lock().unwrap();
+                    world.reviews.clear();
+                    world.submitted.insert(
+                        "RV_1".to_string(),
+                        ("COMMENTED".to_string(), "The summary.".to_string()),
+                    );
+                }
+                let before = io.calls().len();
+
+                assert_eq!(submit_step(&svc, &operation), Ok(()));
+
+                assert_eq!(last_operation(&svc).phase, OperationPhase::Submitted);
+                assert_eq!(io.calls()[before..], [PENDING, STATE]);
+            }
+
+            /// A submit that did not land is proven absent by its own answer;
+            /// Resume submits it again, without cleaning the already clean
+            /// comment a second time.
+            #[test]
+            fn resume_submits_again_after_a_submit_that_did_not_land() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let (io, operation) = paused_with_an_unlanded_submit(&svc);
+                assert_eq!(
+                    operation.last_error.as_deref(),
+                    Some("the submission did not land; Resume may submit it again")
+                );
+
+                assert_eq!(svc.resume_review_operation(&reference()), Ok(()));
+
+                assert_eq!(last_operation(&svc).phase, OperationPhase::Submitted);
+                assert_eq!(count(&io.calls(), CLEANUP), 1);
+                assert_eq!(count(&io.calls(), SUBMIT), 2);
+                assert_eq!(
+                    io.world.submitted("RV_1"),
+                    Some(("COMMENTED".to_string(), "The summary.".to_string()))
+                );
+            }
+
+            /// What each answer to the submit leaves of the decision: failed
+            /// for good, uncertain until a read decides, each with its own
+            /// sentence — and never a second submit.
+            #[test]
+            fn a_submit_the_provider_turns_down_settles_the_decision_by_its_answer() {
+                let failed = |reason: &str| {
+                    Some(LedgerOutcome::Failed {
+                        reason: reason.to_string(),
+                    })
+                };
+                let uncertain = Some(LedgerOutcome::Uncertain);
+                for (answer, reason, outcome) in [
+                    (
+                        submit_answer("DISMISSED"),
+                        "the pending review was dismissed by another client",
+                        failed("the pending review was dismissed by another client"),
+                    ),
+                    (
+                        submit_answer("SOMETHING_NEW"),
+                        "the submission's answer named no state this build trusts",
+                        uncertain.clone(),
+                    ),
+                    (
+                        RATE_LIMITED,
+                        "the provider rate-limited the submission; a read must decide it before any resume",
+                        uncertain.clone(),
+                    ),
+                    (FORBIDDEN, not_permitted(), failed(not_permitted())),
+                    (
+                        UNPROCESSABLE,
+                        "GitHub refused the submission as stale",
+                        failed("GitHub refused the submission as stale"),
+                    ),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = answering(&svc, SUBMIT, 1, answer);
+                    seeded_comment_draft(&svc);
+
+                    submit_current(&svc).unwrap();
+
+                    let stopped = paused(&svc);
+                    assert_eq!(stopped.last_error.as_deref(), Some(reason));
+                    assert_eq!(outcome_of(&stopped, &LedgerStep::Decision), outcome);
+                    assert_eq!(io.calls().last().map(String::as_str), Some(SUBMIT));
+                    assert_eq!(count(&io.calls(), SUBMIT), 1);
+                }
+            }
+
+            /// A submit whose clearance refuses was never sent: its
+            /// attempting marker is removed and the review stays pending.
+            #[test]
+            fn a_submit_refused_by_its_clearance_is_proven_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = refusing_after(&svc, PENDING, 5);
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(stopped.last_error, Some(credential_changed()));
+                assert_eq!(outcome_of(&stopped, &LedgerStep::Decision), None);
+                assert_eq!(count(&io.calls(), SUBMIT), 0);
+                assert_eq!(io.world.reviews().len(), 1);
+            }
+
+            // ----------------------------------------------- the marker cleanup
+
+            /// The run from its decision step, directly: the content steps
+            /// before it are skipped, whatever the ledger holds for them.
+            fn run_from_the_decision(svc: &AppService, operation: &ActionOperation) {
+                assert_eq!(
+                    svc.run_github_operation(operation, Some(&LedgerStep::Decision)),
+                    Ok(())
+                );
+            }
+
+            /// A submit step reached while a content step has no ledger
+            /// entry stops before any cleanup or submit.
+            #[test]
+            fn a_content_step_without_a_ledger_entry_stops_the_submit() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                seeded_comment_draft(&svc);
+                let operation = accepted(&svc);
+
+                run_from_the_decision(&svc, &operation);
+
+                let stopped = paused(&svc);
+                assert_eq!(
+                    stopped.last_error.as_deref(),
+                    Some("a content step has no ledger entry before submission")
+                );
+                assert!(stopped.ledger.is_empty());
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING]);
+            }
+
+            /// A submit step reached while a content step is confirmed
+            /// without a provider id, or not confirmed at all, stops before
+            /// any cleanup or submit.
+            #[test]
+            fn a_content_step_without_a_confirmed_comment_id_stops_the_submit() {
+                for outcome in [
+                    LedgerOutcome::Confirmed { provider_id: None },
+                    LedgerOutcome::Uncertain,
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = unstaged(&svc);
+                    let draft = seeded_comment_draft(&svc);
+                    let operation = accepted(&svc);
+                    svc.action_store
+                        .journal_outcome(
+                            &operation.id,
+                            &reply_step(&draft, 0),
+                            outcome.clone(),
+                            OperationPhase::Running,
+                            None,
+                        )
+                        .unwrap();
+
+                    run_from_the_decision(&svc, &operation);
+
+                    let stopped = paused(&svc);
+                    assert_eq!(
+                        stopped.last_error.as_deref(),
+                        Some("a content step has no confirmed provider id before submission")
+                    );
+                    assert_eq!(outcome_of(&stopped, &reply_step(&draft, 0)), Some(outcome));
+                    assert_eq!(io.calls(), [PENDING, CREATE, PENDING]);
+                }
+            }
+
+            /// A submit step whose confirmed comment the owned review does
+            /// not list stops before any cleanup or submit.
+            #[test]
+            fn a_confirmed_comment_missing_from_the_review_stops_the_submit() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                let draft = seeded_comment_draft(&svc);
+                let operation = accepted(&svc);
+                svc.action_store
+                    .journal_outcome(
+                        &operation.id,
+                        &reply_step(&draft, 0),
+                        LedgerOutcome::Confirmed {
+                            provider_id: Some("C_elsewhere".to_string()),
+                        },
+                        OperationPhase::Running,
+                        None,
+                    )
+                    .unwrap();
+
+                run_from_the_decision(&svc, &operation);
+
+                assert_eq!(
+                    paused(&svc).last_error.as_deref(),
+                    Some("a confirmed comment is missing from the owned pending review")
+                );
+                assert_eq!(io.calls(), [PENDING, CREATE, PENDING]);
+            }
+
+            /// A confirmed comment whose body is neither its frozen prose nor
+            /// its provisional form was edited by another hand: no cleanup
+            /// overwrites it and nothing is submitted.
+            #[test]
+            fn a_confirmed_comment_edited_elsewhere_is_never_overwritten() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                paused_with_a_confirmed_reply(&svc, &io);
+                io.world.github.lock().unwrap().reviews[0].comments[0].body =
+                    "Edited on github.com.".to_string();
+
+                assert_eq!(svc.resume_review_operation(&reference()), Ok(()));
+
+                assert_eq!(
+                    paused(&svc).last_error.as_deref(),
+                    Some("an owned pending comment carries content this operation did not write")
+                );
+                assert_eq!(count(&io.calls(), CLEANUP), 0);
+                assert_eq!(count(&io.calls(), SUBMIT), 0);
+                assert_eq!(
+                    io.world.reviews()[0].comments[0].body,
+                    "Edited on github.com."
+                );
+            }
+
+            /// A cleanup edit the provider rate-limits, refuses or calls
+            /// stale pauses the run with that sentence, before any submit.
+            #[test]
+            fn a_cleanup_the_provider_turns_down_pauses_before_the_submit() {
+                for (answer, reason) in [
+                    (
+                        RATE_LIMITED,
+                        "the provider rate-limited a cleanup edit; the deadline holds until it passes",
+                    ),
+                    (FORBIDDEN, not_permitted()),
+                    (UNPROCESSABLE, "GitHub refused the cleanup edit as stale"),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = answering(&svc, CLEANUP, 1, answer);
+                    let draft = seeded_comment_draft(&svc);
+
+                    submit_current(&svc).unwrap();
+
+                    let stopped = paused(&svc);
+                    assert_eq!(stopped.last_error.as_deref(), Some(reason));
+                    assert_eq!(
+                        outcome_of(&stopped, &reply_step(&draft, 0)),
+                        Some(LedgerOutcome::Confirmed {
+                            provider_id: Some("C_1".to_string())
+                        })
+                    );
+                    assert_eq!(io.calls().last().map(String::as_str), Some(CLEANUP));
+                    assert_eq!(count(&io.calls(), CLEANUP), 1, "{reason}");
+                }
+            }
+
+            /// A cleanup edit whose clearance refuses is never sent, and the
+            /// run pauses with the gate's own sentence.
+            #[test]
+            fn a_cleanup_refused_by_its_clearance_is_not_sent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = refusing_after(&svc, PENDING, 4);
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                assert_eq!(paused(&svc).last_error, Some(credential_changed()));
+                assert_eq!(count(&io.calls(), CLEANUP), 0);
+                assert_eq!(count(&io.calls(), SUBMIT), 0);
+            }
+
+            /// A cleanup edit whose answer is lost, and whose reconciling
+            /// pass is refused too, cannot be reconciled: the run pauses
+            /// saying so and submits nothing.
+            #[test]
+            fn a_lost_cleanup_answer_with_a_refused_pass_is_not_reconciled() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = answering(&svc, PENDING, 5, FORBIDDEN);
+                io.world.loss(CLEANUP, Loss::Reply);
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                assert_eq!(
+                    paused(&svc).last_error.as_deref(),
+                    Some("the cleanup edit's result could not be reconciled")
+                );
+                assert_eq!(io.calls().last().map(String::as_str), Some(PENDING));
+                assert_eq!(count(&io.calls(), SUBMIT), 0);
+            }
+
+            // ------------------------------------------- the review's state read
+
+            /// The state read asked for an operation the journal does not
+            /// hold reads nothing and reports no operation.
+            #[test]
+            fn a_state_read_for_an_unknown_operation_reads_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                seeded_comment_draft(&svc);
+                let mut unknown = accepted(&svc);
+                unknown.id = "no-such-operation".to_string();
+
+                let read = with_sender(&svc, &unknown, |sender| {
+                    svc.reconcile_github_final(&unknown, sender, "RV_1")
+                });
+
+                assert_eq!(read, Err(DraftMutationRefusal::NoOperation));
+                assert!(io.calls().is_empty());
+            }
+
+            /// A lost submit answer is decided only by a state read that
+            /// names the review submitted or pending: every other answer
+            /// leaves the decision uncertain, never failed and never absent,
+            /// with the sentence for what the read came to.
+            #[test]
+            fn a_state_read_that_proves_nothing_leaves_the_decision_uncertain() {
+                for (answer, reason) in [
+                    (
+                        state_answer("DISMISSED"),
+                        "the review's state is not one this build trusts",
+                    ),
+                    (
+                        RATE_LIMITED,
+                        "the provider rate-limited the review's state read",
+                    ),
+                    (
+                        UNPROCESSABLE,
+                        "the review's state read was refused as stale",
+                    ),
+                    (
+                        Answer::Body(json!({ "data": { "node": null } })),
+                        "the operation's review no longer exists on GitHub; nothing was submitted",
+                    ),
+                    (Answer::Lost, "the review's state could not be read"),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = answering(&svc, STATE, 1, answer);
+                    io.world.loss(SUBMIT, Loss::Reply);
+                    seeded_comment_draft(&svc);
+
+                    submit_current(&svc).unwrap();
+
+                    let stopped = paused(&svc);
+                    assert_eq!(stopped.last_error.as_deref(), Some(reason));
+                    assert_eq!(
+                        outcome_of(&stopped, &LedgerStep::Decision),
+                        Some(LedgerOutcome::Uncertain),
+                        "{reason}"
+                    );
+                    assert_eq!(count(&io.calls(), SUBMIT), 1);
+                    assert_eq!(count(&io.calls(), STATE), 1);
+                }
+            }
+
+            /// A state read whose clearance refuses is never sent, and the
+            /// lost submit's decision stays uncertain under the gate's
+            /// sentence.
+            #[test]
+            fn a_state_read_refused_by_its_clearance_leaves_the_decision_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = refusing_after(&svc, SUBMIT, 1);
+                io.world.loss(SUBMIT, Loss::Reply);
+                seeded_comment_draft(&svc);
+
+                submit_current(&svc).unwrap();
+
+                let stopped = paused(&svc);
+                assert_eq!(stopped.last_error, Some(credential_changed()));
+                assert_eq!(
+                    outcome_of(&stopped, &LedgerStep::Decision),
+                    Some(LedgerOutcome::Uncertain)
+                );
+                assert_eq!(count(&io.calls(), STATE), 0);
+            }
+
+            // ------------------------------------- a paused run's reconciliation
+
+            /// A run paused with its reply's write uncertain: the answer was
+            /// lost, and the read after it refused.
+            fn paused_with_an_uncertain_reply(
+                svc: &AppService,
+            ) -> (Arc<StagedIo>, ActionOperation, LedgerStep) {
+                let io = answering(svc, PENDING, 3, FORBIDDEN);
+                io.world.loss(ADD_REPLY, Loss::ReplyWithoutEffect);
+                let draft = seeded_comment_draft(svc);
+                submit_current(svc).unwrap();
+                let operation = paused(svc);
+                let step = reply_step(&draft, 0);
+                assert_eq!(
+                    outcome_of(&operation, &step),
+                    Some(LedgerOutcome::Uncertain)
+                );
+                (io, operation, step)
+            }
+
+            /// Without a trusted node id nothing can be read: the uncertain
+            /// write stays exactly as it was.
+            #[test]
+            fn a_reconciliation_without_a_trusted_node_id_reads_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let (io, operation, _) = paused_with_an_uncertain_reply(&svc);
+                snapshot_goes_stale(&svc);
+                let before = io.calls().len();
+
+                assert_eq!(svc.reconcile_github_operation(&operation), Ok(()));
+
+                assert_eq!(last_operation(&svc), operation);
+                assert_eq!(io.calls().len(), before);
+            }
+
+            /// A reconciliation of an operation the journal no longer holds
+            /// stops without a read.
+            #[test]
+            fn a_reconciliation_of_an_unknown_operation_reads_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let (io, mut operation, _) = paused_with_an_uncertain_reply(&svc);
+                let stored = operation.clone();
+                operation.id = "no-such-operation".to_string();
+                let before = io.calls().len();
+
+                assert_eq!(svc.reconcile_github_operation(&operation), Ok(()));
+
+                assert_eq!(last_operation(&svc), stored);
+                assert_eq!(io.calls().len(), before);
+            }
+
+            /// A step the journal has since dropped — proven absent after
+            /// the caller read the operation — is not read for again.
+            #[test]
+            fn a_reconciliation_skips_a_step_the_journal_no_longer_holds() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let (io, operation, step) = paused_with_an_uncertain_reply(&svc);
+                let settled = svc
+                    .action_store
+                    .journal_absent(&operation.id, &step, None)
+                    .unwrap();
+                let before = io.calls().len();
+
+                assert_eq!(svc.reconcile_github_operation(&operation), Ok(()));
+
+                assert_eq!(last_operation(&svc), settled);
+                assert_eq!(io.calls().len(), before);
+            }
+
+            /// An uncertain summary has no read of its own, and an uncertain
+            /// decision without a recorded review has no review to read:
+            /// both stay uncertain and nothing is sent.
+            #[test]
+            fn an_uncertain_summary_or_reviewless_decision_is_left_alone() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                seeded_comment_draft(&svc);
+                let accepted = accepted(&svc);
+                for step in [LedgerStep::Summary, LedgerStep::Decision] {
+                    svc.action_store
+                        .journal_outcome(
+                            &accepted.id,
+                            &step,
+                            LedgerOutcome::Uncertain,
+                            OperationPhase::Paused,
+                            None,
+                        )
+                        .unwrap();
+                }
+                let operation = paused(&svc);
+                assert_eq!(operation.pending_review_id, None);
+
+                assert_eq!(svc.reconcile_github_operation(&operation), Ok(()));
+
+                assert_eq!(last_operation(&svc), operation);
+                assert!(io.calls().is_empty());
+            }
+
+            // ------------------------------------------------ Abandon's cleanup
+
+            /// Abandon without a trusted node id reads and deletes nothing:
+            /// the receipt names the review that may remain.
+            #[test]
+            fn abandon_without_a_trusted_node_id_leaves_the_review() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                paused_with_an_empty_review(&svc, &io);
+                snapshot_goes_stale(&svc);
+                let before = io.calls().len();
+
+                let (receipt, reason) = abandoned(&svc);
+
+                assert_eq!(receipt, remains());
+                assert_eq!(
+                    reason.as_deref(),
+                    Some("the pull request's trusted identity is no longer current; the pending review may remain on GitHub")
+                );
+                assert_eq!(io.calls().len(), before);
+                assert_eq!(io.world.reviews().len(), 1);
+            }
+
+            /// Abandon's read being rate-limited, refused or cut short at
+            /// its bound deletes nothing: the receipt names the review that
+            /// may remain, with the sentence for why.
+            #[test]
+            fn abandon_whose_read_proves_nothing_leaves_the_review() {
+                let refused = format!(
+                    "{}; the pending review may remain on GitHub",
+                    not_permitted()
+                );
+                for (answer, reason) in [
+                    (
+                        Some(RATE_LIMITED),
+                        "GitHub rate-limited the cleanup read; the pending review may remain",
+                    ),
+                    (Some(FORBIDDEN), refused.as_str()),
+                    (
+                        None,
+                        "the pending-review read reached its bound; it may remain on GitHub",
+                    ),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    // With nothing staged, the read's comment connections
+                    // never end instead.
+                    let truncated = answer.is_none();
+                    let io = match answer {
+                        Some(answer) => answering(&svc, PENDING, 4, answer),
+                        None => unstaged(&svc),
+                    };
+                    paused_with_an_empty_review(&svc, &io);
+                    io.world.github.lock().unwrap().truncate_comments = truncated;
+
+                    let (receipt, last_error) = abandoned(&svc);
+
+                    assert_eq!(receipt, remains());
+                    assert_eq!(last_error.as_deref(), Some(reason));
+                    assert_eq!(count(&io.calls(), DELETE), 0);
+                    assert_eq!(io.world.reviews().len(), 1, "{reason}");
+                }
+            }
+
+            /// Abandon whose commits moved since the freeze may still read,
+            /// but a deletion is a mutation the acting gate no longer
+            /// permits: the owned review is left and named.
+            #[test]
+            fn abandon_under_a_moved_basis_reads_but_does_not_delete() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, context) = service(dir.path());
+                let io = unstaged(&svc);
+                paused_with_an_empty_review(&svc, &io);
+                svc.pull_request_details.invalidate(&reference().key());
+                let generation = svc
+                    .pull_request_details
+                    .generation(PullRequestProvider::Github);
+                assert!(svc.pull_request_details.store(
+                    read_basis(
+                        &reference().key(),
+                        generation,
+                        context.fingerprint(),
+                        "pushed",
+                        "base",
+                        Vec::new(),
+                        vec![thread("PRRT_1", true)],
+                    ),
+                    || true,
+                ));
+                let before = io.calls().len();
+
+                let (receipt, reason) = abandoned(&svc);
+
+                assert_eq!(receipt, remains());
+                assert_eq!(
+                    reason.as_deref(),
+                    Some("current authorisation no longer permits cleanup; the pending review may remain on GitHub")
+                );
+                assert_eq!(io.calls()[before..], [PENDING]);
+                assert_eq!(io.world.reviews().len(), 1);
+            }
+
+            /// A deletion the provider rate-limits, refuses or calls stale
+            /// is not repeated: the receipt names the review that may
+            /// remain, with the sentence for why.
+            #[test]
+            fn abandon_whose_deletion_is_turned_down_leaves_the_review() {
+                let refused = format!(
+                    "{}; the pending review may remain on GitHub",
+                    not_permitted()
+                );
+                for (answer, reason) in [
+                    (
+                        RATE_LIMITED,
+                        "GitHub rate-limited the cleanup; the pending review may remain",
+                    ),
+                    (FORBIDDEN, refused.as_str()),
+                    (
+                        UNPROCESSABLE,
+                        "the cleanup was refused; the pending review may remain on GitHub",
+                    ),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = answering(&svc, DELETE, 1, answer);
+                    paused_with_an_empty_review(&svc, &io);
+
+                    let (receipt, last_error) = abandoned(&svc);
+
+                    assert_eq!(receipt, remains());
+                    assert_eq!(last_error.as_deref(), Some(reason));
+                    assert_eq!(count(&io.calls(), DELETE), 1);
+                    assert_eq!(io.calls().last().map(String::as_str), Some(DELETE));
+                    assert_eq!(io.world.reviews().len(), 1, "{reason}");
+                }
+            }
+
+            /// A deletion whose answer is lost is never repeated: the
+            /// review's own state read decides, calling it deleted only when
+            /// no review exists at its id, and otherwise saying it may remain.
+            #[test]
+            fn abandon_whose_deletion_answer_is_lost_reads_the_reviews_state() {
+                for (loss, receipt, reason, left) in [
+                    (
+                        Loss::Reply,
+                        ReviewReceipt {
+                            review_id: None,
+                            decision: None,
+                            remaining_pending_review: None,
+                        },
+                        None,
+                        0,
+                    ),
+                    (
+                        Loss::ReplyWithoutEffect,
+                        remains(),
+                        Some("the review's state could not be proven; it may remain on GitHub"),
+                        1,
+                    ),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = unstaged(&svc);
+                    paused_with_an_empty_review(&svc, &io);
+                    io.world.loss(DELETE, loss);
+                    let before = io.calls().len();
+
+                    let (abandoned, last_error) = abandoned(&svc);
+
+                    assert_eq!(abandoned, receipt);
+                    assert_eq!(last_error.as_deref(), reason);
+                    assert_eq!(io.calls()[before..], [PENDING, DELETE, STATE]);
+                    assert_eq!(io.world.reviews().len(), left);
+                }
+            }
+
+            /// A review Abandon finds submitted elsewhere is named in the
+            /// receipt with the decision it was submitted as.
+            #[test]
+            fn abandon_names_the_decision_a_review_was_submitted_as_elsewhere() {
+                for (state, decision) in [
+                    ("APPROVED", ReviewDecision::Approve),
+                    ("CHANGES_REQUESTED", ReviewDecision::RequestChanges),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, _) = service(dir.path());
+                    let io = unstaged(&svc);
+                    paused_with_an_empty_review(&svc, &io);
+                    {
+                        let mut world = io.world.github.lock().unwrap();
+                        world.reviews.clear();
+                        world
+                            .submitted
+                            .insert("RV_1".to_string(), (state.to_string(), String::new()));
+                    }
+
+                    let (receipt, _) = abandoned(&svc);
+
+                    assert_eq!(
+                        receipt,
+                        ReviewReceipt {
+                            review_id: Some("RV_1".to_string()),
+                            decision: Some(decision),
+                            remaining_pending_review: None,
+                        }
+                    );
+                    assert_eq!(count(&io.calls(), DELETE), 0);
+                }
+            }
+
+            /// A review that is no longer pending, and whose state read
+            /// names nothing this build trusts, is neither called deleted
+            /// nor published: the receipt says it may remain.
+            #[test]
+            fn abandon_of_a_review_in_an_unknown_state_says_it_may_remain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = service(dir.path());
+                let io = unstaged(&svc);
+                paused_with_an_empty_review(&svc, &io);
+                {
+                    let mut world = io.world.github.lock().unwrap();
+                    world.reviews.clear();
+                    world.submitted.insert(
+                        "RV_1".to_string(),
+                        ("SOMETHING_NEW".to_string(), String::new()),
+                    );
+                }
+
+                let (receipt, reason) = abandoned(&svc);
+
+                assert_eq!(receipt, remains());
+                assert_eq!(
+                    reason.as_deref(),
+                    Some("the review's state could not be proven; it may remain on GitHub")
+                );
+                assert_eq!(count(&io.calls(), DELETE), 0);
+            }
+        }
 
         // ------------------------------------------------- the scripted provider
 
