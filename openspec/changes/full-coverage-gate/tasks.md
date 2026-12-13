@@ -7,25 +7,26 @@
 ## 2. Full mutation sweep
 
 - [x] 2.1 Add `.github/workflows/mutants-full.yml`: nightly and dispatch, eight round-robin shards, fingerprint skip, green-sweep record (`mutation-testing`: *Scheduled full sweep*)
-- [ ] 2.2 Run a first sweep on the branch and collect the survivors and timeouts
+- [x] 2.2 Run a first sweep on the branch and collect the survivors and timeouts
 
 ## 3. Close the coverage gaps
 
-- [ ] 3.1 `crates/openspec-core/src/`: test or excuse every uncovered production line
-- [ ] 3.2 `crates/openspec-app/src/service.rs`: test or excuse every uncovered production line
-- [ ] 3.3 The rest of `crates/openspec-app/src/`: test or excuse every uncovered production line
-- [ ] 3.4 Coverage job green on the Linux runner
+- [x] 3.1 `crates/openspec-core/src/`: test or excuse every uncovered production line
+- [x] 3.2 `crates/openspec-app/src/service.rs`: test or excuse every uncovered production line
+- [x] 3.3 The rest of `crates/openspec-app/src/`: test or excuse every uncovered production line
+- [x] 3.4 Coverage job green on the Linux runner
 
 ## 4. Clear the surviving mutants
 
-- [ ] 4.1 Kill or exclude (with a written reason in `.cargo/mutants.toml`) every survivor and timeout of the first sweep
+- [x] 4.1 Kill or exclude (with a written reason in `.cargo/mutants.toml`) every survivor and timeout of the first sweep
 - [ ] 4.2 Mutation-test the lines this change added or touched
+- [x] 4.4 Build every native debouncer over a watcher that drops path-less events (`crates/openspec-core/src/native_watch.rs`), so the Linux test baseline no longer dies at random
 - [ ] 4.3 Full sweep green on the branch; remove the temporary branch trigger from `mutants-full.yml`
 
 ## 5. Documentation
 
 - [ ] 5.1 `README.md`: command table, testing section, the recorded sweep table (`mutation-testing`: *Local invocation and recorded baseline*)
-- [ ] 5.2 `CLAUDE.md`: command table and conventions
+- [x] 5.2 `CLAUDE.md`: command table and conventions
 
 ## 6. Verification
 
