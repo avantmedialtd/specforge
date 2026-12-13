@@ -95,6 +95,57 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
+  # Line coverage of the two headless crates, held at 100%: every production
+  # line is run by a test, or sits in a `// coverage:off — <reason>` block that
+  # says why none can run it. The rule, and why it is a script rather than a
+  # threshold, is at the top of scripts/coverage-gate.ts.
+  #
+  # Only `openspec-core` and `openspec-app` are built, so this job needs no
+  # Tauri system libraries and no frontend bundle — the same scope, for the
+  # same reasons, as the mutation gate (.cargo/mutants.toml).
+  coverage:
+    name: Coverage (100% of production lines)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          # Instrumented objects live in target/llvm-cov-target/; a dedicated
+          # key keeps them from evicting the other jobs' target/debug/.
+          shared-key: coverage
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: cargo llvm-cov
+        run: cargo llvm-cov -p openspec-core -p openspec-app --lcov --output-path target/coverage.lcov
+
+      - name: Coverage gate
+        run: bun scripts/coverage-gate.ts target/coverage.lcov
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lcov-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/coverage.lcov
+          retention-days: 14
+          if-no-files-found: ignore
+
   frontend:
     name: Frontend (lint + typecheck + build)
     runs-on: ubuntu-latest
