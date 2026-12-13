@@ -3696,11 +3696,13 @@ impl AppService {
         use crate::bitbucket_review as bb;
         use crate::github_review as gh;
 
-        let provisional = match step {
+        // The summary carries no frozen item; a content step carries the
+        // one its id names, found once here for both the body and the write.
+        let (provisional, frozen) = match step {
             review_actions::LedgerStep::Summary => {
                 let body = operation.frozen_draft.summary.clone();
                 let marker = gh::item_marker(&operation.id, "summary");
-                gh::provisional_body(&marker, &body)
+                (gh::provisional_body(&marker, &body), None)
             }
             review_actions::LedgerStep::InlineComment { item }
             | review_actions::LedgerStep::Reply { item } => {
@@ -3714,7 +3716,10 @@ impl AppService {
                     return Ok(false);
                 };
                 let marker = gh::item_marker(&operation.id, &item_id);
-                gh::provisional_body(&marker, item_body(frozen))
+                (
+                    gh::provisional_body(&marker, item_body(frozen)),
+                    Some(frozen),
+                )
             }
             review_actions::LedgerStep::Decision => return Ok(true),
         };
@@ -3727,65 +3732,58 @@ impl AppService {
 
         let reference = &operation.frozen_draft.reference;
         let basis = &operation.frozen_draft.basis;
-        let run = match step {
-            review_actions::LedgerStep::Summary => sender.write_summary(
+        let run = match frozen {
+            None => sender.write_summary(
                 reference,
                 basis,
                 &bb::SummaryVariables { body: provisional },
             ),
-            review_actions::LedgerStep::InlineComment { item }
-            | review_actions::LedgerStep::Reply { item } => {
-                let Some(item) = frozen_item(&operation.frozen_draft, item) else {
+            Some(review_actions::DraftItem::PlacedInline {
+                path,
+                side,
+                line,
+                start_line,
+                ..
+            }) => sender.write_inline(
+                reference,
+                basis,
+                &bb::InlineVariables {
+                    path: path.clone(),
+                    line: *line,
+                    side: *side,
+                    start_line: *start_line,
+                    body: provisional,
+                },
+            ),
+            Some(review_actions::DraftItem::PlacedReply { target, .. }) => {
+                let Ok(target) = target.parse::<u64>() else {
+                    self.fail_step(
+                        operation,
+                        step,
+                        "the frozen reply target is not a BitBucket comment id",
+                    )?;
                     return Ok(false);
                 };
-                match item {
-                    review_actions::DraftItem::PlacedInline {
-                        path,
-                        side,
-                        line,
-                        start_line,
-                        ..
-                    } => sender.write_inline(
-                        reference,
-                        basis,
-                        &bb::InlineVariables {
-                            path: path.clone(),
-                            line: *line,
-                            side: *side,
-                            start_line: *start_line,
-                            body: provisional,
-                        },
-                    ),
-                    review_actions::DraftItem::PlacedReply { target, .. } => {
-                        let Ok(target) = target.parse::<u64>() else {
-                            self.fail_step(
-                                operation,
-                                step,
-                                "the frozen reply target is not a BitBucket comment id",
-                            )?;
-                            return Ok(false);
-                        };
-                        sender.write_reply(
-                            reference,
-                            basis,
-                            &bb::ReplyVariables {
-                                in_reply_to: target,
-                                body: provisional,
-                            },
-                        )
-                    }
-                    review_actions::DraftItem::UnplacedInline { .. }
-                    | review_actions::DraftItem::UnplacedReply { .. } => {
-                        self.fail_step(
-                            operation,
-                            step,
-                            "a frozen step names an unplaced item, which no write may invent",
-                        )?;
-                        return Ok(false);
-                    }
-                }
+                sender.write_reply(
+                    reference,
+                    basis,
+                    &bb::ReplyVariables {
+                        in_reply_to: target,
+                        body: provisional,
+                    },
+                )
             }
-            review_actions::LedgerStep::Decision => return Ok(true),
+            Some(
+                review_actions::DraftItem::UnplacedInline { .. }
+                | review_actions::DraftItem::UnplacedReply { .. },
+            ) => {
+                self.fail_step(
+                    operation,
+                    step,
+                    "a frozen step names an unplaced item, which no write may invent",
+                )?;
+                return Ok(false);
+            }
         };
 
         self.settle_bitbucket_write(operation, step, run)
@@ -4018,8 +4016,10 @@ impl AppService {
                                 gh::Search::Found { comment_id } => MarkerLook::Found(comment_id),
                                 gh::Search::Absent => MarkerLook::Absent,
                                 gh::Search::Ambiguous => MarkerLook::Ambiguous,
+                                // coverage:off — `MarkerSearch::outcome(true)` never answers `Uncertain`: only a connection that has not ended does, and this arm is reached with the last page read. The match must still be exhaustive; the outcome itself is tested in `github_review`.
                                 gh::Search::Uncertain => MarkerLook::Uncertain,
-                            }
+                                // coverage:on
+                            };
                         }
                     }
                 }
@@ -4036,8 +4036,6 @@ impl AppService {
         operation: &crate::review_action_store::ActionOperation,
         sender: &crate::bitbucket_review::BitbucketReviewSender<'_>,
     ) -> Result<(), review_actions::DraftMutationRefusal> {
-        use crate::bitbucket_review as bb;
-
         let step = review_actions::LedgerStep::Decision;
         let decision = operation.frozen_draft.decision;
         let (_, state) = self.review_resolution(&operation.frozen_draft.reference);
@@ -4067,6 +4065,21 @@ impl AppService {
             decision,
             provenance,
         );
+        self.settle_bitbucket_decision(operation, run)
+    }
+
+    /// What one decision attempt leaves in the journal, as
+    /// [`Self::settle_bitbucket_write`] is of a content write: confirmed
+    /// and finished, failed, proven absent for an explicit Resume, or
+    /// uncertain — never repeated here.
+    fn settle_bitbucket_decision(
+        &self,
+        operation: &crate::review_action_store::ActionOperation,
+        run: crate::bitbucket_review::DecisionRun,
+    ) -> Result<(), review_actions::DraftMutationRefusal> {
+        use crate::bitbucket_review as bb;
+
+        let step = review_actions::LedgerStep::Decision;
         match run {
             bb::DecisionRun::AlreadyApplied
             | bb::DecisionRun::Sent
@@ -4232,23 +4245,12 @@ impl AppService {
         }) {
             match provider {
                 PullRequestProvider::Github => {
+                    // A GitHub operation's steps always end in its decision,
+                    // so every step confirmed means the submit itself is: its
+                    // durable outcome finishes the operation under the review
+                    // it submitted, and nothing is read.
                     if let Some(review_id) = current.pending_review_id.clone() {
-                        let reference = current.frozen_draft.reference.clone();
-                        let io = self.review_action_io();
-                        let enabled =
-                            || provider_enabled(&self.settings, PullRequestProvider::Github);
-                        let authority = GithubRequestAuthority {
-                            service: self,
-                            reference: reference.clone(),
-                            stamp: current.stamp.clone(),
-                        };
-                        let sender = crate::github_review::GithubReviewSender::new(
-                            &self.github_limits,
-                            &*io,
-                            &enabled,
-                            &authority,
-                        );
-                        self.reconcile_github_final(&current, &sender, &review_id)?;
+                        self.finish_submission(&current, Some(review_id))?;
                     }
                 }
                 PullRequestProvider::Bitbucket => {
@@ -4343,64 +4345,57 @@ impl AppService {
             if entry.outcome != review_actions::LedgerOutcome::Uncertain {
                 continue;
             }
-            match &step {
-                review_actions::LedgerStep::InlineComment { .. }
-                | review_actions::LedgerStep::Reply { .. }
-                | review_actions::LedgerStep::Summary => {
-                    let Some(marker) = step_marker(&current.id, &step) else {
-                        continue;
-                    };
-                    match self.bitbucket_marker(&sender, &reference, &marker) {
-                        MarkerLook::Found(comment_id) => {
-                            self.confirm_step_paused(
-                                &current,
-                                &step,
-                                Some(comment_id),
-                                "the write was confirmed by a reconciliation read; Resume continues",
-                            )?;
-                        }
-                        MarkerLook::Absent => {
-                            self.step_absent(
-                                &current,
-                                &step,
-                                "the write was proven absent; Resume may attempt it again",
-                            )?;
-                        }
-                        MarkerLook::Ambiguous => {
-                            self.pause_operation(
-                                &current,
-                                "the write's marker was duplicated; nothing may be repeated",
-                            )?;
-                        }
-                        MarkerLook::Uncertain
-                        | MarkerLook::RateLimited
-                        | MarkerLook::Permission(_)
-                        | MarkerLook::Refused(_) => {}
+            // A content step is read by the marker its write carried; the
+            // decision carries none and is read off the participant entry.
+            match step_marker(&current.id, &step) {
+                Some(marker) => match self.bitbucket_marker(&sender, &reference, &marker) {
+                    MarkerLook::Found(comment_id) => {
+                        self.confirm_step_paused(
+                            &current,
+                            &step,
+                            Some(comment_id),
+                            "the write was confirmed by a reconciliation read; Resume continues",
+                        )?;
                     }
-                }
-                review_actions::LedgerStep::Decision => {
-                    match sender.participant_state(&reference, &current.stamp.actor) {
-                        bb::ParticipantRead::State(state)
-                            if state.matches(current.frozen_draft.decision) =>
-                        {
-                            self.confirm_step_paused(
-                                &current,
-                                &step,
-                                None,
-                                "the decision was confirmed by a reconciliation read",
-                            )?;
-                            self.finish_bitbucket_submission(&current)?;
-                        }
-                        bb::ParticipantRead::State(bb::ParticipantState::Absent) => {
-                            self.step_absent(
-                                &current,
-                                &step,
-                                "the decision was proven absent; Resume may attempt it again",
-                            )?;
-                        }
-                        _ => {}
+                    MarkerLook::Absent => {
+                        self.step_absent(
+                            &current,
+                            &step,
+                            "the write was proven absent; Resume may attempt it again",
+                        )?;
                     }
-                }
+                    MarkerLook::Ambiguous => {
+                        self.pause_operation(
+                            &current,
+                            "the write's marker was duplicated; nothing may be repeated",
+                        )?;
+                    }
+                    MarkerLook::Uncertain
+                    | MarkerLook::RateLimited
+                    | MarkerLook::Permission(_)
+                    | MarkerLook::Refused(_) => {}
+                },
+                None => match sender.participant_state(&reference, &current.stamp.actor) {
+                    bb::ParticipantRead::State(state)
+                        if state.matches(current.frozen_draft.decision) =>
+                    {
+                        self.confirm_step_paused(
+                            &current,
+                            &step,
+                            None,
+                            "the decision was confirmed by a reconciliation read",
+                        )?;
+                        self.finish_bitbucket_submission(&current)?;
+                    }
+                    bb::ParticipantRead::State(bb::ParticipantState::Absent) => {
+                        self.step_absent(
+                            &current,
+                            &step,
+                            "the decision was proven absent; Resume may attempt it again",
+                        )?;
+                    }
+                    _ => {}
+                },
             }
         }
         // A content-only operation whose writes all reconciled confirms the
@@ -4467,7 +4462,9 @@ impl AppService {
                 self.pause_operation(&current, review_actions::worded(reason))?;
                 return Err(review_actions::DraftMutationRefusal::Blocked { reason });
             }
+            // coverage:off — `review_operation_run_gate` refuses only as `Blocked`: both of its error paths construct that variant. The arm exists because the refusal type is wider than the gate, and the blocked arm above is tested.
             Err(other) => return Err(other),
+            // coverage:on
         }
         let running = self
             .action_store
@@ -22751,6 +22748,1993 @@ mod tests {
                     Err(PullRequestActionRefusal::Unsupported { .. })
                 ));
                 assert!(io.sent().is_empty());
+            }
+        }
+
+        /// The BitBucket run's failure, ambiguity and deadline arms, and the
+        /// operation lifecycle around it (`pull-request-actions`: *BitBucket
+        /// Submission Is Sequential and Durably Partial*, *Review Operations
+        /// Respect Provider Failure Boundaries*): what each answer the run
+        /// cannot prove leaves in the journal, and that none of them posts
+        /// anything further.
+        mod bitbucket_run_failures {
+            use super::*;
+            use crate::bitbucket_review as bb;
+            use crate::pull_request_detail::DiffSide;
+            use crate::review_action_io::{permission_reason, CredentialRefused};
+            use crate::review_action_store::ActionOperation;
+
+            // ------------------------------------------------------ the wire
+
+            /// Which of the pull request's two resources a request names.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            enum Target {
+                /// The pull request itself: its commits and participants.
+                PullRequest,
+                /// Its comments: a page read, or a content write.
+                Comments,
+            }
+
+            /// What the wire does with a request a rule names.
+            #[derive(Clone)]
+            enum Answer {
+                /// This status and an empty object; the scripted world never
+                /// sees the request.
+                Status(u16),
+                /// A 200 carrying this body; the world never sees the request.
+                Body(Value),
+                /// The world answers, and then this happens.
+                Then(Arc<dyn Fn(&ScriptedIo) + Send + Sync>),
+            }
+
+            /// One rule: the `nth` request of its method and target (counted
+            /// from zero), or every one from the `nth` on.
+            struct Rule {
+                post: bool,
+                target: Target,
+                nth: usize,
+                onwards: bool,
+                seen: usize,
+                answer: Answer,
+            }
+
+            /// The scripted BitBucket world behind a wire whose single
+            /// requests a test can answer otherwise, and which lists every
+            /// request the transport let through.
+            struct Wire {
+                world: Arc<ScriptedIo>,
+                rules: Mutex<Vec<Rule>>,
+                sent: Mutex<Vec<String>>,
+            }
+
+            impl Wire {
+                fn new() -> Arc<Self> {
+                    Arc::new(Self {
+                        world: ScriptedIo::github_only(),
+                        rules: Mutex::new(Vec::new()),
+                        sent: Mutex::new(Vec::new()),
+                    })
+                }
+
+                fn rule(
+                    &self,
+                    post: bool,
+                    target: Target,
+                    nth: usize,
+                    onwards: bool,
+                    answer: Answer,
+                ) {
+                    self.rules.lock().unwrap().push(Rule {
+                        post,
+                        target,
+                        nth,
+                        onwards,
+                        seen: 0,
+                        answer,
+                    });
+                }
+
+                /// The `nth` GET of `target` alone.
+                fn get(&self, target: Target, nth: usize, answer: Answer) {
+                    self.rule(false, target, nth, false, answer);
+                }
+
+                /// Every GET of `target`.
+                fn gets(&self, target: Target, answer: Answer) {
+                    self.rule(false, target, 0, true, answer);
+                }
+
+                /// The first comment POST.
+                fn post(&self, answer: Answer) {
+                    self.rule(true, Target::Comments, 0, false, answer);
+                }
+
+                fn pick(&self, post: bool, target: Target) -> Option<Answer> {
+                    let mut picked = None;
+                    for rule in self.rules.lock().unwrap().iter_mut() {
+                        if rule.post != post || rule.target != target {
+                            continue;
+                        }
+                        let at = rule.seen;
+                        rule.seen += 1;
+                        let applies = at == rule.nth || (rule.onwards && at > rule.nth);
+                        if applies && picked.is_none() {
+                            picked = Some(rule.answer.clone());
+                        }
+                    }
+                    picked
+                }
+
+                fn sent(&self) -> Vec<String> {
+                    self.sent.lock().unwrap().clone()
+                }
+
+                fn posts(&self) -> usize {
+                    self.sent()
+                        .iter()
+                        .filter(|call| call.starts_with("POST "))
+                        .count()
+                }
+
+                fn comment_reads(&self) -> Vec<String> {
+                    self.sent()
+                        .into_iter()
+                        .filter(|call| call.starts_with("GET ") && call.contains("/comments"))
+                        .collect()
+                }
+
+                /// Loses the next comment POST's answer: with `late`, the
+                /// comment itself lands only when the test says so.
+                fn lose_next_post(&self, late: bool) {
+                    self.world.bitbucket.lock().unwrap().lose_next_post = Some(late);
+                }
+
+                fn refuse_comment_reads(&self, refuse: bool) {
+                    self.world.bitbucket.lock().unwrap().refuse_comment_reads = refuse;
+                }
+            }
+
+            fn target_of(url: &str) -> Target {
+                if url.contains("/comments") {
+                    Target::Comments
+                } else {
+                    Target::PullRequest
+                }
+            }
+
+            fn status_reply(status: u16) -> Option<ActionReply> {
+                Some(ActionReply {
+                    status,
+                    retry_after: None,
+                    remaining: None,
+                    reset: None,
+                    body: ActionBody::Complete(b"{}".to_vec()),
+                })
+            }
+
+            impl ActionIo for Wire {
+                fn now(&self) -> u64 {
+                    self.world.now()
+                }
+
+                fn github_post(&self, token: &str, body: String) -> Option<ActionReply> {
+                    self.world.github_post(token, body)
+                }
+
+                fn bitbucket_get(
+                    &self,
+                    username: &str,
+                    token: &str,
+                    url: &str,
+                ) -> Option<ActionReply> {
+                    self.sent.lock().unwrap().push(format!("GET {url}"));
+                    match self.pick(false, target_of(url)) {
+                        None => self.world.bitbucket_get(username, token, url),
+                        Some(Answer::Status(status)) => status_reply(status),
+                        Some(Answer::Body(body)) => reply_json(body),
+                        Some(Answer::Then(effect)) => {
+                            let reply = self.world.bitbucket_get(username, token, url);
+                            effect(&self.world);
+                            reply
+                        }
+                    }
+                }
+
+                fn bitbucket_post(
+                    &self,
+                    username: &str,
+                    token: &str,
+                    url: &str,
+                    json: String,
+                ) -> Option<ActionReply> {
+                    self.sent.lock().unwrap().push(format!("POST {url}"));
+                    match self.pick(true, target_of(url)) {
+                        None => self.world.bitbucket_post(username, token, url, json),
+                        Some(Answer::Status(status)) => status_reply(status),
+                        Some(Answer::Body(body)) => reply_json(body),
+                        Some(Answer::Then(effect)) => {
+                            let reply = self.world.bitbucket_post(username, token, url, json);
+                            effect(&self.world);
+                            reply
+                        }
+                    }
+                }
+            }
+
+            // --------------------------------------------------------- helpers
+
+            fn wired(dir: &std::path::Path) -> (AppService, PullRequestReference, Arc<Wire>) {
+                let (svc, bitbucket) = seeded_bitbucket(dir);
+                let wire = Wire::new();
+                svc.set_action_io_for_tests(wire.clone());
+                (svc, bitbucket, wire)
+            }
+
+            /// The provider switched off once the request it follows was
+            /// answered: every later request's clearance refuses.
+            fn switched_off(svc: &AppService) -> Answer {
+                let svc = svc.clone();
+                Answer::Then(Arc::new(move |_world| {
+                    svc.set_bitbucket_enabled(false).unwrap();
+                }))
+            }
+
+            /// The sentence a clearance refused with the provider off words.
+            fn switched_off_reason() -> String {
+                review_actions::worded(BlockedReason::NotListed).to_string()
+            }
+
+            /// A second copy of the last comment the world holds, under its
+            /// own id: one marker, twice on the pull request.
+            fn duplicate_last_comment(world: &ScriptedIo) {
+                let mut world = world.bitbucket.lock().unwrap();
+                let mut copy = world.comments.last().unwrap().clone();
+                world.next_comment += 1;
+                copy.id = world.next_comment.to_string();
+                world.comments.push(copy);
+            }
+
+            /// The operation, which must be paused for `reason`.
+            fn paused_for(
+                svc: &AppService,
+                bitbucket: &PullRequestReference,
+                reason: &str,
+            ) -> ActionOperation {
+                let operation = operation_of(svc, bitbucket);
+                assert_eq!(operation.phase, OperationPhase::Paused, "{operation:?}");
+                assert_eq!(operation.last_error.as_deref(), Some(reason));
+                assert_eq!(operation.receipt, None);
+                operation
+            }
+
+            /// A BitBucket draft with one reply and a summary, frozen and
+            /// accepted, its run not started: `running`, an empty ledger.
+            fn accepted(svc: &AppService, bitbucket: &PullRequestReference) -> ActionOperation {
+                svc.create_review_draft(bitbucket).unwrap();
+                let draft = svc
+                    .edit_review_draft(
+                        bitbucket,
+                        1,
+                        ReviewDecision::Comment,
+                        Some("The summary.".to_string()),
+                        vec![reply_input("First.", "11")],
+                    )
+                    .unwrap();
+                let (_, freeze) = svc.freeze_review_draft(bitbucket, draft.revision).unwrap();
+                svc.accept_review_confirmation(freeze, |_svc, _operation| ())
+                    .unwrap();
+                let operation = operation_of(svc, bitbucket);
+                assert_eq!(operation.phase, OperationPhase::Running);
+                assert!(operation.ledger.is_empty());
+                operation
+            }
+
+            /// Rewrites the journalled operation as another run would have
+            /// left it, and answers it as stored.
+            fn rewrite(
+                svc: &AppService,
+                id: &str,
+                change: impl FnOnce(&mut ActionOperation),
+            ) -> ActionOperation {
+                svc.action_store
+                    .transact(|documents| {
+                        change(documents.operations.get_mut(id).unwrap());
+                        ((), true)
+                    })
+                    .unwrap();
+                svc.action_store.operation(id).unwrap().unwrap()
+            }
+
+            /// `operation` under an id the journal does not hold.
+            fn unjournalled(operation: &ActionOperation) -> ActionOperation {
+                ActionOperation {
+                    id: "no-such-operation".to_string(),
+                    ..operation.clone()
+                }
+            }
+
+            fn entry(step: LedgerStep, outcome: LedgerOutcome) -> review_actions::LedgerEntry {
+                review_actions::LedgerEntry { step, outcome }
+            }
+
+            /// An approval whose reply and summary are confirmed and whose
+            /// decision is being attempted: the journal exactly as
+            /// `decide_bitbucket_operation` leaves it before it asks.
+            fn attempting_approval(
+                svc: &AppService,
+                bitbucket: &PullRequestReference,
+            ) -> ActionOperation {
+                journal_lost_bitbucket_approval(svc, bitbucket);
+                let id = operation_of(svc, bitbucket).id;
+                let attempting = svc
+                    .action_store
+                    .journal_attempt(&id, &LedgerStep::Decision)
+                    .unwrap();
+                assert_eq!(attempting.phase, OperationPhase::Attempting);
+                attempting
+            }
+
+            /// One sender over the service's injected transport, cleared as
+            /// the run's own is.
+            fn with_sender<T>(
+                svc: &AppService,
+                operation: &ActionOperation,
+                ask: impl FnOnce(&bb::BitbucketReviewSender<'_>) -> T,
+            ) -> T {
+                let io = svc.review_action_io();
+                let enabled = || true;
+                let authority = BitbucketRequestAuthority {
+                    service: svc,
+                    reference: operation.frozen_draft.reference.clone(),
+                    stamp: operation.stamp.clone(),
+                };
+                let sender = bb::BitbucketReviewSender::new(
+                    &svc.bitbucket_limits,
+                    &*io,
+                    &enabled,
+                    &authority,
+                );
+                ask(&sender)
+            }
+
+            // ------------------------------------------- the write's own answer
+
+            /// A rate-limited write may still have landed: the step stays
+            /// uncertain for a read to decide, and the summary is not posted.
+            #[test]
+            fn a_rate_limited_bitbucket_write_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.post(Answer::Status(429));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the provider rate-limited the write; a read must decide it before any resume",
+                );
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Uncertain
+                    )]
+                );
+                assert_eq!(wire.posts(), 1);
+            }
+
+            /// A write the provider refuses the credential for fails with the
+            /// refusal's own sentence, which no run under that credential
+            /// retries: a 403 is not permitted, a 401 a refused credential.
+            #[test]
+            fn a_bitbucket_write_refused_for_its_credential_fails_the_step() {
+                for (status, refusal) in [
+                    (403, CredentialRefused::NotPermitted),
+                    (401, CredentialRefused::CredentialRefused),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, bitbucket, wire) = wired(dir.path());
+                    wire.post(Answer::Status(status));
+
+                    submit_bitbucket_reply(&svc, &bitbucket);
+
+                    let reason = permission_reason(refusal);
+                    let paused = paused_for(&svc, &bitbucket, reason);
+                    assert_eq!(
+                        paused.ledger,
+                        [entry(
+                            reply_step(&paused.frozen_draft, 0),
+                            LedgerOutcome::Failed {
+                                reason: reason.to_string()
+                            }
+                        )]
+                    );
+                    assert_eq!(wire.posts(), 1);
+                }
+            }
+
+            /// A 422 names an anchor BitBucket will not process: the step
+            /// fails as stale and nothing follows it.
+            #[test]
+            fn a_bitbucket_write_refused_as_unprocessable_fails_the_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.post(Answer::Status(422));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let reason = "BitBucket refused the write's anchor as unprocessable";
+                let paused = paused_for(&svc, &bitbucket, reason);
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Failed {
+                            reason: reason.to_string()
+                        }
+                    )]
+                );
+                assert_eq!(wire.posts(), 1);
+            }
+
+            /// The clearance refuses between the commit read and the write:
+            /// nothing was sent, so the attempting marker is removed and the
+            /// step waits for an explicit Resume.
+            #[test]
+            fn a_bitbucket_write_the_clearance_refuses_is_proven_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.get(Target::PullRequest, 0, switched_off(&svc));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(&svc, &bitbucket, &switched_off_reason());
+                assert!(paused.ledger.is_empty(), "{:?}", paused.ledger);
+                assert_eq!(wire.posts(), 0, "the write never left");
+            }
+
+            /// A lost answer whose commits after it cannot be read proves
+            /// nothing either way: the step stays uncertain.
+            #[test]
+            fn a_lost_bitbucket_write_with_unprovable_commits_after_it_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                wire.world
+                    .bitbucket
+                    .lock()
+                    .unwrap()
+                    .refuse_reads_after_next_post = true;
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write's commits after it could not be proven",
+                );
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Uncertain
+                    )]
+                );
+                assert!(wire.comment_reads().is_empty(), "no marker read followed");
+            }
+
+            /// A run that reports a moved basis beside an answer that cannot
+            /// have landed pauses and settles nothing about the step.
+            #[test]
+            fn a_moved_basis_beside_an_answer_that_proved_nothing_pauses() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let operation = accepted(&svc, &bitbucket);
+                let step = reply_step(&operation.frozen_draft, 0);
+                let attempting = svc
+                    .action_store
+                    .journal_attempt(&operation.id, &step)
+                    .unwrap();
+
+                let wrote = svc.settle_bitbucket_write(
+                    &attempting,
+                    &step,
+                    bb::WriteRun::BasisMoved {
+                        outcome: bb::WriteOutcome::Stale,
+                        after: bb::CommitRead::Read {
+                            head: "head2".to_string(),
+                            base: "base".to_string(),
+                        },
+                    },
+                );
+
+                assert_eq!(wrote, Ok(false));
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write's basis changed and its answer proved nothing",
+                );
+                assert_eq!(paused.ledger, [entry(step, LedgerOutcome::Uncertain)]);
+                assert!(wire.sent().is_empty());
+            }
+
+            // ------------------------------------------ the read before a write
+
+            /// A rate-limited commit read sends no write: the attempting
+            /// marker is removed, for a Resume after the deadline.
+            #[test]
+            fn a_rate_limited_commit_read_leaves_the_bitbucket_write_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.get(Target::PullRequest, 0, Answer::Status(429));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the provider rate-limited the commit read; Resume may retry it after the deadline",
+                );
+                assert!(paused.ledger.is_empty(), "{:?}", paused.ledger);
+                assert_eq!(wire.posts(), 0);
+            }
+
+            /// A commit read the credential is refused for fails the step
+            /// with the refusal's sentence, unsent.
+            #[test]
+            fn a_commit_read_refused_for_its_credential_fails_the_bitbucket_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.get(Target::PullRequest, 0, Answer::Status(403));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let reason = permission_reason(CredentialRefused::NotPermitted);
+                let paused = paused_for(&svc, &bitbucket, reason);
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Failed {
+                            reason: reason.to_string()
+                        }
+                    )]
+                );
+                assert_eq!(wire.posts(), 0);
+            }
+
+            /// A commit read that answers nothing readable sends no write and
+            /// leaves the step for an explicit Resume.
+            #[test]
+            fn an_unreadable_commit_read_leaves_the_bitbucket_write_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.get(Target::PullRequest, 0, Answer::Status(500));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the pull request's commits could not be read before the write",
+                );
+                assert!(paused.ledger.is_empty(), "{:?}", paused.ledger);
+                assert_eq!(wire.posts(), 0);
+            }
+
+            /// The clearance refuses the summary's commit read after the
+            /// reply was confirmed: the reply's effect stays, the summary is
+            /// proven unsent, and nothing is posted for it.
+            #[test]
+            fn a_commit_read_the_clearance_refuses_keeps_the_confirmed_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                // The reply's own after-read is answered; then the provider
+                // is switched off.
+                wire.get(Target::PullRequest, 1, switched_off(&svc));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(&svc, &bitbucket, &switched_off_reason());
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Confirmed {
+                            provider_id: Some("1".to_string())
+                        }
+                    )]
+                );
+                assert_eq!(wire.posts(), 1, "the summary was not posted");
+            }
+
+            // --------------------------------------- the read after a lost write
+
+            /// A write whose answer was lost and whose marker the read finds
+            /// once is confirmed under the comment's id, and the run stays
+            /// paused: the summary waits for Resume.
+            #[test]
+            fn a_lost_bitbucket_write_the_read_finds_is_confirmed_and_pauses() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write was confirmed by a reconciliation read; Resume continues",
+                );
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Confirmed {
+                            provider_id: Some("1".to_string())
+                        }
+                    )]
+                );
+                assert_eq!(wire.posts(), 1, "the summary was not posted");
+                assert_eq!(wire.comment_reads().len(), 1);
+            }
+
+            /// A lost write whose marker the read finds twice cannot be
+            /// confirmed or repeated: it stays uncertain.
+            #[test]
+            fn a_lost_bitbucket_write_found_twice_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                wire.post(Answer::Then(Arc::new(duplicate_last_comment)));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write's marker was duplicated; nothing may be repeated",
+                );
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Uncertain
+                    )]
+                );
+                assert_eq!(wire.posts(), 1);
+            }
+
+            /// A reconciliation read that answers nothing readable leaves the
+            /// lost write uncertain.
+            #[test]
+            fn a_lost_bitbucket_write_whose_read_is_unreadable_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                wire.gets(Target::Comments, Answer::Status(500));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write's reconciliation read reached its bound",
+                );
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Uncertain
+                    )]
+                );
+                assert_eq!(wire.comment_reads().len(), 1);
+            }
+
+            /// A comments connection that never ends is read for exactly the
+            /// pass's ten pages and then proves nothing: the lost write stays
+            /// uncertain rather than absent.
+            #[test]
+            fn a_marker_hunt_stops_uncertain_at_its_page_budget() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                let more = format!("{}&page=2", bb::comments_url(&bitbucket));
+                wire.gets(
+                    Target::Comments,
+                    Answer::Body(json!({ "values": [], "next": more })),
+                );
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write's reconciliation read reached its bound",
+                );
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Uncertain
+                    )]
+                );
+                assert_eq!(
+                    wire.comment_reads().len(),
+                    crate::review_action_io::MAX_RECONCILIATION_PAGES
+                );
+            }
+
+            /// The hunt follows the page link a reply names: a marker on the
+            /// second page confirms the lost write, read from that link.
+            #[test]
+            fn a_marker_hunt_follows_the_next_page_link() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                let first = bb::comments_url(&bitbucket);
+                let second = format!("{first}&page=2");
+                wire.get(
+                    Target::Comments,
+                    0,
+                    Answer::Body(json!({ "values": [], "next": second })),
+                );
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write was confirmed by a reconciliation read; Resume continues",
+                );
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Confirmed {
+                            provider_id: Some("1".to_string())
+                        }
+                    )]
+                );
+                assert_eq!(
+                    wire.comment_reads(),
+                    [format!("GET {first}"), format!("GET {second}")]
+                );
+            }
+
+            /// A rate-limited reconciliation read leaves the lost write
+            /// uncertain, and says the read was rate-limited.
+            #[test]
+            fn a_lost_bitbucket_write_whose_read_is_rate_limited_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                wire.gets(Target::Comments, Answer::Status(429));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the provider rate-limited the reconciliation read",
+                );
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Uncertain
+                    )]
+                );
+            }
+
+            /// A reconciliation read the clearance refuses was never sent and
+            /// proves nothing: the lost write stays uncertain, never absent.
+            #[test]
+            fn a_lost_bitbucket_write_whose_read_the_clearance_refuses_stays_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                // The commit read after the lost write is answered; then the
+                // provider is switched off.
+                wire.get(Target::PullRequest, 1, switched_off(&svc));
+
+                submit_bitbucket_reply(&svc, &bitbucket);
+
+                let paused = paused_for(&svc, &bitbucket, &switched_off_reason());
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Uncertain
+                    )]
+                );
+                assert!(wire.comment_reads().is_empty(), "the read never left");
+            }
+
+            /// A step that carries no marker has nothing a read could find:
+            /// its lost write stays uncertain, and no read is sent for it.
+            #[test]
+            fn a_lost_write_without_a_marker_stays_uncertain_unread() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let attempting = attempting_approval(&svc, &bitbucket);
+
+                assert_eq!(
+                    svc.reconcile_bitbucket_item(&attempting, &LedgerStep::Decision),
+                    Ok(())
+                );
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the lost write carries no marker to reconcile",
+                );
+                assert_eq!(
+                    outcome_of(&paused, &LedgerStep::Decision),
+                    Some(LedgerOutcome::Uncertain)
+                );
+                assert!(wire.sent().is_empty());
+            }
+
+            // ------------------------------------------- the frozen draft's items
+
+            /// A frozen inline comment is written with its path, line, side
+            /// and first line, under its own item marker, and confirmed by
+            /// the id the provider answers.
+            #[test]
+            fn a_bitbucket_inline_comment_is_written_on_its_frozen_line() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let accepted = accepted(&svc, &bitbucket);
+                let operation = rewrite(&svc, &accepted.id, |operation| {
+                    operation.frozen_draft.items = vec![DraftItem::PlacedInline {
+                        id: "inline-1".to_string(),
+                        body: "On the line.".to_string(),
+                        path: "src/api.ts".to_string(),
+                        side: DiffSide::Old,
+                        line: 27,
+                        start_line: Some(25),
+                    }];
+                });
+
+                assert_eq!(svc.run_bitbucket_operation(&operation, None), Ok(()));
+
+                let finished = operation_of(&svc, &bitbucket);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                let step = LedgerStep::InlineComment {
+                    item: "inline-1".to_string(),
+                };
+                assert_eq!(
+                    outcome_of(&finished, &step),
+                    Some(LedgerOutcome::Confirmed {
+                        provider_id: Some("1".to_string())
+                    })
+                );
+                let bodies = wire.world.bitbucket_bodies();
+                assert_eq!(bodies.len(), 2, "the inline comment, then the summary");
+                let inline: Value = serde_json::from_str(&bodies[0]).unwrap();
+                assert_eq!(
+                    inline,
+                    json!({
+                        "content": { "raw": crate::github_review::provisional_body(
+                            &crate::github_review::item_marker(&operation.id, "inline-1"),
+                            "On the line.",
+                        ) },
+                        "inline": { "path": "src/api.ts", "from": 27, "start_from": 25 },
+                    })
+                );
+            }
+
+            /// A frozen reply whose target is not a BitBucket comment id
+            /// fails before any request: no write may guess its thread.
+            #[test]
+            fn a_reply_whose_target_is_no_bitbucket_comment_id_fails_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let accepted = accepted(&svc, &bitbucket);
+                let operation = rewrite(&svc, &accepted.id, |operation| {
+                    let DraftItem::PlacedReply { target, .. } =
+                        &mut operation.frozen_draft.items[0]
+                    else {
+                        panic!("the accepted draft holds one placed reply");
+                    };
+                    *target = "PRRT_1".to_string();
+                });
+
+                assert_eq!(svc.run_bitbucket_operation(&operation, None), Ok(()));
+
+                let reason = "the frozen reply target is not a BitBucket comment id";
+                let paused = paused_for(&svc, &bitbucket, reason);
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Failed {
+                            reason: reason.to_string()
+                        }
+                    )]
+                );
+                assert!(wire.sent().is_empty());
+            }
+
+            /// A step naming an unplaced item — one an older build could have
+            /// persisted — fails before any request.
+            #[test]
+            fn a_step_naming_an_unplaced_item_fails_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let accepted = accepted(&svc, &bitbucket);
+                let operation = rewrite(&svc, &accepted.id, |operation| {
+                    operation.frozen_draft.items = vec![DraftItem::UnplacedReply {
+                        id: "lost-1".to_string(),
+                        body: "First.".to_string(),
+                        target: "11".to_string(),
+                    }];
+                });
+                let step = LedgerStep::Reply {
+                    item: "lost-1".to_string(),
+                };
+
+                let wrote = with_sender(&svc, &operation, |sender| {
+                    svc.write_bitbucket_item(&operation, sender, &step)
+                });
+
+                assert_eq!(wrote, Ok(false));
+                let reason = "a frozen step names an unplaced item, which no write may invent";
+                let paused = paused_for(&svc, &bitbucket, reason);
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        step,
+                        LedgerOutcome::Failed {
+                            reason: reason.to_string()
+                        }
+                    )]
+                );
+                assert!(wire.sent().is_empty());
+            }
+
+            /// A step naming no item of the frozen draft fails before it is
+            /// journalled as attempted, and sends nothing.
+            #[test]
+            fn a_step_naming_no_frozen_item_fails_unsent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let operation = accepted(&svc, &bitbucket);
+                let step = LedgerStep::Reply {
+                    item: "nobody".to_string(),
+                };
+
+                let wrote = with_sender(&svc, &operation, |sender| {
+                    svc.write_bitbucket_item(&operation, sender, &step)
+                });
+
+                assert_eq!(wrote, Ok(false));
+                let reason = "the frozen step names no item of the frozen draft";
+                let paused = paused_for(&svc, &bitbucket, reason);
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        step,
+                        LedgerOutcome::Failed {
+                            reason: reason.to_string()
+                        }
+                    )]
+                );
+                assert!(wire.sent().is_empty());
+            }
+
+            /// The decision is no content write: asked to write it, the item
+            /// writer lets the run go on and touches neither journal nor
+            /// provider.
+            #[test]
+            fn the_item_writer_passes_the_decision_on_untouched() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let operation = accepted(&svc, &bitbucket);
+
+                let wrote = with_sender(&svc, &operation, |sender| {
+                    svc.write_bitbucket_item(&operation, sender, &LedgerStep::Decision)
+                });
+
+                assert_eq!(wrote, Ok(true));
+                assert_eq!(operation_of(&svc, &bitbucket), operation);
+                assert!(wire.sent().is_empty());
+            }
+
+            // ------------------------------------------------- the run's ledger
+
+            /// A step the journal holds uncertain stops the run before any
+            /// request: only a reconciliation read may decide it.
+            #[test]
+            fn a_bitbucket_run_stops_at_an_undecided_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let accepted = accepted(&svc, &bitbucket);
+                let step = reply_step(&accepted.frozen_draft, 0);
+                let operation = rewrite(&svc, &accepted.id, |operation| {
+                    operation.ledger = vec![entry(step.clone(), LedgerOutcome::Uncertain)];
+                });
+
+                assert_eq!(svc.run_bitbucket_operation(&operation, None), Ok(()));
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the step has an attempt no reconciliation read has decided",
+                );
+                assert_eq!(paused.ledger, operation.ledger);
+                assert!(wire.sent().is_empty());
+            }
+
+            /// A step the journal holds failed stops the run before any
+            /// request, and the pause repeats why it failed.
+            #[test]
+            fn a_bitbucket_run_stops_at_a_failed_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let accepted = accepted(&svc, &bitbucket);
+                let step = reply_step(&accepted.frozen_draft, 0);
+                let operation = rewrite(&svc, &accepted.id, |operation| {
+                    operation.ledger = vec![entry(
+                        step.clone(),
+                        LedgerOutcome::Failed {
+                            reason: "the thread is gone".to_string(),
+                        },
+                    )];
+                });
+
+                assert_eq!(svc.run_bitbucket_operation(&operation, None), Ok(()));
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the step failed and is not retried under this credential: the thread is gone",
+                );
+                assert_eq!(paused.ledger, operation.ledger);
+                assert!(wire.sent().is_empty());
+            }
+
+            /// A run skips the steps its ledger already confirms and reaches
+            /// the decision. Every BitBucket row is the actor's own
+            /// authorship, which offers no decision: nothing is sent, and the
+            /// decision's attempting marker is removed again.
+            #[test]
+            fn a_bitbucket_run_skips_confirmed_steps_and_sends_no_decision_on_an_authored_row() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                journal_lost_bitbucket_approval(&svc, &bitbucket);
+                let id = operation_of(&svc, &bitbucket).id;
+                let operation = rewrite(&svc, &id, |operation| {
+                    operation
+                        .ledger
+                        .retain(|entry| entry.step != LedgerStep::Decision);
+                    operation.phase = OperationPhase::Running;
+                });
+                assert_eq!(operation.ledger.len(), 2, "the reply and the summary");
+
+                assert_eq!(svc.run_bitbucket_operation(&operation, None), Ok(()));
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the provider does not currently offer this decision for the pull request's row; nothing was sent",
+                );
+                assert_eq!(paused.ledger, operation.ledger, "no step was written again");
+                assert!(wire.sent().is_empty());
+            }
+
+            /// A decision is never attempted for a row the current snapshot
+            /// does not trust: the run pauses before journalling an attempt.
+            #[test]
+            fn a_bitbucket_decision_pauses_unattempted_on_an_untrusted_row() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                journal_lost_bitbucket_approval(&svc, &bitbucket);
+                let id = operation_of(&svc, &bitbucket).id;
+                let operation = rewrite(&svc, &id, |operation| {
+                    operation
+                        .ledger
+                        .retain(|entry| entry.step != LedgerStep::Decision);
+                    operation.phase = OperationPhase::Running;
+                });
+                // The same snapshot, read without the account's identity: the
+                // row stays listed and trusts nothing.
+                let context = crate::bitbucket::resolve_credential(
+                    |name| std::env::var(name).ok(),
+                    || svc.settings.bitbucket_stored_credential(),
+                )
+                .unwrap()
+                .context()
+                .clone();
+                svc.bitbucket.set_with_context(
+                    crate::bitbucket::BitbucketPullRequestsState {
+                        status: PullRequestsStatus::Ok,
+                        stale: false,
+                        fetched_at_unix: Some(1_000),
+                        pull_requests: vec![row(7)],
+                        skipped_workspaces: Vec::new(),
+                        reason: None,
+                    },
+                    Some(context),
+                    None,
+                );
+
+                assert_eq!(svc.run_bitbucket_operation(&operation, None), Ok(()));
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the pull request's trusted provider identity is not in the current snapshot",
+                );
+                assert_eq!(paused.ledger, operation.ledger, "no attempt was journalled");
+                assert!(wire.sent().is_empty());
+            }
+
+            // ---------------------------------------------- the decision's run
+
+            /// What one decision run must leave in the journal.
+            #[derive(Debug)]
+            enum Left {
+                /// The decision confirmed and the operation submitted.
+                Finished,
+                /// The decision confirmed, the operation paused for this.
+                ConfirmedPaused(&'static str),
+                /// The decision failed for this.
+                Failed(String),
+                /// The attempting marker removed, paused for this.
+                Absent(String),
+                /// The decision still uncertain, paused for this.
+                Uncertain(String),
+            }
+
+            /// Settles `run` on an approval being attempted and asserts what
+            /// it left. No settling sends a request: the run already did.
+            fn assert_decision_run_leaves(run: bb::DecisionRun, left: Left) {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let attempting = attempting_approval(&svc, &bitbucket);
+                let said = format!("{run:?} leaves {left:?}");
+
+                assert_eq!(
+                    svc.settle_bitbucket_decision(&attempting, run),
+                    Ok(()),
+                    "{said}"
+                );
+
+                let after = operation_of(&svc, &bitbucket);
+                let decision = outcome_of(&after, &LedgerStep::Decision);
+                let confirmed = Some(LedgerOutcome::Confirmed { provider_id: None });
+                match left {
+                    Left::Finished => {
+                        assert_eq!(after.phase, OperationPhase::Submitted, "{said}");
+                        assert_eq!(decision, confirmed, "{said}");
+                        assert_eq!(
+                            after.receipt,
+                            Some(ReviewReceipt {
+                                review_id: None,
+                                decision: Some(ReviewDecision::Approve),
+                                remaining_pending_review: None,
+                            }),
+                            "{said}"
+                        );
+                        assert_eq!(after.last_error, None, "{said}");
+                        assert_eq!(
+                            svc.take_scheduled_refreshes(),
+                            vec![bitbucket.clone()],
+                            "{said}"
+                        );
+                    }
+                    Left::ConfirmedPaused(reason) => {
+                        assert_eq!(after.phase, OperationPhase::Paused, "{said}");
+                        assert_eq!(decision, confirmed, "{said}");
+                        assert_eq!(after.last_error.as_deref(), Some(reason), "{said}");
+                        assert_eq!(after.receipt, None, "{said}");
+                    }
+                    Left::Failed(reason) => {
+                        assert_eq!(after.phase, OperationPhase::Paused, "{said}");
+                        assert_eq!(after.last_error.as_deref(), Some(reason.as_str()), "{said}");
+                        assert_eq!(decision, Some(LedgerOutcome::Failed { reason }), "{said}");
+                        assert_eq!(after.receipt, None, "{said}");
+                    }
+                    Left::Absent(reason) => {
+                        assert_eq!(after.phase, OperationPhase::Paused, "{said}");
+                        assert_eq!(decision, None, "{said}");
+                        assert_eq!(after.last_error.as_deref(), Some(reason.as_str()), "{said}");
+                        assert_eq!(after.receipt, None, "{said}");
+                    }
+                    Left::Uncertain(reason) => {
+                        assert_eq!(after.phase, OperationPhase::Paused, "{said}");
+                        assert_eq!(decision, Some(LedgerOutcome::Uncertain), "{said}");
+                        assert_eq!(after.last_error.as_deref(), Some(reason.as_str()), "{said}");
+                        assert_eq!(after.receipt, None, "{said}");
+                    }
+                }
+                assert!(wire.sent().is_empty(), "{said}");
+            }
+
+            fn moved() -> bb::CommitRead {
+                bb::CommitRead::Read {
+                    head: "head2".to_string(),
+                    base: "base".to_string(),
+                }
+            }
+
+            fn limited_commits() -> bb::CommitRead {
+                bb::CommitRead::RateLimited {
+                    delay_secs: Some(30),
+                    secondary: false,
+                }
+            }
+
+            /// A decision the provider shows applied — before any POST, by
+            /// the POST's own answer, or by the participant read after a
+            /// lost one — is confirmed without a provider id and finishes
+            /// the operation with the decision on its receipt.
+            #[test]
+            fn an_applied_bitbucket_decision_confirms_and_finishes() {
+                for run in [
+                    bb::DecisionRun::AlreadyApplied,
+                    bb::DecisionRun::Sent,
+                    bb::DecisionRun::Reconciled,
+                    bb::DecisionRun::Refused(bb::DecisionAnswer::Applied),
+                ] {
+                    assert_decision_run_leaves(run, Left::Finished);
+                }
+            }
+
+            /// A decision stopped at its commit read was never sent: moved
+            /// commits and a refused credential fail it, while a rate limit,
+            /// a refused clearance and an unreadable answer remove the
+            /// attempting marker for an explicit Resume.
+            #[test]
+            fn a_bitbucket_decision_stopped_at_its_commit_read_is_unsent() {
+                let refused = permission_reason(CredentialRefused::CredentialRefused);
+                for (commit, left) in [
+                    (
+                        moved(),
+                        Left::Failed(
+                            "the pull request's commits moved before the write, which is now stale"
+                                .to_string(),
+                        ),
+                    ),
+                    (
+                        limited_commits(),
+                        Left::Absent(
+                            "the provider rate-limited the commit read; Resume may retry it after the deadline"
+                                .to_string(),
+                        ),
+                    ),
+                    (
+                        bb::CommitRead::Permission(CredentialRefused::CredentialRefused),
+                        Left::Failed(refused.to_string()),
+                    ),
+                    (
+                        bb::CommitRead::Refused(BlockedReason::CredentialChanged),
+                        Left::Absent(
+                            review_actions::worded(BlockedReason::CredentialChanged).to_string(),
+                        ),
+                    ),
+                    (
+                        bb::CommitRead::Unresolved,
+                        Left::Absent(
+                            "the pull request's commits could not be read before the write"
+                                .to_string(),
+                        ),
+                    ),
+                ] {
+                    assert_decision_run_leaves(bb::DecisionRun::NotSent(commit), left);
+                }
+            }
+
+            /// A decision stopped at its participant read was never sent:
+            /// another standing decision and a refused credential fail it,
+            /// and every answer that proved nothing removes the attempting
+            /// marker for an explicit Resume.
+            #[test]
+            fn a_bitbucket_decision_stopped_at_its_participant_read_is_unsent() {
+                let refused = permission_reason(CredentialRefused::NotPermitted);
+                for (read, left) in [
+                    (
+                        bb::ParticipantRead::State(bb::ParticipantState::ChangesRequested),
+                        Left::Failed(
+                            "another decision already stands on the actor's participant entry"
+                                .to_string(),
+                        ),
+                    ),
+                    (
+                        bb::ParticipantRead::RateLimited {
+                            delay_secs: None,
+                            secondary: false,
+                        },
+                        Left::Absent(
+                            "the provider rate-limited the participant read; Resume may retry after the deadline"
+                                .to_string(),
+                        ),
+                    ),
+                    (
+                        bb::ParticipantRead::Permission(CredentialRefused::NotPermitted),
+                        Left::Failed(refused.to_string()),
+                    ),
+                    (
+                        bb::ParticipantRead::Refused(BlockedReason::ActorChanged),
+                        Left::Absent(review_actions::worded(BlockedReason::ActorChanged).to_string()),
+                    ),
+                    (
+                        bb::ParticipantRead::Unresolved,
+                        Left::Absent(
+                            "the participant read proved nothing; nothing was sent".to_string(),
+                        ),
+                    ),
+                ] {
+                    assert_decision_run_leaves(bb::DecisionRun::NotAttempted(read), left);
+                }
+            }
+
+            /// A decision the row does not offer was never sent, and waits
+            /// for an explicit Resume.
+            #[test]
+            fn an_unavailable_bitbucket_decision_is_unsent() {
+                assert_decision_run_leaves(
+                    bb::DecisionRun::Unavailable,
+                    Left::Absent(
+                        "the provider does not currently offer this decision for the pull request's row; nothing was sent"
+                            .to_string(),
+                    ),
+                );
+            }
+
+            /// What the decision's own answer names when it did not confirm
+            /// it: a rate limit and an unreadable answer may have landed and
+            /// stay uncertain, a refused credential and a stale request fail,
+            /// and a refused clearance was never sent.
+            #[test]
+            fn a_bitbucket_decision_its_answer_did_not_confirm_is_never_assumed() {
+                let refused = permission_reason(CredentialRefused::NotPermitted);
+                for (answer, left) in [
+                    (
+                        bb::DecisionAnswer::RateLimited {
+                            delay_secs: Some(5),
+                            secondary: true,
+                        },
+                        Left::Uncertain(
+                            "the provider rate-limited the decision; a read must decide it before any resume"
+                                .to_string(),
+                        ),
+                    ),
+                    (
+                        bb::DecisionAnswer::Permission(CredentialRefused::NotPermitted),
+                        Left::Failed(refused.to_string()),
+                    ),
+                    (
+                        bb::DecisionAnswer::Stale,
+                        Left::Failed("BitBucket refused the decision as stale".to_string()),
+                    ),
+                    (
+                        bb::DecisionAnswer::Refused(BlockedReason::StaleCommits),
+                        Left::Absent(review_actions::worded(BlockedReason::StaleCommits).to_string()),
+                    ),
+                    (
+                        bb::DecisionAnswer::Unresolved,
+                        Left::Uncertain("the decision's answer proved nothing".to_string()),
+                    ),
+                ] {
+                    assert_decision_run_leaves(bb::DecisionRun::Refused(answer), left);
+                }
+            }
+
+            /// A lost decision the participant read proves absent has its
+            /// attempting marker removed, for an explicit Resume.
+            #[test]
+            fn a_lost_bitbucket_decision_proven_absent_waits_for_resume() {
+                assert_decision_run_leaves(
+                    bb::DecisionRun::Absent {
+                        after: bb::CommitRead::Unresolved,
+                    },
+                    Left::Absent(
+                        "the decision's write was proven absent; Resume may attempt it again"
+                            .to_string(),
+                    ),
+                );
+            }
+
+            /// A decision that landed while the commits moved is confirmed —
+            /// its effect remains — and pauses instead of finishing; one
+            /// whose effect is unknown stays uncertain.
+            #[test]
+            fn a_bitbucket_decision_racing_a_push_never_finishes() {
+                assert_decision_run_leaves(
+                    bb::DecisionRun::BasisMoved {
+                        answer: bb::DecisionAnswer::Applied,
+                        after: moved(),
+                    },
+                    Left::ConfirmedPaused(
+                        "the pull request's commits moved while the decision was in flight; the confirmed effect remains",
+                    ),
+                );
+                assert_decision_run_leaves(
+                    bb::DecisionRun::BasisMoved {
+                        answer: bb::DecisionAnswer::Unresolved,
+                        after: moved(),
+                    },
+                    Left::Uncertain(
+                        "the decision raced a commit change and its effect cannot be trusted"
+                            .to_string(),
+                    ),
+                );
+            }
+
+            /// A decision that landed while the commits after it cannot be
+            /// read is confirmed and pauses; one whose effect is unknown
+            /// stays uncertain.
+            #[test]
+            fn a_bitbucket_decision_with_unprovable_commits_after_it_never_finishes() {
+                assert_decision_run_leaves(
+                    bb::DecisionRun::Unverified {
+                        answer: bb::DecisionAnswer::Applied,
+                        after: limited_commits(),
+                    },
+                    Left::ConfirmedPaused(
+                        "the decision landed but the commits after it could not be proven",
+                    ),
+                );
+                assert_decision_run_leaves(
+                    bb::DecisionRun::Unverified {
+                        answer: bb::DecisionAnswer::Unresolved,
+                        after: bb::CommitRead::Unresolved,
+                    },
+                    Left::Uncertain(
+                        "the decision's commits after it could not be proven".to_string(),
+                    ),
+                );
+            }
+
+            // --------------------------------------- the read before a repeat
+
+            /// A reply proven absent after its answer was lost, the run
+            /// paused with an empty ledger.
+            fn paused_after_an_absent_reply(
+                svc: &AppService,
+                bitbucket: &PullRequestReference,
+                wire: &Wire,
+            ) {
+                wire.lose_next_post(true);
+                submit_bitbucket_reply(svc, bitbucket);
+                let paused = paused_for(
+                    svc,
+                    bitbucket,
+                    "the write was proven absent; Resume may attempt it again",
+                );
+                assert!(paused.ledger.is_empty());
+                assert_eq!(wire.posts(), 1);
+            }
+
+            /// The absent reply landed late and now stands twice: Resume's
+            /// read before repeating it stops paused and posts nothing.
+            #[test]
+            fn resume_repeats_nothing_when_the_marker_is_already_there_twice() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                paused_after_an_absent_reply(&svc, &bitbucket, &wire);
+                wire.world.bitbucket.lock().unwrap().land_late();
+                duplicate_last_comment(&wire.world);
+
+                assert_eq!(svc.resume_review_operation(&bitbucket), Ok(()));
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the step's marker is already on the pull request more than once; nothing may be repeated",
+                );
+                assert!(paused.ledger.is_empty(), "{:?}", paused.ledger);
+                assert_eq!(wire.posts(), 1, "nothing was posted again");
+            }
+
+            /// Resume's read before repeating a step proves nothing — it is
+            /// refused, rate-limited or unreadable — so nothing is posted
+            /// and the run stops paused.
+            #[test]
+            fn resume_repeats_nothing_when_its_read_proves_nothing() {
+                for status in [403, 429, 500] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, bitbucket, wire) = wired(dir.path());
+                    paused_after_an_absent_reply(&svc, &bitbucket, &wire);
+                    wire.gets(Target::Comments, Answer::Status(status));
+
+                    assert_eq!(svc.resume_review_operation(&bitbucket), Ok(()));
+
+                    let paused = paused_for(
+                        &svc,
+                        &bitbucket,
+                        "the read before repeating the step proved nothing; nothing was posted",
+                    );
+                    assert!(paused.ledger.is_empty(), "{status}: {:?}", paused.ledger);
+                    assert_eq!(wire.posts(), 1, "{status}: nothing was posted again");
+                }
+            }
+
+            /// Resume's read is refused by the clearance itself: nothing is
+            /// read, nothing is posted, and the run stops paused.
+            #[test]
+            fn resume_repeats_nothing_when_the_clearance_refuses_its_read() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                paused_after_an_absent_reply(&svc, &bitbucket, &wire);
+                let read_before = wire.comment_reads().len();
+                let operation = operation_of(&svc, &bitbucket);
+                let step = reply_step(&operation.frozen_draft, 0);
+                svc.set_bitbucket_enabled(false).unwrap();
+
+                let recheck = with_sender(&svc, &operation, |sender| {
+                    svc.recheck_bitbucket_step(&operation, sender, &bitbucket, &step)
+                });
+
+                assert!(matches!(recheck, Ok(Recheck::Stopped)));
+                paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the read before repeating the step proved nothing; nothing was posted",
+                );
+                assert_eq!(wire.comment_reads().len(), read_before);
+                assert_eq!(wire.posts(), 1);
+            }
+
+            /// A step that carries no marker has nothing to read before it is
+            /// repeated: the recheck lets the write go on and asks nothing.
+            #[test]
+            fn a_step_without_a_marker_is_rechecked_by_no_read() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let operation = accepted(&svc, &bitbucket);
+
+                let recheck = with_sender(&svc, &operation, |sender| {
+                    svc.recheck_bitbucket_step(
+                        &operation,
+                        sender,
+                        &bitbucket,
+                        &LedgerStep::Decision,
+                    )
+                });
+
+                assert!(matches!(recheck, Ok(Recheck::Write)));
+                assert_eq!(operation_of(&svc, &bitbucket), operation);
+                assert!(wire.sent().is_empty());
+            }
+
+            // -------------------------------------- the state read's reconciliation
+
+            /// A reply whose answer was lost and whose reconciliation read
+            /// was refused: paused, the reply uncertain. `late` keeps the
+            /// comment itself from landing.
+            fn paused_with_an_uncertain_reply(
+                svc: &AppService,
+                bitbucket: &PullRequestReference,
+                wire: &Wire,
+                late: bool,
+            ) -> ActionOperation {
+                wire.lose_next_post(late);
+                wire.refuse_comment_reads(true);
+                submit_bitbucket_reply(svc, bitbucket);
+                let paused = operation_of(svc, bitbucket);
+                assert_eq!(paused.phase, OperationPhase::Paused);
+                assert_eq!(
+                    paused.ledger,
+                    [entry(
+                        reply_step(&paused.frozen_draft, 0),
+                        LedgerOutcome::Uncertain
+                    )]
+                );
+                paused
+            }
+
+            /// A later state read that finds no marker proves the uncertain
+            /// write absent: its attempting marker is removed, for Resume.
+            #[test]
+            fn a_later_state_read_proves_an_uncertain_bitbucket_write_absent() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                paused_with_an_uncertain_reply(&svc, &bitbucket, &wire, true);
+                wire.refuse_comment_reads(false);
+
+                svc.review_action_state(&bitbucket).unwrap();
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write was proven absent; Resume may attempt it again",
+                );
+                assert!(paused.ledger.is_empty(), "{:?}", paused.ledger);
+                assert_eq!(wire.posts(), 1, "the read posted nothing");
+            }
+
+            /// A later state read that finds the marker twice leaves the
+            /// write uncertain and says nothing may be repeated.
+            #[test]
+            fn a_later_state_read_finding_the_marker_twice_keeps_the_write_uncertain() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let before = paused_with_an_uncertain_reply(&svc, &bitbucket, &wire, false);
+                wire.refuse_comment_reads(false);
+                duplicate_last_comment(&wire.world);
+
+                svc.review_action_state(&bitbucket).unwrap();
+
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    "the write's marker was duplicated; nothing may be repeated",
+                );
+                assert_eq!(paused.ledger, before.ledger);
+                assert_eq!(wire.posts(), 1);
+            }
+
+            /// A later state read whose own read is still refused changes
+            /// nothing: the write stays uncertain for the reason it had.
+            #[test]
+            fn a_later_state_read_that_proves_nothing_leaves_the_journal_as_it_was() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let before = paused_with_an_uncertain_reply(&svc, &bitbucket, &wire, false);
+                let read_before = wire.comment_reads().len();
+
+                svc.review_action_state(&bitbucket).unwrap();
+
+                assert_eq!(operation_of(&svc, &bitbucket), before);
+                assert_eq!(
+                    wire.comment_reads().len(),
+                    read_before + 1,
+                    "the reconciliation did read"
+                );
+                assert_eq!(wire.posts(), 1);
+            }
+
+            /// A content-only operation whose one uncertain write a state
+            /// read confirms is finished by that read: every step is
+            /// confirmed, and no Resume has anything left to send.
+            #[test]
+            fn a_state_read_confirming_the_last_uncertain_write_finishes_the_operation() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                wire.refuse_comment_reads(true);
+                submit_bitbucket_summary(&svc, &bitbucket);
+                let paused = operation_of(&svc, &bitbucket);
+                assert_eq!(paused.phase, OperationPhase::Paused);
+                assert_eq!(
+                    paused.ledger,
+                    [entry(LedgerStep::Summary, LedgerOutcome::Uncertain)]
+                );
+                wire.refuse_comment_reads(false);
+
+                let state = svc.review_action_state(&bitbucket).unwrap();
+
+                assert_eq!(state.operation.unwrap().phase, OperationPhase::Submitted);
+                let finished = operation_of(&svc, &bitbucket);
+                assert_eq!(
+                    finished.receipt,
+                    Some(ReviewReceipt {
+                        review_id: None,
+                        decision: None,
+                        remaining_pending_review: None,
+                    })
+                );
+                assert_eq!(svc.take_scheduled_refreshes(), vec![bitbucket.clone()]);
+                assert_eq!(wire.posts(), 1, "the read posted nothing");
+            }
+
+            /// A reconciliation handed a stale copy naming a step the journal
+            /// no longer holds reads nothing for it and changes nothing.
+            #[test]
+            fn a_reconciliation_skips_a_step_the_journal_no_longer_holds() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let stored = accepted(&svc, &bitbucket);
+                let stale = ActionOperation {
+                    ledger: vec![entry(
+                        reply_step(&stored.frozen_draft, 0),
+                        LedgerOutcome::Uncertain,
+                    )],
+                    ..stored.clone()
+                };
+
+                assert_eq!(svc.reconcile_bitbucket_operation(&stale), Ok(()));
+
+                assert_eq!(operation_of(&svc, &bitbucket), stored);
+                assert!(wire.sent().is_empty());
+            }
+
+            /// A GitHub operation whose every step is confirmed but whose
+            /// terminal transition is missing — a crash after the submit's
+            /// answer — is finished by a state read from its own confirmed
+            /// decision, under the pending review's id and without a request.
+            #[test]
+            fn a_state_read_finishes_a_github_operation_whose_every_step_is_confirmed() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+                let io = ScriptedIo::github_only();
+                svc.set_action_io_for_tests(io.clone());
+                let confirmed = github_operation_with_every_step_confirmed(&svc, Some("RV_9"));
+
+                let state = svc.review_action_state(&reference()).unwrap();
+
+                assert_eq!(state.operation.unwrap().phase, OperationPhase::Submitted);
+                let finished = last_operation(&svc);
+                assert_eq!(finished.id, confirmed.id);
+                assert_eq!(
+                    finished.receipt,
+                    Some(ReviewReceipt {
+                        review_id: Some("RV_9".to_string()),
+                        decision: Some(ReviewDecision::Comment),
+                        remaining_pending_review: None,
+                    })
+                );
+                assert!(io.calls().is_empty(), "{:?}", io.calls());
+            }
+
+            /// The same journal naming no pending review has nothing a state
+            /// read could finish it under: it stays paused, unread.
+            #[test]
+            fn a_state_read_leaves_a_confirmed_github_operation_without_its_review_paused() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+                let io = ScriptedIo::github_only();
+                svc.set_action_io_for_tests(io.clone());
+                let confirmed = github_operation_with_every_step_confirmed(&svc, None);
+
+                let state = svc.review_action_state(&reference()).unwrap();
+
+                assert_eq!(state.operation.unwrap().phase, OperationPhase::Paused);
+                assert_eq!(last_operation(&svc), confirmed);
+                assert!(io.calls().is_empty(), "{:?}", io.calls());
+            }
+
+            /// A GitHub operation journalled as a crash after its submit's
+            /// answer would leave it: every step confirmed, paused, and the
+            /// pending review it wrote into named or not.
+            fn github_operation_with_every_step_confirmed(
+                svc: &AppService,
+                pending_review: Option<&str>,
+            ) -> ActionOperation {
+                let draft = seeded_comment_draft(svc);
+                let (_, freeze) = svc
+                    .freeze_review_draft(&reference(), draft.revision)
+                    .unwrap();
+                svc.accept_review_confirmation(freeze, |_svc, _operation| ())
+                    .unwrap();
+                let id = last_operation(svc).id;
+                rewrite(svc, &id, |operation| {
+                    operation.ledger =
+                        review_actions::operation_steps(&operation.frozen_draft, true)
+                            .into_iter()
+                            .map(|step| {
+                                entry(
+                                    step,
+                                    LedgerOutcome::Confirmed {
+                                        provider_id: pending_review.map(str::to_string),
+                                    },
+                                )
+                            })
+                            .collect();
+                    operation.pending_review_id = pending_review.map(str::to_string);
+                    operation.phase = OperationPhase::Paused;
+                })
+            }
+
+            // -------------------------------------------- an operation not there
+
+            /// Every body that runs under an operation's lock reads the
+            /// journal first. For an operation the journal does not hold, the
+            /// ones that act refuse with `NoOperation`, the read-only
+            /// reconciliations end quietly, and none sends a request.
+            #[test]
+            fn an_operation_the_journal_does_not_hold_is_acted_on_by_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let stored = accepted(&svc, &bitbucket);
+                let gone = unjournalled(&stored);
+                let uncertain = ActionOperation {
+                    ledger: vec![entry(
+                        reply_step(&gone.frozen_draft, 0),
+                        LedgerOutcome::Uncertain,
+                    )],
+                    ..gone.clone()
+                };
+
+                assert_eq!(
+                    svc.run_bitbucket_operation(&gone, None),
+                    Err(DraftMutationRefusal::NoOperation)
+                );
+                assert_eq!(
+                    svc.finish_bitbucket_submission(&gone),
+                    Err(DraftMutationRefusal::NoOperation)
+                );
+                assert_eq!(
+                    svc.resume_operation(&gone),
+                    Err(DraftMutationRefusal::NoOperation)
+                );
+                assert_eq!(
+                    svc.abandon_operation(&gone),
+                    Err(DraftMutationRefusal::NoOperation)
+                );
+                // With an uncertain step to read, and with none.
+                assert_eq!(svc.reconcile_bitbucket_operation(&uncertain), Ok(()));
+                assert_eq!(svc.reconcile_bitbucket_operation(&gone), Ok(()));
+                assert_eq!(svc.reconcile_paused_operation(&gone), Ok(()));
+
+                assert_eq!(operation_of(&svc, &bitbucket), stored);
+                assert!(wire.sent().is_empty());
+            }
+
+            // ------------------------------------------------- resume and abandon
+
+            /// A finished operation is neither resumed nor abandoned: both
+            /// bodies refuse it as finished and leave its receipt alone.
+            #[test]
+            fn a_finished_operation_is_neither_resumed_nor_abandoned() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                submit_bitbucket_reply(&svc, &bitbucket);
+                let finished = operation_of(&svc, &bitbucket);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                let sent = wire.sent().len();
+
+                assert_eq!(
+                    svc.resume_operation(&finished),
+                    Err(DraftMutationRefusal::OperationFinished)
+                );
+                assert_eq!(
+                    svc.abandon_operation(&finished),
+                    Err(DraftMutationRefusal::OperationFinished)
+                );
+
+                assert_eq!(operation_of(&svc, &bitbucket), finished);
+                assert_eq!(wire.sent().len(), sent);
+            }
+
+            /// An operation whose journal says a run is live is not resumed
+            /// by the body itself: only the caller that holds its lock may
+            /// first normalise it to paused.
+            #[test]
+            fn a_live_operation_is_not_resumed() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let running = accepted(&svc, &bitbucket);
+
+                assert_eq!(
+                    svc.resume_operation(&running),
+                    Err(DraftMutationRefusal::OperationLive)
+                );
+
+                assert_eq!(operation_of(&svc, &bitbucket), running);
+                assert!(wire.sent().is_empty());
+            }
+
+            /// Resume under a gate that now blocks pauses the operation with
+            /// the gate's sentence, answers the same refusal and sends
+            /// nothing.
+            #[test]
+            fn a_resume_the_gate_blocks_pauses_with_the_gates_reason() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                paused_after_an_absent_reply(&svc, &bitbucket, &wire);
+                let sent = wire.sent().len();
+                svc.set_bitbucket_enabled(false).unwrap();
+
+                let refused = svc.resume_review_operation(&bitbucket);
+
+                let Err(DraftMutationRefusal::Blocked { reason }) = refused else {
+                    panic!("the gate must block: {refused:?}");
+                };
+                let paused = paused_for(
+                    &svc,
+                    &bitbucket,
+                    &review_actions::worded(reason).to_string(),
+                );
+                assert!(paused.ledger.is_empty());
+                assert_eq!(wire.sent().len(), sent);
+            }
+
+            /// Finishing from the ledger names the review only from a
+            /// confirmed decision's own provider id: a decision entry in any
+            /// other state names none.
+            #[test]
+            fn finishing_from_the_ledger_names_only_a_confirmed_decisions_review() {
+                for (outcome, review_id) in [
+                    (LedgerOutcome::Uncertain, None),
+                    (
+                        LedgerOutcome::Confirmed {
+                            provider_id: Some("RV_9".to_string()),
+                        },
+                        Some("RV_9".to_string()),
+                    ),
+                ] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let (svc, bitbucket, wire) = wired(dir.path());
+                    let stored = accepted(&svc, &bitbucket);
+                    let read = ActionOperation {
+                        ledger: vec![entry(LedgerStep::Decision, outcome)],
+                        ..stored
+                    };
+
+                    assert_eq!(svc.finish_confirmed_operation(&read), Ok(()));
+
+                    let finished = operation_of(&svc, &bitbucket);
+                    assert_eq!(finished.phase, OperationPhase::Submitted);
+                    assert_eq!(
+                        finished.receipt,
+                        Some(ReviewReceipt {
+                            review_id,
+                            decision: None,
+                            remaining_pending_review: None,
+                        })
+                    );
+                    assert!(wire.sent().is_empty());
+                }
+            }
+
+            /// Abandoning a BitBucket operation has no provider cleanup: one
+            /// local terminal transition, an empty receipt, the ledger kept,
+            /// and no request.
+            #[test]
+            fn abandoning_a_bitbucket_operation_sends_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                wire.lose_next_post(false);
+                submit_bitbucket_reply(&svc, &bitbucket);
+                let paused = operation_of(&svc, &bitbucket);
+                assert_eq!(paused.phase, OperationPhase::Paused);
+                assert_eq!(paused.ledger.len(), 1);
+                let sent = wire.sent().len();
+
+                assert_eq!(svc.abandon_review_operation(&bitbucket), Ok(()));
+
+                let abandoned = operation_of(&svc, &bitbucket);
+                assert_eq!(abandoned.phase, OperationPhase::Abandoned);
+                assert_eq!(abandoned.ledger, paused.ledger);
+                assert_eq!(
+                    abandoned.receipt,
+                    Some(ReviewReceipt {
+                        review_id: None,
+                        decision: None,
+                        remaining_pending_review: None,
+                    })
+                );
+                assert_eq!(abandoned.last_error, None);
+                assert_eq!(wire.sent().len(), sent);
+            }
+
+            /// Abandoning a GitHub operation that never created its pending
+            /// review has nothing to clean up either, and asks GitHub
+            /// nothing.
+            #[test]
+            fn abandoning_a_github_operation_without_a_pending_review_sends_nothing() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+                let io = ScriptedIo::github_only();
+                svc.set_action_io_for_tests(io.clone());
+                let draft = seeded_comment_draft(&svc);
+                let (_, freeze) = svc
+                    .freeze_review_draft(&reference(), draft.revision)
+                    .unwrap();
+                svc.accept_review_confirmation(freeze, |_svc, _operation| ())
+                    .unwrap();
+                assert_eq!(last_operation(&svc).pending_review_id, None);
+
+                assert_eq!(svc.abandon_review_operation(&reference()), Ok(()));
+
+                let abandoned = last_operation(&svc);
+                assert_eq!(abandoned.phase, OperationPhase::Abandoned);
+                assert_eq!(
+                    abandoned.receipt,
+                    Some(ReviewReceipt {
+                        review_id: None,
+                        decision: None,
+                        remaining_pending_review: None,
+                    })
+                );
+                assert_eq!(abandoned.last_error, None);
+                assert!(io.calls().is_empty(), "{:?}", io.calls());
             }
         }
     }
