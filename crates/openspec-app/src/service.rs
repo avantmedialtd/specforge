@@ -351,7 +351,12 @@ impl crate::review_action_io::GithubAuthority for GithubRequestAuthority<'_> {
         review_actions::authorise_request(&state, &self.stamp)?;
         match resolved {
             Some(ReviewCredential::Github(credential)) => Ok(credential.token().to_string()),
+            // coverage:off — unreachable by construction, kept as a refusal
+            // rather than a panic: `authorise_request` grants only over a
+            // resolved credential, and a GitHub reference resolves no other
+            // provider's. The gate's refusals are tested in `review_actions`.
             _ => Err(review_actions::BlockedReason::LegacyCredential),
+            // coverage:on
         }
     }
 }
@@ -373,7 +378,13 @@ impl crate::review_action_io::BitbucketAuthority for BitbucketRequestAuthority<'
                 credential.username().to_string(),
                 credential.api_token().to_string(),
             )),
+            // coverage:off — unreachable by construction, kept as a refusal
+            // rather than a panic: `authorise_request` grants only over a
+            // resolved credential, and a BitBucket reference resolves no
+            // other provider's. The gate's refusals are tested in
+            // `review_actions`.
             _ => Err(review_actions::BlockedReason::LegacyCredential),
+            // coverage:on
         }
     }
 }
@@ -656,6 +667,38 @@ fn load_presentation(path: PathBuf) -> WorkspacePresentationStore {
     WorkspacePresentationStore::refusing_saves(path, reason)
 }
 
+/// Loads `workspaces.json` for [`AppService::bootstrap`]. A file that cannot
+/// be read or does not parse is moved aside and the registry starts empty.
+fn load_registry(workspaces_path: PathBuf) -> WorkspaceRegistry {
+    match WorkspaceRegistry::load(workspaces_path.clone()) {
+        Ok(reg) => reg,
+        Err(err) => {
+            // A corrupt registry must never be silently erased. Move the
+            // unreadable file aside to a backup so the user's workspaces stay
+            // recoverable, then start empty. Without this, the next
+            // register/unregister would overwrite the corrupt file with `{}`
+            // and lose every registered workspace.
+            //
+            // If the move fails, the file stays in place and the next
+            // registry save still overwrites it: the registry has no
+            // refusing mode yet (a recorded follow-up in this change's
+            // design.md), so the log at least says so.
+            match preserve_corrupt_config(&workspaces_path) {
+                Some(backup) => eprintln!(
+                    "specforge: could not read {} ({err}); preserved it as {} and starting with an empty registry",
+                    workspaces_path.display(),
+                    backup.display()
+                ),
+                None => eprintln!(
+                    "specforge: could not read {} ({err}) and could not move it aside; starting with an empty registry, and the next registration will overwrite it",
+                    workspaces_path.display()
+                ),
+            }
+            WorkspaceRegistry::new(workspaces_path)
+        }
+    }
+}
+
 impl AppService {
     /// The runner's transport: the real one, unless this process is a test
     /// that scripted another. Cloned per run, never held across one.
@@ -664,7 +707,12 @@ impl AppService {
         if let Some(io) = self.action_io.lock().unwrap().as_ref() {
             return Arc::clone(io);
         }
+        // coverage:off — the real transport, whose every method is the one
+        // real HTTPS request. A test reaching this line would have a run send
+        // to the provider; every run's decisions are tested over the scripted
+        // transport `set_action_io_for_tests` injects.
         Arc::new(crate::review_action_io::LiveActionIo)
+        // coverage:on
     }
 
     /// Injects the scripted transport for this service's operation runs.
@@ -699,33 +747,7 @@ impl AppService {
         // whose reads and writes are all in `review_action_store.rs`.
         let action_store_path = config_dir.join("pull-request-actions.json");
 
-        let registry = match WorkspaceRegistry::load(workspaces_path.clone()) {
-            Ok(reg) => reg,
-            Err(err) => {
-                // A corrupt registry must never be silently erased. Move the
-                // unreadable file aside to a backup so the user's workspaces stay
-                // recoverable, then start empty. Without this, the next
-                // register/unregister would overwrite the corrupt file with `{}`
-                // and lose every registered workspace.
-                //
-                // If the move fails, the file stays in place and the next
-                // registry save still overwrites it: the registry has no
-                // refusing mode yet (a recorded follow-up in this change's
-                // design.md), so the log at least says so.
-                match preserve_corrupt_config(&workspaces_path) {
-                    Some(backup) => eprintln!(
-                        "specforge: could not read {} ({err}); preserved it as {} and starting with an empty registry",
-                        workspaces_path.display(),
-                        backup.display()
-                    ),
-                    None => eprintln!(
-                        "specforge: could not read {} ({err}) and could not move it aside; starting with an empty registry, and the next registration will overwrite it",
-                        workspaces_path.display()
-                    ),
-                }
-                WorkspaceRegistry::new(workspaces_path)
-            }
-        };
+        let registry = load_registry(workspaces_path);
         let settings = Arc::new(SettingsStore::load(settings_path.clone()));
         // Before anything can send a request: the stored proxy setting
         // becomes the process's posture, and its line is written.
@@ -1044,17 +1066,7 @@ impl AppService {
         let activity = self.activity.clone();
         let watcher = self.watcher.clone();
         let cache = self.lifecycle_cache.clone();
-        std::thread::spawn(move || {
-            if !backfill_activity(&registry, &activity, &cache) {
-                return;
-            }
-            let repos = registry.lock().map(|r| r.repos()).unwrap_or_default();
-            for repo_id in repos {
-                watcher.emit(CacheEvent::GraphChanged {
-                    repo_id: repo_id.into_path_buf(),
-                });
-            }
-        });
+        std::thread::spawn(move || backfill_and_nudge(&registry, &activity, &watcher, &cache));
     }
 
     /// The latest Claude usage-quota snapshot. `Disabled` until the poller has
@@ -1064,6 +1076,9 @@ impl AppService {
         self.quota.get()
     }
 
+    // coverage:off — the spawn of a poll loop that never returns, and whose
+    // enabled path reads this machine's real Claude credential and sends the
+    // real usage request. The loop's decisions are tested in `quota.rs`.
     /// Start the opt-in Claude usage-quota poll loop on a background thread
     /// (like [`AppService::spawn_backfill`]). While the feature is disabled the
     /// loop only re-checks the flag and never touches the network; when enabled
@@ -1076,6 +1091,7 @@ impl AppService {
             self.quota.clone(),
         );
     }
+    // coverage:on
 
     /// The latest ChatGPT usage-quota snapshot. `Disabled` until the poller
     /// has run with the opt-in feature enabled. A cheap mutex read — safe to
@@ -1084,6 +1100,10 @@ impl AppService {
         self.chatgpt_quota.get()
     }
 
+    // coverage:off — the spawn of a poll loop that never returns, and whose
+    // enabled path reads this machine's real ChatGPT credential and sends the
+    // real usage request. The loop's decisions are tested in
+    // `chatgpt_quota.rs`.
     /// Start the opt-in ChatGPT usage-quota poll loop on a background thread
     /// (like [`AppService::spawn_quota_poller`]). While the feature is
     /// disabled the loop only re-checks the flag and never touches the
@@ -1096,6 +1116,7 @@ impl AppService {
             self.chatgpt_quota.clone(),
         );
     }
+    // coverage:on
 
     /// The latest BitBucket pull-request snapshot. `Disabled` until the poller
     /// has run with the opt-in feature enabled. A cheap mutex read — safe to
@@ -1281,9 +1302,13 @@ impl AppService {
         // The gate recorded the current basis on every creation grant, so
         // this is present by construction.
         let Some(basis) = basis else {
+            // coverage:off — unreachable by construction, kept as a refusal
+            // rather than a panic: a creation gate records the current
+            // commits on every grant (`review_actions::gate`, tested there).
             return Err(review_actions::DraftMutationRefusal::Blocked {
                 reason: review_actions::BlockedReason::DetailRequired,
             });
+            // coverage:on
         };
         let key = reference_key(reference);
         // Whether the transaction wrote: an idempotent re-create that
@@ -1358,9 +1383,13 @@ impl AppService {
         // A grant means a source-respecting resolution, so this is present;
         // anything else would have refused before it.
         let Some(context) = resolved else {
+            // coverage:off — unreachable by construction, kept as a refusal
+            // rather than a panic: the gate above grants only over a resolved
+            // credential (`review_actions::gate`, tested there).
             return Err(review_actions::DraftMutationRefusal::Blocked {
                 reason: review_actions::BlockedReason::LegacyCredential,
             });
+            // coverage:on
         };
         match self.pull_request_details.with_fingerprinted_entry(
             &reference.key(),
@@ -1370,9 +1399,14 @@ impl AppService {
                 // a moment ago; a detail read that stored newer commits since
                 // must not lend its anchors to a draft still on the old ones.
                 if !detail_is_on(detail, &current.draft.basis) {
+                    // coverage:off — a race no test can order: only a detail
+                    // read on another thread storing newer commits between
+                    // the gate's cache read above and this one arrives here.
+                    // `detail_is_on` itself is tested directly.
                     return Err(review_actions::DraftMutationRefusal::Blocked {
                         reason: review_actions::BlockedReason::StaleCommits,
                     });
+                    // coverage:on
                 }
                 review_actions::validate_draft_content(&summary, &items, detail, files)
             },
@@ -1383,16 +1417,23 @@ impl AppService {
             // entry it granted on is cached; nothing there is a fault of
             // the edit's own content.
             None => {
+                // coverage:off — a race no test can order: only another
+                // thread evicting or replacing the cached detail between the
+                // gate's cache read above and this one arrives here.
                 return Err(review_actions::DraftMutationRefusal::Blocked {
                     reason: review_actions::BlockedReason::DetailRequired,
-                })
+                });
+                // coverage:on
             }
         }
         let key = reference_key(reference);
-        let mut written = false;
         self.action_store
             .transact(|documents| match documents.drafts.get_mut(&key) {
+                // coverage:off — a race no test can order: only another
+                // process removing the draft between this command's read of
+                // it above and this transaction's re-read arrives here.
                 None => (Err(review_actions::DraftMutationRefusal::NoDraft), false),
+                // coverage:on
                 Some(stored)
                     if stored.draft.revision != expected_revision
                         || stored.draft.id != current.draft.id =>
@@ -1449,19 +1490,16 @@ impl AppService {
                         draft: next.clone(),
                         stamp,
                     };
-                    written = true;
                     (Ok(next), true)
                 }
             })
             .map_err(draft_refusal)
             .and_then(|draft| draft)
             .inspect(|draft| {
-                if written {
-                    self.notify_action(review_actions::ActionInvalidation::Draft {
-                        reference: draft.reference.clone(),
-                        revision: draft.revision,
-                    });
-                }
+                self.notify_action(review_actions::ActionInvalidation::Draft {
+                    reference: draft.reference.clone(),
+                    revision: draft.revision,
+                });
             })
     }
 
@@ -1503,12 +1541,15 @@ impl AppService {
         };
         // As at creation, the gate recorded the current basis on grant.
         let Some(basis) = basis else {
+            // coverage:off — unreachable by construction, kept as a refusal
+            // rather than a panic: a creation gate records the current
+            // commits on every grant (`review_actions::gate`, tested there).
             return Err(review_actions::DraftMutationRefusal::Blocked {
                 reason: review_actions::BlockedReason::DetailRequired,
             });
+            // coverage:on
         };
         let key = reference_key(reference);
-        let mut written = false;
         let replacement = crate::review_action_store::ActionDraft {
             draft: review_actions::fresh_draft(reference.clone(), basis),
             stamp,
@@ -1523,26 +1564,29 @@ impl AppService {
                     .unfinished_operation(reference)
                     .is_ok_and(|found| found.is_some());
                 if fenced {
+                    // coverage:off — a race no test can order: only another
+                    // process journalling an operation between the fence
+                    // check above and this transaction's re-read arrives
+                    // here. The fence itself is tested through the check
+                    // above.
                     return (
                         Err(review_actions::DraftMutationRefusal::OperationUnfinished),
                         false,
                     );
+                    // coverage:on
                 }
                 let discarded = documents.drafts.remove(&key);
                 let _ = discarded;
                 documents.drafts.insert(key.clone(), replacement.clone());
-                written = true;
                 (Ok(new_draft.clone()), true)
             })
             .map_err(draft_refusal)
             .and_then(|draft| draft)
             .inspect(|draft| {
-                if written {
-                    self.notify_action(review_actions::ActionInvalidation::Draft {
-                        reference: draft.reference.clone(),
-                        revision: draft.revision,
-                    });
-                }
+                self.notify_action(review_actions::ActionInvalidation::Draft {
+                    reference: draft.reference.clone(),
+                    revision: draft.revision,
+                });
             })
     }
 
@@ -1599,7 +1643,14 @@ impl AppService {
                     &current.stamp,
                     &wanted(review_actions::ReviewDecision::Comment),
                 )
+                // coverage:off — reached only over a listed GitHub row whose
+                // node id its snapshot did not carry, the one state that
+                // refuses Comment as `DecisionUnavailable` too; the snapshot
+                // identity's fields are private to `github.rs`, whose test
+                // seed always names the node. The gate's refusal of such a
+                // row is tested in `review_actions`.
                 .map_err(|reason| review_actions::DraftMutationRefusal::Blocked { reason })?;
+                // coverage:on
                 (granted, review_actions::ReviewDecision::Comment)
             }
             Err(reason) => {
@@ -1609,14 +1660,22 @@ impl AppService {
         // The gate granted under this resolution, and recovery's commit
         // requirement records the current basis on every grant.
         let Some(basis) = granted.basis else {
+            // coverage:off — unreachable by construction, kept as a refusal
+            // rather than a panic: a recovery gate records the current
+            // commits on every grant (`review_actions::gate`, tested there).
             return Err(review_actions::DraftMutationRefusal::Blocked {
                 reason: review_actions::BlockedReason::DetailRequired,
             });
+            // coverage:on
         };
         let Some(context) = resolved else {
+            // coverage:off — unreachable by construction, kept as a refusal
+            // rather than a panic: the gate above grants only over a resolved
+            // credential (`review_actions::gate`, tested there).
             return Err(review_actions::DraftMutationRefusal::Blocked {
                 reason: review_actions::BlockedReason::LegacyCredential,
             });
+            // coverage:on
         };
         // A recovery is the reviewer's answer to staleness: asked onto a
         // draft whose basis already is the current one, the caller's view
@@ -1644,10 +1703,13 @@ impl AppService {
                 reason: review_actions::BlockedReason::StaleCommits,
             })?;
         let key = reference_key(reference);
-        let mut written = false;
         self.action_store
             .transact(|documents| match documents.drafts.get_mut(&key) {
+                // coverage:off — a race no test can order: only another
+                // process removing the draft between this command's read of
+                // it above and this transaction's re-read arrives here.
                 None => (Err(review_actions::DraftMutationRefusal::NoDraft), false),
+                // coverage:on
                 Some(stored)
                     if stored.draft.revision != expected_revision
                         || stored.draft.id != current.draft.id =>
@@ -1676,19 +1738,16 @@ impl AppService {
                         draft: next.clone(),
                         stamp,
                     };
-                    written = true;
                     (Ok(next), true)
                 }
             })
             .map_err(draft_refusal)
             .and_then(|draft| draft)
             .inspect(|draft| {
-                if written {
-                    self.notify_action(review_actions::ActionInvalidation::Draft {
-                        reference: draft.reference.clone(),
-                        revision: draft.revision,
-                    });
-                }
+                self.notify_action(review_actions::ActionInvalidation::Draft {
+                    reference: draft.reference.clone(),
+                    revision: draft.revision,
+                });
             })
     }
 
@@ -1805,11 +1864,14 @@ impl AppService {
             sequence: 0,
         };
         let key = reference_key(&reference);
-        let mut written = false;
         let mut sequence = 0;
         self.action_store
             .transact(|documents| match documents.drafts.get(&key) {
+                // coverage:off — a race no test can order: the gate above
+                // has just passed for this draft, so only another process
+                // removing it before this transaction's read arrives here.
                 None => (Err(review_actions::DraftMutationRefusal::NoDraft), false),
+                // coverage:on
                 Some(current) if current.draft.id != freeze.draft.id => (
                     Err(review_actions::DraftMutationRefusal::StaleRevision {
                         current: Box::new(current.draft.clone()),
@@ -1852,7 +1914,6 @@ impl AppService {
                                     ..operation.clone()
                                 },
                             );
-                            written = true;
                             (Ok(()), true)
                         }
                     }
@@ -1861,12 +1922,10 @@ impl AppService {
             .map_err(draft_refusal)
             .and_then(|result| result)
             .inspect(|()| {
-                if written {
-                    self.notify_action(review_actions::ActionInvalidation::Operation {
-                        reference: reference.clone(),
-                        phase: review_actions::OperationPhase::Running,
-                    });
-                }
+                self.notify_action(review_actions::ActionInvalidation::Operation {
+                    reference: reference.clone(),
+                    phase: review_actions::OperationPhase::Running,
+                });
             })?;
         operation.sequence = sequence;
 
@@ -1880,12 +1939,20 @@ impl AppService {
                 review_actions::DraftMutationRefusal::Blocked { reason } => reason,
                 // A run gate answers only `blocked`; nothing else is in its
                 // vocabulary.
+                // coverage:off — unreachable by construction, kept so the
+                // match stays total: `review_operation_run_gate` builds no
+                // refusal but `Blocked`.
                 other => return Err(other),
+                // coverage:on
             };
             let last_error = review_actions::worded(reason);
             self.action_store
                 .transact(
                     |documents| match documents.operations.get_mut(&operation_id) {
+                        // coverage:off — a race no test can order: this call
+                        // journalled the operation a moment ago and holds its
+                        // execution lock, so only another process rewriting
+                        // the journal meanwhile arrives here.
                         None => (
                             Err(draft_refusal(
                                 crate::review_action_store::ActionStoreFailure::Local(format!(
@@ -1894,11 +1961,15 @@ impl AppService {
                             )),
                             false,
                         ),
+                        // coverage:on
                         Some(operation) if !operation.phase.is_terminal() => {
                             operation.phase = review_actions::OperationPhase::Paused;
                             operation.last_error = Some(last_error);
                             (Ok(()), true)
                         }
+                        // coverage:off — a race no test can order, as the
+                        // `None` arm above: the operation was journalled as
+                        // running under the execution lock this call holds.
                         Some(_operation) => (
                             Err(draft_refusal(
                                 crate::review_action_store::ActionStoreFailure::Local(format!(
@@ -1907,6 +1978,7 @@ impl AppService {
                             )),
                             false,
                         ),
+                        // coverage:on
                     },
                 )
                 .map_err(draft_refusal)
@@ -1978,9 +2050,15 @@ impl AppService {
         match self.action_store.normalise_unfinished() {
             Ok(normalised) => {
                 for id in normalised {
-                    if let Ok(Some(operation)) = self.action_store.operation(&id) {
-                        self.notify_operation(&operation);
-                    }
+                    let Ok(Some(operation)) = self.action_store.operation(&id) else {
+                        // coverage:off — a race no test can order: the
+                        // operation was paused by the pass just above, so
+                        // only another process removing it or damaging the
+                        // journal before this read arrives here.
+                        continue;
+                        // coverage:on
+                    };
+                    self.notify_operation(&operation);
                 }
             }
             Err(crate::review_action_store::ActionStoreFailure::Corrupt(_)) => {
@@ -2158,9 +2236,13 @@ impl AppService {
         )
         .map_err(|reason| Refusal::Blocked { reason })?;
         let Some(credential) = resolved else {
+            // coverage:off — unreachable by construction, kept as a refusal
+            // rather than a panic: the gate above grants only over a resolved
+            // credential (`review_actions::gate`, tested there).
             return Err(Refusal::Blocked {
                 reason: review_actions::BlockedReason::LegacyCredential,
             });
+            // coverage:on
         };
         let key = reference.key();
         let head = granted
@@ -2292,7 +2374,11 @@ impl AppService {
             .map_err(draft_refusal)?
             .ok_or(review_actions::DraftMutationRefusal::NoOperation)?;
         if current.phase.is_terminal() {
+            // coverage:off — a race no test can order: the operation was
+            // read unfinished a moment ago, so only another process finishing
+            // it before this call took its execution lock arrives here.
             return Err(review_actions::DraftMutationRefusal::OperationFinished);
+            // coverage:on
         }
         self.abandon_operation(&current)
     }
@@ -2560,6 +2646,10 @@ impl AppService {
         self.notify_operation(&finished);
         #[cfg(not(test))]
         {
+            // coverage:off — compiled out of this crate's unit tests, and
+            // the read it schedules is the real provider request. Tests take
+            // the scheduled reference from `take_scheduled_refreshes` below
+            // and perform the read themselves over a scripted transport.
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 let service = self.clone();
                 let refresh = reference.clone();
@@ -2567,6 +2657,7 @@ impl AppService {
                     let _ = service.pull_request_detail(refresh, false, false).await;
                 });
             }
+            // coverage:on
         }
         #[cfg(test)]
         {
@@ -5554,10 +5645,15 @@ impl AppService {
         // Start watchers for every newly-tracked workspace (the user-registered
         // one and any discovered siblings).
         for folder in &added {
-            if folder.uri.is_dir() {
-                if let Err(e) = self.watcher.add_workspace(folder.clone()).await {
-                    eprintln!("failed to add watcher for {}: {e}", folder.uri.display());
-                }
+            if !folder.uri.is_dir() {
+                // coverage:off — a race no test can order: every added
+                // folder was a directory when the registration gathered it a
+                // moment ago, so only its removal since then arrives here.
+                continue;
+                // coverage:on
+            }
+            if let Err(e) = self.watcher.add_workspace(folder.clone()).await {
+                eprintln!("failed to add watcher for {}: {e}", folder.uri.display());
             }
         }
         // Install (or update) per-repo monitors so future runtime worktree
@@ -5578,18 +5674,23 @@ impl AppService {
         let reg = self.registry.lock().map_err(|e| e.to_string())?;
         let store = self.presentation.lock().map_err(|e| e.to_string())?;
         let mut ws = RegisteredWorkspace::from_folder(&primary);
-        if let Some(entry) = reg.entry(&primary.uri) {
-            let repo_path = entry.repo_id.as_ref().map(|r| r.as_path().to_path_buf());
-            let key = match &repo_path {
-                Some(r) => PresentationKey::Repo(r.clone()),
-                None => PresentationKey::Flat(primary.uri.clone()),
-            };
-            let (dn, c, disabled) = store.lookup_row(&key);
-            ws.display_name = dn;
-            ws.color = c;
-            ws.disabled = disabled;
-            ws.repo_id = repo_path;
-        }
+        let Some(entry) = reg.entry(&primary.uri) else {
+            // coverage:off — a race no test can order: `primary` was
+            // registered by this very call, so only another task
+            // unregistering it during the awaits above arrives here.
+            return Ok(ws);
+            // coverage:on
+        };
+        let repo_path = entry.repo_id.as_ref().map(|r| r.as_path().to_path_buf());
+        let key = match &repo_path {
+            Some(r) => PresentationKey::Repo(r.clone()),
+            None => PresentationKey::Flat(primary.uri.clone()),
+        };
+        let (dn, c, disabled) = store.lookup_row(&key);
+        ws.display_name = dn;
+        ws.color = c;
+        ws.disabled = disabled;
+        ws.repo_id = repo_path;
         Ok(ws)
     }
 
@@ -6143,7 +6244,12 @@ impl AppService {
             guard_workspace_document(&root, &rel_path)?;
             svc.documents
                 .acquire(&owner, DocumentKey::new(root, rel_path))
+                // coverage:off — the operating system refusing a watch (an
+                // inotify limit, a permission error): an OS error no test
+                // can provoke on every platform. The refusals this command
+                // decides itself are tested above the watch.
                 .map_err(|e| e.to_string())
+            // coverage:on
         })
         .await
         .map_err(|e| e.to_string())?
@@ -6504,7 +6610,10 @@ async fn artifact_modified_at(path: &Path) -> Option<u64> {
         .await
         .ok()?
         .modified()
+        // coverage:off — `modified()` fails only on a platform that keeps no
+        // modification times, which none of the tested ones is.
         .ok()?
+        // coverage:on
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
         .map(|since_epoch| since_epoch.as_secs())
@@ -6913,12 +7022,7 @@ fn backfill_activity(
     };
     let mut recorded = false;
     for repo_id in repo_ids {
-        let main_wt = worktree_list(&repo_id)
-            .into_iter()
-            .find(|wt| wt.is_main)
-            .map(|wt| wt.path)
-            .or_else(|| repo_id.as_path().parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| repo_id.as_path().to_path_buf());
+        let main_wt = backfill_root(&repo_id, worktree_list(&repo_id));
         let lifecycles = cache.get_or_compute(&repo_id, change_lifecycle_checked);
         let task_history = task_completion_history(&repo_id, BACKFILL_SINCE);
         let events = build_backfill(&main_wt, &lifecycles, &task_history);
@@ -6926,6 +7030,37 @@ fn backfill_activity(
         log.record_all(events);
     }
     recorded
+}
+
+/// [`AppService::spawn_backfill`]'s thread: the backfill, then one
+/// `GraphChanged` per repository, only when the backfill recorded something.
+fn backfill_and_nudge(
+    registry: &Arc<Mutex<WorkspaceRegistry>>,
+    activity: &Arc<ActivityLog>,
+    watcher: &WatcherManager,
+    cache: &LifecycleCache,
+) {
+    if !backfill_activity(registry, activity, cache) {
+        return;
+    }
+    let repos = registry.lock().map(|r| r.repos()).unwrap_or_default();
+    for repo_id in repos {
+        watcher.emit(CacheEvent::GraphChanged {
+            repo_id: repo_id.into_path_buf(),
+        });
+    }
+}
+
+/// The directory a repository's backfilled achievements are recorded
+/// against: its main worktree, else the directory holding its git directory,
+/// else the git directory itself.
+fn backfill_root(repo_id: &RepoId, worktrees: Vec<openspec_core::WorktreeInfo>) -> PathBuf {
+    worktrees
+        .into_iter()
+        .find(|wt| wt.is_main)
+        .map(|wt| wt.path)
+        .or_else(|| repo_id.as_path().parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| repo_id.as_path().to_path_buf())
 }
 
 /// The join behind [`AppService::pull_request_links`], on owned inputs so it
@@ -10896,6 +11031,991 @@ mod tests {
         match outcome {
             PullRequestDetailOutcome::Detail { detail } => *detail,
             other => panic!("expected a detail, got {other:?}"),
+        }
+    }
+
+    /// The failure and refusal paths of the startup, workspace, file and
+    /// commit commands that no feature's own tests reach: a damaged file that
+    /// cannot be moved aside, a store that refuses to save, a folder that
+    /// went away, a blocking task the runtime cancelled.
+    mod failure_paths {
+        use super::*;
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        // ------------------------------------------------------- startup
+
+        /// A registry that does not parse is moved aside and the service
+        /// starts with none of its workspaces, never over the damaged file
+        /// (`workspace-registry`: a corrupt registry is preserved).
+        #[test]
+        fn bootstrap_moves_an_unparseable_registry_aside_and_starts_empty() {
+            let cfg = tempfile::tempdir().unwrap();
+            let registry = cfg.path().join("workspaces.json");
+            let damaged = r#"{"workspaces": [{"uri": "/ws", "#;
+            std::fs::write(&registry, damaged).unwrap();
+
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+
+            assert_eq!(
+                std::fs::read_to_string(cfg.path().join("workspaces.json.corrupt-0")).unwrap(),
+                damaged
+            );
+            assert!(!registry.exists(), "the damaged file was moved, not copied");
+            assert!(svc.registry.lock().unwrap().folders().is_empty());
+        }
+
+        /// A damaged registry that cannot be moved aside is left where it
+        /// is, and the registry still starts empty. Every `.corrupt-<n>`
+        /// sibling of a 250-byte name exceeds the 255-byte file-name limit,
+        /// so the move fails for real.
+        #[test]
+        fn a_damaged_registry_that_cannot_be_moved_aside_is_left_in_place() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("w".repeat(250));
+            std::fs::write(&path, "{ damaged").unwrap();
+
+            let registry = load_registry(path.clone());
+
+            assert!(registry.folders().is_empty());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ damaged");
+            assert_eq!(
+                std::fs::read_dir(dir.path()).unwrap().count(),
+                1,
+                "no backup was made"
+            );
+        }
+
+        /// A presentation file that does not parse and cannot be moved aside
+        /// stays untouched, and the store refuses every save over it, saying
+        /// why (`workspace-registry`: *Presentation Store Saves Atomically
+        /// and Survives Damage*).
+        #[test]
+        fn a_damaged_presentation_file_that_cannot_be_moved_aside_holds_the_store() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("p".repeat(250));
+            std::fs::write(&path, "{ damaged").unwrap();
+
+            let mut store = load_presentation(path.clone());
+
+            assert!(store.is_empty());
+            let err = store
+                .set_disabled(PresentationKey::flat("/ws"), true)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("it does not parse (")
+                    && err.contains(") and could not be moved aside"),
+                "{err}"
+            );
+            assert!(err.ends_with("SpecForge will not save over it"), "{err}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ damaged");
+        }
+
+        /// The first-run identity seed runs only while no alias is stored:
+        /// a configured identity survives a restart beside a repository
+        /// whose own git identity is another.
+        #[test]
+        fn bootstrap_keeps_a_stored_identity_instead_of_seeding_one() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let root = init_openspec_repo(&roots.path().join("repo"));
+            let chosen = IdentityConfig {
+                display_name: Some("Chosen".to_string()),
+                aliases: vec![Author::new(
+                    Some("Chosen".to_string()),
+                    Some("chosen@example.com".to_string()),
+                )],
+            };
+            {
+                let svc = AppService::bootstrap(cfg.path().to_path_buf());
+                register(&svc, &root);
+                svc.settings.set_identity(chosen.clone()).unwrap();
+            }
+
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+
+            assert_eq!(svc.identity_config(), chosen);
+        }
+
+        /// `populate` watches what it can: a registered folder that has gone
+        /// is skipped, one whose watcher cannot start (a regular file where
+        /// `openspec/changes` belongs) is reported and skipped, and the
+        /// healthy workspace beside them is served all the same.
+        #[tokio::test]
+        async fn populate_survives_a_missing_folder_and_a_watcher_that_cannot_start() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let healthy = init_openspec_repo(&roots.path().join("healthy"));
+            add_change(&healthy, "add-thing");
+            let gone = roots.path().join("gone");
+            std::fs::create_dir_all(gone.join("openspec/changes")).unwrap();
+            let gone = openspec_core::canonicalize(&gone).unwrap();
+            let sick = roots.path().join("sick");
+            std::fs::create_dir_all(sick.join("openspec")).unwrap();
+            std::fs::write(sick.join("openspec/changes"), "not a directory").unwrap();
+            let sick = openspec_core::canonicalize(&sick).unwrap();
+            {
+                let svc = AppService::bootstrap(cfg.path().to_path_buf());
+                for path in [&gone, &sick, &healthy] {
+                    register(&svc, path);
+                }
+            }
+            std::fs::remove_dir_all(&gone).unwrap();
+
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            svc.populate().await;
+
+            let ids: Vec<String> = svc
+                .changes_for(&healthy)
+                .into_iter()
+                .map(|c| c.change_id)
+                .collect();
+            assert_eq!(ids, vec!["add-thing".to_string()]);
+            assert!(svc.changes_for(&sick).is_empty());
+            assert!(svc.changes_for(&gone).is_empty());
+        }
+
+        // ------------------------------------------------------ the backfill
+
+        /// Every cache event heard so far.
+        fn emitted(events: &mut broadcast::Receiver<CacheEvent>) -> Vec<CacheEvent> {
+            let mut heard = Vec::new();
+            while let Ok(event) = events.try_recv() {
+                heard.push(event);
+            }
+            heard
+        }
+
+        /// The launch backfill nudges each repository's graph only when it
+        /// recorded something: a first launch over a repository with history
+        /// announces that repository once, and the next pass, with the log
+        /// no longer empty, announces nothing.
+        #[test]
+        fn the_backfill_nudges_the_graph_only_when_it_recorded_something() {
+            let cfg = tempfile::tempdir().unwrap();
+            let ws = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            register(&svc, &repo_with_history(ws.path()));
+            let repo_id = sole_repo_id(&svc);
+            let mut events = svc.subscribe();
+
+            backfill_and_nudge(
+                &svc.registry,
+                &svc.activity,
+                &svc.watcher,
+                &svc.lifecycle_cache,
+            );
+            let graph_changes: Vec<PathBuf> = emitted(&mut events)
+                .into_iter()
+                .filter_map(|event| match event {
+                    CacheEvent::GraphChanged { repo_id } => Some(repo_id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(graph_changes, vec![repo_id]);
+            assert!(!svc.activity.is_empty());
+
+            backfill_and_nudge(
+                &svc.registry,
+                &svc.activity,
+                &svc.watcher,
+                &svc.lifecycle_cache,
+            );
+            assert!(
+                !emitted(&mut events)
+                    .iter()
+                    .any(|event| matches!(event, CacheEvent::GraphChanged { .. })),
+                "a pass that records nothing announces nothing"
+            );
+        }
+
+        /// The spawned backfill is that same pass on its own thread: its
+        /// nudge arrives on the cache stream.
+        #[tokio::test]
+        async fn the_spawned_backfill_announces_the_repository_it_seeded() {
+            let cfg = tempfile::tempdir().unwrap();
+            let ws = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            register(&svc, &repo_with_history(ws.path()));
+            let repo_id = sole_repo_id(&svc);
+            let mut events = svc.subscribe();
+
+            svc.spawn_backfill();
+
+            let announced = tokio::time::timeout(Duration::from_secs(60), async {
+                loop {
+                    match events.recv().await {
+                        Ok(CacheEvent::GraphChanged { repo_id }) => break repo_id,
+                        Ok(_) => continue,
+                        Err(e) => panic!("cache stream closed: {e}"),
+                    }
+                }
+            })
+            .await
+            .expect("the backfill announces the seeded repository");
+            assert_eq!(announced, repo_id);
+            assert!(!svc.activity.is_empty());
+        }
+
+        fn worktree(path: &str, is_main: bool) -> openspec_core::WorktreeInfo {
+            openspec_core::WorktreeInfo {
+                path: PathBuf::from(path),
+                branch: None,
+                is_main,
+                is_prunable: false,
+            }
+        }
+
+        /// Backfilled achievements are recorded against the main worktree;
+        /// when git lists none, against the directory holding the git
+        /// directory; and for a git directory with no parent, against itself.
+        #[test]
+        fn the_backfill_root_is_the_main_worktree_then_the_git_directorys_parent() {
+            let repo = RepoId(PathBuf::from("/repos/api/.git"));
+            assert_eq!(
+                backfill_root(
+                    &repo,
+                    vec![
+                        worktree("/trees/feature", false),
+                        worktree("/trees/main", true)
+                    ]
+                ),
+                PathBuf::from("/trees/main")
+            );
+            assert_eq!(
+                backfill_root(&repo, vec![worktree("/trees/feature", false)]),
+                PathBuf::from("/repos/api")
+            );
+            assert_eq!(
+                backfill_root(&repo, Vec::new()),
+                PathBuf::from("/repos/api")
+            );
+            let rootless = RepoId(PathBuf::from("/"));
+            assert_eq!(backfill_root(&rootless, Vec::new()), PathBuf::from("/"));
+        }
+
+        /// Poisons `lock` the only way a mutex is: a thread panics holding it.
+        fn poison<T: Send + 'static>(lock: &Arc<Mutex<T>>) {
+            let held = lock.clone();
+            let panicked = std::thread::spawn(move || {
+                let _guard = held.lock().unwrap();
+                panic!("poisoning the lock for the test");
+            })
+            .join();
+            assert!(panicked.is_err());
+            assert!(lock.is_poisoned());
+        }
+
+        /// A registry lock a panicking thread poisoned backfills nothing
+        /// rather than panic the launch thread too.
+        #[test]
+        fn a_poisoned_registry_backfills_nothing() {
+            let cfg = tempfile::tempdir().unwrap();
+            let ws = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            register(&svc, &repo_with_history(ws.path()));
+            poison(&svc.registry);
+
+            assert!(!backfill(&svc));
+            assert!(svc.activity.is_empty());
+        }
+
+        /// The display name a view carries.
+        fn shown_name(view: &WorkspaceView) -> Option<&str> {
+            match view {
+                WorkspaceView::Repo(repo) => repo.display_name.as_deref(),
+                WorkspaceView::Flat { display_name, .. } => display_name.as_deref(),
+            }
+        }
+
+        /// With the presentation lock poisoned the tree is still served,
+        /// without the names and colours the store would have joined in.
+        #[tokio::test]
+        async fn a_poisoned_presentation_store_still_serves_the_views() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let flat = registered_flat_workspace(&svc, roots.path(), "flat");
+            svc.set_workspace_presentation(flat.clone(), None, Some("Renamed".into()), None)
+                .unwrap();
+            svc.populate().await;
+            let named = svc.workspace_views();
+            assert_eq!(named.len(), 1, "{named:?}");
+            assert_eq!(shown_name(&named[0]), Some("Renamed"));
+
+            poison(&svc.presentation);
+
+            let views = svc.workspace_views();
+            assert_eq!(views.len(), 1, "{views:?}");
+            assert_eq!(shown_name(&views[0]), None);
+        }
+
+        // ------------------------------------------------- small decisions
+
+        /// Each frozen decision is sent as its own GitHub submit event, and
+        /// that event is what a state read must name.
+        #[test]
+        fn each_decision_is_sent_as_its_own_github_submit_event() {
+            use crate::github_review::SubmitEvent;
+            use review_actions::ReviewDecision;
+            assert_eq!(
+                github_submit_event(ReviewDecision::Comment),
+                SubmitEvent::Comment
+            );
+            assert_eq!(
+                github_submit_event(ReviewDecision::Approve),
+                SubmitEvent::Approve
+            );
+            assert_eq!(
+                github_submit_event(ReviewDecision::RequestChanges),
+                SubmitEvent::RequestChanges
+            );
+        }
+
+        /// A store failure keeps its kind as a refusal: the corruption
+        /// boundary is its own, and a local failure rides with the store's
+        /// own words.
+        #[test]
+        fn a_store_failure_is_refused_as_its_own_kind() {
+            use crate::review_action_store::ActionStoreFailure;
+            use review_actions::DraftMutationRefusal;
+            assert_eq!(
+                draft_refusal(ActionStoreFailure::Corrupt("not json".to_string())),
+                DraftMutationRefusal::StoreCorrupt {
+                    reason: "not json".to_string()
+                }
+            );
+            assert_eq!(
+                draft_refusal(ActionStoreFailure::Local("disk full".to_string())),
+                DraftMutationRefusal::StoreFailure {
+                    reason: "disk full".to_string()
+                }
+            );
+        }
+
+        /// A content step's write carries its item marker, the summary's its
+        /// own, and the decision, which has no body, carries none.
+        #[test]
+        fn a_steps_marker_names_its_item_and_the_decision_has_none() {
+            use crate::github_review::item_marker;
+            use review_actions::LedgerStep;
+            let item = "item-1".to_string();
+            assert_eq!(
+                step_marker("op-1", &LedgerStep::InlineComment { item: item.clone() }),
+                Some(item_marker("op-1", "item-1"))
+            );
+            assert_eq!(
+                step_marker("op-1", &LedgerStep::Reply { item }),
+                Some(item_marker("op-1", "item-1"))
+            );
+            assert_eq!(
+                step_marker("op-1", &LedgerStep::Summary),
+                Some(item_marker("op-1", "summary"))
+            );
+            assert_eq!(step_marker("op-1", &LedgerStep::Decision), None);
+        }
+
+        fn pending_review(
+            bodies: &[&str],
+            next: Option<&str>,
+        ) -> crate::github_review::PendingReview {
+            crate::github_review::PendingReview {
+                id: "PRR_1".to_string(),
+                author: Some("U_viewer".to_string()),
+                body: String::new(),
+                comments: crate::github_review::Page {
+                    nodes: bodies
+                        .iter()
+                        .enumerate()
+                        .map(|(index, body)| crate::github_review::PendingComment {
+                            id: format!("PRRC_{index}"),
+                            body: body.to_string(),
+                        })
+                        .collect(),
+                    next: next.map(str::to_string),
+                },
+            }
+        }
+
+        /// A marker hunt proves a comment only when exactly one comment of a
+        /// whole connection carries the marker exactly once: comments
+        /// without it are passed over, a body carrying it twice or a second
+        /// comment carrying it is ambiguous, and a page with a continuation
+        /// proves neither presence nor absence.
+        #[test]
+        fn a_marker_hunt_trusts_one_occurrence_in_a_whole_connection_only() {
+            let marker = crate::github_review::item_marker("op-1", "item-1");
+            let other = crate::github_review::item_marker("op-1", "item-2");
+            let marked = format!("Body.{marker}");
+
+            let found = review_marker(
+                &pending_review(&["No marker.", &marked, &format!("Else.{other}")], None),
+                &marker,
+            );
+            assert!(matches!(found, MarkerLook::Found(id) if id == "PRRC_1"));
+            assert!(matches!(
+                review_marker(&pending_review(&["No marker."], None), &marker),
+                MarkerLook::Absent
+            ));
+            assert!(matches!(
+                review_marker(
+                    &pending_review(&[&format!("{marked}{marker}")], None),
+                    &marker
+                ),
+                MarkerLook::Ambiguous
+            ));
+            assert!(matches!(
+                review_marker(&pending_review(&[&marked, &marked], None), &marker),
+                MarkerLook::Ambiguous
+            ));
+            assert!(matches!(
+                review_marker(&pending_review(&[&marked], Some("cursor")), &marker),
+                MarkerLook::Uncertain
+            ));
+            assert!(matches!(
+                review_marker(&pending_review(&["No marker."], Some("cursor")), &marker),
+                MarkerLook::Uncertain
+            ));
+        }
+
+        /// The shared document guard refuses an absolute path before it
+        /// touches the disk.
+        #[test]
+        fn the_document_guard_refuses_an_absolute_path() {
+            let root = tempfile::tempdir().unwrap();
+            let absolute = root.path().join("notes.md");
+            std::fs::write(&absolute, "# notes").unwrap();
+            assert_eq!(
+                guard_workspace_document(root.path(), absolute.to_str().unwrap()),
+                Err("path must be relative".to_string())
+            );
+        }
+
+        /// Both quota snapshots read disabled until a poller has run.
+        #[test]
+        fn the_quota_snapshots_read_disabled_before_any_poll() {
+            let cfg = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            assert_eq!(svc.claude_quota(), ClaudeQuotaState::disabled());
+            assert_eq!(svc.chatgpt_quota(), ChatGptQuotaState::disabled());
+        }
+
+        /// The row key of a workspace is its repository's when it is inside
+        /// one, and its own flat key otherwise, an unknown path included.
+        #[test]
+        fn a_row_key_is_the_repositorys_or_the_folders_own() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let repo = init_openspec_repo(&roots.path().join("repo"));
+            register(&svc, &repo);
+            let flat = registered_flat_workspace(&svc, roots.path(), "flat");
+
+            assert_eq!(
+                row_key_for_workspace(&svc.registry, &repo),
+                PresentationKey::Repo(sole_repo_id(&svc))
+            );
+            assert_eq!(
+                row_key_for_workspace(&svc.registry, &flat),
+                PresentationKey::Flat(flat.clone())
+            );
+            let unknown = roots.path().join("unknown");
+            assert_eq!(
+                row_key_for_workspace(&svc.registry, &unknown),
+                PresentationKey::Flat(unknown)
+            );
+        }
+
+        /// A file's modification time is `None` when it has no metadata to
+        /// read, never a stand-in.
+        #[tokio::test]
+        async fn a_missing_file_has_no_modification_time() {
+            let dir = tempfile::tempdir().unwrap();
+            assert_eq!(
+                artifact_modified_at(&dir.path().join("absent.md")).await,
+                None
+            );
+        }
+
+        /// The design artifact resolves to `design.md`, and a workspace with
+        /// no `openspec/changes` directory says so instead of blaming the
+        /// artifact.
+        #[test]
+        fn an_artifact_path_names_design_and_needs_the_changes_directory() {
+            let ws = tempfile::tempdir().unwrap();
+            assert!(resolve_artifact_path(ws.path(), "add-x", "design", None)
+                .unwrap_err()
+                .starts_with("workspace changes directory missing: "));
+
+            let change = ws.path().join("openspec/changes/add-x");
+            std::fs::create_dir_all(&change).unwrap();
+            std::fs::write(change.join("design.md"), "# design").unwrap();
+            std::fs::write(change.join("proposal.md"), "# proposal").unwrap();
+            assert_eq!(
+                resolve_artifact_path(ws.path(), "add-x", "design", None).unwrap(),
+                openspec_core::canonicalize(&change.join("design.md")).unwrap()
+            );
+        }
+
+        /// A scheme holds only letters, digits, `+`, `-` and `.`: a prefix
+        /// with any other character before the colon is no scheme, so the
+        /// href is a relative path.
+        #[test]
+        fn an_href_scheme_holds_no_other_character() {
+            for relative in ["my notes:draft.html", "a_b:c", "a/b:c.html"] {
+                assert_eq!(href_scheme(relative), None, "{relative}");
+            }
+        }
+
+        /// A link is refused, each with its own reason, when it is absolute
+        /// (spelt plainly or percent-encoded), when the viewed file's own
+        /// path is absolute or climbs with `..`, and when the root is gone.
+        #[test]
+        fn a_link_is_refused_for_an_absolute_target_a_bad_base_or_a_missing_root() {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("page.html"), "<p>").unwrap();
+            let target = root.path().join("page.html");
+            let refused = |reason: &str| LinkResolution::Refused(reason.to_string());
+
+            assert_eq!(
+                resolve_artifact_link(root.path(), "doc.md", target.to_str().unwrap()),
+                refused("absolute links are not allowed")
+            );
+            let encoded = target.to_str().unwrap().replace('/', "%2F");
+            assert_eq!(
+                resolve_artifact_link(root.path(), "doc.md", &encoded),
+                refused("absolute links are not allowed")
+            );
+            let absolute_base = root.path().join("doc.md");
+            assert_eq!(
+                resolve_artifact_link(root.path(), absolute_base.to_str().unwrap(), "page.html"),
+                refused("the viewed file's path must be relative")
+            );
+            assert_eq!(
+                resolve_artifact_link(root.path(), "../doc.md", "page.html"),
+                refused("the viewed file's path must not contain `..`")
+            );
+            assert_eq!(
+                resolve_artifact_link(&root.path().join("gone"), "doc.md", "page.html"),
+                refused("workspace root not found")
+            );
+            assert_eq!(
+                resolve_artifact_link(root.path(), "doc.md", "page.html"),
+                LinkResolution::File(openspec_core::canonicalize(&target).unwrap())
+            );
+        }
+
+        // ---------------------------------------------- stores that refuse
+
+        /// A draft-visibility switch the settings store refuses to save is
+        /// not announced: no list is told to redraw for a change that did
+        /// not happen.
+        #[test]
+        fn a_draft_visibility_that_cannot_be_saved_is_not_announced() {
+            let cfg = tempfile::tempdir().unwrap();
+            std::fs::create_dir(cfg.path().join("settings.json")).unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let mut events = svc.subscribe();
+
+            let err = svc
+                .set_draft_visibility("github/acme/api", false)
+                .unwrap_err();
+
+            assert!(err.contains("will not save over it"), "{err}");
+            assert_eq!(emitted(&mut events), []);
+        }
+
+        /// A review-progress store that cannot be read refuses the progress
+        /// read and the mark, each saying which, and announces nothing.
+        #[tokio::test]
+        async fn an_unreadable_review_progress_store_refuses_the_read_and_the_mark() {
+            let (cfg, svc, io, acme) = serving_acme();
+            detail(ask(&svc, &acme, false, false, &io).await);
+            std::fs::create_dir(review_store_of(&cfg)).unwrap();
+            let read_error = std::fs::read(review_store_of(&cfg)).unwrap_err();
+            let mut notices = svc.subscribe_notices();
+
+            assert_eq!(
+                svc.review_progress(&acme).unwrap_err(),
+                format!("the review progress could not be read: {read_error}")
+            );
+            assert_eq!(
+                svc.set_file_viewed(&acme, "src/lib.rs", true, fake::HEAD, fake::BASE)
+                    .unwrap_err(),
+                format!("the review progress could not be saved: {read_error}")
+            );
+            assert_eq!(heard(&mut notices), []);
+        }
+
+        /// The PR loading preferences are read from the file each time, and
+        /// a file that cannot be read answers the one plain refusal.
+        #[tokio::test]
+        async fn unreadable_pr_loading_preferences_are_refused() {
+            let cfg = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            assert!(svc.pr_content_loading().await.is_ok());
+            let _ = std::fs::remove_file(cfg.path().join("settings.json"));
+            std::fs::create_dir(cfg.path().join("settings.json")).unwrap();
+
+            assert_eq!(
+                svc.pr_content_loading().await,
+                Err("PR loading preferences could not be read".to_string())
+            );
+        }
+
+        /// Disabling a row the presentation store refuses to save changes
+        /// nothing and says why.
+        #[tokio::test]
+        async fn a_disabled_flag_that_cannot_be_saved_is_refused() {
+            let cfg = tempfile::tempdir().unwrap();
+            std::fs::create_dir(cfg.path().join("presentation.json")).unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let flat = registered_flat_workspace(&svc, roots.path(), "flat");
+
+            let err = svc
+                .set_workspace_disabled(flat.clone(), None, true)
+                .await
+                .unwrap_err();
+
+            assert!(err.ends_with("SpecForge will not save over it"), "{err}");
+            let listed = svc.list_workspaces().unwrap();
+            assert_eq!(listed.len(), 1);
+            assert!(!listed[0].disabled);
+        }
+
+        // -------------------------------------- workspaces, files and commits
+
+        /// Registering a folder whose watcher cannot start (a regular file
+        /// where `openspec/changes` belongs) still registers it: the failure
+        /// is the watcher's, reported, and not the registration's.
+        #[tokio::test]
+        async fn a_workspace_whose_watcher_cannot_start_is_still_registered() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let sick = roots.path().join("sick");
+            std::fs::create_dir_all(sick.join("openspec")).unwrap();
+            std::fs::write(sick.join("openspec/changes"), "not a directory").unwrap();
+            let sick = openspec_core::canonicalize(&sick).unwrap();
+
+            let registered = svc.add_workspace(sick.clone()).await.unwrap();
+
+            assert_eq!(registered.uri, sick);
+            let listed = svc.list_workspaces().unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].uri, sick);
+            assert!(svc.changes_for(&sick).is_empty());
+        }
+
+        /// A repository identifier that resolves to nothing on disk is an
+        /// unregistered repository, exactly as one that exists but was never
+        /// registered is.
+        #[tokio::test]
+        async fn a_repository_path_that_does_not_exist_is_unregistered() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            register(&svc, &init_openspec_repo(&roots.path().join("repo")));
+
+            assert_eq!(
+                svc.commit_graph(roots.path().join("gone/.git"), 10)
+                    .await
+                    .unwrap_err(),
+                "unregistered repository"
+            );
+        }
+
+        /// An artifact that is not UTF-8 is an error of the read, not a
+        /// lossy body.
+        #[tokio::test]
+        async fn an_artifact_that_is_not_utf8_fails_the_read() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let flat = registered_flat_workspace(&svc, roots.path(), "flat");
+            let change = flat.join("openspec/changes/add-x");
+            std::fs::create_dir_all(&change).unwrap();
+            std::fs::write(change.join("proposal.md"), [0xff, 0xfe, b'#']).unwrap();
+
+            let err = svc
+                .read_artifact(&flat, "add-x", "proposal", None)
+                .await
+                .unwrap_err();
+
+            assert!(err.contains("valid UTF-8"), "{err}");
+        }
+
+        /// A repository whose index git cannot read: the single-root
+        /// listing, asked for exactly that root, fails and says so, while
+        /// the union over the repository's worktrees keeps the files of the
+        /// worktree that can still be listed.
+        #[tokio::test]
+        async fn an_unlistable_worktree_fails_its_own_listing_and_not_the_union() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let main = init_openspec_repo(&roots.path().join("main"));
+            std::fs::write(main.join("main.md"), "# main").unwrap();
+            let other = roots.path().join("other");
+            git(
+                &["worktree", "add", "-b", "other", other.to_str().unwrap()],
+                &main,
+            );
+            let other = openspec_core::canonicalize(&other).unwrap();
+            std::fs::write(other.join("healthy.md"), "# healthy").unwrap();
+            svc.add_workspace(main.clone()).await.unwrap();
+            assert_eq!(
+                svc.list_markdown_files(main.clone()).await.unwrap(),
+                vec!["main.md".to_string()]
+            );
+
+            // A truncated index: `git ls-files` exits with a failure there,
+            // and only there — the other worktree has its own index.
+            std::fs::write(main.join(".git/index"), "not an index").unwrap();
+
+            assert_eq!(
+                svc.list_markdown_files(main.clone()).await.unwrap_err(),
+                "failed to list files: git is unavailable or the repository could not be read"
+            );
+            let rows = svc
+                .list_workspace_file_rows(FileScope::Repo {
+                    repo_id: sole_repo_id(&svc),
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+                vec!["healthy.md"]
+            );
+            assert_eq!(rows[0].copies.len(), 1);
+            assert_eq!(rows[0].copies[0].worktree_path, other);
+        }
+
+        /// An image read of a commit the repository does not hold is an
+        /// error, not two absent sides.
+        #[tokio::test]
+        async fn an_image_read_of_an_unknown_commit_fails() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            register(&svc, &init_openspec_repo(&roots.path().join("repo")));
+
+            let read = svc
+                .commit_file_image(
+                    sole_repo_id(&svc),
+                    OBJ.to_string(),
+                    "icon.png".to_string(),
+                    None,
+                )
+                .await;
+
+            assert!(read.is_err(), "{read:?}");
+        }
+
+        /// A flat workspace has no repository to link a pull request to: the
+        /// join passes over it and links the repository beside it.
+        #[tokio::test]
+        async fn pull_request_links_pass_over_a_flat_workspace() {
+            let cfg = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let roots = tempfile::tempdir().unwrap();
+            let main = init_openspec_repo(&roots.path().join("api"));
+            git(
+                &["remote", "add", "origin", "git@github.com:acme/app.git"],
+                &main,
+            );
+            git(&["checkout", "-b", "feature"], &main);
+            let flat = roots.path().join("flat");
+            std::fs::create_dir_all(flat.join("openspec/changes")).unwrap();
+            svc.add_workspace(flat).await.unwrap();
+            svc.add_workspace(main.clone()).await.unwrap();
+            svc.watcher.aggregate_and_emit();
+            assert_eq!(svc.workspace_views().len(), 2);
+
+            let url = "https://github.com/acme/app/pull/1";
+            svc.github.set(github_listing(&[url], &[]));
+            let links = svc.pull_request_links().await;
+
+            assert_eq!(links.pull_requests.len(), 1, "{links:?}");
+            assert_eq!(links.pull_requests[0].worktrees.len(), 1);
+            assert_eq!(links.pull_requests[0].worktrees[0].worktree_path, main);
+            assert_eq!(links.repositories.len(), 1, "{links:?}");
+        }
+
+        // ------------------------------------------- the live-transport doors
+
+        /// The public image and content-image reads are the scripted ones
+        /// over the live transport, and refuse exactly as they do before
+        /// that transport is ever asked: with the provider disabled, with
+        /// nothing cached, and for content no cached detail published.
+        #[tokio::test]
+        async fn the_public_image_reads_refuse_before_any_request() {
+            let (_cfg, svc, _io, acme) = serving_images(Github).await;
+
+            assert_eq!(
+                svc.pull_request_file_image(&acme, "icons/app.png", PUSHED, fake::BASE)
+                    .await,
+                PullRequestImageOutcome::Changed
+            );
+            assert_eq!(
+                svc.pull_request_content_image(
+                    acme.clone(),
+                    "no such digest".to_string(),
+                    "https://example.com/image.png".to_string(),
+                )
+                .await,
+                PullRequestContentImageOutcome::Stale
+            );
+            svc.settings.set_github_enabled(false).unwrap();
+            assert_eq!(
+                svc.pull_request_file_image(&acme, "icons/app.png", fake::HEAD, fake::BASE)
+                    .await,
+                image_failed(FileReadFailure::Refused)
+            );
+        }
+
+        // ------------------------------------------ cancelled blocking work
+
+        /// Runs `future` to completion inside a runtime that has already
+        /// shut down, where every `spawn_blocking` is cancelled at once: how
+        /// a command still in flight meets the process shutting down.
+        fn on_a_stopped_runtime<F: Future>(future: F) -> F::Output {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let handle = runtime.handle().clone();
+            runtime.shutdown_background();
+            let _entered = handle.enter();
+            let mut future = std::pin::pin!(future);
+            let mut context = Context::from_waker(Waker::noop());
+            for _ in 0..64 {
+                if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                    return output;
+                }
+            }
+            panic!("the command never settled on a stopped runtime");
+        }
+
+        fn cancelled<T: std::fmt::Debug>(outcome: Result<T, String>, command: &str) {
+            let err = outcome.expect_err(command);
+            assert!(err.contains("cancelled"), "{command}: {err}");
+        }
+
+        /// Every command that hands its work to the blocking pool answers
+        /// an error when the runtime cancels that work, instead of
+        /// panicking the task that awaited it.
+        #[test]
+        fn a_command_whose_blocking_work_is_cancelled_reports_it() {
+            let cfg = tempfile::tempdir().unwrap();
+            let roots = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().to_path_buf());
+            let repo = init_openspec_repo(&roots.path().join("repo"));
+            register(&svc, &repo);
+            let repo_id = sole_repo_id(&svc);
+            let flat = registered_flat_workspace(&svc, roots.path(), "flat");
+            let sha = || OBJ.to_string();
+
+            on_a_stopped_runtime(async {
+                cancelled(svc.add_workspace(roots.path().join("new")).await, "add");
+                cancelled(
+                    svc.set_workspace_disabled(flat.clone(), None, true).await,
+                    "disable",
+                );
+                cancelled(
+                    svc.list_archived_rows(ArchiveScope::Flat {
+                        workspace: flat.clone(),
+                    })
+                    .await,
+                    "archive rows",
+                );
+                cancelled(
+                    svc.archived_artifact_status(&flat, "2026-01-01-add-x")
+                        .await,
+                    "archive status",
+                );
+                cancelled(
+                    svc.list_markdown_files(flat.clone()).await,
+                    "markdown files",
+                );
+                cancelled(
+                    svc.list_workspace_file_rows(FileScope::Flat {
+                        workspace: flat.clone(),
+                    })
+                    .await,
+                    "file rows",
+                );
+                cancelled(
+                    svc.read_workspace_file(flat.clone(), "notes.md".to_string())
+                        .await,
+                    "read file",
+                );
+                cancelled(
+                    svc.watch_document("window", flat.clone(), "notes.md".to_string())
+                        .await,
+                    "watch",
+                );
+                cancelled(
+                    svc.open_artifact_link(&flat, "notes.md", "page.html").await,
+                    "open link",
+                );
+                cancelled(svc.identity_info().await, "identity");
+                cancelled(svc.commit_graph(repo_id.clone(), 10).await, "graph");
+                cancelled(svc.commit_detail(repo_id.clone(), sha()).await, "detail");
+                cancelled(
+                    svc.commit_diff(repo_id.clone(), sha(), "a.rs".to_string(), None)
+                        .await,
+                    "diff",
+                );
+                cancelled(
+                    svc.commit_file_image(repo_id.clone(), sha(), "a.png".to_string(), None)
+                        .await,
+                    "image",
+                );
+                cancelled(svc.commit_garden().await, "garden");
+                cancelled(svc.dashboard().await, "dashboard");
+                assert_eq!(
+                    svc.pr_content_loading().await,
+                    Err("PR loading preferences could not be read".to_string())
+                );
+                assert_eq!(
+                    svc.set_pr_content_loading(PrContentPreference::AutoShowImages, true)
+                        .await,
+                    Err("PR loading preferences could not be saved".to_string())
+                );
+                // A release has nothing to answer: it reports and returns.
+                svc.unwatch_document("window", flat.clone(), "notes.md".to_string())
+                    .await;
+            });
+
+            // Nothing the cancelled work would have done was done.
+            assert_eq!(svc.list_workspaces().unwrap().len(), 2);
+            assert!(!svc.settings.pr_content_loading().unwrap().auto_show_images);
+        }
+
+        /// A file read and an image read whose blocking work the runtime
+        /// cancelled are transient failures: a later load asks again.
+        #[tokio::test]
+        async fn a_cancelled_file_or_image_read_is_a_transient_failure() {
+            let (_cfg, svc, io, acme) = serving_a_patchless_page().await;
+            let sent = io.requests().len();
+            assert_eq!(
+                on_a_stopped_runtime(load(&svc, &acme, "page.tsx", &io)),
+                PullRequestFileOutcome::Failed {
+                    reason: FileReadFailure::Transient,
+                    until_unix: None,
+                }
+            );
+            assert_eq!(io.requests().len(), sent);
+
+            let (_cfg, svc, io, acme) = serving_images(Github).await;
+            let sent = io.requests().len();
+            assert_eq!(
+                on_a_stopped_runtime(see(&svc, &acme, "icons/app.png", &io)),
+                image_failed(FileReadFailure::Transient)
+            );
+            assert_eq!(io.requests().len(), sent);
         }
     }
 
@@ -15403,6 +16523,311 @@ mod tests {
                 "the damaged file is never replaced"
             );
         }
+        // ---------------------------------------- refusals at the edges
+        //
+        // What each draft and operation command answers at the edges its
+        // own scenarios do not walk: a decision kept through recovery, a
+        // freeze asked at the wrong moment, a journal that cannot be read
+        // or trusted, an execution lock that cannot be taken.
+
+        /// A paused operation of the current draft, stored as a crash or a
+        /// refused gate would leave it, with nothing in its ledger.
+        fn paused_operation(svc: &AppService, id: &str, draft_id: Option<&str>) {
+            let stored = svc.action_store.draft(&reference()).unwrap().unwrap();
+            let operation = crate::review_action_store::ActionOperation {
+                id: id.to_string(),
+                draft_id: draft_id.map_or_else(|| stored.draft.id.clone(), str::to_string),
+                frozen_revision: stored.draft.revision,
+                frozen_draft: stored.draft,
+                stamp: stored.stamp,
+                phase: review_actions::OperationPhase::Paused,
+                ledger: Vec::new(),
+                last_error: None,
+                pending_review_id: None,
+                receipt: None,
+                sequence: 0,
+            };
+            svc.action_store
+                .transact(|documents| {
+                    documents.operations.insert(id.to_string(), operation);
+                    ((), true)
+                })
+                .unwrap();
+        }
+
+        /// Every action invalidation heard so far.
+        fn invalidations(
+            notices: &mut broadcast::Receiver<review_actions::ActionInvalidation>,
+        ) -> Vec<review_actions::ActionInvalidation> {
+            let mut heard = Vec::new();
+            while let Ok(notice) = notices.try_recv() {
+                heard.push(notice);
+            }
+            heard
+        }
+
+        /// Recovery keeps the selected decision while its capability stays:
+        /// a request for changes on another author's pull request survives
+        /// the push it is recovered onto (`pull-request-actions`: *Stale
+        /// Commit Recovery Never Remaps an Inline Comment*).
+        #[test]
+        fn recovery_keeps_a_request_for_changes_that_is_still_offered() {
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, context) =
+                seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            svc.create_review_draft(&reference()).unwrap();
+            svc.edit_review_draft(
+                &reference(),
+                1,
+                ReviewDecision::RequestChanges,
+                Some("Please change this.".to_string()),
+                Vec::new(),
+            )
+            .unwrap();
+            push_landed(&svc, &context, Vec::new(), vec![thread("PRRT_1", true)]);
+
+            let recovered = svc
+                .recover_review_draft_stale_basis(&reference(), 2)
+                .unwrap();
+
+            assert_eq!(recovered.revision, 3);
+            assert_eq!(recovered.decision, ReviewDecision::RequestChanges);
+            assert_eq!(recovered.summary, "Please change this.");
+            assert_eq!(recovered.basis, basis("head2", "base2"));
+        }
+
+        /// Only the caller's current revision freezes, and only while the
+        /// stamp it was written under is still current: a stale expectation
+        /// carries the current draft back, a replaced credential blocks, and
+        /// neither journals an operation (`pull-request-actions`: *A
+        /// Submission Freezes One Exact Draft Revision*).
+        #[test]
+        fn a_freeze_refuses_a_stale_revision_and_a_fenced_draft() {
+            use crate::review_actions::BlockedReason;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            let draft = seeded_comment_draft(&svc);
+            assert_eq!(draft.revision, 2);
+
+            for stale in [1, 3] {
+                assert_eq!(
+                    svc.freeze_review_draft(&reference(), stale).err(),
+                    Some(DraftMutationRefusal::StaleRevision {
+                        current: Box::new(draft.clone())
+                    }),
+                    "revision {stale}"
+                );
+            }
+            assert!(svc.freeze_review_draft(&reference(), 2).is_ok());
+
+            svc.set_github_token("ghpReplaced".to_string()).unwrap();
+            assert_eq!(
+                svc.freeze_review_draft(&reference(), 2).err(),
+                Some(DraftMutationRefusal::Blocked {
+                    reason: BlockedReason::CredentialChanged
+                })
+            );
+            assert!(documents(&svc).operations.is_empty());
+        }
+
+        /// A journal holding two unfinished operations for one pull request
+        /// has broken the invariant acceptance relies on: the confirmation
+        /// is refused with the store's own words, and no third operation is
+        /// journalled or announced.
+        #[test]
+        fn acceptance_refuses_a_journal_with_two_unfinished_operations() {
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            let draft = seeded_comment_draft(&svc);
+            let (_, open) = svc
+                .freeze_review_draft(&reference(), draft.revision)
+                .unwrap();
+            // Two unfinished operations of an earlier draft of this pull
+            // request, which no run of this build leaves behind.
+            paused_operation(&svc, "op-1", Some("an-earlier-draft"));
+            paused_operation(&svc, "op-2", Some("an-earlier-draft"));
+            let mut notices = svc.subscribe_action_notices();
+
+            let refused = svc
+                .accept_review_confirmation(open, |_svc, _operation| {
+                    panic!("no run starts over a journal that cannot be trusted")
+                })
+                .unwrap_err();
+
+            assert!(
+                matches!(
+                    &refused,
+                    DraftMutationRefusal::StoreFailure { reason }
+                        if reason.starts_with("2 unfinished operations")
+                ),
+                "{refused:?}"
+            );
+            assert_eq!(documents(&svc).operations.len(), 2);
+            assert_eq!(invalidations(&mut notices), []);
+        }
+
+        /// With no draft yet, the state read reports what a creation would
+        /// be told: nothing blocked while the gate would grant one, and the
+        /// gate's own reason once it would not.
+        #[test]
+        fn the_state_read_without_a_draft_answers_the_creation_gate() {
+            use crate::review_actions::BlockedReason;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+
+            let state = svc.review_action_state(&reference()).unwrap();
+            assert_eq!(state.draft, None);
+            assert_eq!(state.blocked_reason, None);
+            assert_eq!(state.operation, None);
+            assert!(!state.stale_basis);
+
+            svc.set_github_enabled(false).unwrap();
+            let state = svc.review_action_state(&reference()).unwrap();
+            assert_eq!(state.draft, None);
+            assert_eq!(state.blocked_reason, Some(BlockedReason::NotListed));
+            assert!(documents(&svc).drafts.is_empty(), "a read creates nothing");
+        }
+
+        /// A damaged journal is a state of its own, not a failed read: the
+        /// composer is told the store is corrupt and offered nothing. A
+        /// journal that cannot be read at all fails the read with the
+        /// store's own words. Neither replaces the file.
+        #[test]
+        fn the_state_read_reports_a_corrupt_journal_and_fails_on_an_unreadable_one() {
+            use crate::review_actions::BlockedReason;
+
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            seeded_comment_draft(&svc);
+            let path = dir.path().join("pull-request-actions.json");
+            std::fs::write(&path, "{ this is not a document").unwrap();
+
+            assert_eq!(
+                svc.review_action_state(&reference()),
+                Ok(review_actions::ReviewActionState {
+                    reference: reference(),
+                    draft: None,
+                    capabilities: Vec::new(),
+                    blocked_reason: Some(BlockedReason::ActionStoreCorrupt),
+                    operation: None,
+                    stale_basis: false,
+                })
+            );
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "{ this is not a document"
+            );
+
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            let read_error = std::fs::read(&path).unwrap_err().to_string();
+            assert_eq!(
+                svc.review_action_state(&reference()),
+                Err(DraftMutationRefusal::StoreFailure { reason: read_error })
+            );
+            assert!(path.is_dir());
+        }
+
+        /// A paused operation whose execution lock another holder has is
+        /// that holder's to reconcile: the state read exposes it as stored
+        /// and touches nothing.
+        #[test]
+        fn the_state_read_leaves_a_paused_operation_to_its_locks_holder() {
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            seeded_comment_draft(&svc);
+            paused_operation(&svc, "op-1", None);
+            let before = documents(&svc);
+            let lock = svc.action_store.execution_lock("op-1");
+            let guard = lock.try_lock().unwrap().unwrap();
+            let mut notices = svc.subscribe_action_notices();
+
+            let state = svc.review_action_state(&reference()).unwrap();
+
+            let operation = state.operation.unwrap();
+            assert_eq!(operation.id, "op-1");
+            assert_eq!(operation.phase, review_actions::OperationPhase::Paused);
+            assert_eq!(documents(&svc), before);
+            assert_eq!(invalidations(&mut notices), []);
+            drop(guard);
+        }
+
+        /// An execution lock that cannot even be opened — a directory sits
+        /// where its file belongs — is a local failure of the state read, of
+        /// Resume and of Abandon alike: none proceeds without the lock, and
+        /// the operation stays paused as stored.
+        #[test]
+        fn an_execution_lock_that_cannot_be_opened_refuses_the_read_resume_and_abandon() {
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            seeded_comment_draft(&svc);
+            paused_operation(&svc, "op-1", None);
+            let before = documents(&svc);
+            std::fs::create_dir(svc.action_store.execution_lock("op-1").path()).unwrap();
+            let mut notices = svc.subscribe_action_notices();
+
+            let local = |refusal: DraftMutationRefusal, command: &str| {
+                assert!(
+                    matches!(refusal, DraftMutationRefusal::StoreFailure { .. }),
+                    "{command}: {refusal:?}"
+                );
+            };
+            local(
+                svc.review_action_state(&reference()).unwrap_err(),
+                "state read",
+            );
+            local(
+                svc.resume_review_operation(&reference()).unwrap_err(),
+                "resume",
+            );
+            local(
+                svc.abandon_review_operation(&reference()).unwrap_err(),
+                "abandon",
+            );
+            assert_eq!(documents(&svc), before);
+            assert_eq!(invalidations(&mut notices), []);
+        }
+
+        /// A submission that leaves the current draft as it is — the
+        /// reviewer has since emptied it of everything the frozen revision
+        /// held — announces the finished operation alone, with no draft
+        /// revision to re-read, and still schedules the detail read.
+        #[test]
+        fn a_submission_that_changes_no_draft_announces_only_the_operation() {
+            use crate::review_actions::{ActionInvalidation, OperationPhase};
+
+            let dir = tempfile::tempdir().unwrap();
+            let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", true)], false);
+            seeded_comment_draft(&svc);
+            paused_operation(&svc, "op-1", None);
+            let operation = svc.action_store.operation("op-1").unwrap().unwrap();
+            let emptied = svc
+                .edit_review_draft(&reference(), 2, ReviewDecision::Comment, None, Vec::new())
+                .unwrap();
+            let mut notices = svc.subscribe_action_notices();
+
+            svc.finish_submission(&operation, Some("PRR_9".to_string()))
+                .unwrap();
+
+            assert_eq!(
+                invalidations(&mut notices),
+                [ActionInvalidation::Operation {
+                    reference: reference(),
+                    phase: OperationPhase::Submitted,
+                }]
+            );
+            assert_eq!(current_draft(&svc), emptied);
+            assert_eq!(svc.take_scheduled_refreshes(), [reference()]);
+            let finished = svc.action_store.operation("op-1").unwrap().unwrap();
+            assert_eq!(finished.phase, OperationPhase::Submitted);
+            assert_eq!(
+                finished.receipt.unwrap().review_id.as_deref(),
+                Some("PRR_9")
+            );
+        }
+
         // ------------------------------------------------- stale-basis recovery
         //
         // The explicit recovery of a stale draft
