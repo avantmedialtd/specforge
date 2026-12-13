@@ -1201,6 +1201,39 @@ mod tests {
         assert!(!details.keep_fetched(&github(7), &fetch, "merge", loaded(), 0, || true));
     }
 
+    /// A file read of a file the cached detail no longer lists is not
+    /// kept: neither its content, its digests nor its merge base.
+    #[test]
+    fn a_file_read_of_a_file_the_detail_does_not_list_is_not_kept() {
+        let (details, pr, fetch) = with_a_patchless_page();
+        let unlisted = FileFetch {
+            file: file("gone.tsx", DiffContent::Withheld),
+            ..fetch
+        };
+        assert!(!details.keep_fetched(&pr, &unlisted, "merge", loaded(), 0, || true));
+        assert!(
+            matches!(
+                details.file(&pr, "page.tsx", "head", "base"),
+                Ok(FileAnswer::Fetch(_))
+            ),
+            "nothing was kept for the listed file"
+        );
+        assert_eq!(page_hunks(&details, &pr), None);
+        assert_eq!(details.lock().get(&pr).unwrap().merge_base, None);
+    }
+
+    /// Invalidating drops one pull request's entry and only it: another's
+    /// stays, and a key the cache does not hold drops nothing.
+    #[test]
+    fn invalidating_drops_only_the_named_entry() {
+        let details = holding([read(&github(1), NOW), read(&github(2), NOW)]);
+        details.invalidate(&github(9));
+        assert!(is_cached(&details, &github(1)) && is_cached(&details, &github(2)));
+        details.invalidate(&github(1));
+        assert!(!is_cached(&details, &github(1)));
+        assert!(is_cached(&details, &github(2)));
+    }
+
     // ------------------------------------------------------------ re-reads
 
     fn links(diff: &str) -> ReadLinks {

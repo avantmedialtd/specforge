@@ -157,6 +157,7 @@ impl Reply {
 /// One authenticated GET. The credential is only ever inside the header, and
 /// a failure carries only its classified reason and the TLS or I/O error's own
 /// message, never the URL or the reply.
+// coverage:off — the one real HTTPS GET of a detail read, reached only through `LiveIo`. The reply it gets is read by `Reply::read`, tested on built responses, its failure by `TransportFailure::of`, and every decision it feeds is made in `read_with`, tested over an injected transport.
 pub(crate) fn send_get(
     url: &str,
     username: &str,
@@ -170,6 +171,7 @@ pub(crate) fn send_get(
         .map_err(|error| TransportFailure::of(&error))?;
     Reply::read(response, body)
 }
+// coverage:on
 
 /// The pull request's own resource, beneath which its comments and statuses
 /// lie.

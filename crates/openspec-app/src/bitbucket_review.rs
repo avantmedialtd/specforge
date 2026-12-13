@@ -759,9 +759,14 @@ impl<'a> BitbucketReviewSender<'a> {
         decision: ReviewDecision,
         provenance: RowProvenance,
     ) -> DecisionRun {
-        if provenance == RowProvenance::Authored || decision == ReviewDecision::Comment {
+        if provenance == RowProvenance::Authored {
             return DecisionRun::Unavailable;
         }
+        // A comment decision has no endpoint: its content writes are the
+        // operation, and nothing is read or sent for it.
+        let Some(url) = decision_url(reference, decision) else {
+            return DecisionRun::Unavailable;
+        };
         let before = self.commits(reference);
         if !before.matches(basis) {
             return DecisionRun::NotSent(before);
@@ -779,11 +784,7 @@ impl<'a> BitbucketReviewSender<'a> {
             // own, so nothing mutates.
             return DecisionRun::NotAttempted(ParticipantRead::State(state));
         }
-        let answer = match decision_url(reference, decision) {
-            Some(url) => parse_decision_answer(self.sender.post(&url, "{}".to_string()), decision),
-            // A comment has no endpoint; the guard above already returned.
-            None => return DecisionRun::Unavailable,
-        };
+        let answer = parse_decision_answer(self.sender.post(&url, "{}".to_string()), decision);
         match answer {
             DecisionAnswer::Applied => self.settle(reference, basis, answer, false),
             DecisionAnswer::Unresolved => match self.participant_state(reference, actor) {

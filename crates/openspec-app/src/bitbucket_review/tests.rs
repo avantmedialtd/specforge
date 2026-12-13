@@ -1823,3 +1823,70 @@ fn a_ranged_inline_comment_names_its_start_on_its_side() {
         assert!(single.pointer(&format!("/inline/{start}")).is_none());
     }
 }
+
+// ------------------------------------------- the answers nothing trusts
+
+/// A whole 2xx body that is not text names nothing, whichever read or
+/// write it answered — and a comments page that is not JSON no more.
+#[test]
+fn a_body_that_is_not_text_names_nothing() {
+    let not_text = || {
+        ActionFlow::Sent(ActionVerdict::Read {
+            body: vec![0xff, 0xfe, b'{', b'}'],
+        })
+    };
+    assert_eq!(parse_commits(not_text()), CommitRead::Unresolved);
+    assert_eq!(parse_comments(not_text()), CommentsRead::Unresolved);
+    assert_eq!(parse_written(not_text()), WriteOutcome::Unresolved);
+    assert_eq!(
+        parse_participant_read(not_text(), ACTOR_UUID),
+        ParticipantRead::Unresolved
+    );
+    assert_eq!(
+        parse_decision_answer(not_text(), ReviewDecision::Approve),
+        DecisionAnswer::Unresolved
+    );
+    assert_eq!(
+        parse_comments(read_flow("not json")),
+        CommentsRead::Unresolved
+    );
+}
+
+/// A decision that landed, whose after-read answers no commits at all,
+/// is unverified with its own applied answer: the basis is neither
+/// proved frozen nor proved moved, and the decision is not repeated.
+#[test]
+fn an_unreadable_after_read_leaves_the_decision_unverified() {
+    let io = TestIo::new();
+    let limits = BitbucketLimits::new();
+    let authority = TestAuthority::grant();
+    let enabled = || true;
+    let sender = make_sender(&io, &limits, &authority, &enabled);
+    io.hand(reply(200, Some(&pull_request(HEAD, BASE))));
+    io.hand(reply(200, Some(&actor_state("absent"))));
+    io.hand(reply(
+        200,
+        Some(&json!({ "approved": true, "state": "approved" }).to_string()),
+    ));
+    io.hand(reply(200, Some("{}")));
+    assert_eq!(
+        sender.decide(
+            &reference(),
+            &basis(),
+            ACTOR_UUID,
+            ReviewDecision::Approve,
+            RowProvenance::ReviewRequested
+        ),
+        DecisionRun::Unverified {
+            answer: DecisionAnswer::Applied,
+            after: CommitRead::Unresolved,
+        }
+    );
+    assert_eq!(
+        io.sents()
+            .iter()
+            .filter(|one| one.url == approve_url(&reference()))
+            .count(),
+        1
+    );
+}
