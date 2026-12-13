@@ -101,7 +101,9 @@ export function parseLcov(text: string): Map<string, LineHits> {
 
 const CFG_TEST = /^\s*#\[cfg\((test|all\(\s*test\b)/;
 const OFF = /^\s*\/\/\s*coverage:off\b(.*)$/;
-const ON = /^\s*\/\/\s*coverage:on\b/;
+// Anywhere on the line: rustfmt moves a comment that follows a match's last arm
+// onto the closing brace's line, as `} // coverage:on`.
+const ON = /\/\/\s*coverage:on\b/;
 
 function indentOf(line: string): string {
   return /^\s*/.exec(line)?.[0] ?? "";

@@ -110,6 +110,12 @@ describe("scanSource", () => {
     }
   });
 
+  test("a block may close in a trailing comment, where rustfmt puts one", () => {
+    const scan = scanSource("// coverage:off — x\n    Err(e) => e,\n} // coverage:on\nfn b() {}");
+    expect(scan.exclusions).toEqual([{ start: 1, end: 3, reason: "x" }]);
+    expect(scan.errors).toEqual([]);
+  });
+
   test("a missing reason is an error", () => {
     const scan = scanSource("// coverage:off —\nfn a() {}\n// coverage:on");
     expect(scan.errors).toEqual(["line 1: coverage:off needs a reason on the same line"]);
