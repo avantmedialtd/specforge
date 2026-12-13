@@ -19,17 +19,17 @@
 ## 4. Clear the surviving mutants
 
 - [x] 4.1 Kill or exclude (with a written reason in `.cargo/mutants.toml`) every survivor and timeout of the first sweep
-- [ ] 4.2 Mutation-test the lines this change added or touched
+- [x] 4.2 Mutation-test the lines this change added or touched
 - [x] 4.4 Build every native debouncer over a watcher that drops path-less events (`crates/openspec-core/src/native_watch.rs`), so the Linux test baseline no longer dies at random
-- [ ] 4.3 Full sweep green on the branch; remove the temporary branch trigger from `mutants-full.yml`
+- [x] 4.3 Full sweep green on the branch; remove the temporary branch trigger from `mutants-full.yml`
 
 ## 5. Documentation
 
-- [ ] 5.1 `README.md`: command table, testing section, the recorded sweep table (`mutation-testing`: *Local invocation and recorded baseline*)
+- [x] 5.1 `README.md`: command table, testing section, the recorded sweep table (`mutation-testing`: *Local invocation and recorded baseline*)
 - [x] 5.2 `CLAUDE.md`: command table and conventions
 
 ## 6. Verification
 
-- [ ] 6.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`
-- [ ] 6.2 `bun run lint`, `bun test`, `bun run build`
-- [ ] 6.3 `bun run coverage` passes locally; CI, Coverage and the full sweep green on the pushed branch
+- [x] 6.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`
+- [x] 6.2 `bun run lint`, `bun test`, `bun run build`
+- [x] 6.3 `bun run coverage` passes locally; CI, Coverage and the full sweep green on the pushed branch

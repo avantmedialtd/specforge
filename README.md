@@ -251,7 +251,7 @@ A survivor is resolved one of two ways: an assertion that catches it, or an entr
 
 | Sweep | Scope | Mutants | Caught | Missed | Timeout | Unviable | Catch rate |
 |---|---|---|---|---|---|---|---|
-| TBD-SWEEP |
+| 2026-12-13 (rustc 1.100.1, eight shards on `ubuntu-latest`) | `openspec-core`, `openspec-app` | 4564 | 3762 | 0 | 0 | 802 | **100%** of viable |
 
 To reproduce it locally (hours on a laptop; the nightly job is the practical way):
 
