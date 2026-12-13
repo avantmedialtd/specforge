@@ -892,6 +892,7 @@ impl Reply {
 /// The one authenticated POST: the poller's query, or a detail read's. Nothing
 /// about it — the URL, the error, the reply — is logged, and the token is only
 /// ever inside the header.
+// coverage:off — the one real HTTPS POST, through the process's real agent and trust roots: a test that ran it would be testing a network. The reply it gets is read by `Reply::read`, tested on built responses, and every decision it feeds is made in `fetch_snapshot_with` and `github_verdict`, tested over an injected transport.
 pub(crate) fn send(url: &str, body: String, token: &str) -> Option<Reply> {
     let response = usage_http::post(url, Auth::Bearer(token))
         .header("Content-Type", "application/json")
@@ -901,6 +902,7 @@ pub(crate) fn send(url: &str, body: String, token: &str) -> Option<Reply> {
         .ok()?;
     Some(Reply::read(response))
 }
+// coverage:on
 
 /// One refresh over an injected transport, so every branch is testable without
 /// a network: exactly one request, to [`API_URL`], carrying [`request_body`].
@@ -1114,6 +1116,7 @@ fn now_unix() -> u64 {
 /// refresh interval and the GraphQL deadline, caches the latest snapshot, and
 /// emits `CacheEvent::GithubPullRequestsUpdated` whenever the snapshot
 /// changes. Never reads a token or issues a request while disabled.
+// coverage:off — the poll loop never returns, and it reads the wall clock, the process environment and the real `send`; the app's pollers run its idle arm by chance of timing, asserting nothing. Its steps (`refresh_due`, `refresh_interval`, `publish_held_unavailable`, `resolve_credential`, `fetch_snapshot_with`, `adopt_refresh`) are each tested over injected values.
 fn run_poller(
     settings: Arc<SettingsStore>,
     watcher: WatcherManager,
@@ -1178,6 +1181,7 @@ fn run_poller(
         std::thread::sleep(TICK);
     }
 }
+// coverage:on
 
 /// Adopt one refresh's result: replace rows and the private identity context
 /// with what the refresh read when it fetched, keep rows and the contexts
@@ -3106,5 +3110,110 @@ mod tests {
         assert_eq!(handle.authorisation_context(&pr_key(7)), None);
         handle.set_with_context(ok_state(vec![row(7)]), None, handle.identity());
         assert_eq!(handle.authorisation_context(&pr_key(7)), None);
+    }
+
+    /// An authored row with every stable id is trusted as authored, its
+    /// author named only when the reply named one.
+    #[test]
+    fn the_snapshot_context_names_an_authored_rows_provenance() {
+        use crate::review_actions::{RowProvenance, SnapshotRow};
+
+        let credential = GithubCredential::new("tok-ctx".to_string(), CredentialSource::Secure)
+            .context()
+            .clone();
+        let handle = GithubPullRequestsHandle::new();
+        handle.set_with_context(
+            ok_state(vec![row(7)]),
+            Some(credential),
+            Some(GithubSnapshotIdentity {
+                viewer: Some(GithubViewerIdentity {
+                    node_id: "U_viewer".to_string(),
+                    login: None,
+                }),
+                prs: HashMap::from([(
+                    pr_key(7),
+                    GithubPrIdentity {
+                        pr_node_id: Some("PR_node7".to_string()),
+                        author: None,
+                        provenance: GithubProvenance::Authored,
+                    },
+                )]),
+            }),
+        );
+        assert_eq!(
+            handle.authorisation_context(&pr_key(7)).unwrap().row,
+            Some(SnapshotRow::Trusted {
+                provenance: RowProvenance::Authored,
+                author: None,
+            })
+        );
+    }
+
+    /// A default handle and default limits are the fresh ones: a disabled
+    /// snapshot under no credential, and no deadline holding anything.
+    #[test]
+    fn the_defaults_are_a_disabled_snapshot_and_unheld_limits() {
+        let handle = GithubPullRequestsHandle::default();
+        assert_eq!(handle.get(), GithubPullRequestsState::disabled());
+        assert_eq!(handle.identity(), None);
+        assert_eq!(handle.authorisation_context(&pr_key(7)), None);
+
+        let limits = GithubLimits::default();
+        assert_eq!(limits.deadlines(), deadlines(0, 0));
+        assert!(!limits.holds_poller(0));
+        assert!(matches!(
+            admit_or_fail(&limits, true, NOW),
+            Admission::Admitted(_)
+        ));
+    }
+
+    /// A node that is no pull request — it names no number — is neither a
+    /// row nor an identity nor a withheld entry, and one that names its
+    /// number but no repository is a row no identity can key.
+    #[test]
+    fn a_node_without_a_number_or_a_repository_is_skipped_where_it_cannot_be_read() {
+        let mut unkeyed = node(2, "2026-09-02T00:00:00Z");
+        unkeyed.as_object_mut().unwrap().remove("repository");
+        let body = response_body(
+            vec![
+                json!({ "title": "not a pull request" }),
+                node(1, "2026-09-01T00:00:00Z"),
+                unkeyed,
+            ],
+            vec![],
+        );
+        let result = fetch_snapshot_with(
+            |_, _| {
+                Some(Reply {
+                    status: 200,
+                    headers: no_headers(),
+                    body: Some(body.clone()),
+                })
+            },
+            NOW,
+        );
+        let (mut authored, review_requested, withheld) = ok_rows(&result);
+        authored.sort_unstable();
+        assert_eq!(
+            (authored, review_requested, withheld),
+            (vec![1, 2], vec![], 0)
+        );
+        let identity = ok_identity(result);
+        assert_eq!(
+            identity.prs.keys().collect::<Vec<_>>(),
+            vec![&pr_key(1)],
+            "only the row that names its repository is keyed"
+        );
+    }
+
+    /// A reviews connection whose nodes are no array gives no summary,
+    /// like a missing one.
+    #[test]
+    fn a_reviews_connection_typed_otherwise_gives_no_summary() {
+        let mut n = full_node();
+        n["latestOpinionatedReviews"]["nodes"] = json!({});
+        assert_eq!(row_from_node(&n).unwrap().review, None);
+        n["latestOpinionatedReviews"]["nodes"] = json!([]);
+        assert!(row_from_node(&n).unwrap().review.is_some());
     }
 }

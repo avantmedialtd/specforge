@@ -769,6 +769,7 @@ fn refresh(
 /// One authenticated GET. The credential is only ever inside the header, and
 /// a failure carries only its classified reason and the TLS or I/O error's own
 /// message, never the URL or the reply.
+// coverage:off — the one real HTTPS GET, reached only from the poll loop that never returns. What it gets is read by `read_reply`, tested on built responses and over loopback TLS, and every decision it feeds is made in `refresh`, tested over an injected `get`.
 fn send(url: &str, username: &str, token: &str) -> Result<Reply, TransportFailure> {
     read_reply(
         usage_http::get(url, Auth::Basic { username, token })
@@ -777,6 +778,7 @@ fn send(url: &str, username: &str, token: &str) -> Result<Reply, TransportFailur
             .call(),
     )
 }
+// coverage:on
 
 /// What one request came to, as the recipe reads it: the transport failure
 /// that left it without a reply, or its status's verdict and, for a 2xx, its
@@ -1196,6 +1198,7 @@ impl FailureLog {
 /// `CacheEvent::BitbucketPullRequestsUpdated` whenever the snapshot changes. Never reads
 /// a credential or issues a request while disabled. Reports a changed failure
 /// reason, and a recovery, on standard error ([`FailureLog`]).
+// coverage:off — the poll loop never returns, and it reads the wall clock, the process environment, standard error and the real `send`; the app's pollers run its idle arm by chance of timing, asserting nothing. Its steps (`refresh_due`, `refresh_interval`, `publish_held_unavailable`, `resolve_credential`, `refresh`, `FailureLog::observe`, `adopt_refresh`) are each tested over injected values.
 fn run_poller(
     settings: Arc<SettingsStore>,
     watcher: WatcherManager,
@@ -1268,6 +1271,7 @@ fn run_poller(
         std::thread::sleep(TICK);
     }
 }
+// coverage:on
 
 /// Adopt one refresh's result: replace rows and the private contexts with
 /// what it read when it fetched, keep the contexts the current rows were
@@ -4118,5 +4122,54 @@ mod tests {
             Some(identity_of_uuid("bb-uuid-1")),
         );
         assert_eq!(handle.authorisation_context(&names(7)), None);
+    }
+
+    /// Default limits are the fresh ones: no deadline, and a read admitted.
+    #[test]
+    fn default_limits_hold_nothing() {
+        let limits = BitbucketLimits::default();
+        assert_eq!(limits.deadlines(), deadline(0));
+        assert!(!limits.holds_poller(0));
+        assert!(matches!(
+            admit_or_fail(&limits, true, NOW),
+            Admission::Admitted(_)
+        ));
+    }
+
+    /// A chain stopped short has no result to adopt: the snapshot, its
+    /// private contexts and its fetch time stay exactly as they were, and
+    /// nothing is announced.
+    #[test]
+    fn a_stopped_chain_adopts_nothing() {
+        let handle = BitbucketPullRequestsHandle::new();
+        let watcher = watcher();
+        let mut events = watcher.subscribe();
+        let identity = identity_of("{u-1}", "Ada");
+        assert!(adopt_refresh(
+            &handle,
+            &watcher,
+            fetch_ok(vec![row(1, 100)], identity.clone()),
+            Some(legacy_context("ada", "tok-a")),
+            Some(identity.clone()),
+            NOW,
+        ));
+        while events.try_recv().is_ok() {}
+        let before = handle.get();
+
+        assert!(!adopt_refresh(
+            &handle,
+            &watcher,
+            None,
+            Some(legacy_context("grace", "tok-b")),
+            None,
+            NOW + 120,
+        ));
+        assert_eq!(handle.get(), before);
+        assert_eq!(
+            handle.credential_context(),
+            Some(legacy_context("ada", "tok-a"))
+        );
+        assert_eq!(handle.identity(), Some(identity));
+        assert!(events.try_recv().is_err());
     }
 }

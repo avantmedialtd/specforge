@@ -2212,6 +2212,48 @@ mod confirmation_text_tests {
         assert!(!text.contains("12"), "{text}");
         assert!(!text.to_lowercase().contains("revision"), "{text}");
     }
+
+    /// Every blocked reason has its own sentence for the reviewer, exactly
+    /// as a status view shows it.
+    #[test]
+    fn every_blocked_reason_is_worded_exactly() {
+        for (reason, words) in [
+            (
+                BlockedReason::ActionStoreCorrupt,
+                "pull-request-actions.json is damaged; repair or remove it before this review can proceed",
+            ),
+            (
+                BlockedReason::NotListed,
+                "the pull request is no longer listed by its provider",
+            ),
+            (
+                BlockedReason::DetailRequired,
+                "the pull request's detail has not been read under the current credential yet",
+            ),
+            (
+                BlockedReason::StaleCommits,
+                "the pull request's commits changed against the reviewed basis",
+            ),
+            (
+                BlockedReason::LegacyCredential,
+                "only a legacy plaintext credential was found, which cannot authorise a review",
+            ),
+            (
+                BlockedReason::CredentialChanged,
+                "the credential changed since the review was authorised",
+            ),
+            (
+                BlockedReason::ActorChanged,
+                "the authenticated actor changed since the review was authorised",
+            ),
+            (
+                BlockedReason::DecisionUnavailable,
+                "this decision is not offered by the provider's current capability",
+            ),
+        ] {
+            assert_eq!(worded(reason), words, "{reason:?}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2723,6 +2765,71 @@ mod draft_content_tests {
             Err(DraftMutationRefusal::EmptyContent { at: Some(0) })
         );
     }
+
+    /// An item already unplaced is recovered exactly as it is: it keeps
+    /// the older basis it recorded, never the one now being left.
+    #[test]
+    fn recovery_leaves_an_unplaced_item_as_it_is() {
+        let older = CommitBasis {
+            head: "older-head".to_string(),
+            base: "older-base".to_string(),
+        };
+        let former = CommitBasis {
+            head: "h".to_string(),
+            base: "b".to_string(),
+        };
+        let unplaced = vec![
+            DraftItem::UnplacedInline {
+                id: "i1".to_string(),
+                body: "b".to_string(),
+                path: "p".to_string(),
+                side: DiffSide::New,
+                line: 9,
+                start_line: None,
+                basis: older,
+            },
+            DraftItem::UnplacedReply {
+                id: "i2".to_string(),
+                body: "r".to_string(),
+                target: "PRRT_1".to_string(),
+            },
+        ];
+        assert_eq!(recovered_items(&unplaced, &former, &detail()), unplaced);
+    }
+
+    /// A file the detail reports binary or too large shows no line,
+    /// whatever a cached read of it holds.
+    #[test]
+    fn a_binary_or_oversized_file_shows_no_line() {
+        use openspec_core::diff::parse_hunks;
+
+        let path = "src/large.rs";
+        let hunks = parse_hunks(b"@@ -9 +10 @@\n-old\n+new\n");
+        let cached = [CachedFile {
+            withheld: Some(hunks.clone()),
+            ..Default::default()
+        }];
+        let shown = |content: DiffContent| {
+            let mut detail = detail();
+            detail.files = vec![DiffFile {
+                old_path: Some(path.to_string()),
+                new_path: Some(path.to_string()),
+                old_mode: None,
+                new_mode: None,
+                status: openspec_core::FileStatus::Modified,
+                additions: Some(1),
+                deletions: Some(1),
+                content,
+            }];
+            line_shown(&detail, &cached, path, DiffSide::New, None, 10)
+        };
+        assert!(!shown(DiffContent::Binary));
+        assert!(!shown(DiffContent::TooLarge));
+        // The same line of the same cached hunks is shown for a withheld
+        // file, and for one whose hunks the detail carries.
+        assert!(shown(DiffContent::Withheld));
+        assert!(shown(DiffContent::Hunks { hunks }));
+    }
 }
 
 #[cfg(test)]
@@ -2864,5 +2971,52 @@ mod operation_order_tests {
             assert_eq!(phase.is_live(), live, "{phase:?}");
             assert_eq!(phase.is_terminal(), terminal, "{phase:?}");
         }
+    }
+
+    /// A partial result sorts the ledger three ways, each in journal
+    /// order: what the provider confirmed, what no read has decided, and
+    /// what failed.
+    #[test]
+    fn a_partial_result_sorts_the_ledger_by_outcome_in_journal_order() {
+        let confirmed = |item: &str| {
+            entry(
+                inline(item),
+                LedgerOutcome::Confirmed {
+                    provider_id: Some(format!("P-{item}")),
+                },
+            )
+        };
+        let failed = |step: LedgerStep| {
+            entry(
+                step,
+                LedgerOutcome::Failed {
+                    reason: "refused".to_string(),
+                },
+            )
+        };
+        let ledger = vec![
+            confirmed("i1"),
+            failed(reply("i2")),
+            entry(inline("i3"), LedgerOutcome::Uncertain),
+            confirmed("i4"),
+            failed(LedgerStep::Summary),
+            entry(LedgerStep::Decision, LedgerOutcome::Uncertain),
+        ];
+        assert_eq!(
+            partial_result(&ledger),
+            PartialResult {
+                succeeded: vec![ledger[0].clone(), ledger[3].clone()],
+                unresolved: vec![ledger[2].clone(), ledger[5].clone()],
+                failed: vec![ledger[1].clone(), ledger[4].clone()],
+            }
+        );
+        assert_eq!(
+            partial_result(&[]),
+            PartialResult {
+                succeeded: vec![],
+                unresolved: vec![],
+                failed: vec![],
+            }
+        );
     }
 }

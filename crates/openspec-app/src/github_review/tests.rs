@@ -3073,3 +3073,453 @@ fn a_ranged_thread_names_its_start_on_the_same_side() {
         assert_eq!(variables.pointer("/input/side"), Some(&json!(spelled)));
     }
 }
+
+// ------------------------------------------- the answers nothing trusts
+
+/// An empty marker occurs everywhere and so proves nothing: it counts as
+/// ambiguous in any body, an empty one included, never as absent.
+#[test]
+fn an_empty_marker_is_ambiguous_in_any_body() {
+    assert_eq!(occurrences("some body", ""), Occurrences::Ambiguous);
+    assert_eq!(occurrences("", ""), Occurrences::Ambiguous);
+    assert_eq!(occurrences("", "marker"), Occurrences::None);
+}
+
+/// A whole 2xx body that is not text, whose `errors` is typed otherwise
+/// than an array, or whose one error names its kind as anything but a
+/// string, is an answer no rule reads — even beside a whole `data`.
+#[test]
+fn a_body_or_an_errors_field_typed_otherwise_stands_unresolved() {
+    assert_eq!(
+        classify_reply(ActionFlow::Sent(ActionVerdict::Read {
+            body: vec![0xff, 0xfe, b'{', b'}'],
+        })),
+        GqlReply::Unresolved
+    );
+    for errors in [
+        json!(42),
+        json!("RATE_LIMITED"),
+        json!({"type": "FORBIDDEN"}),
+    ] {
+        assert_eq!(
+            classify_reply(read_flow(
+                &json!({ "errors": errors, "data": {} }).to_string()
+            )),
+            GqlReply::Unresolved,
+            "{errors} is no error array"
+        );
+    }
+    for error in [
+        json!({"type": 42}),
+        json!({"type": null}),
+        json!({"extensions": {"code": 42}}),
+    ] {
+        assert_eq!(
+            classify_reply(errors_flow(json!([error.clone()]))),
+            GqlReply::Unresolved,
+            "{error} names no kind"
+        );
+    }
+    // `extensions.code` names the kind only when `type` is absent.
+    assert_eq!(
+        classify_reply(errors_flow(json!([{"extensions": {"code": "FORBIDDEN"}}]))),
+        GqlReply::Permission(CredentialRefused::NotPermitted)
+    );
+    // An error array of none names no kind of its own.
+    assert_eq!(read_errors(&[]), GqlReply::Unresolved);
+}
+
+/// A pending reply's data is read whole or not at all: no node, no
+/// reviews connection, a field typed otherwise, a comments page past its
+/// bound, a comment that is no object, or a page info that names no
+/// answer each leave nothing.
+#[test]
+fn a_pending_read_answers_nothing_over_a_field_typed_otherwise() {
+    assert_eq!(
+        parse_pending(read_flow(r#"{"data":{}}"#)),
+        PendingRead::Unresolved
+    );
+    assert_eq!(
+        parse_pending(read_flow(r#"{"data":{"node":{}}}"#)),
+        PendingRead::Unresolved
+    );
+
+    let whole = || review_fixture("RV_1", json!({"id": ACTOR}), "one", vec![("C_1", "c")]);
+    let end = json!({ "hasNextPage": false });
+    // The whole review reads, so each break below is what fails its read.
+    assert!(matches!(
+        parse_pending(reviews_flow(json!({"nodes": [whole()], "pageInfo": end}))),
+        PendingRead::Reviews { .. }
+    ));
+    let broken = |edit: &dyn Fn(&mut Value)| {
+        let mut review = whole();
+        edit(&mut review);
+        json!({ "nodes": [review], "pageInfo": { "hasNextPage": false } })
+    };
+    for (name, reviews) in [
+        ("a numeric id", broken(&|review| review["id"] = json!(42))),
+        (
+            "an author whose id is typed otherwise",
+            broken(&|review| review["author"] = json!({"id": 42})),
+        ),
+        (
+            "a numeric body",
+            broken(&|review| review["body"] = json!(42)),
+        ),
+        (
+            "a comments page past its bound",
+            broken(&|review| {
+                review["comments"]["nodes"] = Value::Array(
+                    (0..101)
+                        .map(|at| json!({"id": format!("C{at}"), "body": "b"}))
+                        .collect(),
+                );
+            }),
+        ),
+        (
+            "a comment that is no object",
+            broken(&|review| review["comments"]["nodes"] = json!(["C_1"])),
+        ),
+        (
+            "a comment's numeric id",
+            broken(&|review| review["comments"]["nodes"] = json!([{"id": 42, "body": "b"}])),
+        ),
+        (
+            "a comment's numeric body",
+            broken(&|review| review["comments"]["nodes"] = json!([{"id": "C_1", "body": 42}])),
+        ),
+        (
+            "a comments page without its page info",
+            broken(&|review| review["comments"] = json!({"nodes": []})),
+        ),
+        (
+            "a comments page info typed otherwise",
+            broken(&|review| review["comments"]["pageInfo"] = json!({"hasNextPage": "no"})),
+        ),
+        (
+            "a reviews page without its page info",
+            json!({"nodes": [whole()]}),
+        ),
+        (
+            "a reviews page info naming no answer",
+            json!({"nodes": [whole()], "pageInfo": {}}),
+        ),
+    ] {
+        assert_eq!(
+            parse_pending(reviews_flow(reviews)),
+            PendingRead::Unresolved,
+            "{name}"
+        );
+    }
+    // A comments page of exactly the bound is whole.
+    let at_bound = broken(&|review| {
+        review["comments"]["nodes"] = Value::Array(
+            (0..100)
+                .map(|at| json!({"id": format!("C{at}"), "body": "b"}))
+                .collect(),
+        );
+    });
+    let PendingRead::Reviews { page } = parse_pending(reviews_flow(at_bound)) else {
+        panic!("a page at its bound reads whole")
+    };
+    assert_eq!(page.nodes[0].comments.nodes.len(), 100);
+}
+
+/// A create's reply is its review id or nothing, and the classifier's
+/// refusal and stale-anchor answers reach the caller as themselves.
+#[test]
+fn a_create_names_its_review_or_the_kind_its_errors_named() {
+    assert_eq!(
+        parse_created(read_flow(
+            r#"{"data":{"addPullRequestReview":{"pullRequestReview":{}}}}"#
+        )),
+        Creation::Unresolved
+    );
+    assert_eq!(
+        parse_created(read_flow(
+            r#"{"data":{"addPullRequestReview":{"pullRequestReview":{"id":42}}}}"#
+        )),
+        Creation::Unresolved
+    );
+    assert_eq!(
+        parse_created(errors_flow(json!([{"type": "FORBIDDEN"}]))),
+        Creation::Permission(CredentialRefused::NotPermitted)
+    );
+    assert_eq!(
+        parse_created(errors_flow(json!([{"type": "UNPROCESSABLE"}]))),
+        Creation::Stale
+    );
+}
+
+/// A by-id state read proves a review gone only by a whole body that
+/// says so: one that does not parse, or whose `errors` is no array,
+/// proves nothing.
+#[test]
+fn an_unreadable_state_read_does_not_name_a_missing_review() {
+    assert_eq!(parse_review_state(read_flow("not json")), Final::Unresolved);
+    assert_eq!(
+        parse_review_state(read_flow(r#"{"data":{"node":null},"errors":42}"#)),
+        Final::Unresolved
+    );
+    assert_eq!(
+        parse_review_state(read_flow(r#"{"data":{"node":null},"errors":null}"#)),
+        Final::Missing
+    );
+}
+
+/// The item writes' replies name their ids and bodies as strings or not
+/// at all: a field typed otherwise, or a thread without its comments,
+/// is nothing the step may record.
+#[test]
+fn an_item_reply_typed_otherwise_names_nothing() {
+    let thread = |thread: Value| {
+        read_flow(&json!({"data": {"addPullRequestReviewThread": {"thread": thread}}}).to_string())
+    };
+    assert_eq!(
+        parse_added(thread(json!({
+            "id": 42,
+            "comments": {"nodes": [{"id": "C_1"}]},
+        }))),
+        Addition::Unresolved
+    );
+    assert_eq!(
+        parse_added(thread(json!({"id": "TH_1"}))),
+        Addition::Unresolved
+    );
+    assert_eq!(
+        parse_added(thread(json!({"id": "TH_1", "comments": {"nodes": {}}}))),
+        Addition::Unresolved
+    );
+    // The same thread, whole, is an addition.
+    assert_eq!(
+        parse_added(thread(json!({
+            "id": "TH_1",
+            "comments": {"nodes": [{"id": "C_1"}]},
+        }))),
+        Addition::Added {
+            thread_id: Some("TH_1".to_string()),
+            comment_id: "C_1".to_string(),
+        }
+    );
+
+    let cleaned = |comment: Value| {
+        read_flow(
+            &json!({"data": {"updatePullRequestReviewComment": {
+                "pullRequestReviewComment": comment,
+            }}})
+            .to_string(),
+        )
+    };
+    assert_eq!(
+        parse_cleaned(cleaned(json!({"id": 42, "body": "clean"}))),
+        Cleanup::Unresolved
+    );
+    assert_eq!(
+        parse_cleaned(cleaned(json!({"id": "C_1", "body": 42}))),
+        Cleanup::Unresolved
+    );
+    assert_eq!(
+        parse_cleaned(cleaned(json!({"id": "C_1", "body": "clean"}))),
+        Cleanup::Cleaned {
+            comment_id: "C_1".to_string(),
+            body: "clean".to_string(),
+        }
+    );
+
+    let state = |review: Value| read_flow(&json!({"data": {"node": review}}).to_string());
+    assert_eq!(
+        parse_final(state(json!({"id": 42, "body": "b", "state": "PENDING"}))),
+        Final::Unresolved
+    );
+    assert_eq!(
+        parse_final(state(json!({"id": "RV_1", "body": 42, "state": "PENDING"}))),
+        Final::Unresolved
+    );
+    assert_eq!(
+        parse_final(state(json!({"id": "RV_1", "body": "b", "state": 42}))),
+        Final::Unresolved
+    );
+}
+
+// --------------------------------------- the bounded pass's other ends
+
+/// A clearance that grants its first `grants` asks and refuses every one
+/// after, for a pass whose later page is the one refused.
+struct CountedAuthority {
+    grants: std::sync::Mutex<usize>,
+}
+
+impl GithubAuthority for CountedAuthority {
+    fn clear_to_send(&self) -> Result<String, BlockedReason> {
+        let mut grants = self.grants.lock().unwrap();
+        if *grants == 0 {
+            return Err(BlockedReason::DetailRequired);
+        }
+        *grants -= 1;
+        Ok("tok".to_string())
+    }
+}
+
+/// The replies that end a pass without a page, and what each ends it as.
+fn pass_endings() -> Vec<(Option<ActionReply>, PendingPass)> {
+    let errors = |kind: &str| {
+        reply(
+            200,
+            Some(&json!({ "errors": [{ "message": "m", "type": kind }] }).to_string()),
+        )
+    };
+    vec![
+        (
+            rate_limited_reply(true),
+            PendingPass::RateLimited {
+                delay_secs: None,
+                secondary: true,
+            },
+        ),
+        (
+            errors("FORBIDDEN"),
+            PendingPass::Permission(CredentialRefused::NotPermitted),
+        ),
+        (errors("UNPROCESSABLE"), PendingPass::Stale),
+        (reply(200, Some("not json")), PendingPass::Unresolved),
+    ]
+}
+
+/// A pass ends as the read that could not answer a page ended — a rate
+/// limit, a refusal, a stale anchor, a withheld clearance, an unreadable
+/// reply — whether that read was a reviews page or a review's comments
+/// continuation, and it asks nothing further.
+#[test]
+fn a_pending_pass_ends_as_the_page_it_could_not_read() {
+    // On the first reviews page.
+    for (ending, expected) in pass_endings() {
+        let io = TestIo::new();
+        let limits = GithubLimits::new();
+        let authority = TestAuthority::grant("tok");
+        let enabled = || true;
+        let sender = make_sender(&io, &limits, &authority, &enabled);
+        io.hand(ending);
+        assert_eq!(sender.pending_pass(NODE), expected);
+        assert_eq!(io.sents().len(), 1);
+    }
+    // On a comments continuation, after a whole reviews page.
+    for (ending, expected) in pass_endings() {
+        let io = TestIo::new();
+        let limits = GithubLimits::new();
+        let authority = TestAuthority::grant("tok");
+        let enabled = || true;
+        let sender = make_sender(&io, &limits, &authority, &enabled);
+        io.hand(pending_page(
+            vec![review_paged("RV_1", vec![("C_1", "first")], Some("CC_1"))],
+            None,
+        ));
+        io.hand(ending);
+        assert_eq!(sender.pending_pass(NODE), expected);
+        assert_eq!(io.sents().len(), 2);
+    }
+    // A clearance withheld from the continuation alone.
+    let io = TestIo::new();
+    let limits = GithubLimits::new();
+    let authority = CountedAuthority {
+        grants: std::sync::Mutex::new(1),
+    };
+    let enabled = || true;
+    let sender = GithubReviewSender::new(&limits, &io, &enabled, &authority);
+    io.hand(pending_page(
+        vec![review_paged("RV_1", vec![("C_1", "first")], Some("CC_1"))],
+        None,
+    ));
+    assert_eq!(
+        sender.pending_pass(NODE),
+        PendingPass::Refused(BlockedReason::DetailRequired)
+    );
+    assert_eq!(io.sents().len(), 1, "the refused continuation is not sent");
+}
+
+/// A pass spends at most ten pages: a reviews connection that still
+/// names a page after the tenth leaves the pass incomplete with what it
+/// read, and one that ends on its tenth page is complete.
+#[test]
+fn a_pending_pass_stops_at_its_page_budget_over_the_reviews() {
+    let run = |pages: usize, last_continues: bool| {
+        let io = TestIo::new();
+        let limits = GithubLimits::new();
+        let authority = TestAuthority::grant("tok");
+        let enabled = || true;
+        let sender = make_sender(&io, &limits, &authority, &enabled);
+        for at in 0..pages {
+            let cursor = format!("RC_{at}");
+            let next = (at + 1 < pages || last_continues).then_some(cursor.as_str());
+            io.hand(pending_page(
+                vec![review_paged(&format!("RV_{at}"), vec![], None)],
+                next,
+            ));
+        }
+        let pass = sender.pending_pass(NODE);
+        (pass, io.sents().len())
+    };
+
+    // Twelve pages on offer, every one naming a next: ten are read.
+    let (pass, sent) = run(12, true);
+    let PendingPass::Read { reviews, complete } = &pass else {
+        panic!("the pass read whole pages, got {pass:?}")
+    };
+    assert_eq!(sent, 10, "the budget is ten pages");
+    assert_eq!(reviews.len(), 10);
+    assert!(!complete, "the connection still named a page");
+
+    // Exactly ten pages, the tenth the connection's end: complete.
+    let (pass, sent) = run(10, false);
+    let PendingPass::Read { reviews, complete } = &pass else {
+        panic!("the pass read whole pages, got {pass:?}")
+    };
+    assert_eq!(sent, 10);
+    assert_eq!(reviews.len(), 10);
+    assert!(complete, "the connection ended within the budget");
+}
+
+/// The comments continuations share the pass's one budget: a review
+/// whose comments still name a page when the tenth request is spent
+/// keeps what was read, with its cursor, and the pass is incomplete.
+#[test]
+fn a_pending_pass_stops_at_its_page_budget_over_a_reviews_comments() {
+    let io = TestIo::new();
+    let limits = GithubLimits::new();
+    let authority = TestAuthority::grant("tok");
+    let enabled = || true;
+    let sender = make_sender(&io, &limits, &authority, &enabled);
+    // One reviews page, then continuations that never end; more are on
+    // offer than the budget allows.
+    for at in 0..12 {
+        let comment = format!("C_{at}");
+        let cursor = format!("CC_{at}");
+        io.hand(pending_page(
+            vec![review_paged(
+                "RV_1",
+                vec![(comment.as_str(), "body")],
+                Some(cursor.as_str()),
+            )],
+            None,
+        ));
+    }
+    let pass = sender.pending_pass(NODE);
+    let PendingPass::Read { reviews, complete } = &pass else {
+        panic!("the pass read whole pages, got {pass:?}")
+    };
+    assert_eq!(
+        io.sents().len(),
+        10,
+        "one reviews page and nine continuations"
+    );
+    assert!(!complete);
+    assert_eq!(
+        reviews[0]
+            .comments
+            .nodes
+            .iter()
+            .map(|comment| comment.id.as_str())
+            .collect::<Vec<_>>(),
+        ["C_0", "C_1", "C_2", "C_3", "C_4", "C_5", "C_6", "C_7", "C_8", "C_9"]
+    );
+    assert_eq!(reviews[0].comments.next.as_deref(), Some("CC_9"));
+}

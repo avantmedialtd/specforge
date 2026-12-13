@@ -150,38 +150,50 @@ pub(crate) struct RawReply {
     pub(crate) body: Option<Vec<u8>>,
 }
 
+impl RawReply {
+    /// Reads a response into a raw reply. A body the verdict has no use
+    /// for, a redirect's or a 404's, is never read, and one the transport
+    /// cuts short is no reply at all.
+    fn read(mut response: ureq::http::Response<ureq::Body>) -> Option<Self> {
+        let headers = RateHeaders::of_response(&response);
+        let status = response.status().as_u16();
+        let body = if matches!(status, 200..=299 | 403 | 429) {
+            let mut bytes = Vec::new();
+            response
+                .body_mut()
+                .as_reader()
+                .take(VERSION_READ_LIMIT as u64)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            Some(bytes)
+        } else {
+            None
+        };
+        Some(RawReply {
+            status,
+            headers,
+            body,
+        })
+    }
+}
+
 /// One GET of a version, as raw bytes (`application/vnd.github.raw`). Nothing
 /// about it — the URL, the error, the reply — is logged, and the token is
 /// only ever inside the header.
+// coverage:off — the one real HTTPS GET of a version, through the process's real agent and trust roots: a test that ran it would be testing a network. The reply it gets is read by `RawReply::read`, tested on built responses, and every decision it feeds is made in `read_file_with`, tested over an injected transport.
 pub(crate) fn send_get_raw(url: &str, token: &str) -> Option<RawReply> {
-    let mut response = usage_http::get_without_redirects(url, Auth::Bearer(token))
+    let response = usage_http::get_without_redirects(url, Auth::Bearer(token))
         .header("Accept", "application/vnd.github.raw")
         .header("User-Agent", USER_AGENT)
         .call()
         .ok()?;
-    let headers = RateHeaders::of_response(&response);
-    let status = response.status().as_u16();
-    let body = if matches!(status, 200..=299 | 403 | 429) {
-        let mut bytes = Vec::new();
-        response
-            .body_mut()
-            .as_reader()
-            .take(VERSION_READ_LIMIT as u64)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        Some(bytes)
-    } else {
-        None
-    };
-    Some(RawReply {
-        status,
-        headers,
-        body,
-    })
+    RawReply::read(response)
 }
+// coverage:on
 
 /// One GET of a files page. Nothing about it — the URL, the error, the reply
 /// — is logged, and the token is only ever inside the header.
+// coverage:off — the one real HTTPS GET of a files page, through the process's real agent and trust roots: a test that ran it would be testing a network. The reply it gets is read by `Reply::read`, tested on built responses, and every decision it feeds is made in `read_with`, tested over an injected transport.
 pub(crate) fn send_get(url: &str, token: &str) -> Option<Reply> {
     let response = usage_http::get_without_redirects(url, Auth::Bearer(token))
         .header("Accept", "application/vnd.github+json")
@@ -190,6 +202,7 @@ pub(crate) fn send_get(url: &str, token: &str) -> Option<Reply> {
         .ok()?;
     Some(Reply::read(response))
 }
+// coverage:on
 
 /// How many files pages a read may ask for, by the query's total number of
 /// changed files: the pages that total fills, never fewer than one, so an
@@ -2424,5 +2437,73 @@ mod tests {
             }
         }
         assert_eq!(detailed, 1, "data beside an error is read, and checked");
+    }
+
+    /// A raw reply reads its rate-limit headers off every status, and a
+    /// body only off the statuses the verdict reads one from — a 2xx, a
+    /// 403 and a 429 — as bytes, whatever they are.
+    #[test]
+    fn a_raw_reply_reads_its_rate_headers_and_only_the_bodies_the_verdict_reads() {
+        use crate::usage_http::test_response as response;
+
+        let headers = [
+            ("Retry-After", "30"),
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "1800000600"),
+        ];
+        for status in [200, 299, 403, 429] {
+            assert_eq!(
+                RawReply::read(response(status, &headers, vec![0xff, 0x00, b'a'])),
+                Some(RawReply {
+                    status,
+                    headers: RateHeaders::from_raw(Some("30"), Some("0"), Some("1800000600")),
+                    body: Some(vec![0xff, 0x00, b'a']),
+                }),
+                "status {status}"
+            );
+        }
+        for status in [302, 401, 404, 500] {
+            assert_eq!(
+                RawReply::read(response(status, &[], "body")),
+                Some(RawReply {
+                    status,
+                    headers: RateHeaders::default(),
+                    body: None,
+                }),
+                "status {status}"
+            );
+        }
+    }
+
+    /// A version is read one byte past the file limit and no further, so
+    /// a file over the limit is known as one without being held whole;
+    /// a body the transport cuts short is no reply at all.
+    #[test]
+    fn a_raw_reply_reads_no_further_than_one_byte_past_the_file_limit() {
+        use crate::usage_http::test_response as response;
+
+        let at_limit = RawReply::read(response(200, &[], vec![b'a'; VERSION_READ_LIMIT]))
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(at_limit.len(), VERSION_READ_LIMIT);
+        let over = RawReply::read(response(200, &[], vec![b'a'; VERSION_READ_LIMIT + 7]))
+            .unwrap()
+            .body
+            .unwrap();
+        assert_eq!(over.len(), VERSION_READ_LIMIT);
+        assert_eq!(VERSION_READ_LIMIT, REQUESTED_FILE_BYTES_LIMIT + 1);
+
+        struct Stalled;
+        impl std::io::Read for Stalled {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::from(std::io::ErrorKind::TimedOut))
+            }
+        }
+        let cut_short = ureq::http::Response::builder()
+            .status(200)
+            .body(ureq::Body::builder().reader(Stalled))
+            .unwrap();
+        assert_eq!(RawReply::read(cut_short), None);
     }
 }

@@ -213,9 +213,52 @@ fn resolve_image_host(
             drop(permit);
             let _ = tx.send(result);
         })
+        // coverage:off — the OS refusing to start a thread cannot be provoked by a test. The answer it maps to is the one every other failed lookup gives, and the permit is dropped with the unspawned closure.
         .map_err(|_| ContentImageFailure::Transient)?;
+    // coverage:on
     rx.recv_timeout(remaining)
         .map_err(|_| ContentImageFailure::Transient)?
+}
+
+/// The OS lookup of one image host, at the HTTPS port: every address the
+/// resolver answers, or a transient failure whatever its error was.
+fn os_lookup(host: &str) -> Result<Vec<SocketAddr>, ContentImageFailure> {
+    (host, 443)
+        .to_socket_addrs()
+        .map(|addresses| addresses.collect())
+        .map_err(|_| ContentImageFailure::Transient)
+}
+
+/// One GET of a pinned target over `connector`, inside what remains of the
+/// read's deadline: the status, the two headers the reader consumes, and
+/// the body unread. An expired deadline connects nothing.
+fn pinned_get(
+    target: &PinnedTarget,
+    remaining: Duration,
+    connector: impl Connector,
+) -> Result<ContentImageReply, ContentImageFailure> {
+    if remaining.is_zero() {
+        return Err(ContentImageFailure::Transient);
+    }
+    let agent = pinned_agent(target, remaining, connector);
+    let response = agent
+        .get(target.source.as_str())
+        .header("Connection", "close")
+        .call()
+        .map_err(|_| ContentImageFailure::Transient)?;
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    Ok(ContentImageReply {
+        status: response.status().as_u16(),
+        location: header("location"),
+        retry_after: header("retry-after"),
+        body: Box::new(response.into_body().into_reader()),
+    })
 }
 
 impl ContentImageIo for LiveContentImageIo {
@@ -224,12 +267,7 @@ impl ContentImageIo for LiveContentImageIo {
         source: &ImageSource,
         remaining: Duration,
     ) -> Result<Vec<SocketAddr>, ContentImageFailure> {
-        resolve_image_host(source.host(), remaining, DNS_WORKERS.clone(), |host| {
-            (host, 443)
-                .to_socket_addrs()
-                .map(|addresses| addresses.collect())
-                .map_err(|_| ContentImageFailure::Transient)
-        })
+        resolve_image_host(source.host(), remaining, DNS_WORKERS.clone(), os_lookup)
     }
 
     fn get(
@@ -237,31 +275,10 @@ impl ContentImageIo for LiveContentImageIo {
         target: &PinnedTarget,
         remaining: Duration,
     ) -> Result<ContentImageReply, ContentImageFailure> {
-        if remaining.is_zero() {
-            return Err(ContentImageFailure::Transient);
-        }
         // No DefaultConnector (which includes proxy connectors) and no
         // DefaultResolver. TLS receives the original URI, not an IP rewrite.
         let connector = ().chain(TcpConnector::default()).chain(RustlsConnector::default());
-        let agent = pinned_agent(target, remaining, connector);
-        let response = agent
-            .get(target.source.as_str())
-            .header("Connection", "close")
-            .call()
-            .map_err(|_| ContentImageFailure::Transient)?;
-        let header = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-        };
-        Ok(ContentImageReply {
-            status: response.status().as_u16(),
-            location: header("location"),
-            retry_after: header("retry-after"),
-            body: Box::new(response.into_body().into_reader()),
-        })
+        pinned_get(target, remaining, connector)
     }
 }
 
@@ -576,7 +593,9 @@ pub(crate) fn read_content_image(
                     ImageSide::Refused { reason } => {
                         PullRequestContentImageOutcome::Refused { reason }
                     }
+                    // coverage:off — `ImageSide::of` never answers `Absent` (only `of_blob` does, for a version a commit lacks); the arm stands for the match's exhaustiveness alone.
                     ImageSide::Absent => failed(ContentImageFailure::Unavailable),
+                    // coverage:on
                 };
             }
             300..=399 => {
@@ -1141,6 +1160,329 @@ mod read_tests {
         drop(second);
         assert_eq!(limits.0 .0.lock().unwrap().in_flight, 0);
     }
+
+    // ------------------------------------------------- the scripted read
+
+    /// Where one scripted read's effect happens: at the nth read of the
+    /// wall clock, at the lookup, at the GET, or while the body is read.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Step {
+        Clock(usize),
+        Resolve,
+        Get,
+        Body,
+    }
+
+    /// What happens there: the read's deadline passes, its authority is
+    /// revoked, or its origin starts a cooldown.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Effect {
+        Expire,
+        Revoke,
+        CoolDown,
+    }
+
+    struct Shared {
+        elapsed_ms: AtomicUsize,
+        current: AtomicBool,
+        limits: ContentImageLimits,
+        steps: Mutex<Vec<Step>>,
+    }
+
+    impl Shared {
+        fn apply(&self, effect: Effect) {
+            match effect {
+                Effect::Expire => self
+                    .elapsed_ms
+                    .store(READ_TIMEOUT.as_millis() as usize, Ordering::Release),
+                Effect::Revoke => self.current.store(false, Ordering::Release),
+                Effect::CoolDown => {
+                    self.limits.rate_limited(&source(), Some("60"), NOW);
+                }
+            }
+        }
+    }
+
+    /// An I/O whose one read is scripted whole: what the lookup and the
+    /// GET answer, what the body holds, and the one effect that happens at
+    /// one step of it.
+    struct ScriptedIo {
+        _deadline: test_support::ReadDeadline,
+        shared: Arc<Shared>,
+        start: Instant,
+        on: Option<(Step, Effect)>,
+        clock_reads: AtomicUsize,
+        resolved: Result<(), ContentImageFailure>,
+        got: Result<u16, ContentImageFailure>,
+        body: Option<Vec<u8>>,
+    }
+
+    struct ScriptedBody {
+        shared: Arc<Shared>,
+        effect: Option<Effect>,
+        bytes: Option<Cursor<Vec<u8>>>,
+    }
+
+    impl Read for ScriptedBody {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            self.shared.steps.lock().unwrap().push(Step::Body);
+            if let Some(effect) = self.effect.take() {
+                self.shared.apply(effect);
+            }
+            match &mut self.bytes {
+                Some(bytes) => bytes.read(out),
+                None => Err(io::Error::from(io::ErrorKind::ConnectionReset)),
+            }
+        }
+    }
+
+    impl ScriptedIo {
+        /// A read that answers the PNG, with nothing happening to it.
+        fn new() -> Self {
+            Self {
+                _deadline: test_support::ReadDeadline::new(),
+                shared: Arc::new(Shared {
+                    elapsed_ms: AtomicUsize::new(0),
+                    current: AtomicBool::new(true),
+                    limits: ContentImageLimits::default(),
+                    steps: Mutex::new(Vec::new()),
+                }),
+                start: Instant::now(),
+                on: None,
+                clock_reads: AtomicUsize::new(0),
+                resolved: Ok(()),
+                got: Ok(200),
+                body: Some(PNG.to_vec()),
+            }
+        }
+
+        fn on(step: Step, effect: Effect) -> Self {
+            Self {
+                on: Some((step, effect)),
+                ..Self::new()
+            }
+        }
+
+        fn effect_at(&self, step: Step) -> Option<Effect> {
+            self.on
+                .filter(|(at, _)| *at == step)
+                .map(|(_, effect)| effect)
+        }
+
+        fn arrive(&self, step: Step) {
+            if !matches!(step, Step::Clock(_)) {
+                self.shared.steps.lock().unwrap().push(step);
+            }
+            if let Some(effect) = self.effect_at(step) {
+                self.shared.apply(effect);
+            }
+        }
+
+        fn read(&self) -> PullRequestContentImageOutcome {
+            read_content_image(
+                &source(),
+                &self.shared.limits,
+                &|| self.shared.current.load(Ordering::Acquire),
+                self,
+            )
+        }
+
+        /// The I/O steps the read reached, a body read named once.
+        fn steps(&self) -> Vec<Step> {
+            let mut steps = self.shared.steps.lock().unwrap().clone();
+            steps.dedup();
+            steps
+        }
+    }
+
+    impl ContentImageIo for ScriptedIo {
+        fn unix_time(&self) -> u64 {
+            let read = self.clock_reads.fetch_add(1, Ordering::AcqRel) + 1;
+            self.arrive(Step::Clock(read));
+            NOW
+        }
+        fn instant(&self) -> Instant {
+            self.start
+                + Duration::from_millis(self.shared.elapsed_ms.load(Ordering::Acquire) as u64)
+        }
+        fn resolve(
+            &self,
+            _: &ImageSource,
+            _: Duration,
+        ) -> Result<Vec<SocketAddr>, ContentImageFailure> {
+            self.arrive(Step::Resolve);
+            self.resolved.map(|()| vec!["1.1.1.1:443".parse().unwrap()])
+        }
+        fn get(
+            &self,
+            _: &PinnedTarget,
+            _: Duration,
+        ) -> Result<ContentImageReply, ContentImageFailure> {
+            self.arrive(Step::Get);
+            let status = self.got?;
+            Ok(ContentImageReply {
+                status,
+                location: None,
+                retry_after: None,
+                body: Box::new(ScriptedBody {
+                    shared: self.shared.clone(),
+                    effect: self.effect_at(Step::Body),
+                    bytes: self.body.clone().map(Cursor::new),
+                }),
+            })
+        }
+    }
+
+    /// The script's own read, with nothing happening to it, is an image:
+    /// every scripted failure below is its one effect's doing.
+    #[test]
+    fn content_image_scripted_read_is_an_image_when_nothing_happens() {
+        let io = ScriptedIo::new();
+        assert!(matches!(
+            io.read(),
+            PullRequestContentImageOutcome::Image {
+                width: 3,
+                height: 2,
+                ..
+            }
+        ));
+        assert_eq!(io.steps(), [Step::Resolve, Step::Get, Step::Body]);
+        assert_eq!(
+            io.clock_reads.load(Ordering::Acquire),
+            3,
+            "the admission, the check before the lookup and the request"
+        );
+    }
+
+    /// Authority revoked between the admission and the first hop is stale
+    /// before any lookup, and while the body is read it is stale although
+    /// the bytes are a whole image.
+    #[test]
+    fn content_image_read_fences_revocation_before_dns_and_after_the_body() {
+        // The admission reads its authority, then the clock.
+        let io = ScriptedIo::on(Step::Clock(1), Effect::Revoke);
+        assert_eq!(io.read(), PullRequestContentImageOutcome::Stale);
+        assert_eq!(io.steps(), []);
+
+        let io = ScriptedIo::on(Step::Body, Effect::Revoke);
+        assert_eq!(io.read(), PullRequestContentImageOutcome::Stale);
+        assert_eq!(io.steps(), [Step::Resolve, Step::Get, Step::Body]);
+    }
+
+    /// The one deadline is checked before the lookup, before the GET and
+    /// after the body: once it has passed the read is transient, and it
+    /// asks for nothing further.
+    #[test]
+    fn content_image_read_checks_its_deadline_before_each_request_and_after_the_body() {
+        // The clock read of the check before the lookup.
+        let io = ScriptedIo::on(Step::Clock(2), Effect::Expire);
+        assert_eq!(io.read(), failed(ContentImageFailure::Transient));
+        assert_eq!(io.steps(), []);
+
+        let io = ScriptedIo::on(Step::Resolve, Effect::Expire);
+        assert_eq!(io.read(), failed(ContentImageFailure::Transient));
+        assert_eq!(io.steps(), [Step::Resolve]);
+
+        let io = ScriptedIo::on(Step::Body, Effect::Expire);
+        assert_eq!(io.read(), failed(ContentImageFailure::Transient));
+        assert_eq!(io.steps(), [Step::Resolve, Step::Get, Step::Body]);
+    }
+
+    /// A cooldown that starts while the host is looked up holds the
+    /// request itself: nothing is sent, and nothing is counted as sent.
+    #[test]
+    fn content_image_request_is_held_by_a_cooldown_begun_during_its_lookup() {
+        let io = ScriptedIo::on(Step::Resolve, Effect::CoolDown);
+        assert_eq!(io.read(), deferred(NOW + 60));
+        assert_eq!(io.steps(), [Step::Resolve]);
+        assert!(io.shared.limits.0 .0.lock().unwrap().sent.is_empty());
+
+        // The request alone, on limits already held.
+        let limits = ContentImageLimits::default();
+        limits.rate_limited(&source(), Some("20"), NOW);
+        assert_eq!(limits.request(&source(), NOW), Err(deferred(NOW + 20)));
+        assert!(limits.0 .0.lock().unwrap().sent.is_empty());
+        assert_eq!(limits.request(&source(), NOW + 20), Ok(()));
+        assert_eq!(limits.0 .0.lock().unwrap().sent.len(), 1);
+    }
+
+    /// A spent budget and a cooldown on the same origin hold until the
+    /// later of the two, whichever that is.
+    #[test]
+    fn content_image_budget_and_cooldown_together_hold_until_the_later() {
+        // The budget frees at NOW + 3600; the cooldown ends first.
+        let limits = ContentImageLimits::default();
+        for _ in 0..PUBLIC_IMAGE_BUDGET {
+            limits.request(&source(), NOW).unwrap();
+        }
+        limits.rate_limited(&source(), Some("20"), NOW);
+        assert_eq!(
+            limits.check(&source(), NOW + 1),
+            Err(deferred(NOW + WINDOW_SECS))
+        );
+
+        // The budget frees at NOW + 3500; the cooldown ends last.
+        let limits = ContentImageLimits::default();
+        for _ in 0..PUBLIC_IMAGE_BUDGET {
+            limits.request(&source(), NOW - 100).unwrap();
+        }
+        limits.rate_limited(&source(), Some("3600"), NOW);
+        assert_eq!(
+            limits.check(&source(), NOW + 1),
+            Err(deferred(NOW + WINDOW_SECS))
+        );
+        // Another origin is held by the budget alone.
+        let other = canonical_source("https://cdn.example/a").unwrap();
+        assert_eq!(
+            limits.check(&other, NOW + 1),
+            Err(deferred(NOW - 100 + WINDOW_SECS))
+        );
+    }
+
+    /// A lookup or a GET that fails ends the read with its own reason, and
+    /// a body that cannot be read whole is transient.
+    #[test]
+    fn content_image_read_fails_as_its_lookup_get_or_body_failed() {
+        let io = ScriptedIo {
+            resolved: Err(ContentImageFailure::Unavailable),
+            ..ScriptedIo::new()
+        };
+        assert_eq!(io.read(), failed(ContentImageFailure::Unavailable));
+        assert_eq!(io.steps(), [Step::Resolve]);
+
+        let io = ScriptedIo {
+            got: Err(ContentImageFailure::Unavailable),
+            ..ScriptedIo::new()
+        };
+        assert_eq!(io.read(), failed(ContentImageFailure::Unavailable));
+        assert_eq!(io.steps(), [Step::Resolve, Step::Get]);
+
+        let io = ScriptedIo {
+            body: None,
+            ..ScriptedIo::new()
+        };
+        assert_eq!(io.read(), failed(ContentImageFailure::Transient));
+        assert_eq!(io.steps(), [Step::Resolve, Step::Get, Step::Body]);
+    }
+
+    /// A status no rule names — informational, a client error that is not
+    /// a protected or missing one, a server error — is transient, and its
+    /// body is never read.
+    #[test]
+    fn content_image_any_other_status_is_transient_without_reading_its_body() {
+        for status in [100, 199, 400, 402, 409, 428, 430, 500, 503, 600] {
+            let io = ScriptedIo {
+                got: Ok(status),
+                ..ScriptedIo::new()
+            };
+            assert_eq!(
+                io.read(),
+                failed(ContentImageFailure::Transient),
+                "status {status}"
+            );
+            assert_eq!(io.steps(), [Step::Resolve, Step::Get], "status {status}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1520,5 +1862,101 @@ mod transport_tests {
                 timeout,
             )
             .is_err());
+    }
+
+    /// One pinned GET answers the status, the two headers the reader
+    /// consumes and the body unread — whatever the status, since a
+    /// redirect or a rate limit is the reader's to decide.
+    #[test]
+    fn content_image_pinned_get_answers_status_headers_and_an_unread_body() {
+        let get = |response: &[u8]| {
+            let connections = Arc::new(AtomicUsize::new(0));
+            let connector = CaptureConnector {
+                request: Arc::new(Mutex::new(Vec::new())),
+                connections: connections.clone(),
+                response: response.to_vec(),
+            };
+            let reply = pinned_get(&target(), Duration::from_secs(15), connector);
+            assert_eq!(connections.load(Ordering::Acquire), 1);
+            reply
+        };
+        let Ok(mut reply) =
+            get(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+        else {
+            panic!("a 200 is a reply")
+        };
+        assert_eq!(
+            (reply.status, reply.location, reply.retry_after),
+            (200, None, None)
+        );
+        let mut body = String::new();
+        reply.body.read_to_string(&mut body).unwrap();
+        assert_eq!(body, "OK");
+
+        let Ok(reply) = get(
+            b"HTTP/1.1 302 Found\r\nLocation: https://cdn.example/a\r\nContent-Length: 0\r\n\r\n",
+        ) else {
+            panic!("a redirect is a reply, not a failure")
+        };
+        assert_eq!(
+            (reply.status, reply.location.as_deref(), reply.retry_after),
+            (302, Some("https://cdn.example/a"), None)
+        );
+
+        let Ok(reply) =
+            get(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n")
+        else {
+            panic!("a rate limit is a reply, not a failure")
+        };
+        assert_eq!(
+            (reply.status, reply.location, reply.retry_after.as_deref()),
+            (429, None, Some("120"))
+        );
+    }
+
+    /// A pinned GET whose deadline has passed connects nothing, and one
+    /// whose connection or reply fails is transient.
+    #[test]
+    fn content_image_pinned_get_is_transient_without_a_deadline_or_a_reply() {
+        let connections = Arc::new(AtomicUsize::new(0));
+        let connector = |response: &[u8]| CaptureConnector {
+            request: Arc::new(Mutex::new(Vec::new())),
+            connections: connections.clone(),
+            response: response.to_vec(),
+        };
+        assert!(matches!(
+            pinned_get(
+                &target(),
+                Duration::ZERO,
+                connector(b"HTTP/1.1 200 OK\r\n\r\n")
+            ),
+            Err(ContentImageFailure::Transient)
+        ));
+        assert_eq!(
+            connections.load(Ordering::Acquire),
+            0,
+            "an expired deadline connects nothing"
+        );
+        assert!(matches!(
+            pinned_get(&target(), Duration::from_secs(15), connector(b"not http")),
+            Err(ContentImageFailure::Transient)
+        ));
+        assert_eq!(connections.load(Ordering::Acquire), 1);
+    }
+
+    /// The OS lookup answers a host's addresses at the HTTPS port, and any
+    /// resolver error is transient. Neither case here asks a name server:
+    /// an address literal resolves to itself, and a name with a NUL byte
+    /// is refused before the resolver sees it.
+    #[test]
+    fn content_image_os_lookup_answers_port_443_or_a_transient_failure() {
+        assert_eq!(
+            os_lookup("127.0.0.1"),
+            Ok(vec!["127.0.0.1:443".parse().unwrap()])
+        );
+        assert_eq!(
+            os_lookup("images\0.example"),
+            Err(ContentImageFailure::Transient)
+        );
     }
 }

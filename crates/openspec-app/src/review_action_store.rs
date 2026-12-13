@@ -774,8 +774,9 @@ impl ReviewActionStore {
                 *remaining -= 1;
             }
         }
-        let raw = serde_json::to_vec_pretty(documents)
-            .map_err(|error| ActionStoreFailure::Local(error.to_string()))?;
+        // A serialisation failure refuses as any other local failure does,
+        // through the same `io::Error` conversion a failed write takes.
+        let raw = serde_json::to_vec_pretty(documents).map_err(io::Error::from)?;
         write_atomic(&self.path, &raw)?;
         Ok(())
     }
@@ -1826,5 +1827,183 @@ mod tests {
             Some(stored),
             "same UUID, revision and content"
         );
+    }
+
+    /// With no unfinished operation, the latest accepted one is exposed:
+    /// by sequence, then the frozen revision, then the id — a total order,
+    /// whatever order the journal holds them in.
+    #[test]
+    fn the_last_operation_breaks_a_sequence_tie_by_revision_then_id() {
+        let finished = |id: &str, sequence: u64, frozen_revision: u64| {
+            let mut operation = running_operation();
+            operation.id = id.to_string();
+            operation.phase = OperationPhase::Abandoned;
+            operation.sequence = sequence;
+            operation.frozen_revision = frozen_revision;
+            operation
+        };
+        let last_of = |operations: Vec<ActionOperation>| {
+            let mut documents = ActionDocuments::default();
+            for operation in operations {
+                documents.operations.insert(operation.id.clone(), operation);
+            }
+            documents
+                .last_operation(&reference())
+                .map(|operation| operation.id.clone())
+        };
+        // The sequence decides first, against both tie-breakers.
+        assert_eq!(
+            last_of(vec![finished("o-z", 1, 9), finished("o-a", 2, 1)]).as_deref(),
+            Some("o-a")
+        );
+        // Then the frozen revision, against the id.
+        assert_eq!(
+            last_of(vec![finished("o-z", 2, 3), finished("o-a", 2, 4)]).as_deref(),
+            Some("o-a")
+        );
+        // Then the id.
+        assert_eq!(
+            last_of(vec![finished("o-a", 2, 4), finished("o-b", 2, 4)]).as_deref(),
+            Some("o-b")
+        );
+        assert_eq!(last_of(vec![]), None);
+    }
+
+    /// An I/O failure is a local one, in the error's own words, never the
+    /// corruption boundary.
+    #[test]
+    fn an_io_failure_is_a_local_failure_in_its_own_words() {
+        let failure = ActionStoreFailure::from(io::Error::other("disk full"));
+        assert_eq!(failure, ActionStoreFailure::Local("disk full".to_string()));
+        assert!(!failure.is_corrupt());
+    }
+
+    /// A transaction whose closure panicked wrote nothing, and the journal
+    /// still reads as it was. The next transaction gets past this store's
+    /// own mutex, poisoned though it is, and is refused at the sidecar
+    /// lock the same panic poisoned: a local failure that writes nothing,
+    /// never the corruption boundary.
+    #[test]
+    fn a_panicked_transaction_writes_nothing_and_the_next_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, store) = store_at(dir.path());
+        store_operation(&store, &running_operation());
+        let before = file_bytes(&path);
+        let store = Arc::new(store);
+        let panicking = Arc::clone(&store);
+        let panicked = std::thread::spawn(move || {
+            panicking.transact(|documents| -> ((), bool) {
+                documents.operations.clear();
+                panic!("a transaction's closure panicked")
+            })
+        })
+        .join();
+        assert!(panicked.is_err(), "the closure's panic reached its thread");
+
+        assert_eq!(file_bytes(&path), before);
+        assert_eq!(store.operation("o-1").unwrap(), Some(running_operation()));
+        let refused = store
+            .journal_phase("o-1", OperationPhase::Paused, None)
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            ActionStoreFailure::Local("path lock was poisoned".to_string())
+        );
+        assert!(!refused.is_corrupt());
+        assert_eq!(file_bytes(&path), before);
+    }
+
+    /// An execution lock that cannot be taken at all — not held, broken —
+    /// fails the normalising pass as a local failure and pauses nothing:
+    /// an operation whose runner cannot be proved gone stays as it is.
+    #[test]
+    fn an_execution_lock_that_cannot_be_opened_fails_the_pass_and_pauses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, store) = store_at(dir.path());
+        store_operation(&store, &running_operation());
+        // A directory stands where the lock file would be opened.
+        fs::create_dir(store.execution_lock("o-1").path()).unwrap();
+
+        let failed = store.normalise_unfinished().unwrap_err();
+        assert!(matches!(failed, ActionStoreFailure::Local(_)), "{failed}");
+        assert_eq!(
+            store.operation("o-1").unwrap().unwrap().phase,
+            OperationPhase::Running
+        );
+    }
+
+    /// A journal change names an operation the journal holds: an unknown
+    /// id refuses every change as a local failure, naming it, and writes
+    /// nothing.
+    #[test]
+    fn an_unknown_operation_takes_no_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, store) = store_at(dir.path());
+        store_operation(&store, &running_operation());
+        let before = file_bytes(&path);
+
+        for refused in [
+            store
+                .journal_phase("o-9", OperationPhase::Paused, None)
+                .unwrap_err(),
+            store
+                .journal_submitted("o-9", None, None, false)
+                .unwrap_err(),
+        ] {
+            assert_eq!(
+                refused,
+                ActionStoreFailure::Local("operation o-9 is not in the journal".to_string())
+            );
+        }
+        assert_eq!(file_bytes(&path), before);
+    }
+
+    /// An operation finishes only in a terminal phase: any other is
+    /// refused before the journal is read, and the operation stays as it
+    /// was.
+    #[test]
+    fn an_operation_cannot_finish_in_an_unfinished_phase() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, store) = store_at(dir.path());
+        store_operation(&store, &running_operation());
+        let before = file_bytes(&path);
+        let receipt = || ReviewReceipt {
+            review_id: None,
+            decision: None,
+            remaining_pending_review: None,
+        };
+
+        let refused = store
+            .journal_finish("o-1", OperationPhase::Paused, receipt(), None)
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            ActionStoreFailure::Local("operation o-1 cannot finish in phase Paused".to_string())
+        );
+        assert_eq!(file_bytes(&path), before);
+
+        let finished = store
+            .journal_finish("o-1", OperationPhase::Abandoned, receipt(), None)
+            .unwrap();
+        assert_eq!(finished.phase, OperationPhase::Abandoned);
+        assert_eq!(finished.receipt, Some(receipt()));
+    }
+
+    /// A step proved absent that left no marker — its attempt was never
+    /// journalled — has nothing to remove: the ledger stays whole and the
+    /// operation pauses with the read's words.
+    #[test]
+    fn a_step_proved_absent_without_a_marker_only_pauses() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, store) = store_at(dir.path());
+        let operation = running_operation();
+        store_operation(&store, &operation);
+
+        let paused = store
+            .journal_absent("o-1", &LedgerStep::Decision, Some("not there".to_string()))
+            .unwrap();
+        assert_eq!(paused.phase, OperationPhase::Paused);
+        assert_eq!(paused.ledger, operation.ledger);
+        assert_eq!(paused.last_error.as_deref(), Some("not there"));
     }
 }
