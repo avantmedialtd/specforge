@@ -99,3 +99,15 @@ fn snapshot_returns_clone_independent_of_subsequent_mutation() {
     assert_eq!(snap.get(&ws.uri).unwrap().len(), 1);
     assert_eq!(cache.changes_for(&ws.uri).len(), 0);
 }
+
+#[test]
+fn a_cache_holding_a_workspace_is_not_empty() {
+    let mut cache = WorkspaceCache::new();
+    let ws = workspace("/tmp/alpha");
+    cache.insert(ws.uri.clone(), vec![]);
+    assert!(
+        !cache.is_empty(),
+        "an entry with no changes is still an entry"
+    );
+    assert_eq!(cache.workspace_count(), 1);
+}

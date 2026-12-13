@@ -287,6 +287,17 @@ mod tests {
     }
 
     #[test]
+    fn local_today_is_the_clocks_local_calendar_day() {
+        let before = Local::now().date_naive();
+        let read = local_today();
+        let after = Local::now().date_naive();
+        assert!(
+            read == before || read == after,
+            "{read} is neither {before} nor {after}"
+        );
+    }
+
+    #[test]
     fn filters_to_local_today_and_drops_prior_days() {
         let commits = vec![
             commit("today1", &[], author(None, Some("a@x.io")), TODAY_ISO),

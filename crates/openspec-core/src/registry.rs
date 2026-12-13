@@ -1071,6 +1071,27 @@ mod tests {
         assert_eq!(reg.len(), 0);
     }
 
+    /// A user-registered entry of a different repository does not keep this
+    /// repository's discovered worktrees alive.
+    #[test]
+    fn unregister_cascades_though_another_repository_is_still_registered() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_openspec_repo(&tmp.path().join("repo"));
+        let wt2 = tmp.path().join("wt2");
+        add_worktree(&root, "feature", &wt2);
+        let other = init_openspec_repo(&tmp.path().join("other"));
+
+        let mut reg = WorkspaceRegistry::new(tmp.path().join("workspaces.json"));
+        reg.register(root.clone()).unwrap();
+        reg.register(other.clone()).unwrap();
+        assert_eq!(reg.len(), 3);
+
+        let removed = reg.unregister(&root).unwrap();
+        assert_eq!(removed, vec![root.clone(), wt2.canonicalize().unwrap()]);
+        assert_eq!(reg.len(), 1);
+        assert!(reg.entry(&other).is_some());
+    }
+
     #[test]
     fn unregister_keeps_discovered_when_another_user_entry_for_repo_remains() {
         let tmp = TempDir::new().unwrap();

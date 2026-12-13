@@ -1107,6 +1107,26 @@ mod tests {
         assert_eq!(p.today.commits_avg_centi, 150);
     }
 
+    /// A day recorded with a zero count is a resting day like one with no
+    /// record at all: it is left out of the mean instead of lowering it.
+    #[test]
+    fn a_day_recorded_as_zero_does_not_lower_the_trailing_average() {
+        let axis: Vec<String> = ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"]
+            .map(String::from)
+            .to_vec();
+        let counts = [("2026-01-01", 4), ("2026-01-02", 0), ("2026-01-03", 2)];
+
+        let owned: BTreeMap<String, u32> =
+            counts.iter().map(|&(d, n)| (d.to_string(), n)).collect();
+        assert_eq!(trailing_avg_centi(&owned, &axis, "2026-01-04"), 300);
+
+        let borrowed: BTreeMap<&str, u32> = counts.into_iter().collect();
+        assert_eq!(
+            commits_trailing_avg_centi(&borrowed, &axis, "2026-01-04"),
+            300
+        );
+    }
+
     /// With no history before today, every comparison is defined as zero — the
     /// frontend renders no badge rather than dividing by an empty window.
     #[test]
@@ -1152,6 +1172,54 @@ mod tests {
         ];
         let p = compute_progress(&achievements, &[], &axis, &today);
         assert_eq!(p.streak.current, 1); // only today
+    }
+
+    /// The longest run is counted anywhere in the window, apart from the
+    /// streak that ends today.
+    #[test]
+    fn the_longest_run_is_the_most_consecutive_active_days_in_the_window() {
+        let (axis, today) = axis_and_today(14);
+        let active_days_ago = [0, 1, 4, 5, 6, 7, 10];
+        let achievements: Vec<Achievement> = active_days_ago
+            .iter()
+            .map(|&days| ach(AchievementKind::TaskCompleted, days, 1))
+            .collect();
+        let p = compute_progress(&achievements, &[], &axis, &today);
+        assert_eq!(p.streak.current, 2);
+        assert_eq!(p.streak.longest, 4);
+    }
+
+    #[test]
+    fn only_changes_holding_a_spec_count_as_touching_specs() {
+        let repo = repo_view(
+            "alpha",
+            vec![
+                logical(
+                    "a",
+                    vec![instance("/alpha", change("a", 0, 1, &["one"]), 3, false)],
+                ),
+                logical(
+                    "b",
+                    vec![instance("/alpha", change("b", 0, 1, &["two"]), 2, false)],
+                ),
+                logical(
+                    "c",
+                    vec![instance("/alpha", change("c", 0, 1, &[]), 1, false)],
+                ),
+            ],
+            vec![],
+        );
+        assert_eq!(summary_metrics(&[repo]).specs_touching, 2);
+
+        let flat = flat(
+            "beta",
+            vec![
+                change("d", 0, 1, &["one"]),
+                change("e", 0, 1, &["two"]),
+                change("f", 0, 1, &[]),
+            ],
+        );
+        assert_eq!(summary_metrics(&[flat]).specs_touching, 2);
     }
 
     #[test]

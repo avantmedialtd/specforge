@@ -257,6 +257,60 @@ mod tests {
         assert!(has_edge(&g, 2, 1, 0), "feat converges into base");
     }
 
+    /// Every segment of a fork and merge, and no other: a bend sits in the
+    /// child's band only, and a parent's lane runs straight from the band
+    /// below the child down to the parent.
+    #[test]
+    fn fork_and_merge_routes_exactly_its_segments() {
+        let g = layout(
+            vec![
+                c("m", &["main1", "feat1"]),
+                c("main1", &["base"]),
+                c("feat1", &["base"]),
+                c("base", &[]),
+            ],
+            false,
+        );
+        let mut expected: Vec<EdgeSegment> = [
+            (0, 0, 0), // m into main1, directly below it
+            (0, 0, 1), // m bends into feat1's lane
+            (1, 1, 1), // feat1's lane passes main1's band
+            (1, 0, 0), // main1 into base's lane
+            (2, 0, 0), // base's lane passes feat1's band
+            (2, 1, 0), // feat1 bends into base's lane
+        ]
+        .into_iter()
+        .map(|(band, from_column, to_column)| EdgeSegment {
+            band,
+            from_column,
+            to_column,
+        })
+        .collect();
+        expected.sort();
+        assert_eq!(g.edges, expected);
+    }
+
+    #[test]
+    fn a_parent_takes_the_preferred_lane_only_when_it_is_free() {
+        let lane = |id: &str| Some(id.to_string());
+
+        let mut lanes = vec![None, None, lane("x")];
+        place_parent(&mut lanes, "p", Some(1));
+        assert_eq!(lanes, [None, lane("p"), lane("x")], "free: taken");
+
+        let mut lanes = vec![None, lane("x")];
+        place_parent(&mut lanes, "p", Some(1));
+        assert_eq!(lanes, [lane("p"), lane("x")], "occupied: first free lane");
+
+        let mut lanes = vec![lane("x")];
+        place_parent(&mut lanes, "p", Some(3));
+        assert_eq!(lanes, [lane("x"), lane("p")], "no such lane: a new one");
+
+        let mut lanes = vec![lane("p"), None];
+        place_parent(&mut lanes, "p", Some(1));
+        assert_eq!(lanes, [lane("p"), None], "already waited for: left alone");
+    }
+
     #[test]
     fn octopus_merge_allocates_a_lane_per_parent() {
         let g = layout(

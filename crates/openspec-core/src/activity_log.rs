@@ -2192,6 +2192,140 @@ mod tests {
         assert!(evs[0].backfilled);
     }
 
+    /// Runs `read` between two readings of the local calendar day and returns
+    /// its answer with the day it must have seen, retrying across a midnight.
+    fn on_one_day<T>(read: impl Fn() -> T) -> (chrono::NaiveDate, T) {
+        loop {
+            let before = Local::now().date_naive();
+            let value = read();
+            if Local::now().date_naive() == before {
+                return (before, value);
+            }
+        }
+    }
+
+    fn day_string(day: chrono::NaiveDate) -> String {
+        day.format("%Y-%m-%d").to_string()
+    }
+
+    fn local_midnight(day: chrono::NaiveDate) -> i64 {
+        Local
+            .from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap())
+            .earliest()
+            .map_or(0, |dt| dt.timestamp())
+    }
+
+    #[test]
+    fn today_is_the_local_calendar_day() {
+        let (today, text) = on_one_day(today_str);
+        assert_eq!(text, day_string(today));
+    }
+
+    #[test]
+    fn the_day_axis_ascends_over_the_window_and_ends_today() {
+        let (today, axis) = on_one_day(|| day_axis(3));
+        assert_eq!(
+            axis,
+            [
+                day_string(today - ChronoDuration::days(2)),
+                day_string(today - ChronoDuration::days(1)),
+                day_string(today),
+            ]
+        );
+        let (today, axis) = on_one_day(|| day_axis(0));
+        assert_eq!(axis, [day_string(today)], "a window is at least one day");
+    }
+
+    #[test]
+    fn the_window_starts_at_local_midnight_of_its_first_day() {
+        let (today, start) = on_one_day(|| window_start_ts(3));
+        assert_eq!(start, local_midnight(today - ChronoDuration::days(2)));
+        let (today, start) = on_one_day(|| window_start_ts(1));
+        assert_eq!(start, local_midnight(today));
+        let (today, start) = on_one_day(|| window_start_ts(0));
+        assert_eq!(start, local_midnight(today), "a window is at least one day");
+    }
+
+    #[test]
+    fn now_is_the_system_clocks_unix_second() {
+        let read = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64
+        };
+        let before = read();
+        let now = now_unix();
+        let after = read();
+        assert!(before > 1_700_000_000, "the test machine's clock is set");
+        assert!(
+            (before..=after).contains(&now),
+            "{before} <= {now} <= {after}"
+        );
+    }
+
+    #[test]
+    fn each_newly_present_artifact_counts_once() {
+        let none = arts(false, false, false, &[]);
+        assert_eq!(new_artifact_count(&none, &arts(true, false, false, &[])), 1);
+        assert_eq!(new_artifact_count(&none, &arts(false, true, false, &[])), 1);
+        assert_eq!(new_artifact_count(&none, &arts(false, false, true, &[])), 1);
+        assert_eq!(
+            new_artifact_count(&none, &arts(false, false, false, &["a"])),
+            1
+        );
+        assert_eq!(
+            new_artifact_count(&none, &arts(true, true, true, &["a", "b"])),
+            5
+        );
+        assert_eq!(
+            new_artifact_count(&arts(true, true, true, &["a"]), &none),
+            0,
+            "an artifact going away is not progress"
+        );
+    }
+
+    fn kinds_and_magnitudes(events: &[Achievement]) -> Vec<(AchievementKind, u32)> {
+        events.iter().map(|e| (e.kind, e.magnitude)).collect()
+    }
+
+    #[test]
+    fn a_new_change_records_its_tasks_and_artifacts_with_their_counts() {
+        let cur = vec![change_for_diff("a", 2, arts(true, true, false, &[]))];
+        let evs = diff_achievements(&[], &cur, Path::new("/ws"), 100, None);
+        assert_eq!(
+            kinds_and_magnitudes(&evs),
+            [
+                (AchievementKind::ChangeCreated, 1),
+                (AchievementKind::TaskCompleted, 2),
+                (AchievementKind::ArtifactReached, 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unchanged_change_records_nothing() {
+        let same = vec![change_for_diff("a", 2, arts(true, false, false, &["s"]))];
+        assert!(diff_achievements(&same, &same, Path::new("/ws"), 100, None).is_empty());
+    }
+
+    #[test]
+    fn one_more_task_or_artifact_on_a_known_change_is_recorded_alone() {
+        let prev = vec![change_for_diff("a", 2, arts(true, false, false, &[]))];
+        let one_task = vec![change_for_diff("a", 3, arts(true, false, false, &[]))];
+        let evs = diff_achievements(&prev, &one_task, Path::new("/ws"), 100, None);
+        assert_eq!(
+            kinds_and_magnitudes(&evs),
+            [(AchievementKind::TaskCompleted, 1)]
+        );
+        let one_artifact = vec![change_for_diff("a", 2, arts(true, true, false, &[]))];
+        let evs = diff_achievements(&prev, &one_artifact, Path::new("/ws"), 100, None);
+        assert_eq!(
+            kinds_and_magnitudes(&evs),
+            [(AchievementKind::ArtifactReached, 1)]
+        );
+    }
+
     #[test]
     fn only_lifecycle_events_cover_a_change() {
         let mut tasks_of_a = task(1);
