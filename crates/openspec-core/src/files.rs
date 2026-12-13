@@ -565,6 +565,7 @@ mod tests {
         assert!(!rows[0].differs);
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlinks_are_never_followed_or_listed() {
         let tmp = TempDir::new().unwrap();
