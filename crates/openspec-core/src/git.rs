@@ -5655,6 +5655,108 @@ index 0000000..2222222
         );
     }
 
+    /// The graph log names its remotes only to classify the decorations of
+    /// commits it read: where the log itself fails there are none, and the
+    /// second git process is never started.
+    #[test]
+    fn a_graph_log_that_fails_reads_no_remotes() {
+        invocation_log::enable();
+        let tmp = TempDir::new().unwrap();
+        let bogus = RepoId(tmp.path().join("nope/.git"));
+        let mark = invocation_log::mark();
+
+        assert!(commit_log(&bogus, 10).is_empty());
+
+        let spawned: Vec<String> = invocation_log::recorded_since(mark)
+            .into_iter()
+            .filter(|invocation| invocation.anchor == bogus.0)
+            .map(|invocation| invocation.args[0].clone())
+            .collect();
+        assert_eq!(spawned, ["log"]);
+    }
+
+    /// A lifecycle walk git could not answer is a failure to retry, never the
+    /// empty answer a repository with no changes gives.
+    #[test]
+    fn a_lifecycle_walk_that_fails_is_an_error_and_not_an_empty_answer() {
+        let tmp = TempDir::new().unwrap();
+        let bogus = RepoId(tmp.path().join("nope/.git"));
+        assert_eq!(
+            change_lifecycle_checked(&bogus),
+            Err(LifecycleError::CommandFailed)
+        );
+
+        let root = init_repo(&tmp.path().join("repo"));
+        let common = git_common_dir(&root).unwrap();
+        assert_eq!(change_lifecycle_checked(&common), Ok(Vec::new()));
+        break_config(&root);
+        assert_eq!(
+            change_lifecycle_checked(&common),
+            Err(LifecycleError::CommandFailed)
+        );
+    }
+
+    #[test]
+    fn a_repo_id_gives_up_the_path_it_wraps() {
+        let id = RepoId(PathBuf::from("/repo/.git"));
+        assert_eq!(id.into_path_buf(), PathBuf::from("/repo/.git"));
+    }
+
+    #[test]
+    fn the_toplevel_is_the_worktree_root_from_any_folder_inside_it_and_none_outside() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(&tmp.path().join("repo"));
+        fs::create_dir_all(root.join("a/b")).unwrap();
+        assert_eq!(worktree_toplevel(&root.join("a/b")), Some(root.clone()));
+        assert_eq!(worktree_toplevel(&root), Some(root));
+
+        let outside = tmp.path().join("plain");
+        fs::create_dir_all(&outside).unwrap();
+        assert_eq!(worktree_toplevel(&outside), None);
+    }
+
+    /// A status git could not give is no answer at all, where the degrading
+    /// read reports a clean, branchless worktree.
+    #[test]
+    fn a_status_read_that_fails_is_none_and_degrades_to_clean() {
+        let tmp = TempDir::new().unwrap();
+        let outside = tmp.path().join("plain");
+        fs::create_dir_all(&outside).unwrap();
+        assert_eq!(try_worktree_branch_and_status(&outside, &[]), None);
+        assert_eq!(
+            worktree_branch_and_status(&outside, &[]),
+            (BranchState::default(), WorktreeStatus::default())
+        );
+
+        let root = init_repo(&tmp.path().join("repo"));
+        let (branch, status) =
+            try_worktree_branch_and_status(&root, &[]).expect("a repository answers");
+        assert_eq!(branch.head.as_deref(), Some("main"));
+        assert_eq!(status, WorktreeStatus::clean());
+    }
+
+    #[test]
+    fn markdown_files_are_the_tracked_and_unignored_ones_sorted_whatever_their_case() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        fs::create_dir_all(root.join("docs")).unwrap();
+        fs::write(root.join(".gitignore"), "ignored.md\n").unwrap();
+        fs::write(root.join("tracked.md"), "t").unwrap();
+        fs::write(root.join("code.rs"), "c").unwrap();
+        git(&["add", "."], &root);
+        git(&["commit", "-m", "files"], &root);
+        fs::write(root.join("docs/UNTRACKED.MD"), "u").unwrap();
+        fs::write(root.join("ignored.md"), "i").unwrap();
+
+        assert_eq!(
+            markdown_files(&root),
+            Some(vec![
+                "docs/UNTRACKED.MD".to_string(),
+                "tracked.md".to_string()
+            ])
+        );
+    }
+
     #[test]
     fn parse_remote_v_skips_a_line_with_no_url() {
         assert!(parse_remote_v("origin (fetch)\n").is_empty());

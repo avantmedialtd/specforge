@@ -82,6 +82,30 @@ exclude_re = [
     # from a test. The function's other mutants stay in scope.
     "delete ! in Store::try_lease",
 
+    # Windows-only. `suppress_console_window` (crates/openspec-core/src/git.rs)
+    # is `#[cfg(target_os = "windows")]`, and so is each of its call sites: on
+    # the Linux runner and on macOS it is compiled out, and emptying it changes
+    # nothing that is built. Its one effect, a child process created without a
+    # console window, is not observable from a test on any platform.
+    "replace suppress_console_window with \\(\\)",
+
+    # crates/openspec-core/src/git.rs — three more reads whose
+    # `o.status.success()` guard is equivalent when forced to `true`, on the
+    # terms of `remote_urls` above: a failed `git worktree list`, `git remote`
+    # or `git log --since` prints nothing on stdout, and parsing nothing yields
+    # the same empty list the guard's other arm returns, with nothing spawned
+    # or recorded after it. The guards that are NOT equivalent stay in scope
+    # and are tested: `commit_log` (a failed log must not go on to read the
+    # remotes: `a_graph_log_that_fails_reads_no_remotes`),
+    # `change_lifecycle_checked` (a failure is an error, not an empty answer)
+    # and `try_worktree_branch_and_status` (`None`, not a clean status).
+    "match guard o\\.status\\.success\\(\\) with true in (worktree_list|remotes|commit_activity_with_authors)$",
+
+    # crates/openspec-core/src/git.rs — `WorktreeStatus::clean` is the named
+    # form of `WorktreeStatus::default()`: its body is `Self::default()`, so
+    # replacing that body with `Default::default()` is the same code.
+    "replace WorktreeStatus::clean -> Self with Default::default\\(\\)",
+
     # crates/openspec-app/src/trust_roots.rs — `report` only writes the root
     # set's one line to stderr, unless the terminal frontend silenced it.
     # Emptying it, or deleting its `!`, changes nothing but what reaches

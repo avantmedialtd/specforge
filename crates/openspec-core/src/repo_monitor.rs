@@ -795,6 +795,43 @@ mod tests {
         );
     }
 
+    /// Merging only ever adds a concern: one path's concern survives every
+    /// other path of the batch, whether those raise it again or not at all.
+    #[test]
+    fn a_merged_concern_stays_set_whatever_is_merged_after_it() {
+        let singles: [fn() -> Concerns; 5] = [
+            || Concerns {
+                reconcile: true,
+                ..Default::default()
+            },
+            || Concerns {
+                default_branch: true,
+                ..Default::default()
+            },
+            || Concerns {
+                graph: true,
+                ..Default::default()
+            },
+            || Concerns {
+                status: true,
+                ..Default::default()
+            },
+            || Concerns {
+                remotes: true,
+                ..Default::default()
+            },
+        ];
+        for single in singles {
+            let mut concerns = Concerns::default();
+            concerns.merge(single());
+            assert_eq!(concerns, single(), "raised from nothing");
+            concerns.merge(Concerns::default());
+            assert_eq!(concerns, single(), "kept through a path without it");
+            concerns.merge(single());
+            assert_eq!(concerns, single(), "kept through a path raising it again");
+        }
+    }
+
     // -------------------------------------------------------------------
     // `reconcile()` invocation counting, called directly (bypassing the
     // debouncer entirely) so the assertion has zero dependency on
@@ -961,6 +998,97 @@ mod tests {
 
     fn events_so_far(rx: &mut tokio::sync::broadcast::Receiver<CacheEvent>) -> Vec<CacheEvent> {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    /// A monitor reports the default branch it resolved when it was
+    /// installed.
+    #[tokio::test]
+    async fn a_monitor_answers_with_the_default_branch_it_resolved() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = test_init_openspec_repo(&tmp.path().join("repo"));
+        test_git(&["config", "init.defaultBranch", "trunk"], &root);
+        let registry = Arc::new(Mutex::new(WorkspaceRegistry::new(
+            tmp.path().join("ws.json"),
+        )));
+        let monitor = RepoMonitor::install(
+            RepoId(root.join(".git")),
+            registry,
+            WatcherManager::new(Duration::from_millis(40)),
+            Duration::from_millis(40),
+        );
+        assert_eq!(monitor.default_branch().as_deref(), Some("trunk"));
+    }
+
+    /// Dropping a monitor aborts its task where it stands, in the middle of a
+    /// batch included: a task left to end by itself would first finish the
+    /// dispatch it is in, here a status refresh parked behind the registry
+    /// lock for as long as the test holds it.
+    #[tokio::test]
+    async fn dropping_a_monitor_aborts_its_task_in_the_middle_of_a_batch() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        // Canonical, so the paths the watcher reports match the classifier's.
+        let root = tmp.path().canonicalize().unwrap();
+        let repo_id = RepoId(root.join(".git"));
+        std::fs::create_dir_all(repo_id.as_path()).unwrap();
+        let registry = Arc::new(Mutex::new(WorkspaceRegistry::new(root.join("ws.json"))));
+        let watcher =
+            WatcherManager::with_registry(Duration::from_millis(40), Some(registry.clone()));
+        let mut rx = watcher.subscribe();
+        let monitor = RepoMonitor::install(
+            repo_id.clone(),
+            registry.clone(),
+            watcher,
+            Duration::from_millis(40),
+        );
+
+        // Hold the registry on a thread of its own until released (or until
+        // this test unwinds, which hangs up `release`).
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (locked, is_locked) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _held = registry.lock().unwrap();
+            locked.send(()).unwrap();
+            let _ = released.recv();
+        });
+        is_locked
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the registry was locked");
+
+        // `HEAD` moving is a graph and a status concern. The graph event is
+        // emitted first, and on this single-threaded runtime the task runs
+        // on from there to its next await, the status refresh, before this
+        // test can read the event. Written until it is seen: a watch that
+        // was only just established may not report its first moments.
+        let head = repo_id.as_path().join("HEAD");
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut graph_changed = false;
+        let mut attempt = 0;
+        while !graph_changed && std::time::Instant::now() < deadline {
+            attempt += 1;
+            std::fs::write(&head, format!("ref: refs/heads/b{attempt}\n")).unwrap();
+            graph_changed = matches!(
+                tokio::time::timeout(Duration::from_millis(500), rx.recv()).await,
+                Ok(Ok(CacheEvent::GraphChanged { .. }))
+            );
+        }
+        assert!(graph_changed, "the HEAD write reached the monitor");
+        let task = monitor.task.as_ref().expect("a task").abort_handle();
+        assert!(!task.is_finished(), "parked behind the registry lock");
+
+        drop(monitor);
+        let aborted = tokio::time::timeout(Duration::from_secs(5), async {
+            while !task.is_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(
+            aborted.is_ok(),
+            "the task outlived its monitor, still waiting on its batch"
+        );
+
+        drop(release);
+        holder.join().unwrap();
     }
 
     #[tokio::test]

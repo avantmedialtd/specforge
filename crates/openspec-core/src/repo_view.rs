@@ -1691,9 +1691,7 @@ fn newest_mtime_within(dir: &std::path::Path) -> u64 {
         if meta.is_dir() {
             let sub = newest_mtime_within(&entry.path());
             let sub_st = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(sub);
-            if sub_st > newest {
-                newest = sub_st;
-            }
+            newest = newest.max(sub_st);
         }
     }
     to_unix(newest)

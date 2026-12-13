@@ -2470,6 +2470,79 @@ mod tests {
             manager.default_branch(&RepoId(root.join("unknown/.git"))),
             None
         );
+
+        // The recomputes read the same answer into the repository's row.
+        manager.refresh_aggregated_view();
+        assert_eq!(
+            repo_row(&manager, &a).default_branch.as_deref(),
+            Some("trunk")
+        );
+        manager.refresh_aggregated_view_for(&repo_id);
+        assert_eq!(
+            repo_row(&manager, &a).default_branch.as_deref(),
+            Some("trunk")
+        );
+    }
+
+    /// A scoped status refresh nudges on its own repository's main worktree,
+    /// whichever row that repository is.
+    #[test]
+    fn a_scoped_status_refresh_is_carried_by_its_own_repository() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let a = init_repo(&root.join("a"));
+        let b = init_repo(&root.join("b"));
+        let mut registry = WorkspaceRegistry::new(root.join("ws.json"));
+        registry.register(a.clone()).unwrap();
+        registry.register(b.clone()).unwrap();
+        let id_of = |path: &Path| registry.entry(path).unwrap().repo_id.clone().unwrap();
+        let (a_id, b_id) = (id_of(&a), id_of(&b));
+        let manager = manager_over(registry);
+        manager.refresh_aggregated_view();
+        assert_eq!(manager.workspace_views().len(), 2);
+        let mut rx = manager.subscribe();
+
+        manager.refresh_status_for(&a_id);
+        assert_eq!(events_so_far(&mut rx), [updated(&a)]);
+        manager.refresh_status_for(&b_id);
+        assert_eq!(events_so_far(&mut rx), [updated(&b)]);
+    }
+
+    /// Syncing drops the monitor of a repository the registry no longer
+    /// holds, and leaves the monitors of the ones it still does in place.
+    #[tokio::test]
+    async fn syncing_removes_only_the_monitor_of_an_unregistered_repository() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let a = init_repo(&root.join("a"));
+        let b = init_repo(&root.join("b"));
+        let mut registry = WorkspaceRegistry::new(root.join("ws.json"));
+        registry.register(a.clone()).unwrap();
+        registry.register(b.clone()).unwrap();
+        let id_of = |path: &Path| registry.entry(path).unwrap().repo_id.clone().unwrap();
+        let (a_id, b_id) = (id_of(&a), id_of(&b));
+        let manager = manager_over(registry);
+        let monitored = || {
+            let monitors = manager.inner.repo_monitors.lock().unwrap();
+            let mut ids: Vec<RepoId> = monitors.keys().cloned().collect();
+            ids.sort_by(|x, y| x.as_path().cmp(y.as_path()));
+            ids
+        };
+
+        manager.sync_repos();
+        assert_eq!(monitored(), [a_id.clone(), b_id]);
+
+        manager
+            .inner
+            .registry
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .unregister(&b)
+            .unwrap();
+        manager.sync_repos();
+        assert_eq!(monitored(), [a_id]);
     }
 
     #[test]
