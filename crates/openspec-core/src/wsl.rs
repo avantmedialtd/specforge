@@ -333,4 +333,21 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_share_with_an_empty_distribution_segment_is_rejected() {
+        assert!(parse_wsl_path(Path::new(r"\\wsl.localhost\\home\dev")).is_none());
+    }
+
+    #[test]
+    fn a_distribution_root_translates_to_the_bare_share() {
+        assert_eq!(
+            wsl_to_unc("Ubuntu", "/"),
+            PathBuf::from(r"\\wsl.localhost\Ubuntu")
+        );
+        assert_eq!(
+            wsl_to_unc("Ubuntu", ""),
+            PathBuf::from(r"\\wsl.localhost\Ubuntu")
+        );
+    }
 }

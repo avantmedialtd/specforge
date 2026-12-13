@@ -216,7 +216,11 @@ fn past_sub_blocks(gif: &[u8], mut at: usize) -> Option<usize> {
             return Some(at);
         }
     }
+    // coverage:off — unreachable: every pass moves `at` on by a byte at
+    // least, so within `gif.len()` passes the read above runs off the end
+    // and returns. The bound is there so the walk ends whatever the step is.
     None
+    // coverage:on
 }
 
 /// Each of an icon's images, sized by its own header as a decoder sizes it
@@ -851,5 +855,30 @@ mod tests {
             );
         }
         assert_eq!(jpeg_frames(&after(&[]).as_slice()[..10]), vec![]);
+    }
+
+    #[test]
+    fn a_gif_walk_ends_where_its_blocks_do_with_no_trailer() {
+        let screen = &gif((3, 2), 0, &[])[..13];
+        assert_eq!(gif_canvas(screen), (3, 2));
+
+        let framed = gif((3, 2), 0, &frame(0, 0, 5, 4, 0));
+        assert_eq!(gif_canvas(&framed[..framed.len() - 1]), (5, 4));
+    }
+
+    #[test]
+    fn an_icon_walk_ends_where_its_directory_is_cut_short() {
+        // Two entries promised, the bytes of one: the second is not read.
+        let mut one = icon(&[&dib(12, 7, 8)]);
+        one[4] = 2;
+        assert_eq!(icon_images(&one), Some(vec![(7, 8)]));
+        assert_eq!(icon_images(&one[..22]), Some(vec![]));
+    }
+
+    #[test]
+    fn a_jpeg_walk_ends_at_a_marker_with_no_length() {
+        assert_eq!(jpeg_frames(&[0xFF, 0xD8, 0xFF, 0xE0]), vec![]);
+        let framed = [&[0xFF, 0xD8][..], &sof(0xC0, 5, 4), &[0xFF, 0xE0, 0x00]].concat();
+        assert_eq!(jpeg_frames(&framed), vec![(5, 4)]);
     }
 }

@@ -6,7 +6,7 @@
 //! inode the watch is bound to. Only the *repeated* save distinguishes a
 //! correct implementation from that one.
 
-use openspec_core::{DocumentChange, DocumentKey, DocumentWatcher};
+use openspec_core::{DocumentChange, DocumentKey, DocumentWatchError, DocumentWatcher};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -833,4 +833,34 @@ async fn the_poll_interval_is_settable_and_readable() {
     watcher.set_poll_interval(Duration::from_secs(3));
 
     assert_eq!(watcher.poll_interval(), Duration::from_secs(3));
+}
+
+/// `docs/..` has a parent and no file name.
+#[tokio::test]
+async fn a_path_naming_no_file_is_refused() {
+    let fx = Fixture::new();
+    let watcher = DocumentWatcher::new(TEST_DEBOUNCE);
+    let result = watcher.acquire(OWNER, fx.key("docs/.."));
+    assert!(matches!(result, Err(DocumentWatchError::NoParent(rel)) if rel == "docs/.."));
+    assert_eq!(watcher.registration_count(), 0);
+    assert_eq!(watcher.watched_dir_count(), 0);
+}
+
+/// A relative root with nothing existing anywhere along it leaves no
+/// directory to watch, so the watch fails and the registration is undone,
+/// leaving the documents already watched as they were.
+#[tokio::test]
+async fn a_watch_that_cannot_be_established_rolls_its_registration_back() {
+    let fx = Fixture::new();
+    let watcher = DocumentWatcher::new(TEST_DEBOUNCE);
+    watcher.acquire(OWNER, fx.key("docs/a.md")).unwrap();
+
+    let unwatchable = DocumentKey::new(PathBuf::from("no-such-root-anywhere"), "docs/a.md");
+    let result = watcher.acquire("window-2", unwatchable);
+
+    assert!(matches!(result, Err(DocumentWatchError::Notify(_))));
+    assert_eq!(watcher.registration_count(), 1);
+    assert_eq!(watcher.owner_count(), 1);
+    assert_eq!(watcher.watched_dir_count(), 1);
+    assert!(watcher.is_promoted(&fx.key("docs/a.md")));
 }

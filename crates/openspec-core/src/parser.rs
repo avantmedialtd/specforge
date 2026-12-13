@@ -190,19 +190,15 @@ fn collect_capability_specs(specs_dir: &Path) -> Vec<String> {
         return names;
     };
     for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_dir() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         let path = entry.path();
         if !path.join("spec.md").is_file() {
             continue;
         }
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            names.push(name.to_string());
-        }
+        // A name that is not UTF-8 is left out.
+        names.extend(entry.file_name().to_str().map(str::to_string));
     }
     names.sort();
     names
@@ -254,19 +250,12 @@ pub fn list_active_changes(workspace_root: &Path) -> io::Result<Vec<String>> {
 
     let mut ids = Vec::new();
     for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_dir() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-        let Some(name) = entry.file_name().to_str().map(|s| s.to_string()) else {
-            continue;
-        };
-        if name == "archive" {
-            continue;
-        }
-        ids.push(name);
+        // A name that is not UTF-8 is left out, as the archive is.
+        let name = entry.file_name().to_str().map(str::to_string);
+        ids.extend(name.filter(|name| name != "archive"));
     }
     ids.sort();
     Ok(ids)
@@ -299,16 +288,11 @@ pub fn list_archived_changes(workspace_root: &Path) -> io::Result<Vec<String>> {
     };
     let mut ids = Vec::new();
     for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_dir() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-        let Some(name) = entry.file_name().to_str().map(|s| s.to_string()) else {
-            continue;
-        };
-        ids.push(name);
+        // A name that is not UTF-8 is left out.
+        ids.extend(entry.file_name().to_str().map(str::to_string));
     }
     ids.sort();
     Ok(ids)

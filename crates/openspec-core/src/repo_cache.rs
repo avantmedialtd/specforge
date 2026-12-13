@@ -549,4 +549,48 @@ mod tests {
             "a derivation invalidated while in flight must not be cached"
         );
     }
+
+    /// The derivation is invalidated while in flight, and a second one for
+    /// the same repository is in flight by the time it resolves: the slot is
+    /// no longer this caller's to evict.
+    #[test]
+    fn an_invalidated_derivation_leaves_its_successors_slot_alone() {
+        let cache = LifecycleCache::new();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+
+        let first = cache.get_or_compute(&repo("x"), |_| {
+            cache.invalidate(&repo("x"));
+            let (started_tx, started_rx) = mpsc::channel::<()>();
+            let successor_cache = cache.clone();
+            let successor = thread::spawn(move || {
+                successor_cache.get_or_compute(&repo("x"), |_| {
+                    // Its slot is installed before its miner runs.
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok::<_, LifecycleError>(vec![lc("successor")])
+                })
+            });
+            started_rx.recv().unwrap();
+            // Hand the thread out through the result's side door: it is
+            // joined once this derivation has resolved.
+            SUCCESSOR.with(|slot| *slot.borrow_mut() = Some(successor));
+            Ok::<_, LifecycleError>(vec![lc("first")])
+        });
+        assert_eq!(first, vec![lc("first")]);
+
+        release_tx.send(()).unwrap();
+        let successor = SUCCESSOR.with(|slot| slot.borrow_mut().take()).unwrap();
+        assert_eq!(successor.join().unwrap(), vec![lc("successor")]);
+
+        // Had the first caller evicted the successor's slot, this would mine.
+        let after = cache.get_or_compute(&repo("x"), |_| -> Result<_, LifecycleError> {
+            panic!("the successor's result is cached")
+        });
+        assert_eq!(after, vec![lc("successor")]);
+    }
+
+    thread_local! {
+        static SUCCESSOR: std::cell::RefCell<Option<thread::JoinHandle<Vec<ChangeLifecycle>>>> =
+            const { std::cell::RefCell::new(None) };
+    }
 }

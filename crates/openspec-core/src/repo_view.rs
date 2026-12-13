@@ -1316,7 +1316,10 @@ fn diff_logical_indexes(
                     });
                 }
             }
+            // coverage:off — unreachable: every key was read from one of the
+            // two maps just above.
             (None, None) => unreachable!(),
+            // coverage:on
         }
     }
 
@@ -1639,9 +1642,9 @@ fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(PathBuf, u
         if meta.is_dir() {
             walk(base, &path, out);
         } else if meta.is_file() {
-            if let Ok(rel) = path.strip_prefix(base) {
-                out.push((rel.to_path_buf(), meta.len()));
-            }
+            // Always under `base`: the walk only ever descends from it.
+            let rel = path.strip_prefix(base).ok();
+            out.extend(rel.map(|rel| (rel.to_path_buf(), meta.len())));
         }
     }
 }
@@ -1683,11 +1686,8 @@ fn newest_mtime_within(dir: &std::path::Path) -> u64 {
     };
     for entry in entries.flatten() {
         let Ok(meta) = entry.metadata() else { continue };
-        if let Ok(mtime) = meta.modified() {
-            if mtime > newest {
-                newest = mtime;
-            }
-        }
+        // A platform that keeps no modification time leaves `newest` alone.
+        newest = meta.modified().map_or(newest, |mtime| mtime.max(newest));
         if meta.is_dir() {
             let sub = newest_mtime_within(&entry.path());
             let sub_st = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(sub);
@@ -4189,5 +4189,121 @@ mod tests {
         let full = diff_views(&old_full, &new_full);
         assert!(!full.is_empty());
         assert_eq!(sorted_events(scoped), sorted_events(full));
+    }
+
+    #[test]
+    fn an_instance_with_no_recorded_commit_state_reads_as_committed() {
+        let ws = WorkspaceFolder::from_path(PathBuf::from("/ws"));
+        let instance = ChangeInstance {
+            worktree_path: PathBuf::from("/ws"),
+            branch: Some("main".into()),
+            is_main_worktree: true,
+            is_default_branch: true,
+            is_archived_here: false,
+            change: make_change("foo", "x", &ws, 0, 0),
+            modified_at: 7,
+            divergence: None,
+            spec_commit_state: SpecCommitState::Untracked,
+        };
+        let mut json = serde_json::to_value(&instance).unwrap();
+        let recorded = json.as_object_mut().unwrap().remove("specCommitState");
+        assert!(recorded.is_some(), "the state is written under this name");
+
+        let read: ChangeInstance = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            read,
+            ChangeInstance {
+                spec_commit_state: SpecCommitState::Committed,
+                ..instance
+            }
+        );
+    }
+
+    /// A shape registration never produces. Were one ever held, it is no
+    /// row, flat or repository.
+    #[test]
+    fn a_discovered_entry_with_no_repository_is_no_row() {
+        use crate::registry::RegistryEntry;
+        let tmp = TempDir::new().unwrap();
+        let notes = tmp.path().join("notes");
+        fs::create_dir_all(notes.join("openspec")).unwrap();
+        let notes = notes.canonicalize().unwrap();
+        let mut reg = WorkspaceRegistry::new(tmp.path().join("ws.json"));
+        reg.register(notes.clone()).unwrap();
+        reg.insert_entry_for_tests(RegistryEntry {
+            folder: WorkspaceFolder::from_path(tmp.path().join("orphan")),
+            origin: WorkspaceOrigin::Discovered {
+                discovered_via: RepoId(tmp.path().join(".git")),
+            },
+            repo_id: None,
+        });
+        assert_eq!(reg.entries().len(), 2);
+
+        let gathered = gather_views(&reg, &WorkspaceCache::new(), |_| None, |_| false);
+        assert_eq!(gathered.len(), 1);
+        assert!(
+            matches!(&gathered[0], GatheredInput::Flat { workspace, .. } if workspace.uri == notes)
+        );
+    }
+
+    #[test]
+    fn a_repository_at_the_filesystem_root_is_named_by_its_path() {
+        let tmp = TempDir::new().unwrap();
+        let repo = build_repo_view(snapshot_of(&tmp, Path::new("/"), vec![]));
+        assert_eq!(repo.name, "/");
+        let named = build_repo_view(snapshot_of(&tmp, Path::new("/srv/api"), vec![]));
+        assert_eq!(named.name, "api");
+    }
+
+    #[test]
+    fn the_file_walk_lists_regular_files_only_and_nothing_for_a_missing_root() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("change");
+        assert_eq!(collect_relative_files(&root), []);
+
+        fs::create_dir_all(root.join("specs/auth")).unwrap();
+        fs::write(root.join("proposal.md"), "12345").unwrap();
+        fs::write(root.join("specs/auth/spec.md"), "123").unwrap();
+        // Neither a directory nor a regular file: the walk reads an entry's
+        // own metadata, so a link is not followed.
+        std::os::unix::fs::symlink(root.join("proposal.md"), root.join("link.md")).unwrap();
+
+        let mut files = collect_relative_files(&root);
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                (PathBuf::from("proposal.md"), 5),
+                (PathBuf::from("specs/auth/spec.md"), 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_newest_modification_time_is_found_below_an_older_directory() {
+        let at = |secs: u64| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        let set = |path: &Path, secs: u64| {
+            fs::File::open(path)
+                .unwrap()
+                .set_modified(at(secs))
+                .unwrap();
+        };
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("change");
+        fs::create_dir_all(root.join("specs")).unwrap();
+        fs::write(root.join("proposal.md"), "x").unwrap();
+        fs::write(root.join("specs/spec.md"), "x").unwrap();
+        // Set deepest first: writing a file moves its directory's time.
+        set(&root.join("specs/spec.md"), 5_000_000_000);
+        set(&root.join("specs"), 1_000);
+        set(&root.join("proposal.md"), 2_000);
+        set(&root, 1_000);
+
+        assert_eq!(newest_mtime_within(&root), 5_000_000_000);
+        assert_eq!(newest_mtime_within(&root.join("specs")), 5_000_000_000);
+
+        set(&root.join("specs/spec.md"), 500);
+        assert_eq!(newest_mtime_within(&root), 2_000);
+        assert_eq!(newest_mtime_within(&tmp.path().join("missing")), 0);
     }
 }

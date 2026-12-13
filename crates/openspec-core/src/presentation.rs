@@ -901,4 +901,47 @@ mod tests {
             (Some("Name".into()), Some(PaletteColor::Teal), false)
         );
     }
+
+    #[test]
+    fn a_key_serialises_as_its_string_form_and_reads_back() {
+        let flat = PresentationKey::flat("/ws");
+        let repo = PresentationKey::Repo(PathBuf::from("/ws/.git"));
+        for key in [flat, repo] {
+            let json = serde_json::to_string(&key).unwrap();
+            assert_eq!(json, serde_json::to_string(&key.to_string()).unwrap());
+            assert_eq!(serde_json::from_str::<PresentationKey>(&json).unwrap(), key);
+        }
+        assert!(serde_json::from_str::<PresentationKey>("\"neither:/ws\"").is_err());
+        assert!(serde_json::from_str::<PresentationKey>("7").is_err());
+    }
+
+    #[test]
+    fn an_entry_that_carries_nothing_is_neither_loaded_nor_saved() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("presentation.json");
+        let kept = PresentationKey::flat("/kept");
+        let empty = PresentationKey::flat("/empty");
+        fs::write(
+            &path,
+            format!(r#"{{"entries":{{"{empty}":{{}},"{kept}":{{"displayName":"Kept"}}}}}}"#),
+        )
+        .unwrap();
+
+        let mut store = WorkspacePresentationStore::load(path.clone()).unwrap();
+        assert!(store.get(&empty).is_none());
+        assert_eq!(
+            store.get(&kept).unwrap().display_name.as_deref(),
+            Some("Kept")
+        );
+
+        // The setters prune an entry they empty, so one is placed directly.
+        store
+            .entries
+            .insert(empty.clone(), PresentationEntry::default());
+        store.save().unwrap();
+        let written: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let keys: Vec<&String> = written["entries"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, [&kept.to_string()]);
+    }
 }

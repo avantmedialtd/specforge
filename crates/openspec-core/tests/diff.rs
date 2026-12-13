@@ -2241,3 +2241,29 @@ fn a_diff_text_of_exactly_the_per_file_ceiling_is_shown() {
         DiffContent::TooLarge
     );
 }
+
+#[test]
+fn a_no_newline_marker_with_no_line_before_it_qualifies_nothing() {
+    let patch =
+        b"\\ No newline at end of file\n@@ -1 +1 @@\n\\ No newline at end of file\n-a\n+b\n";
+    let parsed = parse_hunks_with_bodies(patch);
+    assert_eq!(
+        parsed
+            .iter()
+            .map(|(hunk, _)| hunk.clone())
+            .collect::<Vec<_>>(),
+        vec![hunk((1, 1), (1, 1), vec![removed(1, "a"), added(1, "b")])]
+    );
+    // The marker inside the hunk is in its body's bytes all the same, since
+    // the body runs to the end of the last line the hunk took.
+    let body = &patch[parsed[0].1.clone()];
+    assert_eq!(body, b"\\ No newline at end of file\n-a\n+b\n");
+}
+
+#[test]
+fn a_similarity_score_that_is_not_utf8_is_no_score() {
+    let patch = b"diff --git a/old.ts b/new.ts\nsimilarity index \xff%\nrename from old.ts\nrename to new.ts\n";
+    let files = parse_diff(patch);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].status, FileStatus::Renamed { similarity: None });
+}

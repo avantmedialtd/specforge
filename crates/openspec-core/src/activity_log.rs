@@ -409,7 +409,10 @@ impl Store {
         };
         match lock.try_lock() {
             Ok(()) => true,
-            Err(fs::TryLockError::WouldBlock) => false,
+            // coverage:off — a lock attempt failing for a reason other than
+            // the lease being held: an operating-system error no test can
+            // provoke on a lock file it has just opened. The outcome is the
+            // one `WouldBlock` has, which the lease tests cover.
             Err(fs::TryLockError::Error(err)) => {
                 if !self.lock_error_reported {
                     self.lock_error_reported = true;
@@ -420,6 +423,8 @@ impl Store {
                 }
                 false
             }
+            // coverage:on
+            Err(fs::TryLockError::WouldBlock) => false,
         }
     }
 
@@ -2026,5 +2031,181 @@ mod tests {
         odd.workspace = PathBuf::from(std::ffi::OsStr::from_bytes(b"/ws\xff"));
         let out = String::from_utf8(to_lines(&[task(1), odd, task(3)])).unwrap();
         assert_eq!(out, line_of(&task(1)) + &line_of(&task(3)));
+    }
+
+    #[test]
+    fn a_backfilled_batch_already_held_is_not_appended_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = ActivityLog::open(dir.path());
+        let fact = task(1).as_backfilled();
+
+        log.record(fact.clone());
+        log.record(fact.clone());
+
+        assert_eq!(log.snapshot(), std::slice::from_ref(&fact));
+        assert_eq!(lines(dir.path()), [fact]);
+        assert_eq!(log.persisted_appends(), 1);
+    }
+
+    /// A config directory that cannot be made, since its parent is a file:
+    /// there is no lock to take, so nothing is ever persisted.
+    #[test]
+    fn a_log_with_no_lock_file_keeps_its_events_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "x").unwrap();
+
+        let log = ActivityLog::open(&file.join("config"));
+        assert!(log.is_empty());
+        log.record(task(1));
+
+        assert_eq!(log.snapshot(), [task(1)]);
+        assert_eq!(log.persisted_appends(), 0);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "x");
+        assert_eq!(entries(dir.path()), ["file"]);
+    }
+
+    #[test]
+    fn a_reader_starts_empty_when_the_legacy_file_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(LEGACY_FILE)).unwrap();
+        let _held = hold_lease(dir.path());
+
+        let log = ActivityLog::open(dir.path());
+        assert!(log.is_empty());
+        assert_eq!(entries(dir.path()), [LEGACY_FILE, LOCK_FILE]);
+    }
+
+    #[test]
+    fn a_tail_that_cannot_be_trimmed_refuses_appends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOG_FILE);
+        assert!(!trim(&path, 0), "there is no file to truncate");
+
+        fs::write(&path, "abcdef").unwrap();
+        assert!(trim(&path, 4));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "abcd");
+    }
+
+    /// A file whose name leaves no room for the `.corrupt-<n>` suffix cannot
+    /// be moved aside, on any filesystem that caps a name at 255 bytes.
+    fn unmovable(dir: &Path, contents: &str) -> PathBuf {
+        let path = dir.join("a".repeat(250));
+        fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_damaged_log_that_cannot_be_moved_aside_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = unmovable(dir.path(), "damaged\n");
+
+        assert!(!replace_damaged(&path, &[task(1)]));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "damaged\n");
+        assert_eq!(entries(dir.path()), ["a".repeat(250)]);
+    }
+
+    #[test]
+    fn a_legacy_file_that_cannot_be_read_stops_the_migration_and_appends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOG_FILE);
+        let legacy = dir.path().join(LEGACY_FILE);
+        fs::create_dir(&legacy).unwrap();
+
+        assert_eq!(migrate_legacy(&path, &legacy), (Vec::new(), false));
+        assert_eq!(entries(dir.path()), [LEGACY_FILE]);
+    }
+
+    /// The log's directory is a file, so the migrated log cannot be written.
+    #[test]
+    fn a_migration_that_cannot_be_written_keeps_the_events_and_the_legacy_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "x").unwrap();
+        let path = file.join(LOG_FILE);
+        let legacy = dir.path().join(LEGACY_FILE);
+        fs::write(&legacy, serde_json::to_string(&[task(1)]).unwrap()).unwrap();
+
+        assert_eq!(migrate_legacy(&path, &legacy), (vec![task(1)], false));
+        assert_eq!(entries(dir.path()), [LEGACY_FILE, "file"]);
+        assert!(!write_whole(&path, &[task(1)]));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "x");
+    }
+
+    #[test]
+    fn an_unparseable_legacy_file_that_cannot_be_moved_aside_still_starts_the_log_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOG_FILE);
+        let legacy = unmovable(dir.path(), "[{\"kind\":");
+
+        assert_eq!(migrate_legacy(&path, &legacy), (Vec::new(), true));
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), "[{\"kind\":");
+        assert_eq!(entries(dir.path()), ["a".repeat(250)]);
+    }
+
+    #[test]
+    fn repairing_a_tail_touches_only_an_unterminated_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOG_FILE);
+        let repaired = |contents: &str| {
+            fs::write(&path, contents).unwrap();
+            repair_tail(&path).unwrap();
+            fs::read_to_string(&path).unwrap()
+        };
+
+        repair_tail(&path).unwrap();
+        assert!(!path.exists(), "a missing log is not created");
+
+        assert_eq!(repaired(""), "");
+        let line = line_of(&task(1));
+        assert_eq!(repaired(&line), line);
+        // A fragment after a good line is an interrupted append: dropped.
+        assert_eq!(repaired(&(line.clone() + "{\"ki")), line);
+        // Any other unterminated tail is kept, as a line of its own.
+        assert_eq!(repaired("{\"ki"), "{\"ki\n");
+        assert_eq!(repaired("damaged\n{\"ki"), "damaged\n{\"ki\n");
+    }
+
+    #[test]
+    fn a_spec_both_sides_hold_is_not_a_new_artifact() {
+        let prev = arts(true, false, false, &["auth"]);
+        let cur = arts(true, false, false, &["auth", "billing"]);
+        assert_eq!(new_artifact_count(&prev, &cur), 1);
+        assert_eq!(new_artifact_count(&prev, &prev), 0);
+    }
+
+    #[test]
+    fn a_new_change_with_no_artifacts_or_tasks_is_only_created() {
+        let cur = vec![change_for_diff("a", 0, arts(false, false, false, &[]))];
+        let evs = diff_achievements(&[], &cur, Path::new("/ws"), 100, None);
+        let kinds: Vec<AchievementKind> = evs.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [AchievementKind::ChangeCreated]);
+    }
+
+    #[test]
+    fn backfill_of_a_change_with_no_creation_date_holds_only_its_archival() {
+        let evs = build_backfill(Path::new("/ws"), &[lc("a", None, Some(200))], &[]);
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].kind, AchievementKind::ChangeArchived);
+        assert_eq!(evs[0].timestamp, 200);
+        assert_eq!(evs[0].change_id.as_deref(), Some("a"));
+        assert!(evs[0].backfilled);
+    }
+
+    #[test]
+    fn only_lifecycle_events_cover_a_change() {
+        let mut tasks_of_a = task(1);
+        tasks_of_a.change_id = Some("a".to_string());
+        let existing = [
+            tasks_of_a,
+            ev(AchievementKind::ChangeCreated, 1, 1),
+            ev(AchievementKind::ArtifactReached, 2, 1),
+        ];
+        let missing =
+            missing_lifecycle_events(&existing, Path::new("/ws"), &[lc("a", Some(10), Some(20))]);
+        let kinds: Vec<AchievementKind> = missing.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds.len(), 2, "{missing:?}");
+        assert!(kinds.contains(&AchievementKind::ChangeCreated));
+        assert!(kinds.contains(&AchievementKind::ChangeArchived));
     }
 }

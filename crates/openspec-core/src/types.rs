@@ -431,4 +431,15 @@ mod wire_shape_tests {
             }
         );
     }
+
+    #[test]
+    fn a_folder_is_named_by_its_final_component_or_else_its_path() {
+        assert_eq!(
+            WorkspaceFolder::from_path(PathBuf::from("/srv/api")).name,
+            "api"
+        );
+        let root = WorkspaceFolder::from_path(PathBuf::from("/"));
+        assert_eq!(root.name, "/");
+        assert_eq!(root.uri, PathBuf::from("/"));
+    }
 }

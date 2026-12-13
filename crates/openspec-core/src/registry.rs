@@ -37,7 +37,12 @@ fn too_broad_without_openspec(root: &Path, home: Option<&Path>) -> bool {
 /// The user's home directory, as the platform names it.
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
+        // coverage:off — the real process environment: `HOME` is set wherever
+        // the tests run, and unsetting it would race every test that reads it.
+        // What the directory decides is tested over a given one
+        // (`gather_registration_at`, `too_broad_without_openspec`).
         .or_else(|| std::env::var_os("USERPROFILE"))
+        // coverage:on
         .map(PathBuf::from)
 }
 
@@ -174,6 +179,14 @@ pub struct RegistrationFacts {
 /// `TooBroad`. Runs every git subprocess a registration needs, and touches no
 /// registry.
 pub fn gather_registration(path: PathBuf) -> Result<RegistrationFacts, RegistrationError> {
+    gather_registration_at(path, home_dir().as_deref())
+}
+
+/// [`gather_registration`] for a user whose home directory is `home`.
+fn gather_registration_at(
+    path: PathBuf,
+    home: Option<&Path>,
+) -> Result<RegistrationFacts, RegistrationError> {
     if !path.exists() {
         return Err(RegistrationError::PathNotFound(path));
     }
@@ -195,7 +208,7 @@ pub fn gather_registration(path: PathBuf) -> Result<RegistrationFacts, Registrat
             .as_ref()
             .and_then(|_| git::worktree_toplevel(&canonical))
             .ok_or_else(|| RegistrationError::NotOpenSpecOrGit(canonical.clone()))?;
-        if too_broad_without_openspec(&root, home_dir().as_deref()) {
+        if too_broad_without_openspec(&root, home) {
             return Err(RegistrationError::TooBroad(root));
         }
         root
@@ -297,6 +310,13 @@ pub fn register_unlocked_with(
 }
 
 impl WorkspaceRegistry {
+    /// Places `entry` as given, including a shape registration never
+    /// produces, for the tests of what reads the registry defensively.
+    #[cfg(test)]
+    pub(crate) fn insert_entry_for_tests(&mut self, entry: RegistryEntry) {
+        self.entries.insert(entry.folder.uri.clone(), entry);
+    }
+
     /// Creates an empty registry tied to `config_path` without reading it.
     pub fn new(config_path: PathBuf) -> Self {
         Self {
@@ -418,17 +438,15 @@ impl WorkspaceRegistry {
 
         // If the entry already exists, the only legal action is to promote a
         // previously-discovered entry to user-registered.
-        if let Some(existing) = self.entries.get(&canonical) {
-            match &existing.origin {
+        if let Some(existing) = self.entries.get_mut(&canonical) {
+            match existing.origin {
                 WorkspaceOrigin::UserRegistered => {
                     return Err(RegistrationError::AlreadyRegistered(canonical));
                 }
                 WorkspaceOrigin::Discovered { .. } => {
                     let promoted = existing.folder.clone();
-                    if let Some(entry) = self.entries.get_mut(&canonical) {
-                        entry.origin = WorkspaceOrigin::UserRegistered;
-                        self.generation += 1;
-                    }
+                    existing.origin = WorkspaceOrigin::UserRegistered;
+                    self.generation += 1;
                     let added = match (&repo_id, &worktrees) {
                         (Some(rid), Some(facts)) => self.add_discovered(rid, facts),
                         _ => Vec::new(),
@@ -495,9 +513,8 @@ impl WorkspaceRegistry {
                         .map(|(p, _)| p.clone())
                         .collect();
                     for p in cascade {
-                        if self.entries.shift_remove(&p).is_some() {
-                            removed.push(p);
-                        }
+                        self.entries.shift_remove(&p);
+                        removed.push(p);
                     }
                 }
             }
@@ -1882,5 +1899,97 @@ mod tests {
         let removed = reg.unregister(&main).unwrap();
         assert_eq!(removed, vec![main.clone(), a.clone()]);
         assert!(moved(&reg), "a removal and its cascade");
+    }
+
+    #[test]
+    fn a_repository_at_the_home_directory_is_refused_without_openspec() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_plain_repo(&tmp.path().join("home"));
+        fs::create_dir_all(root.join("docs")).unwrap();
+
+        let refused = gather_registration_at(root.join("docs"), Some(&root));
+        assert!(
+            matches!(&refused, Err(RegistrationError::TooBroad(at)) if *at == root),
+            "{refused:?}"
+        );
+        // Anywhere else it is an ordinary repository.
+        let facts = gather_registration_at(root.join("docs"), Some(tmp.path())).unwrap();
+        assert_eq!(facts.folder, root);
+        assert_eq!(
+            gather_registration_at(root.clone(), None).unwrap().folder,
+            root
+        );
+    }
+
+    #[test]
+    fn registering_through_a_poisoned_lock_is_an_io_error() {
+        let tmp = TempDir::new().unwrap();
+        let registry = std::sync::Mutex::new(WorkspaceRegistry::new(tmp.path().join("w.json")));
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = registry.lock().unwrap();
+                    panic!("poisoning the registry lock for the test");
+                })
+                .join()
+        });
+        assert!(panicked.is_err());
+
+        let mut gathers = 0;
+        let refused = register_unlocked_with(&registry, tmp.path().to_path_buf(), |_| {
+            gathers += 1;
+            Err(RegistrationError::PathNotFound(PathBuf::new()))
+        });
+        assert!(
+            matches!(&refused, Err(RegistrationError::Io(e)) if e.to_string().contains("poisoned")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            gathers, 0,
+            "nothing is gathered for a registry that is lost"
+        );
+        assert_eq!(
+            reconcile_unlocked(&registry, &RepoId(tmp.path().to_path_buf())),
+            None
+        );
+    }
+
+    /// Facts gathered before the folder was known to belong to a repository:
+    /// the promotion happens, and discovers nothing.
+    #[test]
+    fn promoting_with_no_repository_facts_discovers_nothing() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_openspec_repo(&tmp.path().join("api"));
+        let feature = tmp.path().join("api-feature");
+        add_worktree(&root, "feature", &feature);
+        let feature = feature.canonicalize().unwrap();
+        let mut reg = WorkspaceRegistry::new(tmp.path().join("workspaces.json"));
+        reg.register(root.clone()).unwrap();
+        assert!(matches!(
+            reg.entry(&feature).unwrap().origin,
+            WorkspaceOrigin::Discovered { .. }
+        ));
+
+        let before = reg.generation();
+        let facts = RegistrationFacts {
+            folder: feature.clone(),
+            repo_id: None,
+            worktrees: None,
+        };
+        let applied = reg.apply_registration(facts.clone(), before).unwrap();
+        let Applied::Done((promoted, added)) = applied else {
+            panic!("the facts were gathered at this generation");
+        };
+        assert_eq!(promoted.uri, feature);
+        assert!(added.is_empty());
+        assert!(matches!(
+            reg.entry(&feature).unwrap().origin,
+            WorkspaceOrigin::UserRegistered
+        ));
+        assert_eq!(reg.generation(), before + 1);
+        assert_eq!(
+            reg.apply_registration(facts, before).unwrap(),
+            Applied::Stale
+        );
     }
 }

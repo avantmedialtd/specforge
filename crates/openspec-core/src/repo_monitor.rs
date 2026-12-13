@@ -277,7 +277,12 @@ fn install_watcher(
         let _ = tx.send(result);
     });
     let Ok(mut debouncer) = debouncer_result else {
+        // coverage:off — the operating system refusing a watcher (on Linux,
+        // an exhausted inotify instance limit), which no test can provoke.
+        // What a monitor without one reports is tested on a built one
+        // (`a_monitor_observes_git_events_only_with_a_watcher`).
         return (None, false, None);
+        // coverage:on
     };
 
     // One watcher, every repo-level path. `.git/refs` recursively also covers
@@ -324,10 +329,8 @@ fn install_watcher(
         let paths = RepoPaths::new(repo_id.as_path());
 
         while let Some(result) = rx.recv().await {
-            let events = match result {
-                Ok(events) => events,
-                Err(_errors) => continue,
-            };
+            // A batch of watcher errors names no path to act on.
+            let Ok(events) = result else { continue };
 
             // Merge every changed path's concerns into one set, so a burst of
             // many paths collapses to a single dispatch per concern.
@@ -425,7 +428,17 @@ async fn reconcile(
     let Ok(Some((added, removed))) = reconciled else {
         return;
     };
+    apply_reconciled(watcher, added, removed).await;
+}
 
+/// Bring `watcher` in line with what a reconcile reported: stop watching the
+/// `removed` paths, start watching the `added` folders, recompute once, and
+/// emit the batch's events.
+async fn apply_reconciled(
+    watcher: &WatcherManager,
+    added: Vec<crate::types::WorkspaceFolder>,
+    removed: Vec<PathBuf>,
+) {
     if added.is_empty() && removed.is_empty() {
         return;
     }
@@ -906,6 +919,114 @@ mod tests {
              the recompute resolves the main worktree with no subprocess \
              (`workspace-registry`: *Main Worktree Resolved Without a Subprocess*), and \
              no call is made per added worktree: {invocations:?}"
+        );
+    }
+
+    fn installed_at(tmp: &Path) -> (RepoId, RepoMonitor) {
+        let repo_id = RepoId(tmp.join(".git"));
+        std::fs::create_dir_all(repo_id.as_path()).unwrap();
+        let registry = Arc::new(Mutex::new(WorkspaceRegistry::new(tmp.join("ws.json"))));
+        let monitor = RepoMonitor::install(
+            repo_id.clone(),
+            registry,
+            WatcherManager::new(Duration::from_millis(40)),
+            Duration::from_millis(40),
+        );
+        (repo_id, monitor)
+    }
+
+    #[tokio::test]
+    async fn a_monitor_names_the_repository_it_was_installed_for() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (repo_id, monitor) = installed_at(tmp.path());
+        assert_eq!(monitor.repo_id(), &repo_id);
+    }
+
+    /// The task reads the debouncer's batches until the debouncer is gone;
+    /// it is aborted with the monitor, so only a debouncer dropped ahead of
+    /// it lets the loop end by itself.
+    #[tokio::test]
+    async fn the_task_ends_when_its_debouncer_is_dropped() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (_repo_id, mut monitor) = installed_at(tmp.path());
+        let task = monitor.task.take().expect("a task was spawned");
+
+        drop(monitor.debouncer.take());
+        tokio::time::timeout(Duration::from_secs(30), task)
+            .await
+            .expect("the task outlived its debouncer")
+            .expect("the task ended without panicking");
+        assert!(!monitor.observes_git_events());
+    }
+
+    fn events_so_far(rx: &mut tokio::sync::broadcast::Receiver<CacheEvent>) -> Vec<CacheEvent> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_reconcile_through_a_poisoned_registry_changes_nothing() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let registry = Arc::new(Mutex::new(WorkspaceRegistry::new(
+            tmp.path().join("ws.json"),
+        )));
+        let poisoner = registry.clone();
+        let panicked = std::thread::spawn(move || {
+            let _held = poisoner.lock().unwrap();
+            panic!("poisoning the registry lock for the test");
+        })
+        .join();
+        assert!(panicked.is_err());
+        let watcher = WatcherManager::new(Duration::from_millis(40));
+        let mut rx = watcher.subscribe();
+
+        reconcile(&RepoId(tmp.path().join(".git")), &registry, &watcher).await;
+
+        assert!(events_so_far(&mut rx).is_empty());
+        assert_eq!(watcher.watched_count(), 0);
+    }
+
+    /// Of three folders a reconcile reports, only the one that can be watched
+    /// is: one is gone by the time it is applied, and one cannot be parsed,
+    /// its `openspec/changes` being a file.
+    #[tokio::test]
+    async fn an_applied_reconcile_watches_only_the_folders_it_can() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let folder = |name: &str| crate::types::WorkspaceFolder::from_path(root.join(name));
+        std::fs::create_dir_all(root.join("good/openspec/changes")).unwrap();
+        std::fs::create_dir_all(root.join("unparseable/openspec")).unwrap();
+        std::fs::write(root.join("unparseable/openspec/changes"), "a file").unwrap();
+        let watcher = WatcherManager::new(Duration::from_millis(40));
+        let mut rx = watcher.subscribe();
+
+        apply_reconciled(&watcher, Vec::new(), Vec::new()).await;
+        assert!(events_so_far(&mut rx).is_empty(), "nothing to apply");
+
+        let added = vec![folder("gone"), folder("unparseable"), folder("good")];
+        apply_reconciled(&watcher, added, vec![root.join("removed")]).await;
+
+        assert!(watcher.is_watching(&root.join("good")));
+        assert!(!watcher.is_watching(&root.join("unparseable")));
+        assert!(!watcher.is_watching(&root.join("gone")));
+        let raw: Vec<CacheEvent> = events_so_far(&mut rx)
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    CacheEvent::Updated { .. } | CacheEvent::WorkspaceRemoved { .. }
+                )
+            })
+            .collect();
+        assert_eq!(
+            raw,
+            [
+                CacheEvent::WorkspaceRemoved {
+                    workspace: root.join("removed")
+                },
+                CacheEvent::Updated {
+                    workspace: root.join("good")
+                },
+            ]
         );
     }
 }
