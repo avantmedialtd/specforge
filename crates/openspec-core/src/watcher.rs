@@ -11,10 +11,8 @@ use crate::self_write::SelfWriteTracker;
 use crate::types::WorkspaceFolder;
 use notify::{RecursiveMode, Watcher};
 #[cfg(target_os = "windows")]
-use notify_debouncer_full::new_debouncer_opt;
-use notify_debouncer_full::{
-    new_debouncer, DebounceEventResult, DebouncedEvent, Debouncer, FileIdMap,
-};
+use notify_debouncer_full::{new_debouncer_opt, Debouncer, FileIdMap};
+use notify_debouncer_full::{DebounceEventResult, DebouncedEvent};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -380,7 +378,7 @@ enum Arm {
 /// hence the `dead_code` expectation.
 #[expect(dead_code, reason = "held only to keep the watcher threads alive")]
 enum DebouncerKind {
-    Native(Debouncer<notify::RecommendedWatcher, FileIdMap>),
+    Native(crate::native_watch::NativeDebouncer),
     #[cfg(target_os = "windows")]
     Poll(Debouncer<notify::PollWatcher, FileIdMap>),
 }
@@ -392,8 +390,8 @@ fn build_native_debouncer(
     watch_root: &Path,
     mode: RecursiveMode,
     tx: mpsc::UnboundedSender<DebounceEventResult>,
-) -> Result<Debouncer<notify::RecommendedWatcher, FileIdMap>, WatcherError> {
-    let mut debouncer = new_debouncer(debounce, None, move |result| {
+) -> Result<crate::native_watch::NativeDebouncer, WatcherError> {
+    let mut debouncer = crate::native_watch::new_native_debouncer(debounce, move |result| {
         let _ = tx.send(result);
     })?;
     if watch_root.is_dir() {

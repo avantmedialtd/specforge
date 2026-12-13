@@ -16,6 +16,7 @@ pub mod git;
 pub mod graph;
 pub mod identity;
 pub mod image;
+pub mod native_watch;
 pub mod parser;
 pub mod paths;
 pub mod pr_content_image;

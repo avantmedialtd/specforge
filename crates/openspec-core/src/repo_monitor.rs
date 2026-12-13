@@ -13,7 +13,7 @@ use crate::git::{self, RepoId};
 use crate::registry::WorkspaceRegistry;
 use crate::watcher::{CacheEvent, WatcherManager};
 use notify::{RecursiveMode, Watcher};
-use notify_debouncer_full::{new_debouncer, DebounceEventResult, Debouncer, FileIdMap};
+use notify_debouncer_full::DebounceEventResult;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -29,7 +29,7 @@ pub struct RepoMonitor {
     /// The held debouncer keeps its internal watcher thread alive until the
     /// entry is dropped. `None` when it could not be built, in which case no
     /// git event of this repository is ever observed.
-    debouncer: Option<Debouncer<notify::RecommendedWatcher, FileIdMap>>,
+    debouncer: Option<crate::native_watch::NativeDebouncer>,
     /// Whether every watch that carries a status signal was established when
     /// the monitor was installed (see [`git_events_observable`]).
     watches_established: bool,
@@ -260,7 +260,7 @@ fn install_watcher(
     default_branch: Arc<RwLock<Option<String>>>,
     debounce: Duration,
 ) -> (
-    Option<Debouncer<notify::RecommendedWatcher, FileIdMap>>,
+    Option<crate::native_watch::NativeDebouncer>,
     bool,
     Option<JoinHandle<()>>,
 ) {
@@ -273,7 +273,7 @@ fn install_watcher(
     let _ = std::fs::create_dir_all(&worktrees_dir);
 
     let (tx, mut rx) = mpsc::unbounded_channel::<DebounceEventResult>();
-    let debouncer_result = new_debouncer(debounce, None, move |result| {
+    let debouncer_result = crate::native_watch::new_native_debouncer(debounce, move |result| {
         let _ = tx.send(result);
     });
     let Ok(mut debouncer) = debouncer_result else {
