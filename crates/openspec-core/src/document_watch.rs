@@ -41,10 +41,8 @@
 use crate::paths::{canonicalize, deepest_existing_dir};
 use notify::{RecursiveMode, Watcher};
 #[cfg(target_os = "windows")]
-use notify_debouncer_full::new_debouncer_opt;
-use notify_debouncer_full::{
-    new_debouncer, DebounceEventResult, DebouncedEvent, Debouncer, FileIdMap,
-};
+use notify_debouncer_full::{new_debouncer_opt, Debouncer, FileIdMap};
+use notify_debouncer_full::{DebounceEventResult, DebouncedEvent};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -196,7 +194,7 @@ struct State {
     /// Lazily created on the first registration and dropped when the last one
     /// is released, so an application that never opens a document holds no
     /// watcher threads and no filesystem watch.
-    debouncer: Option<Debouncer<notify::RecommendedWatcher, FileIdMap>>,
+    debouncer: Option<crate::native_watch::NativeDebouncer>,
     /// The polling twin, for WSL paths. Windows-only: WSL workspaces cannot
     /// occur elsewhere.
     #[cfg(target_os = "windows")]
@@ -746,9 +744,12 @@ fn arm(
         Backend::Native => {
             if state.debouncer.is_none() {
                 let tx = events_tx.clone();
-                state.debouncer = Some(new_debouncer(debounce, None, move |result| {
-                    let _ = tx.send(result);
-                })?);
+                state.debouncer = Some(crate::native_watch::new_native_debouncer(
+                    debounce,
+                    move |result| {
+                        let _ = tx.send(result);
+                    },
+                )?);
             }
             state
                 .debouncer
