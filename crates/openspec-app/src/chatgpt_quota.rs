@@ -24,12 +24,15 @@
 //! so the app layer stays runtime-agnostic — it is consumed by both the Tauri
 //! runtime and the terminal frontend's runtime.
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use openspec_core::{CacheEvent, WatcherManager};
 use serde::Serialize;
+use ureq::typestate::WithoutBody;
+use ureq::RequestBuilder;
 
 use crate::quota::QuotaStatus;
 use crate::settings::SettingsStore;
@@ -134,14 +137,41 @@ impl Default for ChatGptQuotaHandle {
 
 // ---- credential resolution (read-only) ----
 
+// coverage:off — the real process environment and home directory: a test
+// process has neither to script, and must never read the developer's own
+// Codex login. Every decision they feed is made over injected values and
+// tested there: `home_dir_from` (which directory), `credentials_in` (the file
+// read) and `credentials_from_auth_json` (the parse, and the expiry against a
+// given instant).
+
 /// The Codex CLI's config home: honor `CODEX_HOME`, else `~/.codex`.
 fn codex_home_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("CODEX_HOME") {
-        if !dir.is_empty() {
-            return Some(PathBuf::from(dir));
-        }
+    home_dir_from(std::env::var_os("CODEX_HOME"), dirs::home_dir())
+}
+
+/// Read `<codex home>/auth.json` read-only and resolve usable OAuth
+/// credentials, as of now. Never writes to the file.
+fn resolve_credentials() -> Option<Credentials> {
+    credentials_in(&codex_home_dir()?, now_unix())
+}
+
+// coverage:on
+
+/// The wall clock, as Unix epoch seconds (the unit of a JWT's `exp`).
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The Codex home for a `CODEX_HOME` value and a home directory: the
+/// configured one when set and non-empty, else `<home>/.codex`.
+fn home_dir_from(configured: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    match configured {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => home.map(|h| h.join(".codex")),
     }
-    dirs::home_dir().map(|h| h.join(".codex"))
 }
 
 /// Resolved OAuth credentials: the bearer access token plus an optional
@@ -151,30 +181,30 @@ struct Credentials {
     account_id: Option<String>,
 }
 
-/// Read `<codex home>/auth.json` read-only and resolve usable OAuth
-/// credentials. `None` when the file can't be read/parsed, carries no OAuth
-/// tokens (an API-key-only login), or the access token is expired. Never
-/// writes to the file — see [`credentials_from_auth_json`] for the parse.
-fn resolve_credentials() -> Option<Credentials> {
-    let dir = codex_home_dir()?;
+/// Read `<dir>/auth.json` read-only and resolve usable OAuth credentials as
+/// of `now` (Unix epoch seconds). `None` when the file can't be read/parsed,
+/// carries no OAuth tokens (an API-key-only login), or the access token is
+/// expired. Never writes to the file — see [`credentials_from_auth_json`]
+/// for the parse.
+fn credentials_in(dir: &Path, now: u64) -> Option<Credentials> {
     let raw = std::fs::read_to_string(dir.join("auth.json")).ok()?;
-    credentials_from_auth_json(&raw)
+    credentials_from_auth_json(&raw, now)
 }
 
 /// Parse `auth.json`'s contents into usable credentials — split out from
-/// [`resolve_credentials`] so parsing is unit-testable without touching the
+/// [`credentials_in`] so parsing is unit-testable without touching the
 /// filesystem. The account id is resolved from the stored `tokens.account_id`
 /// first, else the `chatgpt_account_id` claim inside `tokens.id_token`;
 /// absent either way, credentials are still usable (the header is simply
 /// omitted from the request).
-fn credentials_from_auth_json(raw: &str) -> Option<Credentials> {
+fn credentials_from_auth_json(raw: &str, now: u64) -> Option<Credentials> {
     let json: serde_json::Value = serde_json::from_str(raw).ok()?;
     let tokens = json.get("tokens")?;
     let access_token = tokens
         .get("access_token")
         .and_then(serde_json::Value::as_str)
         .filter(|s| !s.is_empty())?;
-    if is_expired(access_token) {
+    if is_expired(access_token, now) {
         return None;
     }
     let account_id = tokens
@@ -195,20 +225,16 @@ fn credentials_from_auth_json(raw: &str) -> Option<Credentials> {
 }
 
 /// Whether an access token's JWT `exp` claim (Unix epoch seconds) is at or
-/// past now. A token whose payload can't be decoded, or that carries no `exp`
+/// past `now`. A token whose payload can't be decoded, or that carries no `exp`
 /// claim, is treated as *not* expired — mirroring `quota.rs`'s Claude check,
 /// which only rejects an expiry it can positively confirm.
-fn is_expired(token: &str) -> bool {
+fn is_expired(token: &str, now: u64) -> bool {
     let Some(payload) = jwt_payload(token) else {
         return false;
     };
     let Some(exp) = payload.get("exp").and_then(serde_json::Value::as_u64) else {
         return false;
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
     exp <= now
 }
 
@@ -269,6 +295,7 @@ fn base64_url_decode(input: &str) -> Option<Vec<u8>> {
 // ---- usage fetch + parse ----
 
 /// Outcome of one usage fetch attempt.
+#[derive(Debug, PartialEq)]
 enum FetchResult {
     /// A fresh snapshot with at least one window.
     Ok(ChatGptQuotaState),
@@ -282,21 +309,39 @@ enum FetchResult {
     Transient,
 }
 
-/// Fetch usage with the bearer token and map the response to a
-/// [`FetchResult`]. `account_id` is sent as `ChatGPT-Account-Id` only when
-/// resolved — the Codex CLI itself omits the header rather than failing when
-/// it's absent (design.md, Decision 4).
-fn fetch_usage(access_token: &str, account_id: Option<&str>) -> FetchResult {
-    let mut req = usage_http::get(USAGE_URL, Auth::Bearer(access_token))
+/// The usage request, not yet sent: the bearer token, and `account_id` as
+/// `ChatGPT-Account-Id` only when resolved — the Codex CLI itself omits the
+/// header rather than failing when it's absent (design.md, Decision 4).
+fn request(access_token: &str, account_id: Option<&str>) -> RequestBuilder<WithoutBody> {
+    let req = usage_http::get(USAGE_URL, Auth::Bearer(access_token))
         .header("User-Agent", USER_AGENT)
         .header("Content-Type", "application/json");
-    if let Some(id) = account_id {
-        req = req.header("ChatGPT-Account-Id", id);
+    match account_id {
+        Some(id) => req.header("ChatGPT-Account-Id", id),
+        None => req,
     }
+}
+
+// coverage:off — the one real HTTPS request, to the compile-time constant
+// `USAGE_URL` (fixed so the token can reach only chatgpt.com), so no test can
+// point it at a loopback server. What it sends is built by `request` and what
+// comes back is read by `read_reply`, each tested without a network.
+
+/// Fetch usage with the resolved credentials and map the response to a
+/// [`FetchResult`].
+fn send(credentials: &Credentials) -> FetchResult {
+    read_reply(request(&credentials.access_token, credentials.account_id.as_deref()).call())
+}
+
+// coverage:on
+
+/// What one request came to: no reply at all, or its status's verdict and,
+/// for a 2xx, what its body parses to.
+fn read_reply(called: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> FetchResult {
     // A transport error (offline, timeout, TLS) never reaches `classify` — it
     // has no status to classify — and is transient like any other: keep showing
     // the last known snapshot.
-    let Ok(mut r) = req.call() else {
+    let Ok(mut r) = called else {
         return FetchResult::Transient;
     };
     let retry_after = r
@@ -370,65 +415,92 @@ fn degrade_to_stale(prev: &ChatGptQuotaState) -> ChatGptQuotaState {
     }
 }
 
-/// Run the quota poll loop on the calling thread. Honors the enabled flag and
-/// the refresh interval, caches the latest snapshot, and emits the existing
+/// What the poll loop remembers between ticks.
+#[derive(Default)]
+struct Schedule {
+    /// When the last fetch was attempted.
+    last_poll: Option<Instant>,
+    /// Until when a 429 holds the next one back.
+    backoff_until: Option<Instant>,
+}
+
+/// One pass of the poll loop at `now`. Honors the enabled flag and the
+/// refresh interval, caches the latest snapshot, and emits the existing
 /// `CacheEvent::QuotaUpdated` whenever the snapshot changes — the same event
 /// the Claude poller emits (design.md, Decision 2); every consumer re-reads
 /// the snapshot it cares about, so a spurious cross-provider re-read is
-/// harmless. Never issues a request while disabled.
+/// harmless. `fetch` resolves the credentials and asks the endpoint — `None`
+/// when no usable credentials were found — and is never called while
+/// disabled, before a refresh is due, or inside a backoff.
+fn tick(
+    settings: &SettingsStore,
+    watcher: &WatcherManager,
+    handle: &ChatGptQuotaHandle,
+    schedule: &mut Schedule,
+    now: Instant,
+    fetch: impl FnOnce() -> Option<FetchResult>,
+) {
+    if !settings.chatgpt_quota_enabled() {
+        // Idle: collapse to Disabled once (announcing so the gauge hides),
+        // then keep sleeping without ever touching the network.
+        if handle.get().status != QuotaStatus::Disabled {
+            handle.set(ChatGptQuotaState::disabled());
+            watcher.emit(CacheEvent::QuotaUpdated);
+        }
+        *schedule = Schedule::default();
+        return;
+    }
+
+    let refresh = Duration::from_secs(settings.chatgpt_quota_refresh_secs().max(MIN_REFRESH_SECS));
+    let due = schedule
+        .last_poll
+        .is_none_or(|t| now.duration_since(t) >= refresh);
+    let backed_off = schedule.backoff_until.is_some_and(|t| now < t);
+
+    if due && !backed_off {
+        let prev = handle.get();
+        let next = match fetch() {
+            None => ChatGptQuotaState::status_only(QuotaStatus::Unauthenticated),
+            Some(FetchResult::Ok(state)) => state,
+            Some(FetchResult::Unauthenticated) => {
+                ChatGptQuotaState::status_only(QuotaStatus::Unauthenticated)
+            }
+            Some(FetchResult::Unavailable) => {
+                ChatGptQuotaState::status_only(QuotaStatus::Unavailable)
+            }
+            Some(FetchResult::RateLimited { retry_after }) => {
+                let secs = retry_after.unwrap_or(DEFAULT_BACKOFF_SECS);
+                schedule.backoff_until = Some(now + Duration::from_secs(secs));
+                degrade_to_stale(&prev)
+            }
+            Some(FetchResult::Transient) => degrade_to_stale(&prev),
+        };
+        schedule.last_poll = Some(now);
+        if next != prev {
+            handle.set(next);
+            watcher.emit(CacheEvent::QuotaUpdated);
+        }
+    }
+}
+
+// coverage:off — the loop never returns, sleeps on the real clock between
+// passes, and resolves the real credentials and sends the real request;
+// spawning it starts that thread. Each pass is `tick`, tested over an
+// injected instant and fetch.
+
+/// Run the quota poll loop on the calling thread: one [`tick`] every
+/// [`TICK`]. Never issues a request while disabled.
 fn run_poller(settings: Arc<SettingsStore>, watcher: WatcherManager, handle: ChatGptQuotaHandle) {
-    let mut last_poll: Option<Instant> = None;
-    let mut backoff_until: Option<Instant> = None;
-
+    let mut schedule = Schedule::default();
     loop {
-        if !settings.chatgpt_quota_enabled() {
-            // Idle: collapse to Disabled once (announcing so the gauge hides),
-            // then keep sleeping without ever touching the network.
-            if handle.get().status != QuotaStatus::Disabled {
-                handle.set(ChatGptQuotaState::disabled());
-                watcher.emit(CacheEvent::QuotaUpdated);
-            }
-            last_poll = None;
-            backoff_until = None;
-            std::thread::sleep(TICK);
-            continue;
-        }
-
-        let refresh =
-            Duration::from_secs(settings.chatgpt_quota_refresh_secs().max(MIN_REFRESH_SECS));
-        let now = Instant::now();
-        let due = last_poll.is_none_or(|t| now.duration_since(t) >= refresh);
-        let backed_off = backoff_until.is_some_and(|t| now < t);
-
-        if due && !backed_off {
-            let prev = handle.get();
-            let next = match resolve_credentials() {
-                None => ChatGptQuotaState::status_only(QuotaStatus::Unauthenticated),
-                Some(creds) => {
-                    match fetch_usage(&creds.access_token, creds.account_id.as_deref()) {
-                        FetchResult::Ok(state) => state,
-                        FetchResult::Unauthenticated => {
-                            ChatGptQuotaState::status_only(QuotaStatus::Unauthenticated)
-                        }
-                        FetchResult::Unavailable => {
-                            ChatGptQuotaState::status_only(QuotaStatus::Unavailable)
-                        }
-                        FetchResult::RateLimited { retry_after } => {
-                            let secs = retry_after.unwrap_or(DEFAULT_BACKOFF_SECS);
-                            backoff_until = Some(now + Duration::from_secs(secs));
-                            degrade_to_stale(&prev)
-                        }
-                        FetchResult::Transient => degrade_to_stale(&prev),
-                    }
-                }
-            };
-            last_poll = Some(now);
-            if next != prev {
-                handle.set(next);
-                watcher.emit(CacheEvent::QuotaUpdated);
-            }
-        }
-
+        tick(
+            &settings,
+            &watcher,
+            &handle,
+            &mut schedule,
+            Instant::now(),
+            || resolve_credentials().map(|credentials| send(&credentials)),
+        );
         std::thread::sleep(TICK);
     }
 }
@@ -445,9 +517,16 @@ pub fn spawn_poller(
     std::thread::spawn(move || run_poller(settings, watcher, handle));
 }
 
+// coverage:on
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::usage_http::test_response;
+
+    /// The instant the credential tests read an expiry against, as Unix epoch
+    /// seconds.
+    const NOW: u64 = 1_800_000_000;
 
     // ---- base64url / JWT test helpers ----
 
@@ -550,48 +629,48 @@ mod tests {
 
     #[test]
     fn expired_access_token_is_rejected() {
-        assert!(is_expired(&make_jwt(r#"{"exp": 1}"#)));
+        assert!(is_expired(&make_jwt(r#"{"exp": 1}"#), NOW));
     }
 
     #[test]
     fn unexpired_access_token_is_accepted() {
-        assert!(!is_expired(&make_jwt(r#"{"exp": 9999999999}"#)));
+        assert!(!is_expired(&make_jwt(r#"{"exp": 9999999999}"#), NOW));
     }
 
     #[test]
     fn token_without_exp_claim_is_not_rejected() {
-        assert!(!is_expired(&make_jwt(r#"{"sub": "abc"}"#)));
+        assert!(!is_expired(&make_jwt(r#"{"sub": "abc"}"#), NOW));
     }
 
     #[test]
     fn malformed_token_is_not_rejected() {
-        assert!(!is_expired("not-a-jwt"));
+        assert!(!is_expired("not-a-jwt", NOW));
     }
 
     #[test]
     fn api_key_only_auth_file_has_no_credentials() {
         let raw = r#"{"OPENAI_API_KEY": "sk-live-abc"}"#;
-        assert!(credentials_from_auth_json(raw).is_none());
+        assert!(credentials_from_auth_json(raw, NOW).is_none());
     }
 
     #[test]
     fn unreadable_auth_file_has_no_credentials() {
-        assert!(credentials_from_auth_json("not json").is_none());
-        assert!(credentials_from_auth_json("{}").is_none());
+        assert!(credentials_from_auth_json("not json", NOW).is_none());
+        assert!(credentials_from_auth_json("{}", NOW).is_none());
     }
 
     #[test]
     fn expired_token_in_auth_file_has_no_credentials() {
         let expired = make_jwt(r#"{"exp": 1}"#);
         let raw = format!(r#"{{"tokens": {{"access_token": "{expired}"}}}}"#);
-        assert!(credentials_from_auth_json(&raw).is_none());
+        assert!(credentials_from_auth_json(&raw, NOW).is_none());
     }
 
     #[test]
     fn missing_account_id_still_yields_usable_credentials() {
         let token = make_jwt(r#"{"exp": 9999999999}"#);
         let raw = format!(r#"{{"tokens": {{"access_token": "{token}"}}}}"#);
-        let creds = credentials_from_auth_json(&raw).expect("token alone is usable");
+        let creds = credentials_from_auth_json(&raw, NOW).expect("token alone is usable");
         assert_eq!(creds.access_token, token);
         assert!(creds.account_id.is_none());
     }
@@ -603,7 +682,7 @@ mod tests {
         let raw = format!(
             r#"{{"tokens": {{"access_token": "{token}", "account_id": "from-store", "id_token": "{id_token}"}}}}"#
         );
-        let creds = credentials_from_auth_json(&raw).expect("should resolve");
+        let creds = credentials_from_auth_json(&raw, NOW).expect("should resolve");
         assert_eq!(creds.account_id.as_deref(), Some("from-store"));
     }
 
@@ -613,7 +692,7 @@ mod tests {
         let id_token = make_jwt(r#"{"chatgpt_account_id": "from-claim"}"#);
         let raw =
             format!(r#"{{"tokens": {{"access_token": "{token}", "id_token": "{id_token}"}}}}"#);
-        let creds = credentials_from_auth_json(&raw).expect("should resolve");
+        let creds = credentials_from_auth_json(&raw, NOW).expect("should resolve");
         assert_eq!(creds.account_id.as_deref(), Some("from-claim"));
     }
 
@@ -636,5 +715,434 @@ mod tests {
 
         let disabled = ChatGptQuotaState::disabled();
         assert_eq!(degrade_to_stale(&disabled).status, QuotaStatus::Unavailable);
+    }
+
+    // ---- base64url edges ----
+
+    #[test]
+    fn base64_url_decodes_its_two_url_safe_characters() {
+        // `-` is 62 and `_` is 63: 111110 111111 111110 111111.
+        assert_eq!(
+            base64_url_decode("-_-_").unwrap(),
+            [0b1111_1011, 0b1111_1111, 0b1011_1111]
+        );
+    }
+
+    #[test]
+    fn base64_url_rejects_other_alphabets_and_a_dangling_character() {
+        // The standard alphabet's `+` and `/` are not base64url.
+        assert_eq!(base64_url_decode("e3+0"), None);
+        assert_eq!(base64_url_decode("e3/0"), None);
+        // One character carries six bits, less than a byte.
+        assert_eq!(base64_url_decode("e"), None);
+        assert_eq!(base64_url_decode("e30ee"), None);
+        // Padding is tolerated, present or not.
+        assert_eq!(base64_url_decode("e30=").unwrap(), b"{}");
+        assert_eq!(base64_url_decode("").unwrap(), b"");
+    }
+
+    // ---- credential resolution ----
+
+    #[test]
+    fn a_token_expires_at_its_instant_and_not_a_second_before() {
+        let expiring = |at: u64| make_jwt(&format!(r#"{{"exp": {at}}}"#));
+        assert!(!is_expired(&expiring(NOW + 1), NOW));
+        assert!(is_expired(&expiring(NOW), NOW));
+        assert!(is_expired(&expiring(NOW - 1), NOW));
+    }
+
+    #[test]
+    fn the_codex_home_is_the_configured_one_else_dot_codex_under_home() {
+        let home = || Some(PathBuf::from("/home/ada"));
+        assert_eq!(
+            home_dir_from(Some(OsString::from("/custom")), home()),
+            Some(PathBuf::from("/custom"))
+        );
+        // An empty value is no value.
+        assert_eq!(
+            home_dir_from(Some(OsString::new()), home()),
+            Some(PathBuf::from("/home/ada/.codex"))
+        );
+        assert_eq!(
+            home_dir_from(None, home()),
+            Some(PathBuf::from("/home/ada/.codex"))
+        );
+        // A configured directory needs no home; without either there is none.
+        assert_eq!(
+            home_dir_from(Some(OsString::from("/custom")), None),
+            Some(PathBuf::from("/custom"))
+        );
+        assert_eq!(home_dir_from(None, None), None);
+    }
+
+    #[test]
+    fn credentials_are_read_from_auth_json_in_the_codex_home() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(credentials_in(dir.path(), NOW).is_none(), "no file yet");
+        let token = make_jwt(&format!(r#"{{"exp": {}}}"#, NOW + 1));
+        std::fs::write(
+            dir.path().join("auth.json"),
+            format!(r#"{{"tokens": {{"access_token": "{token}", "account_id": "acct-1"}}}}"#),
+        )
+        .unwrap();
+        let credentials = credentials_in(dir.path(), NOW).expect("a usable login");
+        assert_eq!(credentials.access_token, token);
+        assert_eq!(credentials.account_id.as_deref(), Some("acct-1"));
+        // The expiry is read against the given instant.
+        assert!(credentials_in(dir.path(), NOW + 1).is_none(), "expired");
+    }
+
+    #[test]
+    fn an_empty_access_token_or_account_id_counts_as_absent() {
+        assert!(credentials_from_auth_json(r#"{"tokens": {"access_token": ""}}"#, NOW).is_none());
+        let id_token = make_jwt(r#"{"chatgpt_account_id": "from-claim"}"#);
+        let raw = format!(
+            r#"{{"tokens": {{"access_token": "tok", "account_id": "", "id_token": "{id_token}"}}}}"#
+        );
+        let credentials = credentials_from_auth_json(&raw, NOW).expect("should resolve");
+        assert_eq!(credentials.account_id.as_deref(), Some("from-claim"));
+        // An empty claim names no account either.
+        let empty_claim = make_jwt(r#"{"chatgpt_account_id": ""}"#);
+        let raw =
+            format!(r#"{{"tokens": {{"access_token": "tok", "id_token": "{empty_claim}"}}}}"#);
+        let credentials = credentials_from_auth_json(&raw, NOW).expect("should resolve");
+        assert_eq!(credentials.account_id, None);
+    }
+
+    /// The live clock is the wall clock, in Unix epoch seconds: the unit a
+    /// JWT's `exp` is written in.
+    #[test]
+    fn the_live_clock_reads_unix_epoch_seconds() {
+        let epoch_secs = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let before = epoch_secs();
+        let now = now_unix();
+        let after = epoch_secs();
+        assert!(
+            (before..=after).contains(&now),
+            "{now} is not between {before} and {after}"
+        );
+    }
+
+    // ---- the request and its reply ----
+
+    /// The token travels in the `Authorization` header alone, to the official
+    /// endpoint alone, labelled as SpecForge; the account header is sent only
+    /// when an account was resolved.
+    #[test]
+    fn the_request_is_a_bearer_get_of_the_usage_endpoint() {
+        let with_account = request("tok-123", Some("acct-1"));
+        assert_eq!(with_account.method_ref(), Some(&ureq::http::Method::GET));
+        assert_eq!(
+            with_account.uri_ref().map(ToString::to_string).as_deref(),
+            Some("https://chatgpt.com/backend-api/wham/usage")
+        );
+        let headers = with_account.headers_ref().expect("a well-formed request");
+        let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        assert_eq!(header("Authorization"), Some("Bearer tok-123"));
+        assert_eq!(
+            header("User-Agent"),
+            Some(concat!("SpecForge/", env!("CARGO_PKG_VERSION")))
+        );
+        assert_eq!(header("Content-Type"), Some("application/json"));
+        assert_eq!(header("ChatGPT-Account-Id"), Some("acct-1"));
+
+        let without_account = request("tok-123", None);
+        let headers = without_account
+            .headers_ref()
+            .expect("a well-formed request");
+        assert_eq!(
+            headers.get("Authorization").and_then(|v| v.to_str().ok()),
+            Some("Bearer tok-123")
+        );
+        assert!(headers.get("ChatGPT-Account-Id").is_none());
+    }
+
+    const PRIMARY_BODY: &str = r#"{"rate_limit": {"primary_window": {"used_percent": 40}}}"#;
+
+    fn primary(utilization: u8) -> ChatGptQuotaState {
+        ChatGptQuotaState {
+            status: QuotaStatus::Ok,
+            stale: false,
+            primary: Some(ChatGptQuotaWindow {
+                utilization,
+                resets_at_unix: None,
+                window_secs: None,
+            }),
+            secondary: None,
+        }
+    }
+
+    /// `send`'s reading of what came back: a 2xx's windows, each status's
+    /// outcome, a body that cannot be read or parsed, or no reply at all.
+    #[test]
+    fn a_reply_is_read_into_the_fetch_outcome() {
+        assert_eq!(
+            read_reply(Ok(test_response(200, &[], PRIMARY_BODY))),
+            FetchResult::Ok(primary(40))
+        );
+        assert_eq!(
+            read_reply(Ok(test_response(200, &[], "{}"))),
+            FetchResult::Unavailable,
+            "a 2xx without a window"
+        );
+        assert_eq!(
+            read_reply(Ok(test_response(401, &[], PRIMARY_BODY))),
+            FetchResult::Unauthenticated
+        );
+        assert_eq!(
+            read_reply(Ok(test_response(429, &[("Retry-After", "30")], "slow"))),
+            FetchResult::RateLimited {
+                retry_after: Some(30)
+            }
+        );
+        assert_eq!(
+            read_reply(Ok(test_response(429, &[], "slow"))),
+            FetchResult::RateLimited { retry_after: None }
+        );
+        // One resource, so a 403 and a 404 are as transient as a 503: none of
+        // their bodies is read as usage.
+        for status in [403, 404, 503] {
+            assert_eq!(
+                read_reply(Ok(test_response(status, &[], PRIMARY_BODY))),
+                FetchResult::Transient,
+                "{status}"
+            );
+        }
+        assert_eq!(
+            read_reply(Err(ureq::Error::HostNotFound)),
+            FetchResult::Transient
+        );
+    }
+
+    #[test]
+    fn a_body_cut_short_is_unavailable() {
+        struct Stalled;
+        impl std::io::Read for Stalled {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::from(std::io::ErrorKind::TimedOut))
+            }
+        }
+        let cut_short = ureq::http::Response::builder()
+            .status(200)
+            .body(ureq::Body::builder().reader(Stalled))
+            .unwrap();
+        assert_eq!(read_reply(Ok(cut_short)), FetchResult::Unavailable);
+    }
+
+    // ---- one pass of the poll loop ----
+
+    /// A poller's world: its settings file, the watcher whose events it
+    /// emits, the handle it writes, and what it remembers between passes.
+    struct Poller {
+        _cfg: tempfile::TempDir,
+        settings: SettingsStore,
+        watcher: WatcherManager,
+        events: tokio::sync::broadcast::Receiver<CacheEvent>,
+        handle: ChatGptQuotaHandle,
+        schedule: Schedule,
+        start: Instant,
+    }
+
+    impl Poller {
+        /// Enabled, with the default refresh interval (60 s).
+        fn enabled() -> Self {
+            Self::with_settings(r#"{"chatgptQuotaEnabled": true}"#)
+        }
+
+        fn with_settings(json: &str) -> Self {
+            let cfg = tempfile::tempdir().unwrap();
+            let path = cfg.path().join("settings.json");
+            std::fs::write(&path, json).unwrap();
+            let watcher = WatcherManager::new(Duration::from_millis(50));
+            Self {
+                settings: SettingsStore::load(path),
+                events: watcher.subscribe(),
+                watcher,
+                handle: ChatGptQuotaHandle::new(),
+                schedule: Schedule::default(),
+                start: Instant::now(),
+                _cfg: cfg,
+            }
+        }
+
+        /// One pass, `secs` after the start, whose fetch — if the pass makes
+        /// one — answers `result`. Returns whether it fetched.
+        fn tick_at(&mut self, secs: u64, result: Option<FetchResult>) -> bool {
+            let mut fetched = false;
+            tick(
+                &self.settings,
+                &self.watcher,
+                &self.handle,
+                &mut self.schedule,
+                self.start + Duration::from_secs(secs),
+                || {
+                    fetched = true;
+                    result
+                },
+            );
+            fetched
+        }
+
+        /// How many `QuotaUpdated` events were emitted since last asked; any
+        /// other event fails the test.
+        fn announced(&mut self) -> usize {
+            let mut count = 0;
+            while let Ok(event) = self.events.try_recv() {
+                assert!(matches!(event, CacheEvent::QuotaUpdated), "{event:?}");
+                count += 1;
+            }
+            count
+        }
+    }
+
+    #[test]
+    fn a_disabled_pass_fetches_nothing_and_announces_nothing() {
+        let mut poller = Poller::with_settings("{}");
+        assert!(!poller.tick_at(0, Some(FetchResult::Ok(primary(40)))));
+        assert_eq!(poller.handle.get(), ChatGptQuotaState::disabled());
+        assert_eq!(poller.announced(), 0);
+    }
+
+    #[test]
+    fn each_fetch_outcome_becomes_its_snapshot_and_is_announced_once() {
+        let unauthenticated = ChatGptQuotaState::status_only(QuotaStatus::Unauthenticated);
+        let unavailable = ChatGptQuotaState::status_only(QuotaStatus::Unavailable);
+        let stale = ChatGptQuotaState {
+            stale: true,
+            ..primary(40)
+        };
+        // Each pass is a refresh interval after the last, so each fetches.
+        let steps = [
+            // No usable credentials.
+            (None, unauthenticated.clone(), 1),
+            (Some(FetchResult::Ok(primary(40))), primary(40), 1),
+            // The same snapshot again is no news.
+            (Some(FetchResult::Ok(primary(40))), primary(40), 0),
+            // A transient failure keeps the windows, marked stale.
+            (Some(FetchResult::Transient), stale.clone(), 1),
+            (Some(FetchResult::Transient), stale, 0),
+            (Some(FetchResult::Unauthenticated), unauthenticated, 1),
+            // With no windows to keep, a transient failure is unavailable.
+            (Some(FetchResult::Transient), unavailable.clone(), 1),
+            (Some(FetchResult::Ok(primary(41))), primary(41), 1),
+            (Some(FetchResult::Unavailable), unavailable, 1),
+        ];
+        let mut poller = Poller::enabled();
+        for (step, (result, snapshot, announced)) in steps.into_iter().enumerate() {
+            assert!(poller.tick_at(step as u64 * 60, result), "step {step}");
+            assert_eq!(poller.handle.get(), snapshot, "step {step}");
+            assert_eq!(poller.announced(), announced, "step {step}");
+        }
+    }
+
+    #[test]
+    fn a_refresh_is_due_once_the_interval_has_elapsed() {
+        let mut poller = Poller::enabled();
+        assert!(poller.tick_at(0, Some(FetchResult::Ok(primary(40)))));
+        assert!(!poller.tick_at(59, Some(FetchResult::Ok(primary(50)))));
+        assert_eq!(poller.handle.get(), primary(40), "not fetched, not changed");
+        assert!(poller.tick_at(60, Some(FetchResult::Ok(primary(50)))));
+        assert_eq!(poller.handle.get(), primary(50));
+        // The interval runs from the last fetch, not from the first.
+        assert!(!poller.tick_at(119, None));
+        assert!(poller.tick_at(120, None));
+    }
+
+    #[test]
+    fn the_refresh_interval_is_the_setting_floored_at_thirty_seconds() {
+        let mut slow = Poller::with_settings(
+            r#"{"chatgptQuotaEnabled": true, "chatgptQuotaRefreshSecs": 120}"#,
+        );
+        assert!(slow.tick_at(0, None));
+        assert!(!slow.tick_at(119, None));
+        assert!(slow.tick_at(120, None));
+
+        let mut hammering =
+            Poller::with_settings(r#"{"chatgptQuotaEnabled": true, "chatgptQuotaRefreshSecs": 0}"#);
+        assert!(hammering.tick_at(0, None));
+        assert!(!hammering.tick_at(29, None));
+        assert!(hammering.tick_at(30, None));
+    }
+
+    #[test]
+    fn a_rate_limit_holds_the_next_fetch_for_the_hinted_delay() {
+        let mut poller = Poller::enabled();
+        assert!(poller.tick_at(0, Some(FetchResult::Ok(primary(40)))));
+        assert_eq!(poller.announced(), 1);
+        let limited = || {
+            Some(FetchResult::RateLimited {
+                retry_after: Some(100),
+            })
+        };
+        assert!(poller.tick_at(60, limited()));
+        // The last snapshot stays up, marked stale.
+        assert_eq!(
+            poller.handle.get(),
+            ChatGptQuotaState {
+                stale: true,
+                ..primary(40)
+            }
+        );
+        assert_eq!(poller.announced(), 1);
+        // Due again at 120, but held until 160.
+        assert!(!poller.tick_at(120, limited()));
+        assert!(!poller.tick_at(159, limited()));
+        assert!(poller.tick_at(160, Some(FetchResult::Ok(primary(45)))));
+        assert_eq!(poller.handle.get(), primary(45));
+    }
+
+    #[test]
+    fn a_rate_limit_without_a_hint_holds_for_five_minutes() {
+        let mut poller = Poller::enabled();
+        assert!(poller.tick_at(0, Some(FetchResult::RateLimited { retry_after: None })));
+        assert_eq!(
+            poller.handle.get(),
+            ChatGptQuotaState::status_only(QuotaStatus::Unavailable)
+        );
+        assert!(!poller.tick_at(299, None));
+        assert!(poller.tick_at(300, None));
+    }
+
+    #[test]
+    fn disabling_collapses_the_snapshot_once_and_forgets_the_schedule() {
+        let mut poller = Poller::enabled();
+        assert!(poller.tick_at(
+            0,
+            Some(FetchResult::RateLimited {
+                retry_after: Some(1_000)
+            })
+        ));
+        assert_eq!(poller.announced(), 1);
+
+        poller.settings.set_chatgpt_quota_enabled(false).unwrap();
+        assert!(!poller.tick_at(2, None));
+        assert_eq!(poller.handle.get(), ChatGptQuotaState::disabled());
+        assert_eq!(poller.announced(), 1, "announced, so the gauge hides");
+        assert!(!poller.tick_at(4, None));
+        assert_eq!(poller.announced(), 0, "and only once");
+
+        // Switched back on: neither the interval since the last fetch nor
+        // the backoff it earned holds the first fetch back.
+        poller.settings.set_chatgpt_quota_enabled(true).unwrap();
+        assert!(poller.tick_at(6, Some(FetchResult::Ok(primary(40)))));
+        assert_eq!(poller.handle.get(), primary(40));
+        assert_eq!(poller.announced(), 1);
+    }
+
+    #[test]
+    fn a_new_handle_starts_disabled() {
+        assert_eq!(
+            ChatGptQuotaHandle::new().get(),
+            ChatGptQuotaState::disabled()
+        );
+        assert_eq!(
+            ChatGptQuotaHandle::default().get(),
+            ChatGptQuotaState::disabled()
+        );
     }
 }

@@ -667,6 +667,10 @@ mod tests {
 
         pub const UNAVAILABLE_NAMESPACE: &str = "com.avantmedia.specforge.test-unavailable";
 
+        /// The namespace no entry can be built in, as a platform store
+        /// refuses an identifier it cannot represent.
+        pub const REJECTED_NAMESPACE: &str = "com.avantmedia.specforge.test-rejected";
+
         type Entries = Arc<Mutex<HashMap<(String, String), Vec<u8>>>>;
 
         #[derive(Debug)]
@@ -734,6 +738,12 @@ mod tests {
                 service: &str,
                 user: &str,
             ) -> keyring::Result<Box<Credential>> {
+                if service == REJECTED_NAMESPACE {
+                    return Err(keyring::Error::Invalid(
+                        "service".to_string(),
+                        "rejected".to_string(),
+                    ));
+                }
                 Ok(Box::new(Entry {
                     entries: Arc::clone(&self.0),
                     key: (service.to_string(), user.to_string()),
@@ -785,5 +795,66 @@ mod tests {
         assert!(!write.to_string().contains("never-print-me"));
         let delete = store.delete(&id).unwrap_err();
         assert_eq!(delete.operation(), CredentialStoreOperation::Delete);
+    }
+
+    /// An identifier the platform store will not take fails the operation
+    /// that named it, before any secret is read, written or removed.
+    #[test]
+    fn an_entry_the_os_store_rejects_fails_each_operation_as_its_own() {
+        test_keyring::install();
+        let store = OsCredentialStore;
+        let id = CredentialEntryId::new(test_keyring::REJECTED_NAMESPACE, "token-v1:rejected");
+        let rejected = |operation| {
+            CredentialStoreError::new(
+                operation,
+                "the operating system rejected the entry identifier",
+            )
+        };
+        assert_eq!(
+            store.read(&id),
+            Err(rejected(CredentialStoreOperation::Read))
+        );
+        assert_eq!(
+            store.write(&id, "never-print-me"),
+            Err(rejected(CredentialStoreOperation::Write))
+        );
+        assert_eq!(
+            store.delete(&id),
+            Err(rejected(CredentialStoreOperation::Delete))
+        );
+    }
+
+    /// The fake outlives a test thread that panicked while holding it: its
+    /// state is plain data, valid after any panic, so every accessor reads
+    /// through the poison rather than failing the next assertion with an
+    /// unrelated panic.
+    #[test]
+    fn the_memory_store_still_answers_after_a_holder_panicked() {
+        let store = InMemoryCredentialStore::default();
+        let id = new_github_entry_id();
+        store.write(&id, "secret").unwrap();
+        let poisoner = store.clone();
+        let panicked = std::thread::spawn(move || {
+            let _held = poisoner.state.lock().unwrap();
+            panic!("a test thread panics with the store held");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert!(store.state.is_poisoned());
+
+        assert!(store.contains(&id));
+        assert!(!store.contains(&new_github_entry_id()));
+        assert_eq!(store.entry_count(), 1);
+        assert_eq!(store.read(&id).unwrap().as_deref(), Some("secret"));
+        assert_eq!(store.read_count(), 1);
+        // A failure queued after the poison still fires, once.
+        store.fail_next(CredentialStoreOperation::Delete);
+        assert_eq!(
+            store.delete(&id).unwrap_err().operation(),
+            CredentialStoreOperation::Delete
+        );
+        store.delete(&id).unwrap();
+        assert_eq!(store.entry_count(), 0);
+        assert!(format!("{store:?}").contains("entry_count: 0"));
     }
 }

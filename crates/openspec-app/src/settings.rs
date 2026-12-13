@@ -3866,6 +3866,287 @@ mod tests {
         }
     }
 
+    /// A staged GitHub entry whose rollback cannot remove it stays named by
+    /// the persisted `staging` journal: never eligible, and removed by the
+    /// next recovery.
+    #[test]
+    fn a_github_staging_rollback_that_cannot_delete_keeps_its_journal_for_recovery() {
+        use crate::credential_store::CredentialStoreOperation;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let credentials = memory_credentials();
+        let store = load_with_credentials(path.clone(), &credentials);
+        // Staging and the secure write succeed, activation fails, and the
+        // rollback's delete of the staged entry fails too.
+        fail_save_after(&store, 1);
+        credentials.fail_next(CredentialStoreOperation::Delete);
+        assert!(store.set_github_token("new-token".into()).is_err());
+
+        assert_eq!(stored_github_token(&store), None, "never activated");
+        assert_eq!(credentials.entry_count(), 1, "the staged entry is orphaned");
+        let journal = store.snapshot().github.credential_transaction;
+        let Some(GithubCredentialTransaction::Staging { entry }) = &journal else {
+            panic!("the staging journal remains, got {journal:?}");
+        };
+        assert!(credentials.contains(&github_entry(entry)));
+        assert_eq!(
+            read_settings(&path).github.credential_transaction,
+            journal,
+            "on disk too, so another process can recover it"
+        );
+
+        store.recover_credential_transactions().unwrap();
+        assert_eq!(credentials.entry_count(), 0);
+        assert_eq!(store.snapshot().github.credential_transaction, None);
+        assert_eq!(stored_github_token(&store), None);
+    }
+
+    /// A committed GitHub replacement whose cleanup failed is rolled back to
+    /// the previous token; when the staged entry cannot be removed either,
+    /// the previous token stays active and the journal names the orphan.
+    #[test]
+    fn a_github_commit_rollback_that_cannot_delete_keeps_the_previous_token_and_a_journal() {
+        use crate::credential_store::CredentialStoreOperation;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let credentials = memory_credentials();
+        let store = load_with_credentials(path.clone(), &credentials);
+        store.set_github_token("old-token".into()).unwrap();
+        let active = store.snapshot().github.active_secure_entry;
+
+        // The retired entry's delete fails, then the staged entry's.
+        credentials.fail_next(CredentialStoreOperation::Delete);
+        credentials.fail_next(CredentialStoreOperation::Delete);
+        assert!(store.set_github_token("replacement".into()).is_err());
+
+        assert_eq!(stored_github_token(&store).as_deref(), Some("old-token"));
+        assert_eq!(store.snapshot().github.active_secure_entry, active);
+        assert_eq!(credentials.entry_count(), 2, "the old token and the orphan");
+        let journal = store.snapshot().github.credential_transaction;
+        let Some(GithubCredentialTransaction::Staging { entry }) = &journal else {
+            panic!("the staging journal remains, got {journal:?}");
+        };
+        assert_ne!(Some(entry), active.as_ref(), "it names the orphan");
+        assert_eq!(read_settings(&path).github.credential_transaction, journal);
+
+        store.recover_credential_transactions().unwrap();
+        assert_eq!(credentials.entry_count(), 1);
+        assert_eq!(store.snapshot().github.credential_transaction, None);
+        assert_eq!(stored_github_token(&store).as_deref(), Some("old-token"));
+    }
+
+    /// The BitBucket twins of the two tests above: a staged pair, then a
+    /// committed one, whose rollback cannot delete.
+    #[test]
+    fn a_bitbucket_rollback_that_cannot_delete_keeps_its_journal_for_recovery() {
+        use crate::credential_store::CredentialStoreOperation;
+
+        // Staged, never activated.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let credentials = memory_credentials();
+            let store = load_with_credentials(path.clone(), &credentials);
+            fail_save_after(&store, 1);
+            credentials.fail_next(CredentialStoreOperation::Delete);
+            assert!(store
+                .set_bitbucket_credentials("new-user".into(), "new-token".into())
+                .is_err());
+
+            assert_eq!(stored_bitbucket_pair(&store), None, "never activated");
+            assert_eq!(credentials.entry_count(), 2, "the staged pair is orphaned");
+            let journal = store.snapshot().bitbucket.credential_transaction;
+            let Some(BitbucketCredentialTransaction::Staging { entries }) = &journal else {
+                panic!("the staging journal remains, got {journal:?}");
+            };
+            assert!(credentials.contains(&bitbucket_entry(&entries.username_entry)));
+            assert!(credentials.contains(&bitbucket_entry(&entries.api_token_entry)));
+            assert_eq!(
+                read_settings(&path).bitbucket.credential_transaction,
+                journal
+            );
+
+            store.recover_credential_transactions().unwrap();
+            assert_eq!(credentials.entry_count(), 0);
+            assert_eq!(store.snapshot().bitbucket.credential_transaction, None);
+        }
+
+        // Committed, then rolled back to the previous pair.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let credentials = memory_credentials();
+            let store = load_with_credentials(path.clone(), &credentials);
+            store
+                .set_bitbucket_credentials("old-user".into(), "old-token".into())
+                .unwrap();
+            let active = store.snapshot().bitbucket.active_secure_entries;
+
+            // The retired pair's first delete fails, then the staged pair's.
+            credentials.fail_next(CredentialStoreOperation::Delete);
+            credentials.fail_next(CredentialStoreOperation::Delete);
+            assert!(store
+                .set_bitbucket_credentials("replacement-user".into(), "replacement-token".into())
+                .is_err());
+
+            assert_eq!(
+                stored_bitbucket_pair(&store),
+                Some(("old-user".into(), "old-token".into()))
+            );
+            assert_eq!(store.snapshot().bitbucket.active_secure_entries, active);
+            assert_eq!(credentials.entry_count(), 4, "the old pair and the orphans");
+            let journal = store.snapshot().bitbucket.credential_transaction;
+            let Some(BitbucketCredentialTransaction::Staging { entries }) = &journal else {
+                panic!("the staging journal remains, got {journal:?}");
+            };
+            assert_ne!(Some(entries), active.as_ref(), "it names the orphans");
+            assert_eq!(
+                read_settings(&path).bitbucket.credential_transaction,
+                journal
+            );
+
+            store.recover_credential_transactions().unwrap();
+            assert_eq!(credentials.entry_count(), 2);
+            assert_eq!(store.snapshot().bitbucket.credential_transaction, None);
+            assert_eq!(
+                stored_bitbucket_pair(&store),
+                Some(("old-user".into(), "old-token".into()))
+            );
+        }
+    }
+
+    /// Replacing or clearing a secure BitBucket pair first reads the pair it
+    /// retires, so a failed cleanup can restore it. When that read fails,
+    /// nothing is staged, written or deleted.
+    #[test]
+    fn a_bitbucket_pair_that_cannot_be_read_is_neither_replaced_nor_cleared() {
+        use crate::credential_store::CredentialStoreOperation;
+
+        for clear in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let credentials = memory_credentials();
+            let store = load_with_credentials(path.clone(), &credentials);
+            store
+                .set_bitbucket_credentials("old-user".into(), "old-token".into())
+                .unwrap();
+            let before = fs::read(&path).unwrap();
+
+            credentials.fail_next(CredentialStoreOperation::Read);
+            let error = if clear {
+                store.set_bitbucket_credentials(String::new(), String::new())
+            } else {
+                store.set_bitbucket_credentials("new-user".into(), "new-token".into())
+            }
+            .expect_err("the retired pair could not be read");
+            assert_eq!(
+                error.to_string(),
+                "credential-store Read failed: injected failure",
+                "clear: {clear}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), before, "clear: {clear}");
+            assert_eq!(credentials.entry_count(), 2, "clear: {clear}");
+            assert_eq!(
+                stored_bitbucket_pair(&store),
+                Some(("old-user".into(), "old-token".into())),
+                "clear: {clear}"
+            );
+        }
+    }
+
+    /// A secure pair is a pair only while both halves are present and
+    /// non-empty: with either missing or empty there is no stored
+    /// credential, and a clear, which must read the pair it retires, says
+    /// which half is unavailable and changes nothing.
+    #[test]
+    fn a_secure_bitbucket_pair_missing_either_half_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let credentials = memory_credentials();
+        let store = load_with_credentials(path.clone(), &credentials);
+        store
+            .set_bitbucket_credentials("old-user".into(), "old-token".into())
+            .unwrap();
+        let before = fs::read(&path).unwrap();
+        let entries = store.snapshot().bitbucket.active_secure_entries.unwrap();
+        let username = bitbucket_entry(&entries.username_entry);
+        let token = bitbucket_entry(&entries.api_token_entry);
+        let clear = || {
+            store
+                .set_bitbucket_credentials(String::new(), String::new())
+                .expect_err("half a pair cannot be retired")
+                .to_string()
+        };
+
+        for missing in [None, Some("")] {
+            // The username half is gone, or empty.
+            credentials.delete(&username).unwrap();
+            if let Some(empty) = missing {
+                credentials.write(&username, empty).unwrap();
+            }
+            assert_eq!(stored_bitbucket_pair(&store), None, "{missing:?}");
+            assert_eq!(clear(), "the secure BitBucket username is unavailable");
+            credentials.write(&username, "old-user").unwrap();
+
+            // The token half is gone, or empty.
+            credentials.delete(&token).unwrap();
+            if let Some(empty) = missing {
+                credentials.write(&token, empty).unwrap();
+            }
+            assert_eq!(stored_bitbucket_pair(&store), None, "{missing:?}");
+            assert_eq!(clear(), "the secure BitBucket API token is unavailable");
+            credentials.write(&token, "old-token").unwrap();
+
+            assert_eq!(
+                stored_bitbucket_pair(&store),
+                Some(("old-user".into(), "old-token".into())),
+                "whole again"
+            );
+        }
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "no clear changed the file"
+        );
+    }
+
+    /// Clearing with no secure pair stored has nothing to retire: it drops
+    /// the legacy plaintext pair, reads and deletes nothing in the secure
+    /// store, and leaves no journal.
+    #[test]
+    fn clearing_bitbucket_without_a_secure_pair_drops_the_legacy_pair_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut legacy = AppSettings::default();
+        legacy.bitbucket.username = Some("legacy-user".into());
+        legacy.bitbucket.api_token = Some("legacy-token".into());
+        write_settings(&path, &legacy);
+        let credentials = memory_credentials();
+        let store = load_with_credentials(path.clone(), &credentials);
+        assert_eq!(
+            stored_bitbucket_pair(&store),
+            Some(("legacy-user".into(), "legacy-token".into()))
+        );
+
+        store
+            .set_bitbucket_credentials(String::new(), String::new())
+            .unwrap();
+        assert_eq!(stored_bitbucket_pair(&store), None);
+        let on_disk = read_settings(&path).bitbucket;
+        assert_eq!(on_disk.username, None);
+        assert_eq!(on_disk.api_token, None);
+        assert_eq!(on_disk.active_secure_entries, None);
+        assert_eq!(on_disk.credential_transaction, None);
+        assert_eq!(credentials.entry_count(), 0);
+        assert_eq!(
+            credentials.read_count(),
+            0,
+            "the secure store was not asked"
+        );
+    }
+
     #[test]
     fn bitbucket_initial_save_rolls_back_each_pre_commit_failure() {
         use crate::credential_store::CredentialStoreOperation;

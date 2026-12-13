@@ -31,3 +31,23 @@ pub const APP_IDENTIFIER: &str = "com.avantmedia.specforge";
 pub fn config_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|base| base.join(APP_IDENTIFIER))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The directory both frontends share is the platform's config directory
+    /// with the bundle identifier as its leaf: the path the Tauri shell's
+    /// `app_config_dir()` resolves, spelt here so a change to either half is
+    /// a failing test rather than a second, empty set of stores.
+    #[test]
+    fn the_config_dir_is_the_bundle_identifier_under_the_platform_config_dir() {
+        let platform = dirs::config_dir().expect("a test process has a home directory");
+        let dir = config_dir().expect("and so a config directory");
+        assert_eq!(dir.parent(), Some(platform.as_path()));
+        assert_eq!(
+            dir.file_name().and_then(|leaf| leaf.to_str()),
+            Some("com.avantmedia.specforge")
+        );
+    }
+}
