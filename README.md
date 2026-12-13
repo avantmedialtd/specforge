@@ -193,9 +193,11 @@ The frontend-only `bun run dev` (plain Vite) also works for CSS/markup tweaks, b
 | Run a single test by name | `cargo test -p openspec-core <name_substring>` |
 | Format check | `cargo fmt --all -- --check` |
 | Lint (warnings as errors) | `cargo clippy --workspace --all-targets -- -D warnings` |
+| Line coverage of the headless crates (what CI gates on) | `bun run coverage` (needs `cargo install --locked cargo-llvm-cov`) |
 | Mutation-test your changes (what CI gates on) | `git fetch origin master && git diff $(git merge-base origin/master HEAD) HEAD > /tmp/sf.diff && cargo mutants --in-diff /tmp/sf.diff` |
 | List every mutant in scope (instant, no build) | `cargo mutants --list` |
 | Mutation-test one file | `cargo mutants -f crates/openspec-core/src/git.rs` |
+| Sweep every mutant in scope (what the nightly job runs, in eight shards) | `cargo mutants --no-shuffle -j2` |
 
 A few things worth knowing:
 
@@ -205,16 +207,34 @@ A few things worth knowing:
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` runs on every push and pull request, with four parallel jobs on `ubuntu-latest`:
+`.github/workflows/ci.yml` runs on every push and pull request, with these parallel jobs on `ubuntu-latest`:
 
 | Job | What it does |
 |---|---|
 | **lint** | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` |
 | **test** | `cargo test --workspace` |
+| **coverage** | `cargo llvm-cov` over `openspec-core` + `openspec-app`, then `scripts/coverage-gate.ts`: every production line covered or excused in writing |
 | **frontend** | `bun install --frozen-lockfile` + `bun run build` (typecheck + bundle) |
 | **smoke** | `bun tauri build --debug --no-bundle` |
 
-`.github/workflows/mutants.yml` is a **separate** workflow — see below. It is kept out of `ci.yml` because a mutation run takes minutes rather than seconds, and `ci.yml` cancels in-progress runs on every new push.
+`.github/workflows/mutants.yml` and `.github/workflows/mutants-full.yml` are **separate** workflows — see below. They are kept out of `ci.yml` because a mutation run takes minutes to hours rather than seconds, and `ci.yml` cancels in-progress runs on every new push.
+
+### Line coverage
+
+Every production line of `openspec-core` and `openspec-app` is run by a test, and the `coverage` job keeps it that way: `bun run coverage` measures with [`cargo-llvm-cov`](https://github.com/taiki-e/cargo-llvm-cov) and hands the report to [`scripts/coverage-gate.ts`](scripts/coverage-gate.ts), which fails on any line no test runs. Items behind `#[cfg(test)]` are not measured.
+
+A line no test *can* run — the one real HTTPS request, the wall clock, a poller that never returns — is excused where it stands, and has to say why:
+
+```rust
+// coverage:off — the one real HTTPS request; every decision it feeds is made
+// in `fetch_snapshot_with`, tested over an injected transport
+fn send(...) { ... }
+// coverage:on
+```
+
+The reason is mandatory, and an exclusion has to earn its place the way `#[expect]` does: a block whose lines are all covered fails the gate as stale. "Laborious to test" is not a reason; pull the decision out of the I/O function and test that. The Linux runner's verdict is the authority — a macOS run is a close preview, because platform-conditional code differs.
+
+Coverage says a line ran, not that anything checked what it did. That is the next section's job.
 
 ### Mutation testing
 
@@ -222,19 +242,22 @@ Tests can run a line without asserting anything about it, and coverage cannot te
 
 Scope is `openspec-core` + `openspec-app`, configured in [`.cargo/mutants.toml`](.cargo/mutants.toml) so a bare `cargo mutants` is already correct. The shell crates are excluded: `specforge` and `specforge-web` cannot build in a mutation scratch tree at all (both need the gitignored `dist/`), and `specforge-tui`'s largest module has no direct tests. Every exclusion in that file carries a written reason.
 
-`mutants.yml` gates each push on **the lines that push changed** — surviving mutants elsewhere are a backlog, not a build break. Commits touching no in-scope Rust skip in seconds. Install with `cargo install --locked cargo-mutants`.
+Two workflows hold the line at **no surviving mutant**. Install with `cargo install --locked cargo-mutants`.
 
-There is no scheduled full sweep, so the whole picture is a manual command and the numbers below are a point-in-time snapshot, not a live badge:
+- **`mutants.yml` gates each push on the lines that push changed.** Commits touching no in-scope Rust skip in seconds.
+- **`mutants-full.yml` sweeps every mutant in scope each night**, in eight parallel shards, and fails on any survivor or timeout. It catches what an incremental gate cannot: a mutant that starts surviving on a line nobody touched, or a branch whose own run was cancelled. A night with nothing in scope changed since the last green sweep is skipped.
+
+A survivor is resolved one of two ways: an assertion that catches it, or an entry in `.cargo/mutants.toml` saying why no test can (an equivalent mutant, the real clock, another platform). The most recent recorded sweep:
+
+| Sweep | Scope | Mutants | Caught | Missed | Timeout | Unviable | Catch rate |
+|---|---|---|---|---|---|---|---|
+| TBD-SWEEP |
+
+To reproduce it locally (hours on a laptop; the nightly job is the practical way):
 
 ```bash
-cargo mutants --no-shuffle -j4      # overnight job; see the wall-clock below
+cargo mutants --no-shuffle -j2
 ```
-
-| Sweep | Scope | Mutants | Caught | Missed | Timeout | Unviable | Catch rate | Wall |
-|---|---|---|---|---|---|---|---|---|
-| 2026-08-02 (rustc 1.97.1) | `openspec-core`, `openspec-app` | 1453 | 940 | 337 | 0 | 176 | **73.6%** of viable | 2h at `-j4` on a 10-core M-series |
-
-Survivors cluster in 21 files, led by `service.rs` (50) and `git.rs` (48) — worth reading as a to-do list, not a scoreboard. (That run predates the removal of `seasons.rs`, which was then the largest single contributor at 98.) Zero timeouts means the timeout floor in `.cargo/mutants.toml` is comfortably above the slowest legitimate mutant; if that ever stops being true you'll see `TIMEOUT` verdicts rather than silent misreports.
 
 Never use `--baseline=skip` to get past a failing test. With a red baseline every mutant's test run also fails, so every mutant is reported as caught and the tool shows a perfect score forever.
 
