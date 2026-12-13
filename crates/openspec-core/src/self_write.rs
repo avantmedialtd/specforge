@@ -58,3 +58,23 @@ impl SelfWriteTracker {
         entries.retain(|(_, t)| now.duration_since(*t) < ttl);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An entry lives for strictly less than the TTL: one written exactly a
+    /// TTL ago is already forgotten, one a nanosecond younger is not.
+    #[test]
+    fn an_entry_is_forgotten_at_exactly_its_ttl() {
+        let ttl = Duration::from_secs(1);
+        let written = Instant::now();
+        let mut entries = vec![
+            (PathBuf::from("/at-ttl"), written),
+            (PathBuf::from("/younger"), written + Duration::from_nanos(1)),
+        ];
+        SelfWriteTracker::gc(&mut entries, ttl, written + ttl);
+        let kept: Vec<&Path> = entries.iter().map(|(path, _)| path.as_path()).collect();
+        assert_eq!(kept, [Path::new("/younger")]);
+    }
+}

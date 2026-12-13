@@ -196,6 +196,16 @@ mod tests {
     }
 
     #[test]
+    fn an_author_displays_as_the_name_then_the_email_then_unknown() {
+        assert_eq!(author(Some("Ada"), Some("ada@x.io")).display(), "Ada");
+        assert_eq!(author(None, Some("ada@x.io")).display(), "ada@x.io");
+        assert_eq!(author(Some("  "), Some("ada@x.io")).display(), "ada@x.io");
+        assert_eq!(author(None, Some("  ")).display(), "Unknown");
+        assert_eq!(author(Some(""), Some("")).display(), "Unknown");
+        assert_eq!(author(None, None).display(), "Unknown");
+    }
+
+    #[test]
     fn normalized_key_prefers_email_lowercased() {
         let a = author(Some("István Antal"), Some("Istvan@Example.UK "));
         assert_eq!(normalized_key(&a).as_deref(), Some("istvan@example.uk"));

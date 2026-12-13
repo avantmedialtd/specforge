@@ -389,6 +389,23 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 4);
     }
 
+    /// A full flush landing while a derivation is in flight keeps that
+    /// derivation's result out of the cache, as a single invalidation does.
+    #[test]
+    fn a_derivation_flushed_mid_flight_is_not_cached() {
+        let cache = LifecycleCache::new();
+        let flushed = cache.get_or_compute(&repo("x"), |_| {
+            cache.invalidate_all();
+            Ok::<_, LifecycleError>(vec![lc("pre-flush")])
+        });
+        assert_eq!(flushed, vec![lc("pre-flush")]);
+
+        let after = cache.get_or_compute(&repo("x"), |_| {
+            Ok::<_, LifecycleError>(vec![lc("post-flush")])
+        });
+        assert_eq!(after, vec![lc("post-flush")]);
+    }
+
     #[test]
     fn failure_is_not_cached_and_is_retried() {
         let cache = LifecycleCache::new();
@@ -560,6 +577,18 @@ mod tests {
 
         let first = cache.get_or_compute(&repo("x"), |_| {
             cache.invalidate(&repo("x"));
+            // Checked before waiting on the successor: with this slot still
+            // installed, the successor would join it instead of starting.
+            assert!(
+                !cache
+                    .inner
+                    .locked
+                    .lock()
+                    .unwrap()
+                    .slots
+                    .contains_key(&repo("x")),
+                "an invalidation removes the in-flight slot"
+            );
             let (started_tx, started_rx) = mpsc::channel::<()>();
             let successor_cache = cache.clone();
             let successor = thread::spawn(move || {

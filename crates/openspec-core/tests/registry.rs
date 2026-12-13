@@ -95,6 +95,10 @@ fn unregister_removes_existing_workspace() {
 
     let mut registry = WorkspaceRegistry::new(config_path(&tmp));
     registry.register(root).unwrap();
+    assert!(!registry.is_empty());
+    let listed = registry.list();
+    assert_eq!(listed.len(), 1);
+    assert!(!listed[0].is_missing, "the folder is on disk");
     let removed = registry.unregister(&canonical).unwrap();
 
     assert_eq!(removed, vec![canonical]);
