@@ -142,16 +142,12 @@ fn local_date(iso: &str) -> Option<NaiveDate> {
 /// and every other author is keyed on their own normalised git key. An author
 /// with no usable key falls back to `"unknown"`.
 fn resolve(author: &Author, config: &IdentityConfig) -> (String, bool) {
-    if is_me(author, config) {
-        let key = config
-            .primary_key()
-            .or_else(|| normalized_key(author))
-            .unwrap_or_else(|| "me".to_string());
-        return (key, true);
-    }
-    match normalized_key(author) {
-        Some(k) => (k, false),
-        None => ("unknown".to_string(), false),
+    // `is_me` holds only for an author with a key of their own, which stands
+    // in when the primary identity has none.
+    match (normalized_key(author), is_me(author, config)) {
+        (Some(own), true) => (config.primary_key().unwrap_or(own), true),
+        (Some(own), false) => (own, false),
+        (None, _) => ("unknown".to_string(), false),
     }
 }
 
@@ -217,7 +213,10 @@ pub fn compute_garden(
             let (author_key, is_me_flag) = attribution
                 .get(&lc.id)
                 .cloned()
+                // coverage:off — unreachable: the layout returns exactly the
+                // commits attributed just above, each under its own id.
                 .unwrap_or_else(|| ("unknown".to_string(), false));
+            // coverage:on
             GardenCommit {
                 id: lc.id,
                 row: lc.row,
@@ -548,5 +547,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn my_commits_take_the_primary_key_or_else_their_own() {
+        let me = author(Some("Me"), Some(ME));
+        let other = author(Some("Jane"), Some("Jane@Corp.com"));
+        assert_eq!(resolve(&me, &config()), (ME.to_string(), true));
+        assert_eq!(
+            resolve(&other, &config()),
+            ("jane@corp.com".to_string(), false)
+        );
+        assert_eq!(
+            resolve(&author(None, None), &config()),
+            ("unknown".to_string(), false)
+        );
+
+        // A second alias resolves onto the primary's key, not its own.
+        let two = IdentityConfig {
+            display_name: None,
+            aliases: vec![me.clone(), author(Some("Work Me"), Some("me@work.com"))],
+        };
+        let work = author(None, Some("ME@work.com"));
+        assert_eq!(resolve(&work, &two), (ME.to_string(), true));
+
+        // A primary identity with nothing usable in it has no key to lend.
+        let keyless_primary = IdentityConfig {
+            display_name: None,
+            aliases: vec![author(None, None), author(None, Some("me@work.com"))],
+        };
+        assert_eq!(
+            resolve(&work, &keyless_primary),
+            ("me@work.com".to_string(), true)
+        );
     }
 }

@@ -88,9 +88,7 @@ fn write_atomic_with(
     // Best effort: the new contents are already in place and durable; this only
     // makes the directory entry durable too, and not every platform allows a
     // directory to be opened for syncing.
-    if let Ok(dir) = fs::File::open(dir) {
-        let _ = dir.sync_all();
-    }
+    let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
     Ok(())
 }
 
@@ -338,6 +336,36 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("settings.json.corrupt-1")).unwrap(),
             "second damage"
+        );
+        assert!(!path.exists());
+    }
+
+    /// With every numbered name taken, the file is still moved: to a name
+    /// from the clock, past the numbered ones. The suffix answers every
+    /// number with one taken name, which stands in for 10,000 real files.
+    #[test]
+    fn a_file_is_moved_aside_by_the_clock_when_every_numbered_name_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, "damaged").unwrap();
+        fs::write(dir.path().join("settings.json.taken"), "earlier").unwrap();
+
+        let moved = move_aside(&path, |n| {
+            if n < 10_000 {
+                ".taken".to_string()
+            } else {
+                format!(".at-{n}")
+            }
+        })
+        .expect("the file is moved");
+
+        let name = moved.file_name().unwrap().to_str().unwrap();
+        let stamp = name.strip_prefix("settings.json.at-").expect(name);
+        assert!(stamp.parse::<u128>().unwrap() >= 10_000);
+        assert_eq!(fs::read_to_string(&moved).unwrap(), "damaged");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("settings.json.taken")).unwrap(),
+            "earlier"
         );
         assert!(!path.exists());
     }

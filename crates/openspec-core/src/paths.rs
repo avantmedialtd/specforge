@@ -159,4 +159,12 @@ mod tests {
         let path = Path::new("no/such/place.md");
         assert_eq!(deepest_existing_dir(path), path);
     }
+
+    /// The read guard and the document watch both lean on this fallback: with
+    /// nothing to resolve, the path is used as given.
+    #[test]
+    fn a_path_with_no_existing_prefix_is_returned_unchanged() {
+        let path = Path::new("no/such/place.md");
+        assert_eq!(canonicalize_existing_prefix(path), path);
+    }
 }

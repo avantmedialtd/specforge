@@ -380,9 +380,9 @@ impl DocumentWatcher {
         else {
             return;
         };
-        if Self::take_one(&mut state, owner, &key) {
-            let _ = Inner::reconcile(&mut state, self.inner.debounce, &self.inner.events_tx);
-        }
+        // The key was just read from what this owner holds, so one is taken.
+        Self::take_one(&mut state, owner, &key);
+        let _ = Inner::reconcile(&mut state, self.inner.debounce, &self.inner.events_tx);
     }
 
     /// Release everything `owner` holds.
@@ -399,13 +399,7 @@ impl DocumentWatcher {
         };
         for (key, count) in held {
             for _ in 0..count {
-                if let Some(reg) = state.regs.get_mut(&key) {
-                    reg.refcount -= 1;
-                    if reg.refcount == 0 {
-                        state.regs.remove(&key);
-                        break;
-                    }
-                }
+                Self::unregister(&mut state, &key);
             }
         }
         let _ = Inner::reconcile(&mut state, self.inner.debounce, &self.inner.events_tx);
@@ -428,13 +422,20 @@ impl DocumentWatcher {
             }
             None => return false,
         }
-        if let Some(reg) = state.regs.get_mut(key) {
-            reg.refcount -= 1;
-            if reg.refcount == 0 {
-                state.regs.remove(key);
-            }
-        }
+        Self::unregister(state, key);
         true
+    }
+
+    /// Count one registration of `key` fewer, dropping the document with its
+    /// last one. A key that is not registered is left alone.
+    fn unregister(state: &mut State, key: &DocumentKey) {
+        let left = state.regs.get_mut(key).map(|reg| {
+            reg.refcount -= 1;
+            reg.refcount
+        });
+        if left == Some(0) {
+            state.regs.remove(key);
+        }
     }
 
     /// Number of frontends currently holding at least one registration.
@@ -682,10 +683,12 @@ impl Inner {
             .filter(|target| !wanted.contains_key(*target))
             .cloned()
             .collect();
-        for target in stale {
-            if let Some(watch) = state.dirs.remove(&target) {
-                disarm(state, &watch.armed_at);
-            }
+        let dropped: Vec<DirWatch> = stale
+            .iter()
+            .filter_map(|target| state.dirs.remove(target))
+            .collect();
+        for watch in dropped {
+            disarm(state, &watch.armed_at);
         }
 
         let mut moved = Vec::new();
@@ -827,4 +830,203 @@ fn resolve_watch(target_dir: &Path) -> (PathBuf, PathBuf) {
         armed.join(tail)
     };
     (armed, target_canon)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use tempfile::TempDir;
+
+    /// A debounce window no test outlives: the real debouncer never delivers,
+    /// so every batch a test sees is one it handed in itself.
+    const NEVER: Duration = Duration::from_secs(3600);
+
+    /// A canonical root holding `docs/a.md`.
+    fn root_with_a_document() -> (TempDir, PathBuf) {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/a.md"), "# a\n").unwrap();
+        (tmp, root)
+    }
+
+    /// Poisons `lock`, as a panic on a thread holding it does.
+    fn poison<T: Send>(lock: &Mutex<T>) {
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = lock.lock().unwrap();
+                    panic!("poisoning a lock for the test");
+                })
+                .join()
+        });
+        assert!(panicked.is_err() && lock.is_poisoned());
+    }
+
+    fn no_change(rx: &mut broadcast::Receiver<DocumentChange>) -> bool {
+        matches!(rx.try_recv(), Err(broadcast::error::TryRecvError::Empty))
+    }
+
+    #[tokio::test]
+    async fn a_poisoned_lock_does_not_stop_the_watcher() {
+        let (_tmp, root) = root_with_a_document();
+        let watcher = DocumentWatcher::new(NEVER);
+        poison(&watcher.inner.state);
+        poison(&watcher.inner.events_rx);
+        poison(&watcher.inner.task);
+
+        watcher.set_poll_interval(Duration::from_secs(7));
+        assert_eq!(watcher.poll_interval(), Duration::from_secs(7));
+
+        let key = DocumentKey::new(root, "docs/a.md");
+        watcher.acquire("window", key.clone()).unwrap();
+        assert_eq!(watcher.owner_count(), 1);
+        assert_eq!(watcher.registration_count(), 1);
+        assert_eq!(watcher.watched_dir_count(), 1);
+        assert!(watcher.is_promoted(&key));
+
+        watcher.release("window", &key);
+        assert_eq!(watcher.owner_count(), 0);
+        assert_eq!(watcher.registration_count(), 0);
+        assert_eq!(watcher.watched_dir_count(), 0);
+    }
+
+    /// Nothing aborts the task: it ends because dropping the watcher drops
+    /// every sender of the channel it reads.
+    #[tokio::test]
+    async fn the_processing_task_ends_once_the_watcher_is_dropped() {
+        let (_tmp, root) = root_with_a_document();
+        // A short window, since the debouncer's thread lets go of its sender
+        // only on its next tick.
+        let watcher = DocumentWatcher::new(Duration::from_millis(40));
+        watcher
+            .acquire("window", DocumentKey::new(root, "docs/a.md"))
+            .unwrap();
+        let task = watcher
+            .inner
+            .task
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the first registration starts the task");
+
+        drop(watcher);
+        tokio::time::timeout(Duration::from_secs(30), task)
+            .await
+            .expect("the task outlived every sender")
+            .expect("the task ended without panicking");
+    }
+
+    /// `tokio::spawn` panics outside a runtime, after the receiver has been
+    /// taken. A later registration finds neither a task nor a receiver and
+    /// goes on without one.
+    #[test]
+    fn a_registration_outside_a_runtime_leaves_no_task_to_start_later() {
+        let (_tmp, root) = root_with_a_document();
+        let watcher = DocumentWatcher::new(NEVER);
+        let key = DocumentKey::new(root, "docs/a.md");
+
+        let outside = catch_unwind(AssertUnwindSafe(|| watcher.acquire("window", key.clone())));
+        assert!(outside.is_err(), "spawning needs a runtime");
+        assert_eq!(watcher.registration_count(), 0);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        watcher.acquire("window", key).unwrap();
+        assert_eq!(watcher.registration_count(), 1);
+        let task = watcher.inner.task.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(task.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_batch_notifies_nothing() {
+        let (_tmp, root) = root_with_a_document();
+        let watcher = DocumentWatcher::new(NEVER);
+        let mut rx = watcher.subscribe();
+        let key = DocumentKey::new(root.clone(), "docs/a.md");
+        watcher.acquire("window", key).unwrap();
+
+        watcher
+            .inner
+            .handle_batch(Err(vec![notify::Error::generic("lost")]));
+        assert!(no_change(&mut rx));
+
+        watcher.deliver_batch_for_tests(&[root.join("docs/a.md")]);
+        assert_eq!(rx.try_recv().unwrap().rel_path, "docs/a.md");
+        assert!(no_change(&mut rx));
+    }
+
+    /// The batch that restores a document's directory both names the document
+    /// and moves its watch onto the directory: one notification, not two.
+    #[tokio::test]
+    async fn a_batch_that_names_a_document_and_promotes_its_watch_notifies_once() {
+        let (_tmp, root) = root_with_a_document();
+        let watcher = DocumentWatcher::new(NEVER);
+        let mut rx = watcher.subscribe();
+        let key = DocumentKey::new(root.clone(), "later/a.md");
+        watcher.acquire("window", key.clone()).unwrap();
+        assert!(!watcher.is_promoted(&key));
+
+        std::fs::create_dir(root.join("later")).unwrap();
+        std::fs::write(root.join("later/a.md"), "# a\n").unwrap();
+        watcher.deliver_batch_for_tests(&[root.join("later/a.md")]);
+
+        assert!(watcher.is_promoted(&key));
+        assert_eq!(rx.try_recv().unwrap(), DocumentChange::from(&key));
+        assert!(no_change(&mut rx));
+    }
+
+    /// A registration whose directory has no watch, and can be given none: a
+    /// relative root with nothing existing anywhere along it.
+    #[test]
+    fn a_batch_skips_a_document_with_no_watch_and_survives_a_failed_reconcile() {
+        let watcher = DocumentWatcher::new(NEVER);
+        let mut rx = watcher.subscribe();
+        let target_dir = PathBuf::from("no-such-root-for-document-watch/docs");
+        let key = DocumentKey::new(
+            PathBuf::from("no-such-root-for-document-watch"),
+            "docs/a.md",
+        );
+        watcher.inner.state.lock().unwrap().regs.insert(
+            key,
+            Registration {
+                target_dir: target_dir.clone(),
+                file_name: OsString::from("a.md"),
+                refcount: 1,
+            },
+        );
+
+        watcher.deliver_batch_for_tests(&[target_dir.join("a.md")]);
+
+        assert!(no_change(&mut rx));
+        assert_eq!(watcher.registration_count(), 1);
+        assert_eq!(watcher.watched_dir_count(), 0);
+    }
+
+    #[test]
+    fn disarming_counts_users_down_and_ignores_a_path_that_is_not_armed() {
+        let watcher = DocumentWatcher::new(NEVER);
+        let mut state = watcher.inner.state.lock().unwrap();
+        let armed = Path::new("/armed");
+        state.armed.insert(
+            armed.to_path_buf(),
+            ArmedWatch {
+                backend: Backend::Native,
+                refs: 2,
+            },
+        );
+
+        disarm(&mut state, Path::new("/never-armed"));
+        assert_eq!(state.armed[armed].refs, 2);
+
+        disarm(&mut state, armed);
+        assert_eq!(state.armed[armed].refs, 1);
+
+        // The last user goes, with no debouncer left to tell.
+        disarm(&mut state, armed);
+        assert!(state.armed.is_empty());
+    }
 }

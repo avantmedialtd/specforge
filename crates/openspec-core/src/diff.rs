@@ -217,19 +217,20 @@ fn read_hunks<'a>(
             // `\ No newline at end of file` qualifies the line before it,
             // whichever side that line is on, and is never a line itself.
             // Everything that shapes how a hunk shows lies in its body.
-            if let Some(last) = hunks.last_mut().and_then(|hunk| hunk.lines.last_mut()) {
+            // A hunk and its body are pushed together, so the last of each
+            // belong to one another.
+            let last = hunks.last_mut().and_then(|hunk| hunk.lines.last_mut());
+            if let (Some(last), Some(body)) = (last, bodies.last_mut()) {
                 last.no_newline = true;
-                if let Some(body) = bodies.last_mut() {
-                    body.end = span.end;
-                }
+                body.end = span.end;
             }
-        } else if let (Some(at), Some(hunk)) = (cursor.as_mut(), hunks.last_mut()) {
+        } else if let (Some(at), Some(hunk), Some(body)) =
+            (cursor.as_mut(), hunks.last_mut(), bodies.last_mut())
+        {
             match at.read(line) {
                 Some(read) => {
                     hunk.lines.push(read);
-                    if let Some(body) = bodies.last_mut() {
-                        body.end = span.end;
-                    }
+                    body.end = span.end;
                 }
                 None => cursor = None,
             }

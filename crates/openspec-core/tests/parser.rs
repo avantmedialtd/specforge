@@ -1,7 +1,8 @@
 use openspec_core::{
     archive_dir_date, archive_dir_logical_id, group_archived_rows, list_active_changes,
-    list_archived_stubs, list_archived_summaries, parse_all_changes, parse_artifact_status,
-    parse_change, parse_proposal_title, parse_tasks_md, ArchivedChangeSummary, WorkspaceFolder,
+    list_archived_changes, list_archived_stubs, list_archived_summaries, parse_all_archived,
+    parse_all_changes, parse_artifact_status, parse_change, parse_proposal_title, parse_tasks_md,
+    ArchivedChangeSummary, WorkspaceFolder,
 };
 use std::fs;
 use std::io::Write;
@@ -807,4 +808,81 @@ fn list_archived_stubs_carry_no_parsed_content() {
     assert!(beta.sections.is_empty());
     assert!(!beta.artifacts.tasks);
     assert!(!beta.artifacts.proposal);
+}
+
+// -------------------------------------------------------------------------
+// Entries that are not what a listing is of, and reads that fail
+// -------------------------------------------------------------------------
+
+#[test]
+fn parse_tasks_md_passes_on_a_read_error_other_than_a_missing_file() {
+    let tmp = TempDir::new().unwrap();
+    let err = parse_tasks_md(tmp.path()).expect_err("a directory is not a readable file");
+    assert_ne!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
+fn parse_proposal_title_returns_none_when_only_the_prefix_follows_the_hash() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("proposal.md");
+    fs::write(&path, "# Proposal:  \n\nbody\n").unwrap();
+    assert_eq!(parse_proposal_title(&path), None);
+}
+
+#[test]
+fn parse_artifact_status_ignores_a_file_among_the_capabilities() {
+    let tmp = TempDir::new().unwrap();
+    let capability = tmp.path().join("specs/has-spec");
+    fs::create_dir_all(&capability).unwrap();
+    fs::write(capability.join("spec.md"), "# has-spec\n").unwrap();
+    fs::write(tmp.path().join("specs/README.md"), "notes\n").unwrap();
+
+    let status = parse_artifact_status(tmp.path());
+    assert_eq!(status.specs, vec!["has-spec".to_string()]);
+}
+
+#[test]
+fn listings_fail_when_the_changes_directory_is_a_file() {
+    let tmp = TempDir::new().unwrap();
+    fs::create_dir_all(tmp.path().join("openspec")).unwrap();
+    fs::write(tmp.path().join("openspec/changes"), "not a directory").unwrap();
+
+    let active = list_active_changes(tmp.path()).expect_err("changes is a file");
+    assert_ne!(active.kind(), std::io::ErrorKind::NotFound);
+    let archived = list_archived_changes(tmp.path()).expect_err("changes is a file");
+    assert_ne!(archived.kind(), std::io::ErrorKind::NotFound);
+    assert!(parse_all_archived(&WorkspaceFolder::from_path(tmp.path().to_path_buf())).is_err());
+}
+
+#[test]
+fn listings_hold_directories_only() {
+    let (_tmp, ws) = temp_archive_workspace();
+    let changes = ws.uri.join("openspec/changes");
+    fs::create_dir_all(changes.join("active-one")).unwrap();
+    fs::write(changes.join("README.md"), "notes\n").unwrap();
+    fs::write(changes.join("archive/README.md"), "notes\n").unwrap();
+
+    assert_eq!(list_active_changes(&ws.uri).unwrap(), ["active-one"]);
+    assert_eq!(
+        list_archived_changes(&ws.uri).unwrap(),
+        ["2026-06-05-alpha", "2026-06-07-beta", "legacy-gamma"]
+    );
+}
+
+#[test]
+fn parse_all_archived_parses_every_archive_directory_in_name_order() {
+    let (_tmp, ws) = temp_archive_workspace();
+    let archived = parse_all_archived(&ws).unwrap();
+
+    let ids: Vec<&str> = archived.iter().map(|c| c.change_id.as_str()).collect();
+    assert_eq!(ids, ["2026-06-05-alpha", "2026-06-07-beta", "legacy-gamma"]);
+    let beta = &archived[1];
+    assert_eq!(beta.title.as_deref(), Some("Beta change"));
+    assert_eq!((beta.completed_tasks, beta.total_tasks), (1, 2));
+    assert!(beta.artifacts.proposal && beta.artifacts.tasks);
+    assert_eq!(beta.workspace, ws);
+
+    let empty = TempDir::new().unwrap();
+    let none = parse_all_archived(&WorkspaceFolder::from_path(empty.path().to_path_buf()));
+    assert!(none.unwrap().is_empty());
 }

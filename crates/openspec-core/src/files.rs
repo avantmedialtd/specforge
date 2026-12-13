@@ -58,14 +58,11 @@ fn walk(root: &Path, dir: &Path, depth: u32, out: &mut Vec<String>) {
             continue;
         }
         let path = entry.path();
-        // `symlink_metadata` never follows the link, so a symlink (to a file
-        // OR a directory) reports as neither `is_dir()` nor `is_file()` —
+        // An entry's own metadata never follows the link, so a symlink (to a
+        // file OR a directory) reports as neither `is_dir()` nor `is_file()` —
         // checking `is_symlink()` first is what makes "real directory" and
         // "real file" mutually exclusive below.
-        let meta = match std::fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
+        let Ok(meta) = entry.metadata() else { continue };
         if meta.file_type().is_symlink() {
             continue;
         }
@@ -75,9 +72,8 @@ fn walk(root: &Path, dir: &Path, depth: u32, out: &mut Vec<String>) {
             }
             walk(root, &path, depth + 1, out);
         } else if meta.is_file() && has_md_extension(&path) {
-            if let Some(rel) = relative_forward_slash(root, &path) {
-                out.push(rel);
-            }
+            // Always `Some`: the walk only ever descends from `root`.
+            out.extend(relative_forward_slash(root, &path));
         }
     }
 }
@@ -567,5 +563,64 @@ mod tests {
         fs::remove_file(tmp.path().join("wt1").join("docs/guide.md")).unwrap();
         mark_divergent_rows(&mut rows);
         assert!(!rows[0].differs);
+    }
+
+    #[test]
+    fn symlinks_are_never_followed_or_listed() {
+        let tmp = TempDir::new().unwrap();
+        write(tmp.path(), "real/guide.md");
+        std::os::unix::fs::symlink(tmp.path().join("real"), tmp.path().join("linked")).unwrap();
+        std::os::unix::fs::symlink(
+            tmp.path().join("real/guide.md"),
+            tmp.path().join("alias.md"),
+        )
+        .unwrap();
+        assert_eq!(walk_markdown_files(tmp.path()), ["real/guide.md"]);
+    }
+
+    /// A directory at the depth cap is read; one below it is not.
+    #[test]
+    fn the_walk_stops_below_the_depth_cap() {
+        let tmp = TempDir::new().unwrap();
+        let at_cap: String = (1..=MAX_DEPTH).map(|n| format!("d{n}/")).collect();
+        write(tmp.path(), &format!("{at_cap}kept.md"));
+        write(tmp.path(), &format!("{at_cap}below/dropped.md"));
+        assert_eq!(
+            walk_markdown_files(tmp.path()),
+            [format!("{at_cap}kept.md")]
+        );
+    }
+
+    #[test]
+    fn a_missing_root_lists_nothing() {
+        let tmp = TempDir::new().unwrap();
+        assert!(walk_markdown_files(&tmp.path().join("missing")).is_empty());
+    }
+
+    /// A directory has a length and opens, but cannot be read as a file: no
+    /// evidence that the copies differ.
+    #[test]
+    fn copies_that_cannot_be_digested_do_not_differ() {
+        let tmp = TempDir::new().unwrap();
+        let dir = tmp.path().to_path_buf();
+        assert_eq!(content_digest(&dir), None);
+        assert!(!copies_differ(&[dir.clone(), dir]));
+    }
+
+    #[test]
+    fn a_relative_path_is_plain_names_joined_by_slashes() {
+        let root = Path::new("/ws");
+        assert_eq!(
+            relative_forward_slash(root, Path::new("/ws/docs/guide.md")).as_deref(),
+            Some("docs/guide.md")
+        );
+        assert_eq!(
+            relative_forward_slash(root, Path::new("/ws/../etc/x.md")),
+            None
+        );
+        assert_eq!(
+            relative_forward_slash(root, Path::new("/elsewhere/x.md")),
+            None
+        );
     }
 }

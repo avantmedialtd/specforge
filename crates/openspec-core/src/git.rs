@@ -330,6 +330,15 @@ fn git_command(anchor: GitAnchor, args: &[&str]) -> Command {
     cmd
 }
 
+/// What a git query printed, trimmed of the newline that ends it: `None` when
+/// it is not UTF-8 or when git printed nothing, as it does for a value set to
+/// the empty string and for the branch of a detached HEAD.
+fn printed_value(stdout: Vec<u8>) -> Option<String> {
+    let raw = String::from_utf8(stdout).ok()?;
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 /// Detect the git common directory that owns `path`. Returns `None` when
 /// `path` is not inside a git repository or when `git` is missing on PATH.
 pub fn git_common_dir(path: &Path) -> Option<RepoId> {
@@ -339,12 +348,8 @@ pub fn git_common_dir(path: &Path) -> Option<RepoId> {
     if !output.status.success() {
         return None;
     }
-    let raw = String::from_utf8(output.stdout).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let candidate = Path::new(trimmed);
+    let printed = printed_value(output.stdout)?;
+    let candidate = Path::new(&printed);
     let absolute = if candidate.is_absolute() {
         candidate.to_path_buf()
     } else {
@@ -366,11 +371,8 @@ pub fn worktree_toplevel(path: &Path) -> Option<PathBuf> {
     if !output.status.success() {
         return None;
     }
-    let raw = String::from_utf8(output.stdout).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
+    let printed = printed_value(output.stdout)?;
+    let trimmed = printed.as_str();
     // A WSL repository's git answers with a Linux path; translate it to the
     // UNC form every other path for that repository takes, as `worktree_list`
     // does, so the registry never holds two spellings of one folder.
@@ -390,22 +392,15 @@ pub fn worktree_toplevel(path: &Path) -> Option<PathBuf> {
 /// Returns `None` when every step fails (e.g. brand-new bare repo with no
 /// remote, no init config, and a detached HEAD in the main worktree).
 pub fn default_branch(common_dir: &RepoId) -> Option<String> {
+    // Neither read answers with an empty value (`printed_value`), and a ref
+    // name cannot end in the `/` that would leave nothing after `origin/`.
     if let Some(value) = symbolic_ref(common_dir, "refs/remotes/origin/HEAD") {
-        let stripped = value.strip_prefix("origin/").unwrap_or(&value);
-        if !stripped.is_empty() {
-            return Some(stripped.to_string());
-        }
+        return Some(value.strip_prefix("origin/").unwrap_or(&value).to_string());
     }
     if let Some(value) = config_get(common_dir, "init.defaultBranch") {
-        if !value.is_empty() {
-            return Some(value);
-        }
-    }
-    let main_worktree = main_worktree_for_common_dir(&common_dir.0);
-    if let Some(value) = current_branch(&main_worktree) {
         return Some(value);
     }
-    None
+    current_branch(&main_worktree_for_common_dir(&common_dir.0))
 }
 
 /// Branch currently checked out in `worktree_path`, or `None` if HEAD is
@@ -417,13 +412,7 @@ pub fn current_branch(worktree_path: &Path) -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let raw = String::from_utf8(output.stdout).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
+    printed_value(output.stdout)
 }
 
 /// Git commit state of a single change's `openspec/changes/<id>/` directory
@@ -681,13 +670,7 @@ fn git_config_value(path: &Path, key: &str) -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let raw = String::from_utf8(output.stdout).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
+    printed_value(output.stdout)
 }
 
 /// Enumerate every worktree of the repository identified by `common_dir`.
@@ -770,13 +753,7 @@ fn symbolic_ref(common_dir: &RepoId, ref_name: &str) -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let raw = String::from_utf8(output.stdout).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
+    printed_value(output.stdout)
 }
 
 fn config_get(common_dir: &RepoId, key: &str) -> Option<String> {
@@ -786,13 +763,7 @@ fn config_get(common_dir: &RepoId, key: &str) -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let raw = String::from_utf8(output.stdout).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
+    printed_value(output.stdout)
 }
 
 /// The main worktree of the repository whose git common directory is
@@ -811,12 +782,13 @@ fn config_get(common_dir: &RepoId, key: &str) -> Option<String> {
 /// directory, which is what made a parked submodule's `RepoView::name` read
 /// `modules`.
 pub fn main_worktree_for_common_dir(common_dir: &Path) -> PathBuf {
-    if common_dir.file_name() == Some(std::ffi::OsStr::new(".git")) {
-        if let Some(parent) = common_dir.parent() {
-            return parent.to_path_buf();
+    // A path with a file name always has a parent.
+    match common_dir.parent() {
+        Some(parent) if common_dir.file_name() == Some(std::ffi::OsStr::new(".git")) => {
+            parent.to_path_buf()
         }
+        _ => common_dir.to_path_buf(),
     }
-    common_dir.to_path_buf()
 }
 
 /// Every configured remote with its fetch URL, from one
@@ -1027,9 +999,7 @@ pub fn commit_log(common_dir: &RepoId, limit: usize) -> Vec<RawCommit> {
     let remotes = remotes(common_dir);
     let mut commits = Vec::new();
     for record in raw.split('\0') {
-        if record.is_empty() {
-            continue;
-        }
+        // An empty record, as a log of no commits is, has no id either.
         let mut fields = record.split('\x1f');
         let id = fields.next().unwrap_or("").to_string();
         if id.is_empty() {
@@ -1105,9 +1075,7 @@ pub fn commit_log_authored_checked(
     let remotes = remotes(common_dir);
     let mut commits = Vec::new();
     for record in raw.split('\0') {
-        if record.is_empty() {
-            continue;
-        }
+        // An empty record, as a log of no commits is, has no id either.
         let mut fields = record.split('\x1f');
         let id = fields.next().unwrap_or("").to_string();
         if id.is_empty() {
@@ -1843,8 +1811,8 @@ pub fn change_lifecycle_checked(
     // unambiguous against the following `A\t<path>` name-status rows. The
     // header also carries the commit author (`%an`/`%ae`), unit-separated, so
     // each add-event can be attributed.
-    const RS: char = '\u{1e}';
-    const US: char = '\u{1f}';
+    const RS: char = LIFECYCLE_RS;
+    const US: char = LIFECYCLE_US;
     let pretty = format!("--pretty=format:{RS}%at{US}%an{US}%ae");
     let output = git_command(
         GitAnchor::GitDir(&common_dir.0),
@@ -1867,7 +1835,21 @@ pub fn change_lifecycle_checked(
         }
         _ => return Err(LifecycleError::CommandFailed),
     };
+    Ok(parse_lifecycle(&raw))
+}
 
+/// The record separator ahead of each commit header in the lifecycle walk.
+const LIFECYCLE_RS: char = '\u{1e}';
+/// The unit separator between a lifecycle header's fields.
+const LIFECYCLE_US: char = '\u{1f}';
+
+/// The lifecycle walk's output as one row per change: each header line
+/// (`RS<at>US<name>US<email>`) dates and attributes the `A\t<path>` rows after
+/// it. A header whose timestamp does not parse drops its commit's rows, and a
+/// row ahead of any header is ignored.
+fn parse_lifecycle(raw: &str) -> Vec<ChangeLifecycle> {
+    const RS: char = LIFECYCLE_RS;
+    const US: char = LIFECYCLE_US;
     use std::collections::{BTreeSet, HashMap};
     let mut created: HashMap<String, (i64, crate::identity::Author)> = HashMap::new();
     let mut archived: HashMap<String, (i64, crate::identity::Author)> = HashMap::new();
@@ -1914,7 +1896,7 @@ pub fn change_lifecycle_checked(
     let mut names: BTreeSet<String> = BTreeSet::new();
     names.extend(created.keys().cloned());
     names.extend(archived.keys().cloned());
-    Ok(names
+    names
         .into_iter()
         .map(|name| {
             // Every archive directory whose bare id is this change's — usually
@@ -1934,7 +1916,7 @@ pub fn change_lifecycle_checked(
                 change_name: name,
             }
         })
-        .collect())
+        .collect()
 }
 
 /// Empty-on-error wrapper over [`change_lifecycle_checked`] — the stable
@@ -1994,7 +1976,6 @@ pub fn commit_activity_with_authors(
     common_dir: &RepoId,
     since: &str,
 ) -> Vec<(String, crate::identity::Author)> {
-    const US: char = '\u{1f}';
     let output = git_command(
         GitAnchor::GitDir(&common_dir.0),
         &[
@@ -2010,19 +1991,24 @@ pub fn commit_activity_with_authors(
         Ok(o) if o.status.success() => String::from_utf8(o.stdout)
             .unwrap_or_default()
             .lines()
-            .filter_map(|line| {
-                let mut parts = line.split(US);
-                let date = parts.next().unwrap_or("").trim().to_string();
-                if date.is_empty() {
-                    return None;
-                }
-                let name = parts.next().map(str::to_string).filter(|s| !s.is_empty());
-                let email = parts.next().map(str::to_string).filter(|s| !s.is_empty());
-                Some((date, crate::identity::Author { name, email }))
-            })
+            .filter_map(parse_commit_activity_line)
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// One line of the commit-activity walk, `<date>US<name>US<email>`: `None`
+/// for a line with no date, and an empty name or email reads as absent.
+fn parse_commit_activity_line(line: &str) -> Option<(String, crate::identity::Author)> {
+    const US: char = '\u{1f}';
+    let mut parts = line.split(US);
+    let date = parts.next().unwrap_or("").trim().to_string();
+    if date.is_empty() {
+        return None;
+    }
+    let name = parts.next().map(str::to_string).filter(|s| !s.is_empty());
+    let email = parts.next().map(str::to_string).filter(|s| !s.is_empty());
+    Some((date, crate::identity::Author { name, email }))
 }
 
 /// A task-history author: the commit's `%an`/`%ae`, `None` when both are empty.
@@ -2111,14 +2097,25 @@ pub fn task_completion_history(
         );
         return Vec::new();
     }
-    let walk = parse_task_history(&log.stdout);
+    task_history_of(&log.stdout, |ids| cat_file(common_dir, "--batch", ids))
+}
+
+/// The history a walk's output holds, its blobs read by `read_blobs`, which
+/// is handed the distinct ids and answers as `cat-file --batch` does. A
+/// failed read is an empty history. Apart from the walk so a test can fail
+/// the blob read of a walk that succeeded.
+fn task_history_of(
+    walk: &[u8],
+    read_blobs: impl FnOnce(&[&str]) -> Result<Vec<u8>, CommitReadError>,
+) -> Vec<(i64, String, u32, HistoryAuthor)> {
+    let walk = parse_task_history(walk);
 
     // Each distinct blob is read, and counted, once.
     let ids = distinct_blob_ids(&walk);
     let counts: std::collections::HashMap<&str, usize> = if ids.is_empty() {
         std::collections::HashMap::new()
     } else {
-        let Ok(replies) = cat_file(common_dir, "--batch", &ids) else {
+        let Ok(replies) = read_blobs(&ids) else {
             return Vec::new();
         };
         ids.iter()
@@ -5478,5 +5475,451 @@ index 0000000..2222222
         );
         let origin = remotes.iter().find(|r| r.name == "origin").unwrap();
         assert_eq!(origin.url, "git@github.com:acme/api.git");
+    }
+
+    // ---------------------------------------------------------------
+    // The arms a healthy repository never takes: unreadable output, a git
+    // that cannot be started, values set to nothing.
+    // ---------------------------------------------------------------
+
+    /// A git directory no process can be started against: an argument holding
+    /// a NUL byte is refused before `git` is spawned.
+    fn unspawnable() -> RepoId {
+        RepoId(PathBuf::from("no\0where"))
+    }
+
+    /// Breaks a repository's own configuration, so every git command in it
+    /// exits non-zero whatever the system and user configuration say.
+    fn break_config(root: &Path) {
+        fs::write(root.join(".git/config"), "[broken\n").unwrap();
+    }
+
+    #[test]
+    fn printed_value_is_trimmed_and_none_when_blank_or_not_utf8() {
+        assert_eq!(printed_value(b"main\n".to_vec()).as_deref(), Some("main"));
+        assert_eq!(printed_value(b"  a b \n".to_vec()).as_deref(), Some("a b"));
+        assert_eq!(printed_value(Vec::new()), None);
+        assert_eq!(printed_value(b" \n".to_vec()), None);
+        assert_eq!(printed_value(vec![b'm', 0xff, b'\n']), None);
+    }
+
+    #[test]
+    fn default_branch_prefers_the_remote_head_stripped_of_its_remote() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        git(&["config", "init.defaultBranch", "configured"], &root);
+        git(
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/trunk",
+            ],
+            &root,
+        );
+        let common = git_common_dir(&root).unwrap();
+        assert_eq!(default_branch(&common).as_deref(), Some("trunk"));
+        assert_eq!(
+            symbolic_ref(&common, "refs/remotes/origin/HEAD").as_deref(),
+            Some("origin/trunk")
+        );
+        // HEAD is symbolic too, and has no `origin/` to strip.
+        assert_eq!(symbolic_ref(&common, "HEAD").as_deref(), Some("main"));
+    }
+
+    /// The system configuration may name a default branch (Apple's git does),
+    /// so the fallback past it is only reached deterministically by setting
+    /// the repository's own value to nothing.
+    #[test]
+    fn default_branch_reads_the_checked_out_branch_when_the_configured_one_is_empty() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        git(&["config", "init.defaultBranch", ""], &root);
+        let common = git_common_dir(&root).unwrap();
+        assert_eq!(config_get(&common, "init.defaultBranch"), None);
+        assert_eq!(default_branch(&common).as_deref(), Some("main"));
+
+        // A detached HEAD names no branch, so nothing is left to answer with.
+        git(&["checkout", "--detach"], &root);
+        assert_eq!(current_branch(&root), None);
+        assert_eq!(default_branch(&common), None);
+    }
+
+    #[test]
+    fn current_branch_is_none_where_git_fails_or_cannot_start() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(&tmp.path().join("repo"));
+        assert_eq!(current_branch(&root).as_deref(), Some("main"));
+        break_config(&root);
+        assert_eq!(current_branch(&root), None);
+        assert_eq!(current_branch(&tmp.path().join("missing")), None);
+    }
+
+    #[test]
+    fn default_branch_is_none_when_the_repository_cannot_be_read() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        let common = git_common_dir(&root).unwrap();
+        break_config(&root);
+        assert_eq!(config_get(&common, "init.defaultBranch"), None);
+        assert_eq!(symbolic_ref(&common, "HEAD"), None);
+        assert_eq!(default_branch(&common), None);
+    }
+
+    #[test]
+    fn git_identity_is_none_when_both_values_are_empty_or_unreadable() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        git(&["config", "user.name", ""], &root);
+        assert_eq!(
+            git_identity(&root),
+            Some(crate::identity::Author {
+                name: None,
+                email: Some("test@example.com".to_string()),
+            })
+        );
+        git(&["config", "user.email", ""], &root);
+        assert_eq!(git_identity(&root), None);
+
+        break_config(&root);
+        assert_eq!(git_config_value(&root, "user.name"), None);
+        assert_eq!(git_identity(&root), None);
+    }
+
+    #[test]
+    fn main_worktree_is_the_parent_of_a_dot_git_directory_only() {
+        let of = |path: &str| main_worktree_for_common_dir(Path::new(path));
+        assert_eq!(of("/repo/.git"), PathBuf::from("/repo"));
+        assert_eq!(of(".git"), PathBuf::from(""));
+        assert_eq!(
+            of("/repo/.git/modules/sub"),
+            PathBuf::from("/repo/.git/modules/sub")
+        );
+        assert_eq!(of("/repo/bare.git"), PathBuf::from("/repo/bare.git"));
+        assert_eq!(of("/"), PathBuf::from("/"));
+    }
+
+    #[test]
+    fn markdown_files_is_none_outside_a_repository() {
+        let tmp = TempDir::new().unwrap();
+        assert_eq!(markdown_files(tmp.path()), None);
+    }
+
+    #[test]
+    fn v2_parse_rename_entry_marks_only_its_new_path() {
+        let (_branch, st) = parse_status_porcelain_v2(
+            "# branch.head main\n\
+             2 R. N... 100644 100644 100644 aaaa bbbb R100 \
+             openspec/changes/foo/b.md\topenspec/changes/bar/a.md\n",
+            &ids(&["foo", "bar"]),
+        );
+        assert!(st.dirty);
+        assert_eq!(st.spec_state("foo"), SpecCommitState::Modified);
+        assert_eq!(st.spec_state("bar"), SpecCommitState::Committed);
+    }
+
+    #[test]
+    fn worktree_porcelain_branch_with_no_name_reads_as_no_branch() {
+        let infos = parse_worktree_porcelain("worktree /tmp/x\nbranch refs/heads/\n", None);
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].branch, None);
+    }
+
+    /// A branch name need not be UTF-8. It is written straight into `HEAD`
+    /// here, since a filesystem may refuse such a name for a loose ref.
+    #[test]
+    fn worktree_list_is_empty_when_git_prints_a_branch_that_is_not_utf8() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        let common = git_common_dir(&root).unwrap();
+        assert_eq!(worktree_list(&common).len(), 1);
+        fs::write(root.join(".git/HEAD"), b"ref: refs/heads/caf\xe9\n").unwrap();
+        assert!(worktree_list(&common).is_empty());
+    }
+
+    #[test]
+    fn remotes_are_empty_where_git_fails() {
+        let tmp = TempDir::new().unwrap();
+        let bogus = RepoId(tmp.path().join("nope/.git"));
+        assert!(remote_urls(&bogus).is_empty());
+        assert!(remotes(&bogus).is_empty());
+
+        let root = init_repo(&tmp.path().join("repo"));
+        git(
+            &["remote", "add", "origin", "git@example.com:a/b.git"],
+            &root,
+        );
+        let common = git_common_dir(&root).unwrap();
+        assert_eq!(
+            remotes(&common),
+            std::collections::HashSet::from(["origin".to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_remote_v_skips_a_line_with_no_url() {
+        assert!(parse_remote_v("origin (fetch)\n").is_empty());
+    }
+
+    #[test]
+    fn decorations_classify_a_bare_head_remote_and_slashed_local_branches() {
+        let remotes = std::collections::HashSet::from(["origin".to_string()]);
+        let named = |name: &str, kind: RefKind| CommitRef {
+            name: name.to_string(),
+            kind,
+        };
+        assert_eq!(
+            parse_decorations(
+                "HEAD, grafted, tag: v1, replaced, origin/main, feature/foo, main",
+                &remotes
+            ),
+            [
+                named("HEAD", RefKind::Head),
+                named("v1", RefKind::Tag),
+                named("origin/main", RefKind::RemoteBranch),
+                named("feature/foo", RefKind::LocalBranch),
+                named("main", RefKind::LocalBranch),
+            ]
+        );
+    }
+
+    #[test]
+    fn commit_logs_of_a_repository_with_no_commits_are_empty() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_unborn_repo(tmp.path());
+        let common = git_common_dir(&root).unwrap();
+        assert!(commit_log(&common, 10).is_empty());
+        assert_eq!(commit_log_authored_checked(&common, 10), Ok(Vec::new()));
+    }
+
+    /// A subject in another encoding, with no encoding header to convert it
+    /// by, reaches the log as it was written.
+    #[test]
+    fn a_subject_that_is_not_utf8_empties_the_graph_log_but_not_the_authored_one() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        // Written as an object, since `git commit` may re-encode a message.
+        let tree = rev_parse(&root, "HEAD^{tree}");
+        let who = "Test <test@example.com> 1700000000 +0000";
+        let mut object = format!("tree {tree}\nauthor {who}\ncommitter {who}\n\n").into_bytes();
+        object.extend_from_slice(b"caf\xe9\n");
+        let source = tmp.path().join("commit-object");
+        fs::write(&source, object).unwrap();
+        let written = Command::new("git")
+            .args(["hash-object", "-t", "commit", "-w"])
+            .arg(&source)
+            .current_dir(&root)
+            .output()
+            .expect("git hash-object");
+        assert!(written.status.success());
+        let id = String::from_utf8(written.stdout).unwrap();
+        git(&["branch", "latin1", id.trim()], &root);
+        let common = git_common_dir(&root).unwrap();
+        assert!(commit_log(&common, 10).is_empty());
+        let authored = commit_log_authored_checked(&common, 10).unwrap();
+        let subjects: Vec<&str> = authored.iter().map(|c| c.subject.as_str()).collect();
+        assert_eq!(subjects.len(), 2);
+        assert!(subjects.contains(&"caf\u{fffd}"), "{subjects:?}");
+    }
+
+    #[test]
+    fn reads_fail_when_git_cannot_be_started() {
+        let nowhere = unspawnable();
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(
+            commit_log_authored_checked(&nowhere, 10),
+            Err(LifecycleError::CommandFailed)
+        );
+        assert_eq!(
+            commit_base(&nowhere, sha),
+            Err(CommitReadError::CommandFailed)
+        );
+        let base = CommitBase {
+            revisions: vec![sha.to_string()],
+        };
+        assert_eq!(
+            commit_file_list(&nowhere, &base),
+            Err(CommitReadError::CommandFailed)
+        );
+        assert_eq!(
+            cat_file(&nowhere, "--batch", &[]),
+            Err(CommitReadError::CommandFailed)
+        );
+        let stream = read_stream(&nowhere, &["log"], |_| Consumed {
+            value: (),
+            stopped: false,
+        });
+        assert_eq!(stream.err(), Some(CommitReadError::CommandFailed));
+        assert!(task_completion_history(&nowhere, "30 days ago").is_empty());
+    }
+
+    #[test]
+    fn cat_file_fails_when_git_exits_non_zero() {
+        let tmp = TempDir::new().unwrap();
+        let bogus = RepoId(tmp.path().join("nope/.git"));
+        // No ids, so the write cannot fail first: the exit status decides.
+        assert_eq!(
+            cat_file(&bogus, "--batch", &[]),
+            Err(CommitReadError::CommandFailed)
+        );
+    }
+
+    #[test]
+    fn file_blobs_fail_when_the_id_read_cannot_start_or_exits_non_zero() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        commit_file(&root, "a.md", "a\n", "a");
+        let common = git_common_dir(&root).unwrap();
+        let sha = rev_parse(&root, "HEAD");
+        // The commit itself reads, so each failure is the id read's own: a
+        // path git cannot be handed, then one it refuses as outside the
+        // repository.
+        assert_eq!(
+            commit_file_blobs(&common, &sha, "a\0.md", None).err(),
+            Some(CommitReadError::CommandFailed)
+        );
+        assert_eq!(
+            commit_file_blobs(&common, &sha, "../outside.md", None).err(),
+            Some(CommitReadError::CommandFailed)
+        );
+        assert!(commit_file_blobs(&common, &sha, "a.md", None).is_ok());
+    }
+
+    #[test]
+    fn a_raw_record_without_its_five_fields_is_refused() {
+        let mut none = std::iter::empty();
+        assert_eq!(parse_raw_record(b":100644 100644 aaaa M", &mut none), None);
+        assert_eq!(
+            parse_raw_record(b":100644 100644 aaaa bbbb M extra", &mut none),
+            None
+        );
+    }
+
+    #[test]
+    fn an_eager_file_whose_text_holds_no_diff_keeps_its_content() {
+        let reading = Reading {
+            index: 0,
+            sections_left: 0,
+            text: Some(b"not a diff\n".to_vec()),
+        };
+        let mut contents = [DiffContent::Withheld];
+        reading.finish(&mut ByteBudget::default(), &mut contents);
+        assert_eq!(contents, [DiffContent::Withheld]);
+    }
+
+    #[test]
+    fn lifecycle_rows_need_a_header_whose_timestamp_parses() {
+        let raw = "A\topenspec/changes/orphan/proposal.md\n\
+                   \u{1e}not-a-time\u{1f}Ann\u{1f}ann@x\n\
+                   A\topenspec/changes/undated/proposal.md\n\
+                   \u{1e}100\u{1f}Bob\u{1f}\n\
+                   no tab here\n\
+                   A\topenspec/changes\n\
+                   A\topenspec/changes/dated/proposal.md\n";
+        let rows = parse_lifecycle(raw);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].change_name, "dated");
+        assert_eq!(rows[0].created_at, Some(100));
+        assert_eq!(
+            rows[0].created_by,
+            Some(crate::identity::Author {
+                name: Some("Bob".to_string()),
+                email: None,
+            })
+        );
+        assert_eq!(rows[0].archived_at, None);
+    }
+
+    #[test]
+    fn nothing_under_the_archive_directory_names_an_active_change() {
+        assert_eq!(active_change_name("openspec/changes/archive/x"), None);
+        assert_eq!(
+            active_change_name("openspec/changes/archive/x/tasks.md"),
+            None
+        );
+        assert_eq!(active_change_name("openspec/changes"), None);
+        assert_eq!(
+            active_change_name("openspec/changes/foo/tasks.md").as_deref(),
+            Some("foo")
+        );
+    }
+
+    #[test]
+    fn a_commit_activity_line_needs_a_date() {
+        assert_eq!(parse_commit_activity_line(""), None);
+        assert_eq!(parse_commit_activity_line(" \u{1f}Ann\u{1f}ann@x"), None);
+        assert_eq!(
+            parse_commit_activity_line("2025-03-01T10:00:00+00:00\u{1f}\u{1f}ann@x"),
+            Some((
+                "2025-03-01T10:00:00+00:00".to_string(),
+                crate::identity::Author {
+                    name: None,
+                    email: Some("ann@x".to_string()),
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn a_task_history_record_with_no_object_id_is_skipped() {
+        let raw = "\u{1e}aaaa\u{1f}100\u{1f}Ann\u{1f}ann@x\0\n:M\0openspec/changes/foo/tasks.md\0";
+        let walk = parse_task_history(raw.as_bytes());
+        assert_eq!(walk.len(), 1);
+        assert_eq!(walk[0].timestamp, 100);
+        assert_eq!(walk[0].touches, []);
+    }
+
+    #[test]
+    fn batch_replies_stop_at_a_header_that_is_not_utf8_or_a_body_cut_short() {
+        let id = "aaaa";
+        // An id with no reply read for it reads as a missing object.
+        assert_eq!(parse_batch_replies(b"aaaa blob \xff\nxx\n", &[id]), [None]);
+        assert_eq!(parse_batch_replies(b"aaaa blob 5\nxx\n", &[id]), [None]);
+        assert_eq!(
+            parse_batch_replies(b"aaaa blob 2\nxx\n", &[id]),
+            [Some(&b"xx"[..])]
+        );
+    }
+
+    /// A walk that names a blob, over a blob read that fails or answers.
+    #[test]
+    fn task_history_is_empty_when_the_blob_read_fails() {
+        let id = "a".repeat(40);
+        let walk = format!(
+            "{TASK_HISTORY_RS}{}{TASK_HISTORY_US}1700000000{TASK_HISTORY_US}Ann{TASK_HISTORY_US}ann@example.com\0\n:000000 100644 {} {id} A\0openspec/changes/foo/tasks.md\0",
+            "c".repeat(40),
+            "0".repeat(40),
+        );
+
+        let read = task_history_of(walk.as_bytes(), |ids| {
+            assert_eq!(ids, [id.as_str()]);
+            Ok(format!("{id} blob 8\n- [x] a\n\n").into_bytes())
+        });
+        assert_eq!(read.len(), 1, "{read:?}");
+        assert_eq!(
+            (read[0].0, read[0].1.as_str(), read[0].2),
+            (1_700_000_000, "foo", 1)
+        );
+
+        let failed = task_history_of(walk.as_bytes(), |_| Err(CommitReadError::CommandFailed));
+        assert!(failed.is_empty());
+    }
+
+    /// A reader that panics while it holds the log poisons its lock; every
+    /// access recovers the log rather than passing the panic on.
+    #[test]
+    fn the_invocation_log_survives_a_panic_that_poisoned_it() {
+        invocation_log::enable();
+        let poisoned = std::panic::catch_unwind(|| invocation_log::recorded_since(usize::MAX));
+        assert!(poisoned.is_err());
+
+        let tmp = TempDir::new().unwrap();
+        let mark = invocation_log::mark();
+        assert_eq!(git_common_dir(tmp.path()), None);
+        let recorded = invocation_log::recorded_since(mark)
+            .into_iter()
+            .filter(|i| i.anchor == tmp.path())
+            .map(|i| i.args)
+            .collect::<Vec<_>>();
+        assert_eq!(recorded, [["rev-parse", "--git-common-dir"]]);
     }
 }

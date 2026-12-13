@@ -1261,4 +1261,52 @@ mod tests {
             assert_eq!(ships[0].archive_dir, "2026-06-08-foo");
         }
     }
+
+    #[test]
+    fn ships_archived_at_the_same_instant_order_by_directory_newest_name_first() {
+        let views = vec![repo_view(
+            "alpha",
+            vec![],
+            vec![arch("2026-06-08-a"), arch("2026-06-08-b")],
+        )];
+        let data = compute_dashboard(
+            &views,
+            "2026-06-08",
+            |_repo| vec![life("2026-06-08-a", 100), life("2026-06-08-b", 100)],
+            |_p, _d| None,
+        );
+        let dirs: Vec<&str> = data
+            .todays_ships
+            .iter()
+            .map(|s| s.archive_dir.as_str())
+            .collect();
+        assert_eq!(dirs, ["2026-06-08-b", "2026-06-08-a"]);
+    }
+
+    #[test]
+    fn progress_counts_created_changes_per_day_and_artifacts_only_in_the_total() {
+        let (axis, today) = axis_and_today(3);
+        let achievements = vec![
+            ach(AchievementKind::ChangeCreated, 0, 2),
+            ach(AchievementKind::ArtifactReached, 0, 4),
+            ach(AchievementKind::ChangeCreated, 1, 1),
+        ];
+        let p = compute_progress(&achievements, &[], &axis, &today);
+        let cell = p.heatmap.last().unwrap();
+        assert_eq!(cell.day, today);
+        assert_eq!(cell.created, 2);
+        assert_eq!(cell.count, 6);
+        assert_eq!((cell.tasks, cell.ships, cell.commits), (0, 0, 0));
+        assert_eq!(p.heatmap[p.heatmap.len() - 2].created, 1);
+    }
+
+    #[test]
+    fn a_logical_change_with_no_instance_counts_as_active_with_no_tasks() {
+        let views = vec![repo_view("alpha", vec![logical("ghost", vec![])], vec![])];
+        let s = summary_metrics(&views);
+        assert_eq!(s.active_changes, 1);
+        assert_eq!((s.completed_tasks, s.total_tasks), (0, 0));
+        assert_eq!(s.specs_touching, 0);
+        assert_eq!(s.worktree_count, 0);
+    }
 }

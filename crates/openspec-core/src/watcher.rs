@@ -233,7 +233,12 @@ pub mod recompute_gate {
             // handle). Proceed rather than hang.
             let _ = reached.send(());
             let _ = release.recv();
+            // coverage:off — test scaffolding: only a second recompute racing
+            // the first between the load and the store above finds the gate
+            // already taken, and the gate's one consumer
+            // (`tests/recompute_concurrency.rs`) runs one recompute at a time.
         }
+        // coverage:on
     }
 }
 
@@ -547,6 +552,16 @@ impl WatcherManager {
     /// `git_identity_for`: the lock is released across the spawn, and a
     /// result that raced an invalidation is returned but not cached.
     pub fn remotes(&self, repo_id: &RepoId) -> Vec<crate::git::Remote> {
+        self.remotes_read_by(repo_id, crate::git::remote_urls)
+    }
+
+    /// [`Self::remotes`] over the read that fills the memo, so a test can
+    /// land an invalidation while that read is outstanding.
+    fn remotes_read_by(
+        &self,
+        repo_id: &RepoId,
+        read: impl FnOnce(&RepoId) -> Vec<crate::git::Remote>,
+    ) -> Vec<crate::git::Remote> {
         let generation_before = self.inner.remotes_generation.load(Ordering::SeqCst);
         {
             let cache = self
@@ -558,7 +573,7 @@ impl WatcherManager {
                 return cached.clone();
             }
         }
-        let remotes = crate::git::remote_urls(repo_id);
+        let remotes = read(repo_id);
         {
             let mut cache = self
                 .inner
@@ -920,7 +935,7 @@ impl WatcherManager {
             (openspec_dir, RecursiveMode::Recursive)
         };
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<DebounceEventResult>();
+        let (tx, rx) = mpsc::unbounded_channel::<DebounceEventResult>();
         let debouncer = {
             #[cfg(target_os = "windows")]
             {
@@ -958,47 +973,14 @@ impl WatcherManager {
         let weak = Arc::downgrade(&self.inner);
         let workspace_for_task = workspace.clone();
         let (installed_tx, installed_rx) = tokio::sync::oneshot::channel::<()>();
-        let task = tokio::spawn(async move {
-            // Nothing runs until this entry is installed. A re-arm that finds
-            // its workspace removed drops the sender instead, and the task
-            // ends here.
-            if installed_rx.await.is_err() {
-                return;
-            }
-            if replay {
-                let Some(inner) = weak.upgrade() else {
-                    return;
-                };
-                let appeared = openspec_changes_appeared(&workspace_for_task.uri);
-                inner
-                    .handle_events(&workspace_for_task, vec![appeared])
-                    .await;
-            }
-            while let Some(result) = rx.recv().await {
-                let events = match result {
-                    Ok(events) => events,
-                    Err(_errors) => continue,
-                };
-                let Some(inner) = weak.upgrade() else {
-                    return;
-                };
-                if !awaiting_openspec {
-                    inner.handle_events(&workspace_for_task, events).await;
-                } else if workspace_for_task.uri.join("openspec").is_dir() {
-                    // Re-arm in place. Installing the new entry aborts this
-                    // task at its next await; a re-arm that fails leaves it
-                    // running, so the next batch tries again.
-                    let manager = WatcherManager { inner };
-                    match manager.arm(workspace_for_task.clone(), Arm::IfStillTracked, false) {
-                        Ok(()) => return,
-                        Err(e) => eprintln!(
-                            "failed to re-arm watcher for {}: {e}; retrying on the next change",
-                            workspace_for_task.uri.display()
-                        ),
-                    }
-                }
-            }
-        });
+        let task = tokio::spawn(run_events(
+            weak,
+            workspace_for_task,
+            installed_rx,
+            rx,
+            replay,
+            awaiting_openspec,
+        ));
 
         let entry = WatcherEntry {
             _debouncer: debouncer,
@@ -1037,6 +1019,67 @@ impl WatcherManager {
             .unwrap()
             .remove(workspace)
             .is_some()
+    }
+}
+
+/// The event task of one armed workspace: an optional replay, then one
+/// [`Inner::handle_events`] per debounced batch read from `batches`, until
+/// the channel closes or the manager behind `weak` is gone. A workspace still
+/// `awaiting_openspec` handles nothing; each batch only checks whether
+/// `openspec/` has appeared, and re-arms in place when it has.
+///
+/// A function over its channels rather than a block inside
+/// [`WatcherManager::arm`], so a test can hand it batches and await its end
+/// without a real filesystem watcher's timing.
+async fn run_events(
+    weak: std::sync::Weak<Inner>,
+    workspace: WorkspaceFolder,
+    installed: tokio::sync::oneshot::Receiver<()>,
+    mut batches: mpsc::UnboundedReceiver<DebounceEventResult>,
+    replay: bool,
+    awaiting_openspec: bool,
+) {
+    // Nothing runs until this entry is installed. A re-arm that finds
+    // its workspace removed drops the sender instead, and the task
+    // ends here.
+    if installed.await.is_err() {
+        return;
+    }
+    if replay {
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let appeared = openspec_changes_appeared(&workspace.uri);
+        inner.handle_events(&workspace, vec![appeared]).await;
+    }
+    while let Some(result) = batches.recv().await {
+        let events = match result {
+            Ok(events) => events,
+            Err(_errors) => continue,
+        };
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        if !awaiting_openspec {
+            inner.handle_events(&workspace, events).await;
+        } else if workspace.uri.join("openspec").is_dir() {
+            // Re-arm in place. Installing the new entry aborts this
+            // task at its next await; a re-arm that fails leaves it
+            // running, so the next batch tries again.
+            let manager = WatcherManager { inner };
+            match manager.arm(workspace.clone(), Arm::IfStillTracked, false) {
+                Ok(()) => return,
+                // coverage:off — the operating system refusing a watch on an
+                // `openspec/` folder that exists (on Linux, an exhausted
+                // inotify limit), which no test can provoke. The batch that
+                // follows a failed re-arm takes this same path again.
+                Err(e) => eprintln!(
+                    "failed to re-arm watcher for {}: {e}; retrying on the next change",
+                    workspace.uri.display()
+                ),
+                // coverage:on
+            }
+        }
     }
 }
 
@@ -1551,7 +1594,16 @@ impl Inner {
         repo_id: Option<&RepoId>,
         workspace_uri: &Path,
     ) -> Option<crate::identity::Author> {
-        let repo_id = repo_id?;
+        self.git_identity_read_by(repo_id?, || crate::git::git_identity(workspace_uri))
+    }
+
+    /// [`Self::git_identity_for`] over the read that fills the memo, so a
+    /// test can land an invalidation while that read is outstanding.
+    fn git_identity_read_by(
+        &self,
+        repo_id: &RepoId,
+        read: impl FnOnce() -> Option<crate::identity::Author>,
+    ) -> Option<crate::identity::Author> {
         let generation_before = self.identity_generation.load(Ordering::SeqCst);
         {
             let cache = self
@@ -1562,7 +1614,7 @@ impl Inner {
                 return cached.clone();
             }
         }
-        let identity = crate::git::git_identity(workspace_uri);
+        let identity = read();
         {
             let mut cache = self
                 .identity_cache
@@ -2246,5 +2298,478 @@ mod tests {
             .unwrap();
         manager.inner.refresh_flat_view_for(&notes);
         assert_eq!(manager.workspace_views().len(), 1);
+    }
+
+    // ---------------------------------------------------------------------
+    // The manager with nothing to work on, and with locks a panic poisoned.
+    // ---------------------------------------------------------------------
+
+    fn events_so_far(rx: &mut broadcast::Receiver<CacheEvent>) -> Vec<CacheEvent> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    /// Poisons `lock`, as a panic on a thread holding it does.
+    fn poison<T: Send>(lock: &Mutex<T>) {
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = lock.lock().unwrap();
+                    panic!("poisoning a lock for the test");
+                })
+                .join()
+        });
+        assert!(panicked.is_err() && lock.is_poisoned());
+    }
+
+    fn updated(workspace: &Path) -> CacheEvent {
+        CacheEvent::Updated {
+            workspace: workspace.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn a_default_manager_tracks_nothing_and_every_refresh_is_empty() {
+        let manager = WatcherManager::default();
+        let mut rx = manager.subscribe();
+        let nowhere = RepoId(PathBuf::from("/nowhere/.git"));
+        assert_eq!(manager.inner.debounce, DEFAULT_DEBOUNCE);
+        assert_eq!(manager.watched_count(), 0);
+        assert!(manager.snapshot().is_empty());
+
+        // No registry: nothing to monitor and nothing to aggregate.
+        manager.sync_repos();
+        assert_eq!(manager.repo_monitor_count(), 0);
+        assert_eq!(manager.default_branch(&nowhere), None);
+        assert!(manager.refresh_aggregated_view().is_empty());
+        assert!(manager.refresh_aggregated_view_for(&nowhere).is_empty());
+        // No view, so no workspace to carry a status nudge either.
+        manager.refresh_status_and_notify();
+        manager.refresh_status_for(&nowhere);
+        assert!(events_so_far(&mut rx).is_empty());
+
+        manager.set_poll_interval(Duration::from_secs(7));
+        assert_eq!(
+            *manager.inner.poll_interval.read().unwrap(),
+            Duration::from_secs(7)
+        );
+    }
+
+    #[test]
+    fn the_snapshot_holds_each_workspaces_parsed_changes() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = workspace_in(&tmp);
+        write_change(&workspace, "demo");
+        let mut registry = WorkspaceRegistry::new(workspace.uri.join("ws.json"));
+        registry.register(workspace.uri.clone()).unwrap();
+        let manager = manager_over(registry);
+
+        let snapshot = manager.snapshot();
+        assert_eq!(snapshot.len(), 1);
+        let ids: Vec<&str> = snapshot[&workspace.uri]
+            .iter()
+            .map(|c| c.change_id.as_str())
+            .collect();
+        assert_eq!(ids, ["demo"]);
+    }
+
+    /// A status refresh announces what the recompute found, then one
+    /// `Updated` so view consumers refetch: on the repository's main
+    /// worktree, or on the first row when the repository has none.
+    #[test]
+    fn a_status_refresh_emits_its_diff_then_one_update_on_a_carrier() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let a = init_repo(&root.join("a"));
+        write_change(&folder(&a), "foo");
+        let mut registry = WorkspaceRegistry::new(root.join("ws.json"));
+        registry.register(a.clone()).unwrap();
+        let repo_id = registry.repos().into_iter().next().unwrap();
+        let manager = manager_over(registry);
+        let mut rx = manager.subscribe();
+        let added = |events: &[CacheEvent], name: &str| {
+            events.iter().any(|event| {
+                matches!(event, CacheEvent::LogicalChangeAdded { change_name, .. } if change_name == name)
+            })
+        };
+
+        manager.refresh_status_and_notify();
+        let first = events_so_far(&mut rx);
+        assert!(added(&first, "foo"), "{first:?}");
+        assert_eq!(first.last(), Some(&updated(&a)));
+        manager.refresh_status_and_notify();
+        assert_eq!(events_so_far(&mut rx), [updated(&a)]);
+
+        write_change(&folder(&a), "bar");
+        reparse_into_cache(&manager, &a);
+        manager.refresh_status_for(&repo_id);
+        let scoped = events_so_far(&mut rx);
+        assert!(added(&scoped, "bar"), "{scoped:?}");
+        assert_eq!(scoped.last(), Some(&updated(&a)));
+        manager.refresh_status_for(&repo_id);
+        assert_eq!(events_so_far(&mut rx), [updated(&a)]);
+
+        // A repository with no row: the first row carries the nudge.
+        manager.refresh_status_for(&RepoId(root.join("unknown/.git")));
+        assert_eq!(events_so_far(&mut rx), [updated(&a)]);
+    }
+
+    #[test]
+    fn a_flat_first_row_carries_the_update_for_a_repository_with_no_row() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let notes = root.join("notes");
+        std::fs::create_dir_all(notes.join("openspec/changes")).unwrap();
+        let mut registry = WorkspaceRegistry::new(root.join("ws.json"));
+        registry.register(notes.clone()).unwrap();
+        let manager = manager_over(registry);
+        manager.refresh_aggregated_view();
+        let mut rx = manager.subscribe();
+
+        manager.refresh_status_for(&RepoId(root.join("unknown/.git")));
+        assert_eq!(events_so_far(&mut rx), [updated(&notes)]);
+    }
+
+    /// A scoped refresh of a repository the registry does not hold has no
+    /// row to rebuild, so it is the full recompute and returns its events.
+    #[test]
+    fn a_scoped_refresh_of_an_unregistered_repository_is_the_full_recompute() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let a = init_repo(&root.join("a"));
+        write_change(&folder(&a), "foo");
+        let mut registry = WorkspaceRegistry::new(root.join("ws.json"));
+        registry.register(a.clone()).unwrap();
+        let manager = manager_over(registry);
+        assert!(manager.workspace_views().is_empty());
+
+        let events = manager.refresh_aggregated_view_for(&RepoId(root.join("unknown/.git")));
+
+        assert!(
+            events.iter().any(|event| {
+                matches!(event, CacheEvent::LogicalChangeAdded { change_name, .. } if change_name == "foo")
+            }),
+            "{events:?}"
+        );
+        assert_eq!(repo_row(&manager, &a).active.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_monitored_repository_answers_with_its_default_branch() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let a = init_repo(&root.join("a"));
+        git_in(&a, &["config", "init.defaultBranch", "trunk"]);
+        let mut registry = WorkspaceRegistry::new(root.join("ws.json"));
+        registry.register(a.clone()).unwrap();
+        let repo_id = registry.repos().into_iter().next().unwrap();
+        let manager = manager_over(registry);
+        assert_eq!(manager.default_branch(&repo_id), None, "no monitor yet");
+
+        manager.sync_repos();
+        assert_eq!(manager.repo_monitor_count(), 1);
+        assert_eq!(manager.default_branch(&repo_id).as_deref(), Some("trunk"));
+        assert_eq!(
+            manager.default_branch(&RepoId(root.join("unknown/.git"))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_poisoned_registry_stops_every_refresh_without_a_panic() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let a = init_repo(&root.join("a"));
+        write_change(&folder(&a), "foo");
+        let mut registry = WorkspaceRegistry::new(root.join("ws.json"));
+        registry.register(a.clone()).unwrap();
+        let repo_id = registry.repos().into_iter().next().unwrap();
+        let manager = manager_over(registry);
+        poison(manager.inner.registry.as_ref().unwrap());
+
+        manager.sync_repos();
+        assert_eq!(manager.repo_monitor_count(), 0);
+        assert!(manager.refresh_aggregated_view().is_empty());
+        assert!(manager.refresh_aggregated_view_for(&repo_id).is_empty());
+        assert!(manager.inner.refresh_flat_view_for(&a).is_empty());
+        assert!(manager.workspace_views().is_empty());
+    }
+
+    fn remote(url: &str) -> crate::git::Remote {
+        crate::git::Remote {
+            name: "origin".to_string(),
+            url: url.to_string(),
+        }
+    }
+
+    /// The memo answers until it is invalidated, and a read that an
+    /// invalidation raced is returned but not kept.
+    #[test]
+    fn remotes_are_memoized_until_invalidated_even_through_a_poisoned_lock() {
+        let manager = WatcherManager::new(DEBOUNCE);
+        let repo = RepoId(PathBuf::from("/repo/.git"));
+        poison(&manager.inner.remotes_cache);
+        let unread = |_: &RepoId| -> Vec<crate::git::Remote> { panic!("the memo answers") };
+
+        assert_eq!(
+            manager.remotes_read_by(&repo, |_| vec![remote("one")]),
+            [remote("one")]
+        );
+        assert_eq!(manager.remotes_read_by(&repo, unread), [remote("one")]);
+
+        manager.invalidate_remotes(&repo);
+        let raced = manager.remotes_read_by(&repo, |repo| {
+            manager.invalidate_remotes(repo);
+            vec![remote("raced")]
+        });
+        assert_eq!(raced, [remote("raced")]);
+        assert_eq!(
+            manager.remotes_read_by(&repo, |_| vec![remote("two")]),
+            [remote("two")]
+        );
+        assert_eq!(manager.remotes_read_by(&repo, unread), [remote("two")]);
+
+        // The public read is the same memo, filled by git: none here.
+        let other = RepoId(PathBuf::from("/no/such/repo/.git"));
+        assert!(manager.remotes(&other).is_empty());
+    }
+
+    #[test]
+    fn a_git_identity_is_memoized_until_invalidated_even_through_a_poisoned_lock() {
+        let manager = WatcherManager::new(DEBOUNCE);
+        let inner = &manager.inner;
+        let repo = RepoId(PathBuf::from("/repo/.git"));
+        let who = |name: &str| Some(crate::identity::Author::new(Some(name.to_string()), None));
+        poison(&inner.identity_cache);
+        let unread = || -> Option<crate::identity::Author> { panic!("the memo answers") };
+
+        assert_eq!(inner.git_identity_read_by(&repo, || who("one")), who("one"));
+        assert_eq!(inner.git_identity_read_by(&repo, unread), who("one"));
+
+        manager.invalidate_identity(&repo);
+        let raced = inner.git_identity_read_by(&repo, || {
+            manager.invalidate_identity(&repo);
+            who("raced")
+        });
+        assert_eq!(raced, who("raced"));
+        assert_eq!(inner.git_identity_read_by(&repo, || who("two")), who("two"));
+        assert_eq!(inner.git_identity_read_by(&repo, unread), who("two"));
+
+        // No repository, no identity, and nothing read to find that out.
+        assert_eq!(inner.git_identity_for(None, Path::new("/repo")), None);
+    }
+
+    // ---------------------------------------------------------------------
+    // A workspace's event task (`run_events`), handed its batches directly.
+    // ---------------------------------------------------------------------
+
+    const TASK_TIMEOUT: Duration = Duration::from_secs(30);
+
+    struct Task {
+        installed: tokio::sync::oneshot::Sender<()>,
+        batches: mpsc::UnboundedSender<DebounceEventResult>,
+        run: tokio::task::JoinHandle<()>,
+    }
+
+    fn spawn_task(
+        manager: &WatcherManager,
+        workspace: &WorkspaceFolder,
+        replay: bool,
+        awaiting_openspec: bool,
+    ) -> Task {
+        let (installed, installed_rx) = tokio::sync::oneshot::channel();
+        let (batches, rx) = mpsc::unbounded_channel();
+        let run = tokio::spawn(run_events(
+            Arc::downgrade(&manager.inner),
+            workspace.clone(),
+            installed_rx,
+            rx,
+            replay,
+            awaiting_openspec,
+        ));
+        Task {
+            installed,
+            batches,
+            run,
+        }
+    }
+
+    async fn ended(run: tokio::task::JoinHandle<()>) {
+        tokio::time::timeout(TASK_TIMEOUT, run)
+            .await
+            .expect("the task did not end")
+            .expect("the task panicked");
+    }
+
+    fn change_ids(manager: &WatcherManager, workspace: &WorkspaceFolder) -> Vec<String> {
+        manager
+            .changes_for(&workspace.uri)
+            .into_iter()
+            .map(|c| c.change_id)
+            .collect()
+    }
+
+    /// A manager whose cache holds `workspace` as parsed with no changes.
+    fn manager_with_empty_cache(workspace: &WorkspaceFolder) -> WatcherManager {
+        let manager = WatcherManager::new(DEBOUNCE);
+        manager
+            .inner
+            .cache
+            .write()
+            .unwrap()
+            .insert(workspace.uri.clone(), Vec::new());
+        manager
+    }
+
+    #[tokio::test]
+    async fn a_task_that_is_never_installed_ends_without_handling_anything() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = workspace_in(&tmp);
+        let manager = manager_with_empty_cache(&workspace);
+        write_change(&workspace, "demo");
+        let task = spawn_task(&manager, &workspace, true, false);
+
+        drop(task.installed);
+        ended(task.run).await;
+
+        assert!(change_ids(&manager, &workspace).is_empty());
+        drop(task.batches);
+    }
+
+    #[tokio::test]
+    async fn a_task_skips_an_error_batch_and_handles_the_next() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = workspace_in(&tmp);
+        let manager = manager_with_empty_cache(&workspace);
+        let task = spawn_task(&manager, &workspace, false, false);
+        task.installed.send(()).unwrap();
+
+        write_change(&workspace, "demo");
+        task.batches
+            .send(Err(vec![notify::Error::generic("lost")]))
+            .unwrap();
+        task.batches
+            .send(Ok(vec![openspec_changes_appeared(&workspace.uri)]))
+            .unwrap();
+        // The channel closing is what ends a task whose manager lives on.
+        drop(task.batches);
+        ended(task.run).await;
+
+        assert_eq!(change_ids(&manager, &workspace), ["demo"]);
+    }
+
+    #[tokio::test]
+    async fn a_task_ends_at_its_replay_or_its_next_batch_once_the_manager_is_gone() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = workspace_in(&tmp);
+        write_change(&workspace, "demo");
+
+        let manager = manager_with_empty_cache(&workspace);
+        let replaying = spawn_task(&manager, &workspace, true, false);
+        let listening = spawn_task(&manager, &workspace, false, false);
+        drop(manager);
+
+        replaying.installed.send(()).unwrap();
+        ended(replaying.run).await;
+
+        listening.installed.send(()).unwrap();
+        listening
+            .batches
+            .send(Ok(vec![openspec_changes_appeared(&workspace.uri)]))
+            .unwrap();
+        // Its channel is still open: only the missing manager ends it.
+        ended(listening.run).await;
+        drop((replaying.batches, listening.batches));
+    }
+
+    /// While `openspec/` is absent a batch does nothing; the first batch
+    /// after it appears re-arms the workspace in place and ends the task.
+    #[tokio::test]
+    async fn a_task_awaiting_openspec_re_arms_on_the_first_batch_after_it_appears() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = workspace_in(&tmp);
+        let manager = WatcherManager::new(DEBOUNCE);
+        manager.add_workspace(workspace.clone()).await.unwrap();
+        assert!(manager.is_awaiting_openspec(&workspace.uri));
+        let task = spawn_task(&manager, &workspace, false, true);
+        task.installed.send(()).unwrap();
+        let stray = || {
+            Ok(vec![DebouncedEvent::new(
+                notify::Event::new(notify::EventKind::Any).add_path(workspace.uri.join("x")),
+                std::time::Instant::now(),
+            )])
+        };
+
+        task.batches.send(stray()).unwrap();
+        // Round-trip through the runtime so the batch above is behind us.
+        tokio::task::yield_now().await;
+        std::fs::create_dir_all(workspace.uri.join("openspec/changes")).unwrap();
+        task.batches.send(stray()).unwrap();
+        ended(task.run).await;
+
+        assert!(manager.is_watching(&workspace.uri));
+        assert!(!manager.is_awaiting_openspec(&workspace.uri));
+        drop(task.batches);
+    }
+
+    #[test]
+    fn a_debouncer_for_a_folder_that_is_gone_is_built_watching_nothing() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let built = build_native_debouncer(
+            DEBOUNCE,
+            &tmp.path().join("gone"),
+            RecursiveMode::Recursive,
+            tx,
+        );
+        assert!(built.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_batch_whose_reparse_fails_changes_and_announces_nothing() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = workspace_in(&tmp);
+        write_change(&workspace, "demo");
+        let manager = WatcherManager::new(DEBOUNCE);
+        reparse_into_cache(&manager, &workspace.uri);
+        let mut rx = manager.subscribe();
+
+        // `openspec/changes` becomes a file: the listing fails outright.
+        let changes = workspace.uri.join("openspec/changes");
+        std::fs::remove_dir_all(&changes).unwrap();
+        std::fs::write(&changes, "not a directory").unwrap();
+        batch(&manager, &workspace.uri).await;
+
+        assert!(events_so_far(&mut rx).is_empty());
+        assert_eq!(change_ids(&manager, &workspace), ["demo"]);
+    }
+
+    /// A batch made only of paths the app wrote itself is not a change to
+    /// react to. (Recorded and read back at once, well inside the tracker's
+    /// two-second memory.)
+    #[tokio::test]
+    async fn a_batch_of_recorded_self_writes_is_ignored() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let workspace = workspace_in(&tmp);
+        let manager = manager_with_empty_cache(&workspace);
+        write_change(&workspace, "demo");
+        let written = workspace.uri.join("openspec/changes/demo/proposal.md");
+        let batch_of = |path: &Path| {
+            vec![DebouncedEvent::new(
+                notify::Event::new(notify::EventKind::Any).add_path(path.to_path_buf()),
+                std::time::Instant::now(),
+            )]
+        };
+
+        manager.record_self_write(written.clone());
+        Arc::clone(&manager.inner)
+            .handle_events(&workspace, batch_of(&written))
+            .await;
+        assert!(change_ids(&manager, &workspace).is_empty());
+
+        let other = workspace.uri.join("openspec/changes/demo/tasks.md");
+        Arc::clone(&manager.inner)
+            .handle_events(&workspace, batch_of(&other))
+            .await;
+        assert_eq!(change_ids(&manager, &workspace), ["demo"]);
     }
 }
