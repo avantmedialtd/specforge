@@ -1,0 +1,492 @@
+// Pull requests in the states the world's own is not in: a review under way,
+// a review that cannot proceed, a read that failed, the other provider, and
+// content from the awkward end of what a provider can send.
+//
+//     parameters: { commands: worldCommands(pullRequestCommands({ draft: reviewDraft })) }
+//
+// `pullRequestCommands` returns overrides for `worldCommands`. A draft is
+// live for the life of the story: writing a comment, changing the decision
+// or starting over all work, and are announced as the service announces them.
+
+import { emitServerEvent, type StoryCommands } from "../transport"
+import { EVENT_REVIEW_ACTION_CHANGED } from "../../src/types"
+import type {
+    BlockedReason,
+    DiffFile,
+    DraftItem,
+    DraftItemInput,
+    FileReviewProgress,
+    PullRequestContentImageOutcome,
+    PullRequestDetail,
+    PullRequestDetailOutcome,
+    PullRequestFileOutcome,
+    PullRequestImageOutcome,
+    PullRequestReference,
+    ReviewActionState,
+    ReviewCapabilityName,
+    ReviewDecision,
+    ReviewDraft,
+    ReviewOperationState,
+    ReviewProgress,
+} from "../../src/types"
+import { hunk, syncClient, syncDocs, syncFiles, syncQueue, syncTest } from "./diff"
+import { ICON_HEIGHT, ICON_WIDTH, iconAfter, iconBefore } from "./images"
+import {
+    BASE,
+    bitbucketPullRequests,
+    comment,
+    DAY,
+    HEAD,
+    HOUR,
+    NOW,
+    progressOf,
+    PULL_REQUEST,
+    pullRequestDetail,
+} from "./world"
+
+// ------------------------------------------------------------- drafts ----
+
+/// A review part-way through: a summary, a comment on one line, a comment
+/// across a range that proposes a change, and a reply to a thread.
+export const reviewDraft: ReviewDraft = {
+    id: "draft-1",
+    reference: PULL_REQUEST,
+    revision: 4,
+    basis: { head: HEAD, base: BASE },
+    decision: "requestChanges",
+    summary: "Close. The replay loop can lose mutations if a post fails part-way — see inline.",
+    items: [
+        {
+            kind: "placedInline",
+            id: "d1",
+            body: "Worth a line on what happens past the cap?",
+            path: "src/sync/queue.ts",
+            side: "new",
+            line: 3,
+        },
+        {
+            kind: "placedInline",
+            id: "d2",
+            body: "Peek, post, then remove, so a failed post leaves the rest queued:\n\n```suggestion\n        for (const mutation of this.queue.peek()) {\n            await this.transport.post(mutation)\n            this.queue.remove(mutation)\n        }\n```",
+            path: "src/sync/client.ts",
+            side: "new",
+            line: 49,
+            startLine: 47,
+        },
+        { kind: "placedReply", id: "d3", body: "Agreed — suggestion below.", target: "t1" },
+    ],
+}
+
+/// The same draft after the author pushed: its line comments were written
+/// against commits the pull request has moved past.
+export const staleDraft: ReviewDraft = {
+    ...reviewDraft,
+    items: [
+        {
+            kind: "unplacedInline",
+            id: "d1",
+            body: "Worth a line on what happens past the cap?",
+            path: "src/sync/queue.ts",
+            side: "new",
+            line: 3,
+            basis: { head: "1a2b3c4d".padEnd(40, "e"), base: BASE },
+        },
+        { kind: "unplacedReply", id: "d3", body: "Agreed — suggestion below.", target: "t-gone" },
+    ],
+}
+
+function operation(phase: ReviewOperationState["phase"]): ReviewOperationState {
+    const posted = { step: { kind: "inlineComment", item: "d1" }, outcome: { kind: "confirmed", providerId: "r1" } } as const
+    const uncertain = { step: { kind: "inlineComment", item: "d2" }, outcome: { kind: "uncertain" } } as const
+    const failed = {
+        step: { kind: "reply", item: "d3" },
+        outcome: { kind: "failed", reason: "The thread was resolved and locked." },
+    } as const
+    const submitted = phase === "submitted"
+    return {
+        id: "op-1",
+        phase,
+        ledger: submitted ? [posted] : [posted, uncertain, failed],
+        partial:
+            phase === "paused"
+                ? { succeeded: [posted], unresolved: [uncertain], failed: [failed] }
+                : null,
+        receipt: submitted
+            ? { reviewId: "PRR_1", decision: "requestChanges", remainingPendingReview: null }
+            : null,
+    }
+}
+
+export const runningOperation = operation("running")
+export const pausedOperation = operation("paused")
+export const submittedOperation = operation("submitted")
+
+// ----------------------------------------------------- awkward content ----
+
+const iconFile: DiffFile = {
+    oldPath: "assets/status-waiting.png",
+    newPath: "assets/status-waiting.png",
+    oldMode: "100644",
+    newMode: "100644",
+    status: { kind: "modified" },
+    additions: null,
+    deletions: null,
+    content: { kind: "binary" },
+}
+
+const lockFile: DiffFile = { ...iconFile, oldPath: "bun.lock", newPath: "bun.lock", additions: 4210, deletions: 3977, content: { kind: "tooLarge" } }
+
+const generatedFile: DiffFile = {
+    ...iconFile,
+    oldPath: "src/sync/schema.generated.ts",
+    newPath: "src/sync/schema.generated.ts",
+    additions: 640,
+    deletions: 12,
+    content: { kind: "withheld" },
+}
+
+const withImage = `${pullRequestDetail.description}
+## Screenshot
+
+![The status bar with two mutations waiting](https://images.example/atlas/status-bar.png)
+
+<!-- Reviewers: delete this line before merging. -->
+`
+
+/// A pull request with everything a provider can send that a tidy one does
+/// not: an outdated thread, a thread across a range, a minimised and a
+/// deleted comment, an image in the description, and files that arrive
+/// without their text.
+export const awkwardDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    description: withImage,
+    conversation: [
+        ...pullRequestDetail.conversation,
+        {
+            review: "changesRequested",
+            resolved: null,
+            comment: {
+                ...comment("c4", "sam-okoro", "This needs a soak test before it merges.", 3 * HOUR),
+                minimizedReason: "outdated",
+            },
+        },
+        {
+            review: null,
+            resolved: null,
+            comment: { ...comment("c5", "priya-raman", "", 2 * HOUR), deleted: true },
+        },
+        {
+            review: "dismissed",
+            resolved: null,
+            comment: comment("c6", "sam-okoro", "Dismissing my review — the soak ran overnight and was clean.", HOUR),
+        },
+        {
+            review: null,
+            resolved: null,
+            comment: comment("c7", null as unknown as string, "Left by an account that no longer exists.", 30 * 60),
+        },
+    ],
+    checks: [
+        { name: "build", state: "passing", url: null },
+        { name: "test (node 22)", state: "failing", url: "https://ci.example/runs/1" },
+        { name: "test (node 24)", state: "pending", url: null },
+        { name: "lint", state: "neutral", url: null },
+        { name: "soak", state: "cancelled", url: null },
+        { name: "deploy preview", state: "unknown", url: null },
+    ],
+    threads: [
+        ...pullRequestDetail.threads,
+        {
+            id: "t3",
+            path: "src/sync/client.ts",
+            side: "new",
+            line: 20,
+            startSide: "new",
+            startLine: 18,
+            originalLine: 20,
+            originalStartLine: 18,
+            resolved: false,
+            outdated: false,
+            replyable: true,
+            comments: [
+                comment("t3c1", "sam-okoro", "These three lines read as one decision. Extract `sendOrQueue`?", 6 * HOUR),
+            ],
+        },
+        {
+            id: "t4",
+            path: "src/sync/client.ts",
+            side: "old",
+            line: null,
+            startSide: null,
+            startLine: null,
+            originalLine: 44,
+            originalStartLine: null,
+            resolved: false,
+            outdated: true,
+            replyable: false,
+            comments: [
+                comment("t4c1", "priya-raman", "Is this TODO tracked anywhere?", 2 * DAY),
+                comment("t4c2", "robin-vale", "It is this pull request.", 2 * DAY - HOUR),
+            ],
+        },
+    ],
+    files: [...syncFiles, iconFile, generatedFile, lockFile],
+    unlistedFiles: 37,
+    row: { ...pullRequestDetail.row, checks: "failing", unresolvedThreads: 3 },
+}
+
+// ---------------------------------------------------------- bitbucket ----
+
+export const BITBUCKET_PULL_REQUEST: PullRequestReference = {
+    provider: "bitbucket",
+    owner: "northwind",
+    repo: "handbook",
+    number: 41,
+}
+
+const handbookFile: DiffFile = {
+    oldPath: "onboarding/week-one.md",
+    newPath: "onboarding/week-one.md",
+    oldMode: null,
+    newMode: null,
+    status: { kind: "modified" },
+    additions: 6,
+    deletions: 3,
+    content: {
+        kind: "hunks",
+        hunks: [
+            hunk(1, 1, null, [
+                " # Week one",
+                " ",
+                "-Monday: accounts, laptop, lunch.",
+                "-Tuesday to Friday: shadow your team.",
+                "-Ask questions.",
+                "+## Monday",
+                "+",
+                "+Accounts, laptop, lunch with your onboarding buddy.",
+                "+",
+                "+## Tuesday to Friday",
+                "+",
+                "+Shadow your team. Ship one small change by Friday.",
+                " ",
+            ]),
+        ],
+    },
+}
+
+/// BitBucket's shape of the same thing: display names for authors, tasks, no
+/// checks, general comments that can be resolved, and no draft reviews.
+export const bitbucketDetail: PullRequestDetail = {
+    reference: BITBUCKET_PULL_REQUEST,
+    row: bitbucketPullRequests.pullRequests[0]!,
+    headBranch: "onboarding-week",
+    baseBranch: "main",
+    headCommit: HEAD,
+    baseCommit: BASE,
+    author: "Priya Raman",
+    description: "Splits week one into days, and gives it a goal.\n\n* [ ] Check the buddy list is current\n* [ ] Link the laptop checklist",
+    conversation: [
+        {
+            review: null,
+            resolved: false,
+            comment: { ...comment("101", "Sam Okoro", "Can we name the buddy in the calendar invite too?", 7 * HOUR), url: null },
+        },
+        {
+            review: null,
+            resolved: true,
+            comment: { ...comment("102", "Robin Vale", "Typo in the heading — fixed in the last push?", 6 * HOUR), url: null },
+        },
+    ],
+    checks: [],
+    threads: [
+        {
+            id: "201",
+            path: "onboarding/week-one.md",
+            side: "new",
+            line: 8,
+            startSide: null,
+            startLine: null,
+            originalLine: 8,
+            originalStartLine: null,
+            resolved: false,
+            outdated: false,
+            replyable: true,
+            comments: [{ ...comment("201", "Sam Okoro", "\"One small change\" — say what counts.", 5 * HOUR), url: null }],
+        },
+    ],
+    files: [handbookFile],
+    unlistedFiles: 0,
+    readAtUnix: NOW - 120,
+    noLongerListed: false,
+}
+
+// ----------------------------------------------------------- commands ----
+
+export interface PullRequestWorld {
+    /// The pull request shown. The world's own by default.
+    detail?: PullRequestDetail
+    /// What the read answers instead of the detail: a failure, or a deferral.
+    outcome?: PullRequestDetailOutcome
+    /// The review under way, if any.
+    draft?: ReviewDraft
+    /// Why reviewing is off.
+    blockedReason?: BlockedReason
+    /// Capabilities the provider or the credential does not grant, by reason.
+    unavailable?: Partial<Record<ReviewCapabilityName, string>>
+    /// A submission that has started.
+    operation?: ReviewOperationState
+    /// The draft was written against commits the pull request has moved past.
+    staleBasis?: boolean
+    /// Review progress per path, over "unviewed".
+    progress?: Record<string, Partial<FileReviewProgress>>
+    /// The repository's file groups, in order.
+    groups?: string[]
+    /// What reading a description's image answers.
+    contentImage?: PullRequestContentImageOutcome
+}
+
+/// The service's own sentence for a decision the provider does not offer the
+/// viewer (`worded` in `crates/openspec-app/src/review_actions.rs`): what an
+/// author sees against Approve on their own pull request.
+export const DECISION_UNAVAILABLE = "this decision is not offered by the provider's current capability"
+
+const CAPABILITIES: ReviewCapabilityName[] = ["comment", "approve", "requestChanges", "inlineComment", "reply"]
+
+function placed(input: DraftItemInput, id: string): DraftItem {
+    if (input.kind === "carried") { return input.item }
+    if (input.kind === "newReply") {
+        return { kind: "placedReply", id, body: input.body, target: input.target }
+    }
+    return {
+        kind: "placedInline",
+        id,
+        body: input.body,
+        path: input.path,
+        side: input.side,
+        line: input.line,
+        ...(input.startLine == null ? {} : { startLine: input.startLine }),
+    }
+}
+
+/// Overrides for `worldCommands` that put one pull request in a given state.
+export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands {
+    const detail = world.detail ?? pullRequestDetail
+    const reference = detail.reference
+    let draft = world.draft ? { ...world.draft, reference } : null
+    let nextItem = 100
+
+    const announce = () => {
+        if (draft) {
+            emitServerEvent(EVENT_REVIEW_ACTION_CHANGED, { kind: "draft", reference, revision: draft.revision })
+        }
+    }
+    const emptyDraft = (revision: number): ReviewDraft => ({
+        id: "draft-1",
+        reference,
+        revision,
+        basis: { head: detail.headCommit, base: detail.baseCommit },
+        decision: "comment",
+        summary: "",
+        items: [],
+    })
+    const actionState = (): ReviewActionState => ({
+        reference,
+        draft,
+        capabilities: CAPABILITIES.map((name) => ({
+            name,
+            available: world.unavailable?.[name] === undefined,
+            reason: world.unavailable?.[name] ?? null,
+        })),
+        blockedReason: world.blockedReason ?? null,
+        operation: world.operation ?? null,
+        staleBasis: world.staleBasis ?? false,
+    })
+    const progress = (): ReviewProgress => {
+        const files = detail.files.map((file) => ({
+            ...progressOf(file, "unviewed"),
+            ...world.progress?.[file.newPath ?? file.oldPath ?? ""],
+        }))
+        const count = (state: FileReviewProgress["state"]) => files.filter((file) => file.state === state).length
+        return {
+            files,
+            viewed: count("viewed"),
+            changedSinceViewed: count("changedSinceViewed"),
+            skipped: count("skipped"),
+            total: files.length,
+            lastMarkedHead: detail.headCommit,
+            headCommit: detail.headCommit,
+            baseCommit: detail.baseCommit,
+            groups: world.groups ?? [],
+        }
+    }
+    const image = { kind: "image", mime: "image/png", width: ICON_WIDTH, height: ICON_HEIGHT } as const
+
+    return {
+        get_pull_request_detail: (): PullRequestDetailOutcome => world.outcome ?? { kind: "detail", detail },
+        get_pull_request_file: ({ path }): PullRequestFileOutcome => {
+            const file = detail.files.find((candidate) => candidate.newPath === path) ?? detail.files[0]!
+            // A withheld file loads as text; here, the client's.
+            return { kind: "file", file: file.content.kind === "withheld" ? { ...file, content: syncClient.content } : file }
+        },
+        get_pull_request_file_image: (): PullRequestImageOutcome => ({
+            kind: "images",
+            old: { ...image, data: iconBefore },
+            new: { ...image, data: iconAfter },
+        }),
+        get_pull_request_content_image: (): PullRequestContentImageOutcome =>
+            world.contentImage ?? { ...image, data: iconAfter, finalHost: "images.example" },
+        get_review_progress: progress,
+        get_review_action_state: actionState,
+        create_review_draft: () => {
+            draft ??= emptyDraft(1)
+            announce()
+            return draft
+        },
+        edit_review_draft: ({ decision, summary, items }) => {
+            const current = draft ?? emptyDraft(0)
+            draft = {
+                ...current,
+                revision: current.revision + 1,
+                decision: decision as ReviewDecision,
+                summary: (summary as string | null) ?? "",
+                items: (items as DraftItemInput[]).map((input) => placed(input, `d${nextItem++}`)),
+            }
+            announce()
+            return draft
+        },
+        recover_review_draft: () => {
+            const current = draft ?? emptyDraft(0)
+            draft = { ...current, revision: current.revision + 1, basis: { head: detail.headCommit, base: detail.baseCommit } }
+            announce()
+            return draft
+        },
+        start_review_draft_over: () => {
+            draft = emptyDraft((draft?.revision ?? 0) + 1)
+            announce()
+            return draft
+        },
+        prepare_review_submission: () => ({
+            id: "confirm-1",
+            text: `Submit this review to ${reference.owner}/${reference.repo} #${reference.number}?`,
+        }),
+        confirm_review_submission: () => null,
+        cancel_review_submission: () => null,
+        act_on_pull_request: () => null,
+        resume_review_operation: () => null,
+        abandon_review_operation: () => null,
+    }
+}
+
+/// Review progress with every state a file can be in, over the awkward
+/// pull request's files, in two groups.
+export const mixedProgress: Pick<PullRequestWorld, "progress" | "groups"> = {
+    groups: ["Tests", "Docs"],
+    progress: {
+        [syncQueue.newPath!]: { state: "viewed" },
+        [syncClient.newPath!]: { state: "partlyViewed", hunks: [true, false] },
+        [syncTest.newPath!]: { state: "changedSinceViewed", group: "Tests" },
+        [syncDocs.newPath!]: { state: "unviewed", group: "Docs" },
+        "bun.lock": { state: "skipped", matched: "*.lock", included: false },
+        "src/sync/schema.generated.ts": { state: "skipped", matched: "**/*.generated.ts", included: false },
+    },
+}

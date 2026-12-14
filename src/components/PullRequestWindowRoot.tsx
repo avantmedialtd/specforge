@@ -35,10 +35,13 @@ import { PullRequestAtAddress } from "./PullRequestView"
 /// pop-out control, since it is already detached, and its linked change
 /// navigates nothing. Of the native window it uses only invoke, listen and
 /// close, which its narrow capability grants.
-export function PullRequestWindowRoot() {
+/// `at` is an address path a host hands the window instead of the page's own
+/// query: the component workbench's, whose URL belongs to Storybook. Every
+/// window the application opens mounts this root with no props.
+export function PullRequestWindowRoot({ at }: { at?: string } = {}) {
     const addressPath = useMemo(
-        () => readerAddressPath(window.location.search, window.location.pathname),
-        [],
+        () => at ?? readerAddressPath(window.location.search, window.location.pathname),
+        [at],
     )
     const address = useMemo(() => {
         const decoded = decodeAddress(addressPath)

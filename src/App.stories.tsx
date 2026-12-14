@@ -1,28 +1,12 @@
-import { useMemo } from "react"
 import type { Meta, StoryObj } from "@storybook/react-vite"
+import { WindowAt } from "../.storybook/WindowAt"
 import {
     ATLAS_SYNC as ATLAS_SYNC_WORKTREE,
     emptyDashboard,
-    PULL_REQUEST,
+    githubPullRequests,
     worldCommands,
 } from "../.storybook/world/world"
-import App from "./App"
-import type { Address } from "./routing/address"
-import { encodeAddress } from "./routing/codec"
-import { createMemoryHistory } from "./routing/history"
 import { shortHash } from "./routing/slug"
-
-/// The whole window, opened at an address, over the workbench's world
-/// (`.storybook/world/world.ts`). The page's URL is Storybook's, so the
-/// window is given a history of its own: every link, tab and back gesture
-/// inside the story navigates for real, and nothing reaches the address bar.
-/// Keyed on the address, so choosing another story is a fresh window rather
-/// than a navigation within the last one.
-function WindowAt({ at }: { at: Address }) {
-    const path = encodeAddress(at)
-    const history = useMemo(() => createMemoryHistory(path), [path])
-    return <App key={path} history={history} />
-}
 
 const ATLAS = { kind: "repo", repo: "atlas" } as const
 /// The change's copy in its own worktree, where the work is happening: an
@@ -83,32 +67,58 @@ export const Archive: Story = {
     args: { at: { kind: "archive", selection: null } },
 }
 
-export const PullRequest: Story = {
-    args: { at: { kind: "pullRequest", ...PULL_REQUEST } },
-}
-
-/// The Discussion tab. A tab is view state, not part of the address, so the
-/// story opens the pull request and chooses it.
-export const PullRequestDiscussion: Story = {
-    ...PullRequest,
-    play: async ({ canvas, userEvent }) => {
-        await userEvent.click(await canvas.findByRole("tab", { name: /Discussion/ }))
-    },
-}
-
-export const PullRequestFiles: Story = {
-    ...PullRequest,
-    play: async ({ canvas, userEvent }) => {
-        await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
-    },
-}
-
 /// A commit chosen from the rail. A commit has no address either: it is a
 /// selection within the repository the window is showing.
 export const Commit: Story = {
     ...Tasks,
     play: async ({ canvas, userEvent }) => {
         await userEvent.click(await canvas.findByText("Route send through the queue when offline"))
+    },
+}
+
+/// Both providers on with no credential: the tree says so where the pull
+/// requests would be.
+export const ProvidersSignedOut: Story = {
+    args: { at: { kind: "home" } },
+    parameters: {
+        commands: worldCommands({
+            get_pull_request_links: () => ({ worktrees: [], pullRequests: [], repositories: [] }),
+            get_github_pull_requests: () => ({
+                status: "unauthenticated",
+                stale: false,
+                fetchedAtUnix: null,
+                authored: [],
+                reviewRequested: [],
+                withheld: 0,
+            }),
+            get_bitbucket_pull_requests: () => ({
+                status: "unauthenticated",
+                stale: false,
+                fetchedAtUnix: null,
+                pullRequests: [],
+                skippedWorkspaces: [],
+                reason: null,
+            }),
+        }),
+    },
+}
+
+/// A provider that stopped answering: the last list is kept and marked stale,
+/// and the other says why it has nothing.
+export const ProvidersUnreachable: Story = {
+    args: { at: { kind: "home" } },
+    parameters: {
+        commands: worldCommands({
+            get_github_pull_requests: () => ({ ...githubPullRequests, stale: true, withheld: 12 }),
+            get_bitbucket_pull_requests: () => ({
+                status: "unavailable",
+                stale: false,
+                fetchedAtUnix: null,
+                pullRequests: [],
+                skippedWorkspaces: ["northwind-archive"],
+                reason: { kind: "certificateUntrusted" },
+            }),
+        }),
     },
 }
 
