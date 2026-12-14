@@ -23,7 +23,7 @@ The repository SHALL provide `bun run storybook`, which serves the workbench for
 
 ### Requirement: Stories Sit Beside Their Component
 
-A story file SHALL be named `<Name>.stories.tsx` and live in the directory of the component it shows. Story files SHALL be type-checked and linted by the same commands as the rest of the frontend, and SHALL NOT be part of the application bundle.
+A story file SHALL be named `<Name>.stories.tsx` and live in the directory of the component it shows. `bun run build` SHALL exclude stories and `.storybook/` from its type check and bundle. `bun run storybook:build` SHALL type-check both before bundling the workbench. Frontend lint SHALL continue to cover stories.
 
 #### Scenario: A new story is discovered
 
@@ -32,8 +32,9 @@ A story file SHALL be named `<Name>.stories.tsx` and live in the directory of th
 
 #### Scenario: A story with a type error fails the build
 
-- **WHEN** a story passes its component a prop of the wrong type
-- **THEN** `bun run build` exits non-zero
+- **WHEN** the only type error is a story passing its component a prop of the wrong type
+- **THEN** `bun run build` succeeds
+- **AND** `bun run storybook:build` exits non-zero
 
 #### Scenario: The application bundle carries no story
 
