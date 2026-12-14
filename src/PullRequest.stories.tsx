@@ -267,3 +267,12 @@ export const ConfirmMerge: Story = {
         await userEvent.click(await canvas.findByRole("button", { name: /^Merge/ }))
     },
 }
+
+export const BitbucketMerge: Story = {
+    ...BitbucketOverview,
+    beforeEach: PHONE.beforeEach,
+    play: async ({ canvas }) => {
+        const merge = await canvas.findByRole("button", { name: "Merge…" })
+        merge.scrollIntoView({ block: "center" })
+    },
+}

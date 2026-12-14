@@ -6994,17 +6994,21 @@ body[data-surface="image"] #root {
 .pull-request-view-action {
     position: relative;
     flex: none;
-    padding: 2px var(--space-2);
     border: var(--border-width) solid var(--border-strong);
     border-radius: var(--radius);
     background: transparent;
     color: var(--text);
     font: inherit;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.pull-request-view-action,
+.pr-state-actions-row .btn-primary {
+    padding: 2px var(--space-2);
     font-size: var(--text-xs);
     line-height: 1.4;
-    text-decoration: none;
     white-space: nowrap;
-    cursor: pointer;
 }
 
 .pull-request-view-action:hover {
