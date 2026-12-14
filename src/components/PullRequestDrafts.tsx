@@ -60,12 +60,15 @@ export function DraftItemCard({
     const label = anchor ?? draftItemLabel(item, place)
     return (
         <section
-            className={`pull-request-view-draft-item${unplaced ? " pull-request-view-draft-item--unplaced" : ""}`}
+            className="pull-request-view-draft-item"
             data-review-draft={item.id}
             tabIndex={-1}
             aria-label={label}
         >
             <div className="pull-request-view-draft-anchor">
+                <span className={`pr-thread-state${unplaced ? " pr-thread-state--unplaced" : ""}`}>
+                    Pending
+                </span>
                 <span>{label}</span>
                 {item.kind === "unplacedInline" && (
                     <span className="pull-request-view-draft-basis">
