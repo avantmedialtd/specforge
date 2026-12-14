@@ -6021,14 +6021,6 @@ body[data-surface="image"] #root {
         width: 100%;
     }
 
-    .pr-workspace-status .pr-status-item + .pr-status-item {
-        margin-top: calc(-1 * var(--border-width));
-    }
-
-    .pr-workspace-status .pr-status-item:is(:hover, :focus-visible) {
-        position: relative;
-    }
-
     .pr-workspace-status .pull-request-view-progress {
         margin: var(--space-2) 0 0;
     }
@@ -6136,21 +6128,17 @@ body[data-surface="image"] #root {
     align-items: center;
 }
 
-/* The status strip: three signals that each open their Overview section,
-   outlined so they read as controls, then review progress at the trailing
-   edge on the strip's one auto margin. */
+/* Each signal opens its Overview section. Progress sits at the trailing edge. */
 .pr-workspace-status {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1) var(--space-4);
     padding: var(--space-1) var(--space-6) var(--space-3);
     font-size: var(--text-xs);
     color: var(--text-muted);
 }
 
-/* A status item is a button of the view's one family: the same frame,
-   fill and focus as its actions, at the compact height. */
 .pr-status-item {
     display: inline-flex;
     align-items: center;
@@ -6158,8 +6146,8 @@ body[data-surface="image"] #root {
     align-content: center;
     gap: 0 var(--space-2);
     min-height: 24px;
-    padding: 2px var(--space-2);
-    border: var(--border-width) solid var(--border-strong);
+    padding: 2px 0;
+    border: 0;
     border-radius: var(--radius);
     background: transparent;
     color: var(--text);
@@ -6175,6 +6163,11 @@ body[data-surface="image"] #root {
 
 .pr-status-label {
     color: var(--text-muted);
+}
+
+.pr-status-item:hover .pr-status-label {
+    color: var(--accent);
+    text-decoration: underline;
 }
 
 .pr-status-item:hover,
@@ -6534,6 +6527,30 @@ body[data-surface="image"] #root {
 
 .pr-review-sheet::backdrop {
     background: color-mix(in srgb, var(--surface) 75%, transparent);
+}
+
+.pr-review-sheet .pr-thread-jump {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    width: 100%;
+    padding: var(--space-3) 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    color: var(--text-muted);
+}
+
+.pr-thread-excerpt {
+    color: var(--text);
+    font-size: var(--text-sm);
+}
+
+.pr-thread-jump-label {
+    color: var(--accent);
+}
+
+.pr-thread-jump:hover .pr-thread-jump-label {
+    text-decoration: underline;
 }
 
 .pr-review-sheet h2 {
@@ -7596,8 +7613,8 @@ body[data-surface="image"] #root {
 }
 
 /* A line's gutter comment action, drawn by the diff on hover or focus: a
-   small square sitting on the gutter's edge. Placing an unplaced comment
-   uses the same control, outlined, so the two read apart. */
+   small square sitting on the gutter's edge. A filled square marks a
+   destination while moving a comment. */
 .pull-request-line-comment {
     display: inline-flex;
     align-items: center;
@@ -7623,7 +7640,14 @@ body[data-surface="image"] #root {
 }
 
 .pull-request-line-comment--place {
-    border-style: dashed;
+    border-color: transparent;
+    background: var(--accent-strong);
+    color: var(--on-accent);
+}
+
+.pull-request-line-comment--place:hover {
+    background: var(--primary-fill-hover);
+    color: var(--on-accent);
 }
 
 .pull-request-line-comment:disabled {
@@ -8116,14 +8140,6 @@ body[data-surface="image"] #root {
 .pull-request-view-draft-basis {
     font-family: var(--font-mono);
     color: var(--text-faint);
-}
-
-.pull-request-view-draft-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    margin-top: var(--space-2);
 }
 
 .pull-request-view-detached-drafts {
