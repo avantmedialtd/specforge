@@ -1,6 +1,7 @@
-import type { ReactNode } from "react"
-import { minimisedText, reviewStateLabel } from "../pullRequestView"
+import type { CSSProperties, ReactNode } from "react"
+import { authorHue, authorInitials, commentExcerpt, minimisedText, reviewStateLabel } from "../pullRequestView"
 import type { PullRequestComment, PullRequestReference, ReviewState } from "../types"
+import { EscapedText } from "./DiffView"
 import { MarkdownView } from "./MarkdownView"
 import { RelativeTime } from "./RelativeTime"
 
@@ -10,7 +11,9 @@ import { RelativeTime } from "./RelativeTime"
 /// comment alike (`pull-request-viewer`: *A minimised comment stays collapsed*,
 /// *A minimised thread comment stays collapsed*). `body`, when given, stands
 /// in for the rendered body, as an editor does while the comment is edited;
-/// `children` follow the body, as its controls do.
+/// `children` follow the body, as its controls do. The author's initials
+/// stand beside it where a provider shows a picture, and a folded comment
+/// keeps its first line in its heading, so the reader knows what it hides.
 export function CommentBlock({
     comment,
     review,
@@ -26,35 +29,48 @@ export function CommentBlock({
     body?: ReactNode
     /// Follows the author and any review state in the heading.
     status?: ReactNode
-    /// Shows the heading alone: no body, no controls.
+    /// Shows the heading alone, with the comment's first line: no body, no
+    /// controls.
     folded?: boolean
     children?: ReactNode
 }) {
+    const excerpt = folded && !comment.deleted && comment.minimizedReason === null
+        ? commentExcerpt(comment.body)
+        : ""
     return (
-        <article className="pull-request-view-comment">
-            <div className="pull-request-view-comment-head">
-                <span className="pull-request-view-comment-author">
-                    {comment.author ?? "Deleted account"}
-                </span>
-                {review && (
-                    <span
-                        className={`pull-request-view-review-state pull-request-view-review-state--${review}`}
-                    >
-                        {reviewStateLabel(review)}
+        <article className={`pull-request-view-comment${folded ? " pull-request-view-comment--folded" : ""}`}>
+            <span className="pr-comment-avatar" aria-hidden="true"
+                style={{ "--avatar-hue": authorHue(comment.author) } as CSSProperties}>
+                {authorInitials(comment.author)}
+            </span>
+            <div className="pr-comment-main">
+                <div className="pull-request-view-comment-head">
+                    <span className="pull-request-view-comment-author">
+                        {comment.author ?? "Deleted account"}
                     </span>
-                )}
-                {status}
-                {comment.postedAtUnix > 0 && (
-                    <span
-                        className="pull-request-view-comment-time"
-                        title={new Date(comment.postedAtUnix * 1000).toLocaleString()}
-                    >
-                        <RelativeTime unixSeconds={comment.postedAtUnix} />
-                    </span>
-                )}
+                    {review && (
+                        <span
+                            className={`pull-request-view-review-state pull-request-view-review-state--${review}`}
+                        >
+                            {reviewStateLabel(review)}
+                        </span>
+                    )}
+                    {status}
+                    {excerpt !== "" && (
+                        <span className="pr-comment-excerpt"><EscapedText text={excerpt} /></span>
+                    )}
+                    {comment.postedAtUnix > 0 && (
+                        <span
+                            className="pull-request-view-comment-time"
+                            title={new Date(comment.postedAtUnix * 1000).toLocaleString()}
+                        >
+                            <RelativeTime unixSeconds={comment.postedAtUnix} />
+                        </span>
+                    )}
+                </div>
+                {!folded && (body ?? <CommentBody comment={comment} reference={reference} />)}
+                {!folded && children}
             </div>
-            {!folded && (body ?? <CommentBody comment={comment} reference={reference} />)}
-            {!folded && children}
         </article>
     )
 }

@@ -102,6 +102,20 @@ test("the discussion list shows every comment of a thread, replies included", ()
     expect(html).toContain("grace")
     expect(html).toContain("2 replies")
     expect(html).toContain("Jump to thread")
+    // Above the conversation, the way to the threads names what is open.
+    expect(html).toMatch(/<nav class="pr-discussion-nav"[^>]*><button[^>]*>1 unresolved review thread ↓<\/button><\/nav><p>General conversation/)
+    expect(html).toContain('<span class="pr-thread-state pr-thread-state--unresolved">Unresolved</span>')
+})
+
+test("the way to the threads counts them when none is unresolved, and is absent without threads", () => {
+    const render = (threads: ReviewThread[]) => renderToStaticMarkup(<PullRequestDiscussion threads={threads}
+        files={[]} reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
+        <p>General conversation</p>
+    </PullRequestDiscussion>)
+    const settled = render([thread("a", { resolved: true }), thread("b", { resolved: true })])
+    expect(settled).toContain(">Review threads (2) ↓<")
+    expect(render([thread("a"), thread("b")])).toContain(">2 unresolved review threads ↓<")
+    expect(render([])).not.toContain("pr-discussion-nav")
 })
 
 test("the discussion list offers Resolve conversation after a thread's last comment", () => {
@@ -127,7 +141,7 @@ test("the discussion list offers Resolve conversation after a thread's last comm
     expect(resolve).toBeGreaterThan(html.indexOf("Jump to thread"))
     // An unresolved thread has nothing that hides it.
     expect(html).not.toContain("pr-thread-toggle")
-    expect(html).not.toContain("hidden")
+    expect(html).not.toContain(' hidden=""')
     // Without the actions the row is still drawn, empty, and CSS hides it.
     expect(render(null)).toContain('<div class="pull-request-thread-actions"></div>')
 })

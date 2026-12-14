@@ -1042,3 +1042,43 @@ export function reviewerStates(
     }
     return [...states].map(([name, state]) => ({ name, state }))
 }
+
+/// A comment's first line of prose as plain text, for the one-line heading a
+/// folded comment keeps: Markdown's marks are dropped, a link or image reads
+/// as its text, and a long line is cut at a word. Empty when the body holds
+/// no prose. The result is untrusted text, never markup.
+export function commentExcerpt(body: string, limit = 140): string {
+    for (const raw of body.split("\n")) {
+        const line = raw
+            .replace(/^\s*(?:[#>]+|[-*+]|\d+[.)])\s+/, "")
+            .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+            .replace(/[*_`~]+/g, "")
+            .replace(/\s+/g, " ")
+            .trim()
+        if (line === "" || /^[-=]+$/.test(line)) { continue }
+        if (line.length <= limit) { return line }
+        const cut = line.slice(0, limit)
+        const space = cut.lastIndexOf(" ")
+        return `${(space > limit / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
+    }
+    return ""
+}
+
+/// The one or two letters that stand for an author where a provider's picture
+/// would: the first letters of the first and last words of a display name, or
+/// the first letter of a login. A deleted account has none.
+export function authorInitials(author: string | null): string {
+    const words = (author ?? "").split(/[\s._-]+/).filter((word) => /^[\p{L}\p{N}]/u.test(word))
+    if (words.length === 0) { return "?" }
+    const first = Array.from(words[0])[0]
+    const last = words.length > 1 ? Array.from(words[words.length - 1])[0] : ""
+    return (first + last).toUpperCase()
+}
+
+/// A hue, 0–359, that is the same for the same author every time, so one
+/// speaker keeps one tint through a conversation.
+export function authorHue(author: string | null): number {
+    let hash = 0
+    for (const char of author ?? "") { hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 360 }
+    return hash
+}

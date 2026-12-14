@@ -6274,6 +6274,84 @@ body[data-surface="image"] #root {
     padding: var(--space-3) 0;
 }
 
+/* Discussion's index: one card per thread, its place and state in a header
+   strip and its conversation beneath, as the provider draws a thread. The
+   card's own edge separates one entry from the next. */
+.pr-thread-index--cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.pr-thread-index--cards > .pr-thread-entry {
+    padding: 0;
+    overflow: hidden;
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+/* What still needs an answer is marked at the card's leading edge. */
+.pr-thread-index--cards > .pr-thread-entry--unresolved {
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.pr-thread-index--cards .pr-thread-head {
+    align-items: center;
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface-2);
+}
+
+.pr-thread-index--cards .pr-thread-entry:not(.pr-thread-entry--folded) > .pr-thread-head {
+    border-bottom: var(--border-width) solid var(--border);
+}
+
+.pr-thread-index--cards .pr-thread-body {
+    margin-top: 0;
+    padding: var(--space-3);
+}
+
+.pr-thread-index--cards .pr-thread-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+}
+
+/* The way past a long conversation to the threads the tab's count names. */
+.pr-discussion-nav {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: var(--space-3);
+    margin-bottom: calc(-1 * var(--space-4) - 1.5em);
+}
+
+.pr-discussion-jump {
+    position: relative;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+}
+
+.pr-discussion-jump:hover {
+    text-decoration: underline;
+}
+
+.pr-discussion-jump:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+    .pr-discussion-jump {
+        min-height: 44px;
+    }
+}
+
 .pr-thread-head {
     display: flex;
     flex-wrap: wrap;
@@ -7606,21 +7684,121 @@ body[data-surface="image"] #root {
     color: var(--warn);
 }
 
-/* The conversation, and each thread's comments: one card per entry. */
+/* The conversation, and each thread's comments. A comment is its author's
+   initials beside a heading and a body, with no box of its own: the
+   conversation's rail and a thread's card are what group it. */
 .pull-request-view-entries {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: var(--space-4);
     margin: 0;
     padding: 0;
     list-style: none;
 }
 
 .pull-request-view-comment {
-    padding: var(--space-2) var(--space-3);
-    border: var(--border-width) solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
+    --avatar-size: 30px;
+    display: grid;
+    grid-template-columns: var(--avatar-size) minmax(0, 1fr);
+    column-gap: var(--space-3);
+    align-items: start;
+}
+
+/* Initials where a provider shows a picture, tinted by the author's own hue
+   so one speaker reads as one through a long conversation. */
+.pr-comment-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--avatar-size);
+    height: var(--avatar-size);
+    border-radius: 50%;
+    position: relative;
+    background: color-mix(in oklch, oklch(0.68 0.16 var(--avatar-hue, 0)) 45%, var(--surface-2));
+    color: var(--text);
+    font-size: var(--text-floor);
+    font-weight: 600;
+    line-height: 1;
+    user-select: none;
+}
+
+.pr-comment-main {
+    min-width: 0;
+}
+
+/* The body starts under its heading, whatever its first block is. */
+.pr-comment-main > .markdown-view > :first-child {
+    margin-top: 0;
+}
+
+.pr-comment-main > .markdown-view > :last-child {
+    margin-bottom: 0;
+}
+
+/* Prose keeps a readable measure however wide the pane; code and tables
+   scroll inside their own boxes. */
+.pr-comment-main > .markdown-view,
+.pr-comment-main > .pull-request-view-minimised {
+    max-width: 78ch;
+}
+
+/* The general conversation: a rail joins one entry's initials to the next,
+   and a generous gap, never a box, separates them. */
+.pr-timeline {
+    gap: var(--space-5);
+}
+
+.pr-timeline > li {
+    position: relative;
+}
+
+.pr-timeline > li:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    top: calc(30px + var(--space-1));
+    bottom: calc(-1 * var(--space-5) + var(--space-1));
+    left: 15px;
+    width: var(--border-width);
+    background: var(--border);
+}
+
+/* A folded comment is one quiet line: who, that it is resolved, how it
+   begins, when, and the control that shows it. */
+.pull-request-view-comment--folded .pr-comment-avatar {
+    background: var(--surface-2);
+    color: var(--text-muted);
+}
+
+/* Resolved comments in a row close up, so a settled stretch of the
+   conversation takes little of the page. */
+.pr-timeline > li:has(> .pull-request-view-comment--folded) + li:has(> .pull-request-view-comment--folded) {
+    margin-top: calc(-1 * var(--space-3));
+}
+
+.pull-request-view-comment--folded .pull-request-view-comment-head {
+    margin-bottom: 0;
+}
+
+.pull-request-view-comment--folded .pull-request-view-comment-author {
+    flex: none;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+/* In a narrow pane the first line takes a row of its own, cut to fit. */
+.pr-comment-excerpt {
+    flex: 1 1 18ch;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pull-request-view-comment--folded .pr-thread-toggle {
+    flex: none;
+    order: 1;
 }
 
 /* A conversation comment's controls follow its body, as a thread's follow
@@ -7634,15 +7812,66 @@ body[data-surface="image"] #root {
     margin-top: var(--space-2);
 }
 
+/* Reply, Edit, Delete and Resolve are text under the comment, as BitBucket
+   and GitHub draw them: thirty comments are not thirty rows of buttons. */
+.pull-request-comment-actions {
+    gap: var(--space-1) var(--space-4);
+}
+
+.pull-request-comment-actions .pull-request-view-action {
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+.pull-request-comment-actions .pull-request-view-action:hover:not(:disabled) {
+    background: none;
+    color: var(--accent);
+    text-decoration: underline;
+}
+
+.pull-request-comment-actions .pull-request-view-action:disabled {
+    color: var(--text-faint);
+    cursor: default;
+}
+
+@media (pointer: coarse) {
+    .pull-request-comment-actions .pull-request-view-action {
+        min-height: 44px;
+    }
+}
+
 .pull-request-comment-reply {
     margin-top: var(--space-2);
 }
 
 /* A resolved conversation comment's heading says so, and offers Show or Hide
    comment (pr-review-workspace: The Conversation Resolves General Comments). */
-.pull-request-comment-resolved {
-    font-size: var(--text-xs);
+.pull-request-comment-resolved,
+.pr-thread-state {
+    flex: none;
+    padding: 0 var(--chip-pad-x);
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius-sm);
     color: var(--text-muted);
+    font-size: var(--text-2xs);
+    letter-spacing: var(--label-tracking);
+    text-transform: var(--label-transform);
+    white-space: nowrap;
+}
+
+.pull-request-comment-resolved,
+.pr-thread-state--resolved {
+    border-color: var(--ok);
+    color: var(--ok-strong);
+}
+
+.pr-thread-state--unresolved {
+    border-color: var(--accent-rule, var(--accent));
+    color: var(--accent);
 }
 
 .pull-request-comment-editor {
@@ -7652,31 +7881,39 @@ body[data-surface="image"] #root {
     width: 100%;
 }
 
-/* The conversation's own comment box, after its last entry. */
+/* The conversation's own comment box, after its last entry, in the column
+   the comments' bodies keep. */
 .pull-request-conversation > .pull-request-comment-editor {
-    margin-top: var(--space-3);
+    box-sizing: border-box;
+    margin-top: var(--space-5);
+    padding-left: calc(30px + var(--space-3));
 }
 
+/* Who and when read as one line: the time follows the name, never a
+   column of its own at the pane's far edge. */
 .pull-request-view-comment-head {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: var(--space-2);
+    align-content: center;
+    gap: var(--space-1) var(--space-2);
+    min-height: var(--avatar-size);
     margin-bottom: var(--space-1);
     font-size: var(--text-xs);
     color: var(--text-muted);
 }
 
 .pull-request-view-comment-author {
+    font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text);
     overflow-wrap: anywhere;
 }
 
 .pull-request-view-comment-time {
-    margin-left: auto;
-    font-family: var(--font-mono);
+    flex: none;
     font-size: var(--text-2xs);
+    font-variant-numeric: tabular-nums;
     color: var(--text-faint);
     white-space: nowrap;
 }
@@ -7807,11 +8044,24 @@ body[data-surface="image"] #root {
     isolation: isolate;
 }
 
-/* Review threads, in a file's preamble or after the files. */
+/* Review threads, in a file's preamble or after the files: one card per
+   thread, holding its comments, which carry no box of their own. */
 .pull-request-view-threads {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+}
+
+.pull-request-view-thread {
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+/* Folded to its heading, a thread keeps no room for the body it hides. */
+.pull-request-view-thread:has(> [hidden]) > .pull-request-view-thread-anchor {
+    margin-bottom: 0;
 }
 
 .pull-request-view-thread-anchor {

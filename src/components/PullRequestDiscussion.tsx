@@ -33,7 +33,21 @@ export function PullRequestDiscussion({
         () => anchorDraftItems(draftItems, files, threads),
         [draftItems, files, threads],
     )
+    const toThreads = () => {
+        const index = document.getElementById("pr-thread-index")
+        index?.scrollIntoView({ block: "start" })
+        index?.focus({ preventScroll: true })
+    }
     return <>
+        {/* The threads follow the whole conversation, however long it runs;
+            the unresolved ones are what the tab's count sent the reader for. */}
+        {threads.length > 0 && <nav className="pr-discussion-nav" aria-label="Discussion sections">
+            <button type="button" className="pr-discussion-jump" onClick={toThreads}>
+                {unresolved > 0
+                    ? `${unresolved} unresolved review ${unresolved === 1 ? "thread" : "threads"} ↓`
+                    : `Review threads (${threads.length}) ↓`}
+            </button>
+        </nav>}
         {children}
         <section className="pull-request-view-section" id="pr-thread-index" tabIndex={-1}>
             <div className="pr-section-toolbar">
@@ -55,7 +69,7 @@ export function PullRequestDiscussion({
                 </label>
             </div>
             {shown.length === 0 && <p className="pull-request-view-empty">No matching threads.</p>}
-            <ol className="pr-thread-index">
+            <ol className="pr-thread-index pr-thread-index--cards">
                 {shown.map((thread) =>
                     <ThreadIndexEntry key={thread.id} thread={thread} reference={reference} onJump={onJump}
                         replies={anchors.repliesByThread.get(thread.id) ?? NO_REPLIES} />)}
@@ -79,11 +93,17 @@ function ThreadIndexEntry({ thread, reference, onJump, replies }: {
 }) {
     const fold = useThreadFold(thread, replies.length > 0)
     const replyCount = Math.max(0, thread.comments.length - 1)
-    return <li className={`pr-thread-entry${fold.folded ? " pr-thread-entry--folded" : ""}`}>
+    const state = thread.resolved ? "resolved" : "unresolved"
+    return <li className={`pr-thread-entry pr-thread-entry--${state}${fold.folded ? " pr-thread-entry--folded" : ""}`}>
         <div className="pr-thread-head">
             <span className="pr-thread-path"><EscapedText text={thread.path} /> · {threadPlace(thread)}</span>
-            <span className="pr-thread-meta">{thread.resolved ? "Resolved" : "Unresolved"}
-                {thread.outdated ? " · Outdated" : ""} · {replyCount} {replyCount === 1 ? "reply" : "replies"}</span>
+            <span className="pr-thread-meta">
+                <span className={`pr-thread-state pr-thread-state--${state}`}>
+                    {thread.resolved ? "Resolved" : "Unresolved"}
+                </span>
+                {thread.outdated && <span className="pr-thread-state">Outdated</span>}
+                <span>{replyCount} {replyCount === 1 ? "reply" : "replies"}</span>
+            </span>
             <span className="pr-thread-head-actions">
                 {fold.toggle}
                 <button type="button" className="pr-thread-jump" onClick={() => onJump(thread)}>
