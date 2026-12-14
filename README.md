@@ -201,7 +201,7 @@ The frontend-only `bun run dev` (plain Vite) also works for CSS/markup tweaks, b
 
 A few things worth knowing:
 
-- TypeScript is **strict** with `noUnusedLocals` / `noUnusedParameters`. `bun run build` runs `tsc --noEmit` first, so type errors block the bundle.
+- TypeScript is **strict** with `noUnusedLocals` / `noUnusedParameters`. `bun run build` checks the app and tests before bundling. `bun run storybook:build` runs the full type check, including stories and `.storybook/`, before building the workbench.
 - Some Rust tests shell out to the real `git` binary (`git init`, `git worktree add`, …), so **git must be on `PATH`**.
 - Any Rust job that compiles the `specforge` crate needs the frontend built first — Tauri 2's `generate_context!` validates `frontendDist` at compile time. CI runs `bun run build` before `cargo`.
 
@@ -214,7 +214,7 @@ A few things worth knowing:
 | **lint** | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` |
 | **test** | `cargo test --workspace` |
 | **coverage** | `cargo llvm-cov` over `openspec-core` + `openspec-app`, then `scripts/coverage-gate.ts`: every production line covered or excused in writing |
-| **frontend** | `bun install --frozen-lockfile` + `bun run build` (typecheck + bundle) |
+| **frontend** | `bun install --frozen-lockfile` + `bun run lint` + `bun test` + `bun run build` + `bun run storybook:build` |
 | **smoke** | `bun tauri build --debug --no-bundle` |
 
 `.github/workflows/mutants.yml` and `.github/workflows/mutants-full.yml` are **separate** workflows — see below. They are kept out of `ci.yml` because a mutation run takes minutes to hours rather than seconds, and `ci.yml` cancels in-progress runs on every new push.

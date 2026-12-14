@@ -170,10 +170,7 @@ jobs:
       - name: bun run build
         run: bun run build
 
-      # Type errors in a story already fail the build above (`tsc` reads all
-      # of src/ and .storybook/). This catches what only bundling the
-      # workbench can: a story or the preview importing something that does
-      # not resolve, and a configuration the installed Storybook rejects.
+      # This step also type-checks stories and .storybook/ before bundling.
       - name: Build the component workbench
         run: bun run storybook:build
 
