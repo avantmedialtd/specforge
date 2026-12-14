@@ -24,8 +24,8 @@ import { MarkdownView } from "./MarkdownView"
 function draftItemLabel(item: DraftItem, place: string): string {
     if (item.kind === "unplacedInline") { return `Former comment on ${place}` }
     if (item.kind === "unplacedReply") { return `Former reply to thread ${item.target}` }
-    if (item.kind === "placedReply") { return "Draft reply" }
-    return `Draft comment on ${place}`
+    if (item.kind === "placedReply") { return "Reply" }
+    return place
 }
 
 /// The label of the control that starts placing a draft item.
@@ -89,7 +89,7 @@ export function DraftItemCard({
                 <MarkdownView content={item.body} pullRequest={reference} pullRequestPublished={false} />
             )}
             {!editing && editor.editable && (
-                <div className="pull-request-view-draft-actions">
+                <div className="pull-request-comment-actions">
                     <button
                         type="button"
                         className="pull-request-view-action"
@@ -335,7 +335,7 @@ export function ThreadlessReplyDrafts({
                         key={item.id}
                         item={item}
                         reference={reference}
-                        anchor={`Draft reply to thread ${item.target}`}
+                        anchor={`Reply to thread ${item.target}`}
                     />
                 ))}
             </div>

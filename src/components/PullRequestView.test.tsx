@@ -1885,7 +1885,8 @@ describe("draft comments and replies render where their anchor is", () => {
         try {
             const a = sectionOf(mounted.container, "src/a.ts")
             expect(slotLabels(a)).toEqual(["new line 22"])
-            expect(slotTexts(a)[0]).toContain("Draft comment on new line 22 of src/a.ts")
+            expect(slotTexts(a)[0]).toContain("Pending")
+            expect(slotTexts(a)[0]).toContain("new line 22 of src/a.ts")
             expect(slotTexts(a)[0]).toContain("Draft d1")
             expect(byClass(a, "pull-request-view-draft-item")).toHaveLength(1)
             expect(byClass(a, "diff-file-preamble")).toHaveLength(0)
@@ -2233,7 +2234,7 @@ describe("draft comments and replies render where their anchor is", () => {
             const a = sectionOf(mounted.container, "src/a.ts")
             expect(byClass(a, "diff-line-slot")).toHaveLength(0)
             expect(byClass(a, "diff-file-preamble")[0]?.textContent).toContain(
-                "Draft comment on new line 99 of src/a.ts",
+                "new line 99 of src/a.ts",
             )
         } finally {
             await mounted.unmount()
@@ -2253,7 +2254,7 @@ describe("draft comments and replies render where their anchor is", () => {
             expect(byClass(a, "diff-hunk-fold")[0]?.textContent).toBe("Show 3 lines")
             expect(byClass(a, "diff-line-slot")).toHaveLength(0)
             expect(byClass(a, "diff-file-preamble")[0]?.textContent).toContain(
-                "Draft comment on new line 22 of src/a.ts",
+                "new line 22 of src/a.ts",
             )
         } finally {
             await mounted.unmount()
