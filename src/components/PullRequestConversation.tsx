@@ -46,7 +46,7 @@ export function PullRequestConversation({
                 </>}
             </h2>
             {entries.length === 0 && <p className="pull-request-view-empty">No conversation yet.</p>}
-            <ol className="pull-request-view-entries">
+            <ol className="pull-request-view-entries pr-timeline">
                 {entries.map((entry) => (
                     <li key={entry.comment.id}>
                         <ConversationComment entry={entry} reference={reference} ops={ops} onQuote={quote} />
@@ -281,6 +281,7 @@ function CommentEditor({
                 ref={field}
                 className="settings-text-input pull-request-composer-item-body"
                 aria-label={label}
+                placeholder={label}
                 rows={3}
                 value={value}
                 onChange={(event) => onChange(event.currentTarget.value)}

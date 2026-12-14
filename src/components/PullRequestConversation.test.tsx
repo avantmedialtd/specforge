@@ -37,8 +37,10 @@ function entry(id: string, overrides: Partial<PullRequestComment> = {}): Convers
     }
 }
 
+/// Its body opens with a line of its own, the one a folded heading keeps, so
+/// `Body of <id>` is on the page only while the comment is shown.
 function resolvable(id: string, resolved: boolean): ConversationEntry {
-    return { ...entry(id), resolved }
+    return { ...entry(id, { body: `First line of ${id}\n\nBody of ${id}` }), resolved }
 }
 
 /// Ops that record every action and answer `answer` to each.
@@ -93,6 +95,21 @@ test("a comment that carries a resolution offers Resolve; a resolved one starts 
     expect(html).toContain(">Resolved<")
     expect(html).toContain('aria-expanded="false">Show comment<')
     expect(html.match(/>Reply</g) ?? []).toHaveLength(2)
+})
+
+test("a folded comment keeps its first line in its heading; a shown one does not repeat it", () => {
+    const folded = resolvable("43", true)
+    folded.comment.body = "**Settled** in `4b357ef`.\n\nThe long account follows."
+    const html = markup([folded, entry("42")], null, "bitbucket")
+    expect(html).toContain('<span class="pr-comment-excerpt">Settled in 4b357ef.</span>')
+    expect(html).not.toContain("The long account follows.")
+    expect(html.match(/pr-comment-excerpt/g) ?? []).toHaveLength(1)
+    expect(html.match(/pull-request-view-comment--folded/g) ?? []).toHaveLength(1)
+})
+
+test("each comment carries its author's initials, hidden from assistive technology", () => {
+    const html = markup([entry("42")], null, "github")
+    expect(html).toMatch(/<span class="pr-comment-avatar" aria-hidden="true" style="--avatar-hue:\d+">[A-Z?]{1,2}<\/span>/)
 })
 
 test("unavailable actions still fold a resolved comment but offer no Resolve", () => {

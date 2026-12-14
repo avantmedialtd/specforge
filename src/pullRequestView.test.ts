@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
+    authorHue,
+    authorInitials,
+    commentExcerpt,
     reviewerStates,
     announcementCallsForRead,
     answeredRead,
@@ -1527,5 +1530,58 @@ describe("fileSlotSignature", () => {
         // both times: they name another detail.
         expect(fileSlotSignature(A, base)[2]).toBeNull()
         expect(fileSlotSignature(A, after)[2]).toBeNull()
+    })
+})
+
+describe("commentExcerpt", () => {
+    test("is the first line of prose, without Markdown's marks", () => {
+        expect(commentExcerpt("**Updated** `source` and _specs_.\n\nMore below.")).toBe("Updated source and specs.")
+        expect(commentExcerpt("\n\n## Rollout\n\nBackend first.")).toBe("Rollout")
+        expect(commentExcerpt("> quoted line\nreply")).toBe("quoted line")
+        expect(commentExcerpt("- first item\n- second")).toBe("first item")
+        expect(commentExcerpt("1. first step")).toBe("first step")
+    })
+
+    test("reads a link or an image as its text", () => {
+        expect(commentExcerpt("See [the run](https://ci.example/1) and ![a chart](x.png)."))
+            .toBe("See the run and a chart.")
+    })
+
+    test("skips lines that hold no prose", () => {
+        expect(commentExcerpt("---\n\n***\n\nText")).toBe("Text")
+        expect(commentExcerpt("")).toBe("")
+        expect(commentExcerpt("  \n```\n")).toBe("")
+    })
+
+    test("cuts a long line at a word, and a wordless one at the limit", () => {
+        expect(commentExcerpt("one two three four", 10)).toBe("one two…")
+        expect(commentExcerpt("one two three four", 18)).toBe("one two three four")
+        expect(commentExcerpt("abcdefghijklmnop", 10)).toBe("abcdefghij…")
+        expect(commentExcerpt("a bcdefghijklmnop", 10)).toBe("a bcdefghi…")
+    })
+})
+
+describe("an author's initials and hue", () => {
+    test("a display name gives its first and last initials, a login its first letter", () => {
+        expect(authorInitials("Dana Whitfield")).toBe("DW")
+        expect(authorInitials("Ana María de Soto")).toBe("AS")
+        expect(authorInitials("octocat")).toBe("O")
+        expect(authorInitials("marek-olsen")).toBe("MO")
+        expect(authorInitials("éva")).toBe("É")
+    })
+
+    test("no author, or a name with no letters, gives a question mark", () => {
+        expect(authorInitials(null)).toBe("?")
+        expect(authorInitials("--")).toBe("?")
+    })
+
+    test("the hue is stable per author and within the wheel", () => {
+        expect(authorHue("Dana Whitfield")).toBe(authorHue("Dana Whitfield"))
+        expect(authorHue("Dana Whitfield")).not.toBe(authorHue("Priya Raman"))
+        expect(authorHue(null)).toBe(0)
+        for (const name of ["a", "octocat", "Ana María de Soto"]) {
+            expect(authorHue(name)).toBeGreaterThanOrEqual(0)
+            expect(authorHue(name)).toBeLessThan(360)
+        }
     })
 })
