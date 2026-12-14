@@ -25,6 +25,8 @@
 - [x] 3b.2 Write the world: `.storybook/world/diff.ts`, `documents.ts` and `world.ts` with `worldCommands(overrides)` (`component-workbench`: *Whole Screens Have Stories*); log unanswered commands with their arguments in `.storybook/transport.ts`.
 - [x] 3b.3 Add `src/App.stories.tsx` (dashboard, proposal, design, tasks, spec, which-copy, files, file, archive, pull request and its Discussion and Files tabs, a commit, nothing registered) and `src/components/settings/Settings.stories.tsx` (five groups); verify each by screenshot with no unanswered command.
 
+- [x] 3b.4 Cover the pull-request view's states (`component-workbench`: *Whole Screens Have Stories*): `.storybook/world/pullRequests.ts` (`pullRequestCommands`, a live draft, an awkward-content and a BitBucket detail) and `images.ts`; `src/PullRequest.stories.tsx` (reading, review progress, a draft, the review sheet, a submission running, paused and done, each blocking reason, each failed read, awkward content, images, BitBucket, merge confirmation, phone width); `src/components/PullRequestWindowRoot.stories.tsx`, with an `at` prop on `PullRequestWindowRoot`; provider states of the tree in `src/App.stories.tsx`. Verify each by screenshot with no unanswered command.
+
 ## 4. CI and documentation
 
 - [x] 4.1 Add the `bun run storybook:build` step to the `frontend` job in `.github/workflows/ci.yml` (`component-workbench`: *The Workbench Is Built on Every Push*).

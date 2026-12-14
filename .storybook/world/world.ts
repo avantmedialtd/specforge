@@ -69,9 +69,9 @@ import * as documents from "./documents"
 // ---------------------------------------------------------------- time ----
 
 const NOW_MS = Date.now()
-const NOW = Math.floor(NOW_MS / 1000)
-const HOUR = 3600
-const DAY = 86400
+export const NOW = Math.floor(NOW_MS / 1000)
+export const HOUR = 3600
+export const DAY = 86400
 
 function isoAgo(seconds: number): string {
     return new Date(NOW_MS - seconds * 1000).toISOString()
@@ -539,7 +539,7 @@ export const PULL_REQUEST: PullRequestReference = {
     number: 212,
 }
 
-function summary(
+export function summary(
     id: number,
     title: string,
     repoFullName: string,
@@ -567,7 +567,7 @@ function summary(
     }
 }
 
-const offlineSyncRow = summary(212, "Queue mutations made offline", "northwind/atlas", "offline-sync", {
+export const offlineSyncRow = summary(212, "Queue mutations made offline", "northwind/atlas", "offline-sync", {
     review: { approvals: 1, changesRequested: 0, pending: 1 },
     unresolvedThreads: 1,
     updatedAtUnix: NOW - 50 * 60,
@@ -654,10 +654,10 @@ export const pullRequestLinks: PullRequestLinks = {
     ],
 }
 
-const HEAD = "4f1d2c3b".padEnd(40, "a")
-const BASE = "9e8d7c6b".padEnd(40, "b")
+export const HEAD = "4f1d2c3b".padEnd(40, "a")
+export const BASE = "9e8d7c6b".padEnd(40, "b")
 
-function comment(id: string, author: string, body: string, secondsAgo: number) {
+export function comment(id: string, author: string, body: string, secondsAgo: number) {
     return {
         id,
         author,
@@ -761,7 +761,7 @@ export const pullRequestDetail: PullRequestDetail = {
     noLongerListed: false,
 }
 
-function progressOf(file: DiffFile, state: FileReviewProgress["state"]): FileReviewProgress {
+export function progressOf(file: DiffFile, state: FileReviewProgress["state"]): FileReviewProgress {
     return {
         path: file.newPath ?? file.oldPath ?? "",
         state,

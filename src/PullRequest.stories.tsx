@@ -1,0 +1,269 @@
+import type { Meta, StoryObj } from "@storybook/react-vite"
+import { WindowAt } from "../.storybook/WindowAt"
+import {
+    awkwardDetail,
+    BITBUCKET_PULL_REQUEST,
+    bitbucketDetail,
+    DECISION_UNAVAILABLE,
+    mixedProgress,
+    pausedOperation,
+    pullRequestCommands,
+    type PullRequestWorld,
+    reviewDraft,
+    runningOperation,
+    staleDraft,
+    submittedOperation,
+} from "../.storybook/world/pullRequests"
+import { HOUR, NOW, PULL_REQUEST, pullRequestDetail, worldCommands } from "../.storybook/world/world"
+
+/// One pull request in the window, in every state it can be in. Each story is
+/// the world (`.storybook/world/world.ts`) with the pull request's own
+/// commands replaced (`pullRequests.ts`).
+const GITHUB = { kind: "pullRequest", ...PULL_REQUEST } as const
+const BITBUCKET = { kind: "pullRequest", ...BITBUCKET_PULL_REQUEST } as const
+
+const meta = {
+    title: "Application/Pull request",
+    component: WindowAt,
+    parameters: { layout: "fullscreen", commands: worldCommands(pullRequestCommands()) },
+    args: { at: GITHUB },
+} satisfies Meta<typeof WindowAt>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+/// The pull request in a given state.
+function inState(world: PullRequestWorld, more: Parameters<typeof worldCommands>[0] = {}) {
+    return { commands: worldCommands({ ...pullRequestCommands(world), ...more }) }
+}
+
+/// A tab is view state, not part of the address, so a story that shows one
+/// opens the pull request and chooses it.
+function onTab(name: RegExp): Pick<Story, "play"> {
+    return {
+        play: async ({ canvas, userEvent }) => {
+            await userEvent.click(await canvas.findByRole("tab", { name }))
+        },
+    }
+}
+const DISCUSSION = onTab(/Discussion/)
+const FILES = onTab(/Files/)
+
+// ------------------------------------------------------------ reading ----
+
+export const Overview: Story = {}
+export const Discussion: Story = { ...DISCUSSION }
+export const Files: Story = { ...FILES }
+
+/// Every state a file's review can be in — viewed, partly viewed, changed
+/// since, skipped by a pattern — with the repository's file groups.
+export const ReviewProgress: Story = {
+    ...FILES,
+    parameters: inState({ detail: awkwardDetail, ...mixedProgress }),
+}
+
+// ---------------------------------------------------------- reviewing ----
+
+/// A review under way: its comments sit in the diff where they will land.
+export const DraftInFiles: Story = {
+    ...FILES,
+    parameters: inState({ draft: reviewDraft }),
+}
+
+export const DraftInDiscussion: Story = {
+    ...DISCUSSION,
+    parameters: inState({ draft: reviewDraft }),
+}
+
+const FINISH: Pick<Story, "play"> = {
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("button", { name: /Finish review/ }))
+    },
+}
+
+export const FinishReview: Story = {
+    ...FINISH,
+    parameters: inState({ draft: reviewDraft }),
+}
+
+/// The author pushed while the review was being written: its line comments
+/// no longer have a line.
+export const DraftAfterAPush: Story = {
+    ...FINISH,
+    parameters: inState({ draft: staleDraft, staleBasis: true }),
+}
+
+/// A submission's progress is told in the review sheet, so these open it.
+export const Submitting: Story = {
+    ...FINISH,
+    parameters: inState({ draft: reviewDraft, operation: runningOperation }),
+}
+
+/// A submission that stopped part-way: some comments posted, one unknown,
+/// one refused.
+export const SubmissionPaused: Story = {
+    ...FINISH,
+    parameters: inState({ draft: reviewDraft, operation: pausedOperation }),
+}
+
+export const Submitted: Story = {
+    ...FINISH,
+    parameters: inState({ operation: submittedOperation }),
+}
+
+/// The viewer's own pull request: a provider lets nobody approve their own.
+export const OwnPullRequest: Story = {
+    parameters: inState({
+        unavailable: { approve: DECISION_UNAVAILABLE, requestChanges: DECISION_UNAVAILABLE },
+    }),
+    ...FINISH,
+}
+
+// ------------------------------------------------------------ blocked ----
+
+export const BlockedByNewCommits: Story = {
+    ...FILES,
+    parameters: inState({ draft: reviewDraft, blockedReason: "staleCommits" }),
+}
+
+export const BlockedByChangedCredential: Story = {
+    ...DISCUSSION,
+    parameters: inState({ blockedReason: "credentialChanged" }),
+}
+
+export const BlockedByLegacyCredential: Story = {
+    parameters: inState({ blockedReason: "legacyCredential" }),
+}
+
+export const BlockedByCorruptStore: Story = {
+    parameters: inState({ blockedReason: "actionStoreCorrupt" }),
+}
+
+// ------------------------------------------------------- failed reads ----
+
+export const NotListed: Story = { parameters: inState({ outcome: { kind: "notListed" } }) }
+export const NotCached: Story = { parameters: inState({ outcome: { kind: "notCached" } }) }
+export const Refused: Story = { parameters: inState({ outcome: { kind: "refused" } }) }
+export const SignedOut: Story = { parameters: inState({ outcome: { kind: "unauthenticated" } }) }
+export const Unavailable: Story = { parameters: inState({ outcome: { kind: "unavailable" } }) }
+export const Transient: Story = { parameters: inState({ outcome: { kind: "transient" } }) }
+
+/// Rate-limited with nothing read yet.
+export const Deferred: Story = {
+    parameters: inState({ outcome: { kind: "deferred", untilUnix: NOW + HOUR / 2, detail: null } }),
+}
+
+/// Rate-limited, with the last read still on screen.
+export const DeferredWithLastRead: Story = {
+    parameters: inState({
+        outcome: {
+            kind: "deferred",
+            untilUnix: NOW + HOUR / 2,
+            detail: { ...pullRequestDetail, readAtUnix: NOW - 3 * HOUR },
+        },
+    }),
+}
+
+/// Merged or closed since it was read: shown from the last read, with
+/// reopening offered where the provider allows it.
+export const NoLongerListed: Story = {
+    parameters: inState(
+        { detail: { ...pullRequestDetail, noLongerListed: true } },
+        {
+            get_github_pull_requests: () => ({
+                status: "ok",
+                stale: false,
+                fetchedAtUnix: NOW - 60,
+                authored: [],
+                reviewRequested: [],
+                withheld: 0,
+            }),
+        },
+    ),
+}
+
+// ---------------------------------------------------- awkward content ----
+
+/// Mixed checks, an image in the description, a comment stripped from it.
+export const AwkwardOverview: Story = {
+    parameters: inState({ detail: awkwardDetail }),
+}
+
+/// A minimised comment, a deleted one, a dismissed review, a vanished
+/// account, an outdated thread and a thread across a range.
+export const AwkwardDiscussion: Story = {
+    ...DISCUSSION,
+    parameters: inState({ detail: awkwardDetail }),
+}
+
+/// An image, a file held back by the budgets, a file too large to show, and
+/// more files than the provider lists.
+export const AwkwardFiles: Story = {
+    ...FILES,
+    parameters: inState({ detail: awkwardDetail }),
+}
+
+/// Images are not fetched until asked for.
+export const ImagesOnRequest: Story = {
+    parameters: inState(
+        { detail: awkwardDetail },
+        { get_pr_content_loading: () => ({ autoShowImages: false, autoLoadLargeDiffs: false }) },
+    ),
+}
+
+export const ImageRefused: Story = {
+    parameters: inState({
+        detail: awkwardDetail,
+        contentImage: { kind: "failed", reason: "unsafeSource", untilUnix: null },
+    }),
+}
+
+// ---------------------------------------------------------- bitbucket ----
+
+const bitbucket = inState({ detail: bitbucketDetail })
+
+export const BitbucketOverview: Story = { args: { at: BITBUCKET }, parameters: bitbucket }
+export const BitbucketDiscussion: Story = { ...DISCUSSION, args: { at: BITBUCKET }, parameters: bitbucket }
+export const BitbucketFiles: Story = { ...FILES, args: { at: BITBUCKET }, parameters: bitbucket }
+
+// ------------------------------------------------- other views of it ----
+
+/// One file chosen from the navigator: the image, compared.
+export const ImageFile: Story = {
+    parameters: inState({ detail: awkwardDetail }),
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
+        // By role: a long file name is drawn in two parts, so no one text
+        // node holds it.
+        await userEvent.click(await canvas.findByRole("treeitem", { name: /status-waiting\.png/ }))
+    },
+}
+
+/// The window at a phone's width, as it is once both side panes are put away
+/// — which a phone's reader does first, and the application remembers. The
+/// story sets what it remembers before the window mounts, and clears it after.
+const PHONE: Pick<Story, "globals" | "beforeEach"> = {
+    globals: { viewport: { value: "mobile2", isRotated: false } },
+    beforeEach: () => {
+        const keys = ["specforge.sidebarHidden", "specforge.railHidden"]
+        for (const key of keys) { localStorage.setItem(key, "true") }
+        return () => {
+            for (const key of keys) { localStorage.removeItem(key) }
+        }
+    },
+}
+
+export const PhoneOverview: Story = { ...PHONE }
+
+export const PhoneFiles: Story = {
+    ...PHONE,
+    ...FILES,
+    parameters: inState({ draft: reviewDraft }),
+}
+
+/// Merging asks first.
+export const ConfirmMerge: Story = {
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("button", { name: /^Merge/ }))
+    },
+}

@@ -36,7 +36,7 @@ _None._
 
 ## Impact
 
-- **Added:** `.storybook/main.ts`, `.storybook/preview.tsx`, `.storybook/preview.css`, `.storybook/transport.ts`, `.storybook/world/` (`diff.ts`, `documents.ts`, `world.ts`), eight `src/components/*.stories.tsx` files, `src/App.stories.tsx` and `src/components/settings/Settings.stories.tsx`.
+- **Added:** `.storybook/main.ts`, `.storybook/preview.tsx`, `.storybook/preview.css`, `.storybook/transport.ts`, `.storybook/world/` (`diff.ts`, `documents.ts`, `world.ts`), eight `src/components/*.stories.tsx` files, `src/App.stories.tsx`, `src/PullRequest.stories.tsx`, `src/components/PullRequestWindowRoot.stories.tsx` and `src/components/settings/Settings.stories.tsx`.
 - **Edited:** `package.json` and `bun.lock` (two development dependencies, two scripts), `tsconfig.json` (`.storybook` joins `include`), `.oxlintrc.json` and `.gitignore` (`storybook-static`), `.github/workflows/ci.yml` (one step in `frontend`), `CLAUDE.md` and `src/CLAUDE.md`.
-- **Application code:** `App` takes an optional `history` and `useAddress` accepts it (`src/App.tsx`, `src/hooks/useAddress.ts`), so a story can route without the page's URL. Nothing else under `src/` changes besides the new story files.
+- **Application code:** `App` takes an optional `history` and `useAddress` accepts it (`src/App.tsx`, `src/hooks/useAddress.ts`), so a story can route without the page's URL; `PullRequestWindowRoot` takes an optional `at` for the same reason. Nothing else under `src/` changes besides the new story files.
 - **Deliberately unchanged:** no stylesheet and no other component or module under `src/`; no Rust crate, command or IPC shape; `vite.config.ts`; the application bundle (`dist/` contains no story and no Storybook code); the marketing site. The `typescript` package stays TypeScript 7 alone, which costs prop-type-derived Controls (design D4). The workbench is not published anywhere.
