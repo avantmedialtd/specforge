@@ -45,6 +45,7 @@ import { useAddress } from "./hooks/useAddress"
 import { useAppearanceSync } from "./hooks/useAppearance"
 import { useDocumentWidth } from "./hooks/useDocumentWidth"
 import { encodeAddress } from "./routing/codec"
+import type { History } from "./routing/history"
 import { addressToNodePath } from "./routing/nodeId"
 import { readerTitle } from "./readerTitle"
 import {
@@ -449,13 +450,15 @@ function handleTitlebarMouseDown(event: React.MouseEvent<HTMLDivElement>) {
     void getCurrentWindow().startDragging()
 }
 
-function App() {
+/// `history` is for a host that owns the page's URL (the component workbench);
+/// every window of the application itself mounts `App` with no props.
+function App({ history }: { history?: History } = {}) {
     const { workspaces, views, refresh, loading, onViewsRead } = useWorkspaces()
     // Which pull requests are linked to which worktrees: re-read after every
     // views read and whenever either pull-request snapshot is announced
     // (`pull-request-worktree-links`: *The Pull-Request Links Snapshot*).
     const pullRequestLinks = usePullRequestLinks(onViewsRead)
-    const { address, navigate, back, forward } = useAddress()
+    const { address, navigate, back, forward } = useAddress(history)
 
     // Off the critical path: see `warmSurfaces` and `WARM_UP_FALLBACK_MS`.
     useEffect(() => {

@@ -77,7 +77,17 @@ Storybook derives Controls and prop tables by reading types through the TypeScri
 
 `core.disableTelemetry` and `core.enableCrashReports: false` are set in `main.ts`, so the choice holds for every invocation rather than depending on a flag or an environment variable somebody must remember.
 
+### D7. A whole screen is `App` itself, at an address, over one world
+
+Designs are judged on screens, not on chips. A screen story mounts the real `App` — tree, panes, rail, routing — and `.storybook/world/` answers every command it reads from one made-up machine (two repositories, worktrees, a flat workspace, a pull request with threads, sixteen weeks of activity), typed against `src/types.ts`. `worldCommands(overrides)` returns the map, with what Settings writes held per story and announced with the service's own events, so controls stay where they are put. Times are relative to when the story opens.
+
+The page's URL is Storybook's, so `App` takes an optional `history` and `useAddress` uses it instead of the host's adapter; a story passes `createMemoryHistory(path)`. That prop is the one change to application code. View state that has no address (a pull-request tab, a commit chosen from the rail) is reached by a `play` function.
+
+*Rejected: stories per pane (`DocumentView`, `DashboardView`, …) with hand-built props.* Each pane's props are assembled by `App` from several hooks; rebuilding that in stories would duplicate `App`'s wiring and drift from it, and would show a pane without the chrome a design has to sit in. *Rejected: writing the address into the iframe's URL with `history.replaceState`*, which needs no seam but leaves the preview on a path Storybook does not serve, so a reload or the static build breaks. *Rejected: recording a real `specforge-serve`'s answers as the fixture*, which would commit somebody's workspaces, paths and pull requests.
+
 ## Risks / Trade-offs
+
+- **A new command goes unanswered in the world** → the screen shows its failure state and the console names the command and its arguments; `src/CLAUDE.md` says where to answer it.
 
 - **A new theme is imported in `main.tsx` only** → the workbench lists it and renders Forge; recorded in `src/CLAUDE.md`, and visible the first time the theme is picked.
 - **A story's command answer drifts from the real shape** → answers are typed against `src/types.ts` (as `QuotaPill.stories.tsx` does), so a changed mirror type fails `tsc`.

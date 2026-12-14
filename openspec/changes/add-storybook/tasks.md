@@ -19,6 +19,12 @@
 - [x] 3.2 Add `src/components/MarkdownView.stories.tsx` (workspace and pull-request modes, with highlighting, mathematics and a diagram) and `DiffView.stories.tsx` (every file status and content kind); verify by screenshot.
 - [x] 3.3 Add `src/components/QuotaPill.stories.tsx`, answered through `parameters.commands`; verify the pill renders the declared quota.
 
+## 3b. Whole screens
+
+- [x] 3b.1 Let `App` take an optional `history` and pass it to `useAddress` (`src/App.tsx`, `src/hooks/useAddress.ts`); verify the application's own mount is unchanged by `bun test` and `bun run build`.
+- [x] 3b.2 Write the world: `.storybook/world/diff.ts`, `documents.ts` and `world.ts` with `worldCommands(overrides)` (`component-workbench`: *Whole Screens Have Stories*); log unanswered commands with their arguments in `.storybook/transport.ts`.
+- [x] 3b.3 Add `src/App.stories.tsx` (dashboard, proposal, design, tasks, spec, which-copy, files, file, archive, pull request and its Discussion and Files tabs, a commit, nothing registered) and `src/components/settings/Settings.stories.tsx` (five groups); verify each by screenshot with no unanswered command.
+
 ## 4. CI and documentation
 
 - [x] 4.1 Add the `bun run storybook:build` step to the `frontend` job in `.github/workflows/ci.yml` (`component-workbench`: *The Workbench Is Built on Every Push*).

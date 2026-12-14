@@ -11,6 +11,7 @@ Looking at one component in one state means starting the application, a backend 
 - Render every story through the application's own stylesheets and its own appearance stamp, with Theme and Scheme pickers in the toolbar.
 - Answer the web transport inside the page, so a component that reads through `src/api.ts` gets a story by declaring what its commands return, and no story ever reaches a server.
 - Add the first stories: `EmptyState`, `ChoiceGroup`, the quota meter, `QuotaPill` (through the transport), the change marks, `PullRequestChip`, `MarkdownView` and `DiffView`.
+- Add whole-screen stories: the real `App` at an address (dashboard, a change's artifacts, files, archive, a pull request and its tabs, a commit, each Settings group, a first launch) over one made-up world in `.storybook/world/`.
 - Build the workbench in CI's `frontend` job, and lint and type-check `.storybook/` with the rest of the frontend.
 
 ```mermaid
@@ -35,6 +36,7 @@ _None._
 
 ## Impact
 
-- **Added:** `.storybook/main.ts`, `.storybook/preview.tsx`, `.storybook/preview.css`, `.storybook/transport.ts`, and eight `src/components/*.stories.tsx` files.
+- **Added:** `.storybook/main.ts`, `.storybook/preview.tsx`, `.storybook/preview.css`, `.storybook/transport.ts`, `.storybook/world/` (`diff.ts`, `documents.ts`, `world.ts`), eight `src/components/*.stories.tsx` files, `src/App.stories.tsx` and `src/components/settings/Settings.stories.tsx`.
 - **Edited:** `package.json` and `bun.lock` (two development dependencies, two scripts), `tsconfig.json` (`.storybook` joins `include`), `.oxlintrc.json` and `.gitignore` (`storybook-static`), `.github/workflows/ci.yml` (one step in `frontend`), `CLAUDE.md` and `src/CLAUDE.md`.
-- **Deliberately unchanged:** no component, stylesheet or module under `src/` other than the new story files; no Rust crate, command or IPC shape; `vite.config.ts`; the application bundle (`dist/` contains no story and no Storybook code); the marketing site. The `typescript` package stays TypeScript 7 alone, which costs prop-type-derived Controls (design D4). The workbench is not published anywhere.
+- **Application code:** `App` takes an optional `history` and `useAddress` accepts it (`src/App.tsx`, `src/hooks/useAddress.ts`), so a story can route without the page's URL. Nothing else under `src/` changes besides the new story files.
+- **Deliberately unchanged:** no stylesheet and no other component or module under `src/`; no Rust crate, command or IPC shape; `vite.config.ts`; the application bundle (`dist/` contains no story and no Storybook code); the marketing site. The `typescript` package stays TypeScript 7 alone, which costs prop-type-derived Controls (design D4). The workbench is not published anywhere.

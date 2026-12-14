@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import type { Address, Unresolvable } from "../routing/address"
 import { encodeAddress } from "../routing/codec"
-import { createAddressSnapshot, createHistory } from "../routing/history"
+import { createAddressSnapshot, createHistory, type History } from "../routing/history"
 
 export interface UseAddressResult {
     /// The currently decoded address — `Unresolvable` when the current path
@@ -28,8 +28,11 @@ export interface UseAddressResult {
 /// current path. One adapter instance per mount — the desktop shell only
 /// ever mounts `App` once, and tests construct their own history directly
 /// rather than through this hook.
-export function useAddress(): UseAddressResult {
-    const history = useMemo(() => createHistory(), [])
+///
+/// `provided` is a history the host owns instead: the component workbench's,
+/// whose page URL belongs to Storybook and cannot carry an Address.
+export function useAddress(provided?: History): UseAddressResult {
+    const history = useMemo(() => provided ?? createHistory(), [provided])
     // `createAddressSnapshot` caches the decoded Address against the path it
     // came from, so `getSnapshot` is Object.is-stable while the path is
     // unchanged — `useSyncExternalStore`'s hard requirement (a plain
