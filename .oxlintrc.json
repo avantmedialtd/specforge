@@ -14,7 +14,7 @@
         "typeAware": true,
         "reportUnusedDisableDirectives": "error"
     },
-    "ignorePatterns": ["site/**", "dist/**", "target/**", "npm-dist/**"],
+    "ignorePatterns": ["site/**", "dist/**", "target/**", "npm-dist/**", "storybook-static/**"],
     "rules": {
         // A new statement must not silently fall outside its guard or loop.
         "curly": ["error", "all"],

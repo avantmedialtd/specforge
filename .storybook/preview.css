@@ -1,0 +1,12 @@
+/* The application gives `html`, `body` and `#root` the window's height and
+   clips them, because its own panes are the scroll containers (base.css). A
+   story has no pane around it, so a tall one would be cut off at the canvas
+   edge with no way to reach the rest. The canvas scrolls instead. The
+   selectors carry one more `:root` than base.css's, so this holds whatever
+   order the two stylesheets are emitted in. */
+html:root,
+:root body {
+    height: auto;
+    min-height: 100%;
+    overflow: auto;
+}

@@ -10,6 +10,8 @@
         "lint": "oxlint",
         "coverage": "cargo llvm-cov -p openspec-core -p openspec-app --lcov --output-path target/coverage.lcov && bun scripts/coverage-gate.ts target/coverage.lcov",
         "preview": "vite preview",
+        "storybook": "storybook dev -p 6006",
+        "storybook:build": "storybook build",
         "tauri": "tauri",
         "tauri:devtools": "SPECFORGE_OPEN_DEVTOOLS=1 tauri dev",
         "wt:dev": "bun scripts/worktree-slot.ts",
@@ -40,6 +42,7 @@
         "remark-math": "^6.0.0"
     },
     "devDependencies": {
+        "@storybook/react-vite": "^11.0.5",
         "@tauri-apps/cli": "^2.11.4",
         "@types/bun": "^1.4.0",
         "@types/node": "^26.4.0",
@@ -48,6 +51,7 @@
         "@vitejs/plugin-react": "^6.1.0",
         "oxlint": "1.86.0",
         "oxlint-tsgolint": "7.0.2003",
+        "storybook": "^11.0.5",
         "typescript": "^7.0.2",
         "vite": "^8.2.2"
     }
