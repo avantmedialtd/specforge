@@ -77,6 +77,9 @@ async function answer(init: RequestInit | undefined): Promise<Response> {
     }
     const handler = command === undefined ? undefined : commands[command]
     if (!handler) {
+        // Said in the console too, with its arguments: a component usually
+        // swallows a failed read, and the author of a story needs the list.
+        console.warn("[workbench] no story answers the command:", command, args ?? {})
         return json(404, { error: `no story answers the command: ${String(command)}` })
     }
     try {
@@ -90,8 +93,11 @@ async function answer(init: RequestInit | undefined): Promise<Response> {
 /// request, and every other `EventSource`, goes where it always went.
 export function installWorkbenchTransport(): void {
     const realFetch = window.fetch.bind(window)
-    window.fetch = (input, init) =>
+    const workbenchFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
         pathOf(input) === INVOKE_PATH ? answer(init) : realFetch(input, init)
+    // `typeof fetch` also carries static members a runtime adds to its own
+    // (the test runner's types declare one); a page's `fetch` is only called.
+    window.fetch = workbenchFetch as typeof fetch
 
     const RealEventSource = window.EventSource
     // A constructor that returns an object hands that object to `new`, so the

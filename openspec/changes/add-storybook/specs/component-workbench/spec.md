@@ -90,6 +90,36 @@ The workbench SHALL answer, inside the page, every command and every event subsc
 - **WHEN** a story's component reads the stored appearance on mount
 - **THEN** it receives the theme and scheme chosen in the toolbar
 
+### Requirement: Whole Screens Have Stories
+
+The workbench SHALL show the application's whole window, with its navigation, at any address, over one fixed set of made-up data that names no real person, repository or path. Navigation inside such a story SHALL work as it does in the application and SHALL NOT change the workbench page's own URL. A story SHALL be able to replace the answer to any single command, to show a state the fixed data is not in.
+
+#### Scenario: A screen opens at its address
+
+- **WHEN** the story for a change's proposal is opened
+- **THEN** the window shows that proposal, with the workspace tree beside it and the repository's commit history in the rail
+
+#### Scenario: Navigation works inside the story
+
+- **WHEN** a contributor clicks another change in the story's workspace tree
+- **THEN** the story shows that change
+- **AND** the workbench page's URL still names the story
+
+#### Scenario: A state without an address has a story
+
+- **WHEN** the story for a pull request's Files tab is opened
+- **THEN** the pull request is shown with the Files tab chosen
+
+#### Scenario: A story replaces one answer
+
+- **WHEN** a story answers the workspace list with an empty list and leaves every other command to the fixed data
+- **THEN** the window shows its nothing-registered state
+
+#### Scenario: A screen reads a command the fixed data does not answer
+
+- **WHEN** a screen sends a command that has no answer
+- **THEN** the browser console names the command and its arguments
+
 ### Requirement: The Workbench Reports Nothing
 
 The workbench SHALL NOT send usage telemetry or crash reports, from a contributor's machine or from CI.
