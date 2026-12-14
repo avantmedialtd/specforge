@@ -7874,6 +7874,11 @@ body[data-surface="image"] #root {
     color: var(--accent);
 }
 
+.pr-thread-state--unplaced {
+    border-color: var(--warn);
+    color: var(--warn);
+}
+
 .pull-request-comment-editor {
     display: flex;
     flex-direction: column;
@@ -8085,8 +8090,7 @@ body[data-surface="image"] #root {
 }
 
 /* Draft comments in a file's preamble or line slot, and the drafts no listed
-   file or thread can hold after the files. An unplaced draft is dashed and
-   warning-tinted, so it never reads as submitted content. */
+   file or thread can hold after the files. */
 .pull-request-view-draft-items {
     display: flex;
     flex-direction: column;
@@ -8095,13 +8099,8 @@ body[data-surface="image"] #root {
 
 .pull-request-view-draft-item {
     padding: var(--space-2) var(--space-3);
-    border: var(--border-width) dashed var(--border-strong);
     border-radius: var(--radius);
     background: var(--surface);
-}
-
-.pull-request-view-draft-item--unplaced {
-    border-color: var(--warn);
 }
 
 .pull-request-view-draft-anchor {
