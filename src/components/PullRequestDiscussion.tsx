@@ -21,8 +21,14 @@ export function PullRequestDiscussion({
     onJump: (thread: ReviewThread) => void
     children: ReactNode
 }) {
-    const shown = threads.filter((thread) => filter === "all" ||
-        (filter === "unresolved" && !thread.resolved) || (filter === "outdated" && thread.outdated))
+    const shown = useMemo(() => threads
+        .filter((thread) => filter === "all" ||
+            (filter === "unresolved" && !thread.resolved) || (filter === "outdated" && thread.outdated))
+        .map((thread) => ({
+            thread,
+            latest: thread.comments.reduce((time, comment) => Math.max(time, comment.postedAtUnix), 0),
+        }))
+        .sort((a, b) => b.latest - a.latest), [threads, filter])
     const unresolved = threads.filter((thread) => !thread.resolved).length
     // The reader's draft replies, anchored as Files anchors them, so each
     // thread carries the same replies and controls in both tabs (*The Thread
@@ -70,7 +76,7 @@ export function PullRequestDiscussion({
             </div>
             {shown.length === 0 && <p className="pull-request-view-empty">No matching threads.</p>}
             <ol className="pr-thread-index pr-thread-index--cards">
-                {shown.map((thread) =>
+                {shown.map(({ thread }) =>
                     <ThreadIndexEntry key={thread.id} thread={thread} reference={reference} onJump={onJump}
                         replies={anchors.repliesByThread.get(thread.id) ?? NO_REPLIES} />)}
             </ol>

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { appendParagraph, quoteReply, repliesThread } from "../pullRequestActions"
 import { bodyBytes, MAX_BODY_BYTES, nearByteLimit } from "../reviewActions"
 import type { ConversationEntry, PullRequestAction, PullRequestReference } from "../types"
@@ -8,7 +8,7 @@ import { PullRequestOpsContext, type PullRequestOps } from "./PullRequestStateAc
 /// The key a new conversation comment's post runs under.
 const NEW_COMMENT = "comment:new"
 
-/// Discussion's general conversation, in submission order, with the
+/// Discussion's general conversation, newest submission first, with the
 /// conversation comment actions while they are available
 /// (`pr-review-workspace`: *The Conversation Takes Comments*): a comment box
 /// after the last entry, and Reply, Edit and Delete on each comment as it
@@ -23,6 +23,11 @@ export function PullRequestConversation({
 }) {
     const context = useContext(PullRequestOpsContext)
     const ops = context?.available ? context : null
+    // The shared detail stays oldest first for reviewerStates.
+    const newestFirst = useMemo(
+        () => [...entries].sort((a, b) => b.comment.postedAtUnix - a.comment.postedAtUnix),
+        [entries],
+    )
     const [draft, setDraft] = useState("")
     const box = useRef<HTMLTextAreaElement>(null)
     // A quote lands after the render that holds it, so focus and the caret
@@ -47,7 +52,7 @@ export function PullRequestConversation({
             </h2>
             {entries.length === 0 && <p className="pull-request-view-empty">No conversation yet.</p>}
             <ol className="pull-request-view-entries pr-timeline">
-                {entries.map((entry) => (
+                {newestFirst.map((entry) => (
                     <li key={entry.comment.id}>
                         <ConversationComment entry={entry} reference={reference} ops={ops} onQuote={quote} />
                     </li>
