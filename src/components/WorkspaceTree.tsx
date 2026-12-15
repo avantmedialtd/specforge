@@ -28,6 +28,7 @@ import type {
 } from "../types"
 import { identChipClass } from "../changeIdentity"
 import { defaultInstanceFor } from "../changeNavigation"
+import { usePullRequestUpdates } from "../hooks/usePullRequestUpdates"
 import { stripInlineMarkdown } from "../markdown"
 import { isNewWindowModifier } from "../platform"
 import { handlePullRequestClick, pullRequestAddressFor } from "../pullRequestOpen"
@@ -339,10 +340,11 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
     // with the model before it, so a provider refresh that changes nothing
     // hands every memoized node the props it had, and one that changes a row
     // re-renders that row's repository alone.
+    const seen = usePullRequestUpdates(bitbucket, github)
     const pullRequestModel = useStructurallyShared(
         useMemo(
-            () => pullRequestTreeModel(views, bitbucket, github, links),
-            [views, bitbucket, github, links],
+            () => pullRequestTreeModel(views, bitbucket, github, links, seen),
+            [views, bitbucket, github, links, seen],
         ),
     )
     const pullRequestsByRepo = useMemo(
@@ -1366,6 +1368,15 @@ function PullRequestRowSignals({
     )
 }
 
+function UpdateBadge({ reason }: { reason: string }) {
+    return (
+        <span className="row-pr-update" title={reason}>
+            <span aria-hidden="true">Updated</span>
+            <span className="sr-only">{reason}</span>
+        </span>
+    )
+}
+
 /// A row's time, relative to now. An unknown time is `0`: a dash, and no
 /// tooltip. Without that guard a row reading "—" reveals
 /// `1970-01-01T00:00:00.000Z` on hover — the application stating a fabricated
@@ -1453,6 +1464,7 @@ const PullRequestRow = memo(function PullRequestRow({
                 )
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
+            meta={pr.update && <UpdateBadge reason={pr.update} />}
             title={pullRequestRowTitle(pr)}
             primarySwatch={color}
             detail={detail}
@@ -1683,6 +1695,7 @@ const MergedRow = memo(function MergedRow({
                 )
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
+            meta={pr.update && <UpdateBadge reason={pr.update} />}
             title={mergedRowTitle(pr, branchLabel, logical.name)}
             primarySwatch={color}
             complete={complete}

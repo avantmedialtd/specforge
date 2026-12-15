@@ -115,6 +115,7 @@ import type {
 } from "../types"
 import { useLatest } from "../hooks/useLatest"
 import { useDefaultFileFilter } from "../hooks/useDefaultFileFilter"
+import { useSeenPullRequest } from "../hooks/usePullRequestUpdates"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import {
     WORKSPACE_TABS, FILE_FILTERS, progressFilter, reviewFileList,
@@ -285,6 +286,7 @@ export function PullRequestView({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [address.provider, address.owner, address.repo, address.number],
     )
+    useSeenPullRequest(reference, row)
     const { read, reading, refresh, fileRefused, submitted } = usePullRequestRead(reference, row)
     const { detail, notice } = read
     const publishedBodies = useMemo(() => new Set(detail ? [
