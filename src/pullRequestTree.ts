@@ -17,6 +17,7 @@
 import { defaultInstanceFor, worktreeBasename } from "./changeNavigation"
 import { worktreesForPullRequest } from "./pullRequestLinks"
 import { pullRequestAddressFor } from "./pullRequestOpen"
+import { updateKey, updateReason } from "./pullRequestUpdates"
 import {
     CERTIFICATE_HINT,
     PROVIDER_MESSAGES,
@@ -47,6 +48,7 @@ export interface TreePullRequest {
     role: PullRequestRole
     row: PullRequestSummary
     stale: boolean
+    update?: string
 }
 
 /// Every pull request both snapshots list: BitBucket's, then GitHub's own,
@@ -598,8 +600,17 @@ export function pullRequestTreeModel(
     bitbucket: PullRequestSnapshot | null,
     github: PullRequestSnapshot | null,
     links: PullRequestLinks | null,
+    seen?: ReadonlyMap<string, string>,
 ): PullRequestTreeModel {
-    const placement = placePullRequests(views, treePullRequests(bitbucket, github), links)
+    const rows = treePullRequests(bitbucket, github)
+    if (seen) {
+        for (const pr of rows) {
+            const key = updateKey(pr.provider, pr.row)
+            const reason = key && updateReason(seen.get(key), pr.row)
+            if (reason) { pr.update = reason }
+        }
+    }
+    const placement = placePullRequests(views, rows, links)
     return {
         repositories: placement.repositories,
         other: otherRepositories(placement.other),

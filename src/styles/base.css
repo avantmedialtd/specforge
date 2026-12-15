@@ -1110,6 +1110,17 @@ body[data-platform="mac"] .pane-restore-far {
     display: none;
 }
 
+.row-pr-update {
+    color: var(--accent);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    padding: 0 var(--chip-pad-x);
+    border: var(--border-width) solid currentColor;
+    border-radius: var(--radius-sm);
+    text-transform: var(--label-transform);
+    letter-spacing: var(--label-tracking);
+}
+
 /* A change's uncommitted-spec state ("modified", "untracked"): a plain label
    beside the time, not a box. */
 .row-spec-state {
