@@ -467,6 +467,25 @@ body[data-platform="mac"] .titlebar-drag-region {
     box-shadow: var(--shadow-focus);
 }
 
+/* Keep the tree and quota subscriptions mounted during review. Only the
+   icon buttons participate in layout and keyboard navigation. */
+.split-pane-left[data-collapsed] .sidebar-tree,
+.split-pane-left[data-collapsed] .quota-strip,
+.split-pane-left[data-collapsed] > button > span {
+    display: none;
+}
+
+.split-pane-left[data-collapsed] .sidebar-header-button,
+.split-pane-left[data-collapsed] .sidebar-footer-button {
+    justify-content: center;
+    padding: 0;
+    min-height: var(--space-7);
+}
+
+.split-pane-left[data-collapsed] .sidebar-tree + .sidebar-footer-button {
+    margin-top: auto;
+}
+
 /* macOS hidden-inset titlebar overlays the traffic lights on top of the
    sidebar; reserve 32px of safe-area padding so the first row clears them. */
 body[data-platform="mac"] .split-pane-left {

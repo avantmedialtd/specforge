@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronLeft, ChevronRight } from "./icons"
+import { ChevronLeft, ChevronRight, ExpandSidebar } from "./icons"
+
+const COLLAPSED_WIDTH = 48
 
 /** One in-flight divider drag, keyed to the pointer that started it. */
 interface DragState {
@@ -24,6 +26,8 @@ interface SplitPaneProps {
      * width state stays here, so restoring returns the remembered width
      * through the usual clamps. */
     leftHidden?: boolean
+    /** A visible, fixed-width icon strip, independent of hide/show. */
+    leftCollapse?: { collapsed: boolean; toggle: () => void }
     /** Hide the far pane — same contract as `leftHidden`. */
     farHidden?: boolean
     /** Toggle the left pane's visibility. When provided, the visible pane
@@ -47,6 +51,7 @@ export function SplitPane({
     right,
     far,
     leftHidden = false,
+    leftCollapse,
     farHidden = false,
     onToggleLeft,
     onToggleFar,
@@ -57,14 +62,18 @@ export function SplitPane({
     minFarWidth = 140,
     onFarWidthChange,
 }: SplitPaneProps) {
-    const [leftWidth, setLeftWidth] = useState(initialLeftWidth)
+    const [preferredLeftWidth, setLeftWidth] = useState(initialLeftWidth)
     const [farWidth, setFarWidth] = useState(initialFarWidth)
     const containerRef = useRef<HTMLDivElement>(null)
     const hasFar = far != null
     const showLeft = !leftHidden
+    const collapsed = leftCollapse?.collapsed ?? false
+    const resizeLeft = showLeft && !collapsed
+    const leftAction = leftCollapse ? "Collapse sidebar" : "Hide sidebar"
     const showFar = hasFar && !farHidden
 
-    const containerWidth = () => containerRef.current?.clientWidth ?? 800
+    const containerWidth = () =>
+        containerRef.current?.clientWidth ?? initialLeftWidth + minRightWidth + initialFarWidth
 
     // Shared clamp limits — the keyboard path resizes through the same
     // bounds as a pointer drag. The center pane always keeps minRightWidth.
@@ -75,10 +84,14 @@ export function SplitPane({
             minLeftWidth,
             containerWidth() - minRightWidth - (showFar ? farWidth : 0),
         )
+    // The rail can grow while the sidebar is compact. Clamp the expanded
+    // width to the remaining space without forgetting the reader's choice.
+    const leftWidth = Math.min(preferredLeftWidth, maxLeftWidth())
+    const visibleLeftWidth = collapsed ? COLLAPSED_WIDTH : leftWidth
     const maxFarWidth = () =>
         Math.max(
             minFarWidth,
-            containerWidth() - (showLeft ? leftWidth : 0) - minRightWidth,
+            containerWidth() - (showLeft ? visibleLeftWidth : 0) - minRightWidth,
         )
 
     // Divider drags run on pointer events, so a mouse, a touch contact, and a
@@ -180,9 +193,9 @@ export function SplitPane({
     // — and the shell-wide resize cursor and selection guard it drives —
     // would outlive the gesture for the rest of the session.
     useEffect(() => {
-        if (!showLeft) { settle(leftDrag) }
+        if (!resizeLeft) { settle(leftDrag) }
         if (!showFar) { settle(farDrag) }
-    }, [showLeft, showFar])
+    }, [resizeLeft, showFar])
 
     // Unmounting mid-drag must not leave the window listeners behind.
     useEffect(() => () => {
@@ -282,21 +295,35 @@ export function SplitPane({
             }
         >
             {showLeft && (
-                <div className="split-pane-left" style={{ width: leftWidth }}>
+                <div
+                    className="split-pane-left"
+                    data-collapsed={collapsed || undefined}
+                    style={{ width: visibleLeftWidth }}
+                >
+                    {leftCollapse?.collapsed && (
+                        <button
+                            className="sidebar-header-button"
+                            onClick={leftCollapse.toggle}
+                            aria-label="Expand sidebar"
+                            title="Expand sidebar"
+                        >
+                            <ExpandSidebar width={20} height={20} />
+                        </button>
+                    )}
                     {left}
-                    {onToggleLeft && (
+                    {!collapsed && (leftCollapse || onToggleLeft) && (
                         <button
                             className="pane-toggle pane-collapse-left"
-                            onClick={onToggleLeft}
-                            aria-label="Hide sidebar"
-                            title="Hide sidebar"
+                            onClick={leftCollapse?.toggle ?? onToggleLeft}
+                            aria-label={leftAction}
+                            title={leftAction}
                         >
                             <ChevronLeft width={16} height={16} />
                         </button>
                     )}
                 </div>
             )}
-            {showLeft && (
+            {resizeLeft && (
                 <div
                     className="split-pane-divider split-pane-divider--left"
                     onPointerDown={onLeftPointerDown}
@@ -310,11 +337,7 @@ export function SplitPane({
                     aria-label="Resize sidebar"
                     aria-valuenow={Math.round(leftWidth)}
                     aria-valuemin={minLeftWidth}
-                    // Floored at the current width: before the container ref
-                    // mounts (and at narrow windows) the computed max can sit
-                    // below the actual width, and valuenow > valuemax is invalid
-                    // ARIA. Live re-clamping on window resize is a follow-up.
-                    aria-valuemax={Math.round(Math.max(leftWidth, maxLeftWidth()))}
+                    aria-valuemax={Math.round(maxLeftWidth())}
                     tabIndex={0}
                 />
             )}
