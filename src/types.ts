@@ -987,8 +987,13 @@ export interface BitbucketPullRequestsState {
     /** When the list was fetched, Unix epoch seconds (kept while stale);
      *  `null` when there is no list at all. */
     fetchedAtUnix: number | null
-    /** Newest-updated first, across every workspace. */
+    /** The account's own pull requests, newest-updated first, across every
+     *  workspace. */
     pullRequests: PullRequestSummary[]
+    /** Pull requests on which the account is a reviewer, newest-updated
+     *  first, never repeating an authored row. Each carries its author's
+     *  display name in `author`. */
+    reviewRequested: PullRequestSummary[]
     /** Workspaces that answered 403/404 and were skipped (informational). */
     skippedWorkspaces: string[]
     /** Why the last refresh failed: set exactly while the snapshot is

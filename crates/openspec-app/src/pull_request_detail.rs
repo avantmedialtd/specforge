@@ -125,10 +125,7 @@ pub fn listed_row(
     github: &GithubPullRequestsState,
 ) -> Option<PullRequestSummary> {
     let row = match reference.provider {
-        PullRequestProvider::Bitbucket => bitbucket
-            .pull_requests
-            .iter()
-            .find(|row| reference.names(row)),
+        PullRequestProvider::Bitbucket => bitbucket.rows().find(|row| reference.names(row)),
         PullRequestProvider::Github => github.rows().find(|row| reference.names(row)),
     };
     row.cloned()
@@ -930,6 +927,7 @@ mod tests {
 
     fn bitbucket_snapshot(pull_requests: Vec<PullRequestSummary>) -> BitbucketPullRequestsState {
         BitbucketPullRequestsState {
+            review_requested: Vec::new(),
             status: PullRequestsStatus::Ok,
             stale: false,
             fetched_at_unix: Some(1_700_000_000),

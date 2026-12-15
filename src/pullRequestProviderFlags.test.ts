@@ -94,6 +94,7 @@ describe("withProviderChange", () => {
                     stale: false,
                     fetchedAtUnix: null,
                     pullRequests: [],
+                    reviewRequested: [],
                     skippedWorkspaces: [],
                     reason: null,
                 },

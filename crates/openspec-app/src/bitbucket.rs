@@ -83,10 +83,12 @@ pub const BUDGET_WORKSPACES: usize = 7;
 /// open). BitBucket allows 1,000 requests an hour to `/2.0/repositories/*`,
 /// which the shared deadline assumes the poller draws on too, so the budget
 /// leaves room within it for two reads admitted just under it, which send at
-/// most `2 × 23 − 1` past it, and for the poller's `2 + W` requests a refresh
-/// at its 60-second floor, for an account in up to [`BUDGET_WORKSPACES`]
-/// workspaces: `400 + 45 + 60 × 9 = 985`.
-pub const DETAIL_BUDGET: usize = 400;
+/// most `2 × 23 − 1` past it, for the poller's `2 + W` requests a refresh at
+/// its 60-second floor, and for the reviewer scan's `W + 15` at most six
+/// times an hour, for an account in up to [`BUDGET_WORKSPACES`] workspaces:
+/// `280 + 45 + 60 × 9 + 6 × 22 = 997` (`bitbucket-review-requests` design
+/// D4).
+pub const DETAIL_BUDGET: usize = 280;
 /// Page length of each workspace's list, and the most rows a workspace lists:
 /// 50 open authored pull requests per workspace is already past what the tree
 /// is for (design D3). BitBucket may answer with its default of ten a page
@@ -114,6 +116,19 @@ const MAX_WORKSPACE_PAGES: usize = 5;
 /// reach the wire as `%2B`: an unencoded one decodes as a space, matches
 /// nothing, and every review cell would silently read "unknown".
 const REVIEW_FIELDS: &str = "+values.participants,+values.reviewers";
+/// The most repositories one reviewer scan queries, across every workspace,
+/// and the page length of each workspace's repository listing
+/// (`bitbucket-pull-requests`: *Review-Requested Pull-Request Discovery*).
+const REVIEW_REPOS: usize = 15;
+/// How recently a repository must have been updated for the reviewer scan to
+/// query it: thirty days, in seconds.
+const REVIEW_WINDOW_SECS: u64 = 30 * 24 * 60 * 60;
+/// The shortest wait between two reviewer scans; a refresh interval longer
+/// than this is the wait instead (*Reviewer Scan Cadence*).
+const REVIEW_SCAN_SECS: u64 = 600;
+/// The partial-response `fields` value of a repository listing: only what
+/// the scan reads.
+const REPOSITORY_FIELDS: &str = "values.slug,values.updated_on";
 /// The environment pair that overrides the stored credentials — the artifex
 /// names, so one shell profile configures both tools.
 const ENV_USERNAME: &str = "BITBUCKET_USERNAME";
@@ -147,8 +162,13 @@ pub struct BitbucketPullRequestsState {
     /// period, since it dates the rows still shown. `None` when there is no
     /// list at all (disabled, unauthenticated, unavailable).
     pub fetched_at_unix: Option<u64>,
-    /// Newest-updated first, across every workspace.
+    /// The account's own open pull requests: newest-updated first, across
+    /// every workspace.
     pub pull_requests: Vec<PullRequestSummary>,
+    /// Open pull requests on which the account is a reviewer, newest-updated
+    /// first, never repeating an authored row (`bitbucket-pull-requests`:
+    /// *Review-Requested Pull-Request Discovery*).
+    pub review_requested: Vec<PullRequestSummary>,
     /// Slugs of the workspaces that answered 403 or 404 and were skipped —
     /// informational, never an error.
     pub skipped_workspaces: Vec<String>,
@@ -173,9 +193,17 @@ impl BitbucketPullRequestsState {
             stale: false,
             fetched_at_unix: None,
             pull_requests: Vec::new(),
+            review_requested: Vec::new(),
             skipped_workspaces: Vec::new(),
             reason: None,
         }
+    }
+
+    /// Every row in the snapshot, authored first.
+    pub fn rows(&self) -> impl Iterator<Item = &PullRequestSummary> {
+        self.pull_requests
+            .iter()
+            .chain(self.review_requested.iter())
     }
 
     /// The unavailable snapshot, and why.
@@ -199,6 +227,10 @@ struct BitbucketSnapshot {
     /// cleared with it: rows stale-kept from another credential authorise
     /// nothing under a new one.
     identity: Option<BitbucketActorIdentity>,
+    /// The stable ids of each review-requested row's author, as the scan that
+    /// listed the row read them. Kept out of the serialisable state like the
+    /// identity, and only for the review-action gate.
+    review_authors: Vec<ReviewAuthor>,
 }
 
 #[derive(Clone)]
@@ -210,6 +242,7 @@ impl BitbucketPullRequestsHandle {
             state: BitbucketPullRequestsState::disabled(),
             credential: None,
             identity: None,
+            review_authors: Vec::new(),
         })))
     }
 
@@ -224,6 +257,7 @@ impl BitbucketPullRequestsHandle {
             state,
             credential: None,
             identity: None,
+            review_authors: Vec::new(),
         };
     }
 
@@ -231,17 +265,36 @@ impl BitbucketPullRequestsHandle {
     /// context: the poller adopts each refresh this way, and the tests of
     /// this crate — the service's gate assembly among them — seed the
     /// provider side with the same shape.
+    #[cfg(test)]
     pub(crate) fn set_with_context(
         &self,
         state: BitbucketPullRequestsState,
         credential: Option<ResolvedCredentialContext>,
         identity: Option<BitbucketActorIdentity>,
     ) {
+        self.adopt(state, credential, identity, Vec::new());
+    }
+
+    /// Replaces the snapshot with its whole private context, the authors of
+    /// its review-requested rows included: what the poller adopts.
+    pub(crate) fn adopt(
+        &self,
+        state: BitbucketPullRequestsState,
+        credential: Option<ResolvedCredentialContext>,
+        identity: Option<BitbucketActorIdentity>,
+        review_authors: Vec<ReviewAuthor>,
+    ) {
         *self.0.lock().unwrap() = BitbucketSnapshot {
             state,
             credential,
             identity,
+            review_authors,
         };
+    }
+
+    /// The private author ids of the current review-requested rows.
+    fn review_authors(&self) -> Vec<ReviewAuthor> {
+        self.0.lock().unwrap().review_authors.clone()
     }
 
     /// Private context for current-state action checks. It never enters the
@@ -278,9 +331,11 @@ impl BitbucketPullRequestsHandle {
     /// Draft and Submission Boundary*). `None` when the current snapshot is
     /// stale, or nothing was read under a credential: no fresh current state
     /// lists anything. The row the canonical reference names is trusted only
-    /// while the snapshot carries the account's stable request identifier —
-    /// discovery is authored-only, so every trusted row is then the actor's
-    /// own authorship; otherwise it stays listed but trusts nothing.
+    /// while the snapshot carries the account's stable request identifier;
+    /// otherwise it stays listed but trusts nothing. An authored row is the
+    /// actor's own authorship. A review-requested row is open for review, its
+    /// author the id of the kind the actor goes by, so the gate compares like
+    /// with like; an author without that id leaves the row comment-only.
     pub(crate) fn authorisation_context(
         &self,
         reference: &PullRequestReference,
@@ -295,16 +350,33 @@ impl BitbucketPullRequestsHandle {
             .as_ref()
             .and_then(BitbucketActorIdentity::request_identifier)
             .map(str::to_string);
-        let row = snapshot
+        let authored = snapshot
             .state
             .pull_requests
             .iter()
             .find(|row| reference.names(row))
-            .map(|_| match actor.as_ref() {
-                Some(_) => review_actions::SnapshotRow::Trusted {
-                    provenance: review_actions::RowProvenance::Authored,
-                    author: None,
-                },
+            .map(|_| (review_actions::RowProvenance::Authored, None));
+        let requested = || {
+            let row = snapshot
+                .state
+                .review_requested
+                .iter()
+                .find(|row| reference.names(row))?;
+            let by_uuid = snapshot
+                .identity
+                .as_ref()
+                .is_some_and(|identity| identity.uuid.is_some());
+            let author = snapshot
+                .review_authors
+                .iter()
+                .find(|author| author.lists(row))
+                .and_then(|author| author.id(by_uuid));
+            Some((review_actions::RowProvenance::ReviewRequested, author))
+        };
+        let row = authored
+            .or_else(requested)
+            .map(|(provenance, author)| match actor.as_ref() {
+                Some(_) => review_actions::SnapshotRow::Trusted { provenance, author },
                 None => review_actions::SnapshotRow::Untrusted,
             });
         Some(review_actions::SnapshotContext {
@@ -362,6 +434,53 @@ impl BitbucketActorIdentity {
             uuid: Some(uuid.to_string()),
             account_id: None,
             display_name: None,
+        }
+    }
+}
+
+/// The stable ids of one review-requested row's author, as its reviewer
+/// query reported them (`bitbucket-pull-requests`: *Review-Requested Rows
+/// Carry Their Author's Identity*). Private like the actor's identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReviewAuthor {
+    /// The row's destination repository, `workspace/repo`.
+    repo_full_name: String,
+    /// The row's pull-request id.
+    id: u64,
+    uuid: Option<String>,
+    account_id: Option<String>,
+}
+
+impl ReviewAuthor {
+    /// Whether these are the ids of `row`'s author: the same id in the same
+    /// repository, compared case-insensitively.
+    fn lists(&self, row: &PullRequestSummary) -> bool {
+        self.id == row.id
+            && self
+                .repo_full_name
+                .eq_ignore_ascii_case(&row.repo_full_name)
+    }
+
+    /// The author's id of the kind the actor goes by: its `uuid` when the
+    /// actor has one, else its `account_id`.
+    fn id(&self, by_uuid: bool) -> Option<String> {
+        if by_uuid {
+            self.uuid.clone()
+        } else {
+            self.account_id.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+impl ReviewAuthor {
+    /// Test seed: the author of `repo_full_name#id`, going by `uuid` alone.
+    pub(crate) fn of_uuid(repo_full_name: &str, id: u64, uuid: &str) -> Self {
+        Self {
+            repo_full_name: repo_full_name.to_string(),
+            id,
+            uuid: Some(uuid.to_string()),
+            account_id: None,
         }
     }
 }
@@ -489,6 +608,87 @@ fn build_workspaces_url() -> String {
     format!("{API_BASE}/user/workspaces?pagelen={WORKSPACES_PAGE_LEN}")
 }
 
+/// One page of `workspace`'s repositories, most recently updated first,
+/// with only the fields the reviewer scan reads. Never paged: the scan wants
+/// the [`REVIEW_REPOS`] most recently active at most.
+fn build_repositories_url(workspace: &str) -> String {
+    format!(
+        "{API_BASE}/repositories/{}?sort=-updated_on&pagelen={REVIEW_REPOS}&fields={}",
+        encode(workspace),
+        encode(REPOSITORY_FIELDS),
+    )
+}
+
+/// The `q` filter of a reviewer query: the open pull requests that list the
+/// account among their reviewers, by the field of the id it goes by.
+fn reviewer_filter(identity: &BitbucketActorIdentity) -> Option<String> {
+    let (field, id) = match (&identity.uuid, &identity.account_id) {
+        (Some(uuid), _) => ("uuid", uuid),
+        (None, Some(account_id)) => ("account_id", account_id),
+        (None, None) => return None,
+    };
+    Some(format!("state=\"OPEN\" AND reviewers.{field}=\"{id}\""))
+}
+
+/// The first page of `workspace/repo`'s pull requests matching `filter`,
+/// newest-updated first, with the review fields added back.
+fn build_review_requests_url(workspace: &str, repo: &str, filter: &str) -> String {
+    format!(
+        "{API_BASE}/repositories/{}/{}/pullrequests?q={}&sort=-updated_on&pagelen={PAGE_LEN}&fields={}",
+        encode(workspace),
+        encode(repo),
+        encode(filter),
+        encode(REVIEW_FIELDS),
+    )
+}
+
+/// One page of a workspace's repositories: the slugs of those updated at or
+/// after `since` (Unix seconds), in response order. A repository with no
+/// readable update time is left out. `None` when the body is not a page.
+fn parse_recent_repositories(body: &str, since: u64) -> Option<Vec<String>> {
+    let json: Value = serde_json::from_str(body).ok()?;
+    let values = json.get("values")?.as_array()?;
+    Some(
+        values
+            .iter()
+            .filter(|repo| {
+                repo.get("updated_on")
+                    .and_then(Value::as_str)
+                    .and_then(parse_rfc3339_to_unix)
+                    .is_some_and(|updated| updated >= since)
+            })
+            .filter_map(|repo| repo.get("slug")?.as_str())
+            .filter(|slug| !slug.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// One page of a reviewer query: its rows, each carrying its author's
+/// display name, and each author's stable ids. `None` when the body is not a
+/// page at all.
+fn parse_review_requests(body: &str) -> Option<(Vec<PullRequestSummary>, Vec<ReviewAuthor>)> {
+    let json: Value = serde_json::from_str(body).ok()?;
+    let values = json.get("values")?.as_array()?;
+    let mut rows = Vec::new();
+    let mut authors = Vec::new();
+    for pr in values {
+        let Some(mut row) = parse_pull_request(pr) else {
+            continue;
+        };
+        let author = parse_identity(pr.get("author").unwrap_or(&Value::Null));
+        row.author = author.display_name;
+        authors.push(ReviewAuthor {
+            repo_full_name: row.repo_full_name.clone(),
+            id: row.id,
+            uuid: author.uuid,
+            account_id: author.account_id,
+        });
+        rows.push(row);
+    }
+    Some((rows, authors))
+}
+
 /// One page of a workspace's pull-request list, as rows, and the page's
 /// official `next` link when there is one. `None` when the body is not a page
 /// at all (→ unavailable). Tolerant of a missing `participants`,
@@ -528,8 +728,8 @@ fn parse_pull_request(pr: &Value) -> Option<PullRequestSummary> {
             .and_then(Value::as_u64)
             .map_or(0, saturating_u32),
         // GitHub-only signals: BitBucket's build statuses and conflicts cost
-        // extra requests per pull request and are not fetched, and the row
-        // shows only the requester's author on GitHub's "To review" rows.
+        // extra requests per pull request and are not fetched. The author is
+        // shown on review-requested rows only, which set it.
         author: None,
         checks: None,
         conflicting: false,
@@ -633,6 +833,8 @@ enum FetchResult {
         /// standard-error line reports in place of the workspaces themselves.
         skipped_statuses: SkippedStatuses,
         identity: BitbucketActorIdentity,
+        /// What the reviewer scan came to, when the refresh ran one.
+        review: ReviewScan,
     },
     /// No credential, a request answered 401, or the account resources
     /// (`/user`, `/user/workspaces`) answered 403 — the token exists but lacks
@@ -664,6 +866,36 @@ impl FetchResult {
             FetchResult::Ok { .. } => None,
         }
     }
+
+    /// What an ok refresh's reviewer scan came to; `None` for any other
+    /// result.
+    fn scan(&self) -> Option<&ReviewScan> {
+        match self {
+            FetchResult::Ok { review, .. } => Some(review),
+            _ => None,
+        }
+    }
+}
+
+/// What one ok refresh's reviewer scan came to (`bitbucket-pull-requests`:
+/// *Review-Requested Pull-Request Discovery*, *Reviewer Scan Failures*).
+#[derive(Debug, PartialEq, Eq)]
+enum ReviewScan {
+    /// No scan was due: the previous scan's rows carry forward.
+    NotRun,
+    /// The scan ran to its end: the rows, newest-updated first, and their
+    /// authors' ids.
+    Done {
+        rows: Vec<PullRequestSummary>,
+        authors: Vec<ReviewAuthor>,
+    },
+    /// The scan stopped on this request. The previous scan's rows carry
+    /// forward and the next refresh scans again; a 429's hint rides along so
+    /// the poller can set the deadline.
+    Failed {
+        failure: RequestFailure,
+        retry_after: Option<u64>,
+    },
 }
 
 /// Which of the two statuses that skip a workspace a refresh's skipped
@@ -706,6 +938,10 @@ enum Request {
     Workspaces,
     /// One workspace's open pull requests authored by the account.
     PullRequests,
+    /// One page of a workspace's repositories, for the reviewer scan.
+    Repositories,
+    /// One repository's open pull requests the account reviews.
+    ReviewRequests,
 }
 
 impl Request {
@@ -716,6 +952,8 @@ impl Request {
             Request::User => "/2.0/user",
             Request::Workspaces => "/2.0/user/workspaces",
             Request::PullRequests => "/2.0/workspaces/{workspace}/pullrequests/{user}",
+            Request::Repositories => "/2.0/repositories/{workspace}",
+            Request::ReviewRequests => "/2.0/repositories/{workspace}/{repo}/pullrequests",
         }
     }
 
@@ -749,9 +987,10 @@ enum Reply {
 fn refresh(
     mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
     may_send: impl Fn() -> bool,
+    scan_at: Option<u64>,
 ) -> Option<FetchResult> {
     let mut stopped = false;
-    let result = fetch_snapshot_with(|url| {
+    let result = fetch_snapshot_with(scan_at, |url| {
         if may_send() {
             get(url)
         } else {
@@ -806,8 +1045,11 @@ fn read_reply(
 /// without a network: the account, its workspaces (one page for up to a
 /// hundred of them), then the first page of each workspace's authored pull
 /// requests, then further pages within [`PAGING_REQUEST_BOUND`] — sequentially,
-/// `2 + W` requests when every first page held its whole list.
+/// `2 + W` requests when every first page held its whole list — and then, when
+/// `scan_at` names the refresh's Unix time, the reviewer scan
+/// ([`scan_review_requests`]).
 fn fetch_snapshot_with(
+    scan_at: Option<u64>,
     mut send: impl FnMut(&str) -> Result<Reply, TransportFailure>,
 ) -> FetchResult {
     let sent = std::cell::Cell::new(0_usize);
@@ -820,7 +1062,7 @@ fn fetch_snapshot_with(
     };
     let user = match body_of(get(&format!("{API_BASE}/user")), Request::User) {
         Ok(body) => body,
-        Err(stop) => return stop,
+        Err(stop) => return *stop,
     };
     let Ok(user) = serde_json::from_str::<Value>(&user) else {
         return unexpected(Request::User);
@@ -841,7 +1083,7 @@ fn fetch_snapshot_with(
         };
         let workspaces = match body_of(get(&url), Request::Workspaces) {
             Ok(body) => body,
-            Err(stop) => return stop,
+            Err(stop) => return *stop,
         };
         let Some((page_slugs, next)) = parse_workspace_slugs(&workspaces) else {
             return unexpected(Request::Workspaces);
@@ -853,6 +1095,7 @@ fn fetch_snapshot_with(
     let mut per_workspace = Vec::with_capacity(slugs.len());
     let mut skipped_workspaces = Vec::new();
     let mut skipped_statuses = SkippedStatuses::default();
+    let mut listed_workspaces = Vec::with_capacity(slugs.len());
     for slug in slugs {
         let reply = get(&build_pull_requests_url(&slug, &account));
         // A workspace the token cannot read is skipped and named; the others
@@ -868,22 +1111,130 @@ fn fetch_snapshot_with(
         }
         let page = match body_of(reply, Request::PullRequests) {
             Ok(body) => body,
-            Err(stop) => return stop,
+            Err(stop) => return *stop,
         };
         let Some(first) = parse_pull_requests(&page) else {
             return unexpected(Request::PullRequests);
         };
         per_workspace.push(first);
+        listed_workspaces.push(slug);
     }
 
     follow_pull_request_pages(&mut per_workspace, &mut get, || sent.get());
     let per_workspace = per_workspace.into_iter().map(|(rows, _)| rows).collect();
+    let review = match scan_at {
+        Some(now_unix) => scan_review_requests(&listed_workspaces, &identity, now_unix, &mut get),
+        None => ReviewScan::NotRun,
+    };
 
     FetchResult::Ok {
         pull_requests: merge_newest_first(per_workspace),
         skipped_workspaces,
         skipped_statuses,
         identity,
+        review,
+    }
+}
+
+/// The reviewer scan (`bitbucket-pull-requests`: *Review-Requested
+/// Pull-Request Discovery*): one repository page per listed workspace, in
+/// order, keeping the repositories updated in the thirty days before
+/// `now_unix` up to [`REVIEW_REPOS`] in all, then one reviewer query per kept
+/// repository. A 403 or 404 skips its workspace or repository unnamed; any
+/// other failure ends the scan ([`ReviewScan::Failed`]).
+fn scan_review_requests(
+    workspaces: &[String],
+    identity: &BitbucketActorIdentity,
+    now_unix: u64,
+    mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
+) -> ReviewScan {
+    // The identity always has one: the chain stops before here without it.
+    let Some(filter) = reviewer_filter(identity) else {
+        return ReviewScan::NotRun;
+    };
+    let since = now_unix.saturating_sub(REVIEW_WINDOW_SECS);
+    let mut repos: Vec<(&str, String)> = Vec::new();
+    for workspace in workspaces {
+        if repos.len() >= REVIEW_REPOS {
+            break;
+        }
+        let page = match scan_body(
+            get(&build_repositories_url(workspace)),
+            Request::Repositories,
+        ) {
+            Ok(Some(body)) => body,
+            Ok(None) => continue,
+            Err(failed) => return failed,
+        };
+        let Some(recent) = parse_recent_repositories(&page, since) else {
+            return scan_failed(Request::Repositories);
+        };
+        let room = REVIEW_REPOS - repos.len();
+        repos.extend(
+            recent
+                .into_iter()
+                .take(room)
+                .map(|repo| (workspace.as_str(), repo)),
+        );
+    }
+
+    let mut rows = Vec::new();
+    let mut authors = Vec::new();
+    for (workspace, repo) in repos {
+        let url = build_review_requests_url(workspace, &repo, &filter);
+        let page = match scan_body(get(&url), Request::ReviewRequests) {
+            Ok(Some(body)) => body,
+            Ok(None) => continue,
+            Err(failed) => return failed,
+        };
+        let Some((more, their_authors)) = parse_review_requests(&page) else {
+            return scan_failed(Request::ReviewRequests);
+        };
+        rows.push(more);
+        authors.extend(their_authors);
+    }
+    ReviewScan::Done {
+        rows: merge_newest_first(rows),
+        authors,
+    }
+}
+
+/// A scan reply's body; `None` for a 403 or 404, which skips what it named;
+/// or the failed scan any other reply ends with, its failure naming
+/// `request`.
+fn scan_body(
+    reply: Result<Reply, TransportFailure>,
+    request: Request,
+) -> Result<Option<String>, ReviewScan> {
+    if let Ok(Reply::Status {
+        verdict: Verdict::Forbidden | Verdict::NotFound,
+        ..
+    }) = reply
+    {
+        return Ok(None);
+    }
+    body_of(reply, request).map(Some).map_err(|stop| {
+        let retry_after = match stop.as_ref() {
+            FetchResult::RateLimited { retry_after, .. } => *retry_after,
+            _ => None,
+        };
+        let failure = stop.failure().cloned().unwrap_or_else(
+            // coverage:off — `body_of` names the request in every result it stops with; only a refresh with no credential has none, and it never reaches a request.
+            || request.failed(UnavailableReason::UnexpectedResponse),
+            // coverage:on
+        );
+        ReviewScan::Failed {
+            failure,
+            retry_after,
+        }
+    })
+}
+
+/// The failed scan a body that does not parse ends with.
+fn scan_failed(request: Request) -> ReviewScan {
+    ReviewScan::Failed {
+        failure: request.failed(UnavailableReason::UnexpectedResponse),
+        retry_after: None,
     }
 }
 
@@ -931,19 +1282,20 @@ fn follow_pull_request_pages(
 }
 
 /// A reply's body, or the result the whole refresh stops with, its failure
-/// naming `request`.
+/// naming `request`. Boxed, since a refresh's result is large and the body is
+/// the common case.
 fn body_of(
     reply: Result<Reply, TransportFailure>,
     request: Request,
-) -> Result<String, FetchResult> {
+) -> Result<String, Box<FetchResult>> {
     let transport = |failure| RequestFailure::transport(request.template(), failure);
     match reply {
         Ok(Reply::Read(body)) => Ok(body),
         // A body that could not be read whole is as unavailable as one that
         // does not parse.
-        Ok(Reply::Unread(failure)) => Err(FetchResult::Unavailable(transport(failure))),
-        Err(failure) => Err(FetchResult::Transient(transport(failure))),
-        Ok(Reply::Status { status, verdict }) => Err(match verdict {
+        Ok(Reply::Unread(failure)) => Err(Box::new(FetchResult::Unavailable(transport(failure)))),
+        Err(failure) => Err(Box::new(FetchResult::Transient(transport(failure)))),
+        Ok(Reply::Status { status, verdict }) => Err(Box::new(match verdict {
             // A read verdict with no body: nothing to parse.
             Verdict::Read => {
                 FetchResult::Unavailable(request.failed(UnavailableReason::UnexpectedResponse))
@@ -963,7 +1315,7 @@ fn body_of(
             Verdict::NotFound | Verdict::Transient => {
                 FetchResult::Transient(request.failed(UnavailableReason::HttpStatus { status }))
             }
-        }),
+        })),
     }
 }
 
@@ -1049,15 +1401,31 @@ fn next_state(
         FetchResult::Ok {
             pull_requests,
             skipped_workspaces,
+            review,
             ..
-        } => BitbucketPullRequestsState {
-            status: PullRequestsStatus::Ok,
-            stale: false,
-            fetched_at_unix: Some(now_unix),
-            pull_requests,
-            skipped_workspaces,
-            reason: None,
-        },
+        } => {
+            // A scan that did not run, or failed, keeps the previous scan's
+            // rows; `adopt_refresh` drops them when the credential changed.
+            let review_requested = match review {
+                ReviewScan::Done { rows, .. } => rows,
+                ReviewScan::NotRun | ReviewScan::Failed { .. } => {
+                    if prev.status == PullRequestsStatus::Ok {
+                        prev.review_requested.clone()
+                    } else {
+                        Vec::new()
+                    }
+                }
+            };
+            BitbucketPullRequestsState {
+                status: PullRequestsStatus::Ok,
+                stale: false,
+                fetched_at_unix: Some(now_unix),
+                review_requested: without_authored(review_requested, &pull_requests),
+                pull_requests,
+                skipped_workspaces,
+                reason: None,
+            }
+        }
         FetchResult::Unauthenticated(_) => {
             BitbucketPullRequestsState::status_only(PullRequestsStatus::Unauthenticated)
         }
@@ -1070,6 +1438,25 @@ fn next_state(
     }
 }
 
+/// `review_requested` without the rows `authored` also lists, compared as a
+/// reference compares them: same id, same repository case-insensitively.
+fn without_authored(
+    review_requested: Vec<PullRequestSummary>,
+    authored: &[PullRequestSummary],
+) -> Vec<PullRequestSummary> {
+    review_requested
+        .into_iter()
+        .filter(|row| {
+            !authored.iter().any(|mine| {
+                mine.id == row.id
+                    && mine
+                        .repo_full_name
+                        .eq_ignore_ascii_case(&row.repo_full_name)
+            })
+        })
+        .collect()
+}
+
 /// After a transient failure or a 429: keep the previous rows, marked stale,
 /// and say why. With no previous rows to keep, the snapshot is unavailable,
 /// for the same reason.
@@ -1077,7 +1464,7 @@ fn degrade_to_stale(
     prev: &BitbucketPullRequestsState,
     reason: UnavailableReason,
 ) -> BitbucketPullRequestsState {
-    if prev.status == PullRequestsStatus::Ok && !prev.pull_requests.is_empty() {
+    if prev.status == PullRequestsStatus::Ok && prev.rows().next().is_some() {
         BitbucketPullRequestsState {
             stale: true,
             reason: Some(reason),
@@ -1121,6 +1508,41 @@ fn refresh_due(last_poll: Option<Instant>, held: bool, interval: Duration, now: 
     due && !held
 }
 
+/// Whether a refresh at `now` should run the reviewer scan
+/// (`bitbucket-pull-requests`: *Reviewer Scan Cadence*): when the rows it
+/// would carry forward cannot be carried (`carried` is false: the snapshot is
+/// not ok and fresh, or was read under another credential), when no scan has
+/// succeeded yet, or once the larger of ten minutes and `interval` has passed
+/// since the last that did.
+fn scan_due(last_scan: Option<Instant>, carried: bool, interval: Duration, now: Instant) -> bool {
+    let wait = interval.max(Duration::from_secs(REVIEW_SCAN_SECS));
+    !carried || last_scan.is_none_or(|t| now.duration_since(t) >= wait)
+}
+
+/// Whether the current snapshot's review rows may carry forward under
+/// `credential`: it is ok and fresh, and was read under that credential.
+fn carries(handle: &BitbucketPullRequestsHandle, credential: &ResolvedCredentialContext) -> bool {
+    let state = handle.get();
+    state.status == PullRequestsStatus::Ok
+        && !state.stale
+        && handle.credential_context().as_ref() == Some(credential)
+}
+
+/// When the last scan succeeded, after a refresh at `now` whose result is
+/// `result`: now when it scanned to the end, never when it failed (so the
+/// next refresh scans again), and unchanged otherwise.
+fn last_scan_after(
+    last_scan: Option<Instant>,
+    result: Option<&FetchResult>,
+    now: Instant,
+) -> Option<Instant> {
+    match result.and_then(FetchResult::scan) {
+        Some(ReviewScan::Done { .. }) => Some(now),
+        Some(ReviewScan::Failed { .. }) => None,
+        _ => last_scan,
+    }
+}
+
 fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1150,6 +1572,9 @@ struct FailureLog {
     failing: Option<UnavailableReason>,
     /// The skipped statuses of the last refresh that succeeded.
     skipped: SkippedStatuses,
+    /// Why the last reviewer scan failed, while it did
+    /// (`bitbucket-pull-requests`: *Reviewer Scan Failures*).
+    scan_failing: Option<UnavailableReason>,
 }
 
 /// The line a skipped workspace's `status` writes. Like a failure's, it names
@@ -1180,7 +1605,9 @@ impl FailureLog {
             }
         }
         if let FetchResult::Ok {
-            skipped_statuses, ..
+            skipped_statuses,
+            review,
+            ..
         } = result
         {
             if *skipped_statuses != self.skipped {
@@ -1188,6 +1615,16 @@ impl FailureLog {
                     write(&skipped_line(status));
                 }
                 self.skipped = *skipped_statuses;
+            }
+            match review {
+                ReviewScan::Failed { failure, .. } => {
+                    let previous = self.scan_failing.replace(failure.reason);
+                    if previous != self.scan_failing {
+                        write(&failure.line("bitbucket"));
+                    }
+                }
+                ReviewScan::Done { .. } => self.scan_failing = None,
+                ReviewScan::NotRun => {}
             }
         }
     }
@@ -1206,6 +1643,7 @@ fn run_poller(
     limits: BitbucketLimits,
 ) {
     let mut last_poll: Option<Instant> = None;
+    let mut last_scan: Option<Instant> = None;
     let mut failures = FailureLog::default();
 
     loop {
@@ -1220,6 +1658,7 @@ fn run_poller(
                 watcher.emit(CacheEvent::BitbucketPullRequestsUpdated);
             }
             last_poll = None;
+            last_scan = None;
             failures = FailureLog::default();
             std::thread::sleep(TICK);
             continue;
@@ -1238,15 +1677,23 @@ fn run_poller(
                 Some(credential) => refresh(
                     |url| send(url, credential.username(), credential.api_token()),
                     || settings.bitbucket_enabled() && !limits.holds_poller(now_unix()),
+                    scan_due(
+                        last_scan,
+                        carries(&handle, credential.context()),
+                        interval,
+                        now,
+                    )
+                    .then(now_unix),
                 ),
             };
+            last_scan = last_scan_after(last_scan, result.as_ref(), now);
             let identity = match &result {
                 Some(FetchResult::Ok { identity, .. }) => Some(identity.clone()),
                 _ => None,
             };
             last_poll = Some(now);
-            if let Some(FetchResult::RateLimited { retry_after, .. }) = &result {
-                limits.rate_limited(*retry_after, now_unix());
+            if let Some(retry_after) = rate_limit_hint(result.as_ref()) {
+                limits.rate_limited(retry_after, now_unix());
             }
             // Stopped short, or switched off once the chain ran: drop the
             // result, and let the next pass collapse the snapshot to Disabled
@@ -1273,6 +1720,22 @@ fn run_poller(
 }
 // coverage:on
 
+/// The 429 hint a refresh's result carries, when the refresh or its reviewer
+/// scan was rate limited: the deadline is the provider's either way.
+fn rate_limit_hint(result: Option<&FetchResult>) -> Option<Option<u64>> {
+    let result = result?;
+    if let FetchResult::RateLimited { retry_after, .. } = result {
+        return Some(*retry_after);
+    }
+    match result.scan()? {
+        ReviewScan::Failed {
+            failure,
+            retry_after,
+        } => (failure.reason == UnavailableReason::RateLimited).then_some(*retry_after),
+        _ => None,
+    }
+}
+
 /// Adopt one refresh's result: replace rows and the private contexts with
 /// what it read when it fetched, keep the contexts the current rows were
 /// fetched under when it degraded them to stale, and clear them in any other
@@ -1292,8 +1755,24 @@ fn adopt_refresh(
     let prev = handle.get();
     let previous_credential = handle.credential_context();
     let previous_identity = handle.identity();
+    let previous_authors = handle.review_authors();
     let fetched = matches!(&result, FetchResult::Ok { .. });
-    let next = next_state(&prev, result, now_unix);
+    let scanned = match result.scan() {
+        Some(ReviewScan::Done { authors, .. }) => Some(authors.clone()),
+        _ => None,
+    };
+    let mut next = next_state(&prev, result, now_unix);
+    // Rows carried forward from another credential authorise nothing, and are
+    // not shown under the new one either (*Reviewer Scan Cadence*).
+    let carried_over = fetched && scanned.is_none() && credential != previous_credential;
+    if carried_over {
+        next.review_requested.clear();
+    }
+    let next_authors = match scanned {
+        Some(authors) => authors,
+        None if next.review_requested.is_empty() => Vec::new(),
+        None => previous_authors.clone(),
+    };
     let next_credential = if fetched {
         credential
     } else if next.stale {
@@ -1308,10 +1787,13 @@ fn adopt_refresh(
     } else {
         None
     };
-    if next != prev || next_credential != previous_credential || next_identity != previous_identity
+    if next != prev
+        || next_credential != previous_credential
+        || next_identity != previous_identity
+        || next_authors != previous_authors
     {
         let news = is_news(&prev, &next);
-        handle.set_with_context(next, next_credential, next_identity);
+        handle.adopt(next, next_credential, next_identity, next_authors);
         if news {
             watcher.emit(CacheEvent::BitbucketPullRequestsUpdated);
         }
@@ -1367,6 +1849,7 @@ mod tests {
 
     fn ok_state(rows: Vec<PullRequestSummary>) -> BitbucketPullRequestsState {
         BitbucketPullRequestsState {
+            review_requested: Vec::new(),
             status: PullRequestsStatus::Ok,
             stale: false,
             fetched_at_unix: Some(1_000),
@@ -1868,6 +2351,8 @@ mod tests {
         routes: Vec<(String, Option<(u16, String)>)>,
         failure: TransportFailure,
         requested: Vec<String>,
+        /// The refresh's Unix time when it runs the reviewer scan.
+        scan_at: Option<u64>,
     }
 
     impl FakeApi {
@@ -1876,7 +2361,14 @@ mod tests {
                 routes: Vec::new(),
                 failure: offline_failure(),
                 requested: Vec::new(),
+                scan_at: None,
             }
+        }
+
+        /// Runs the reviewer scan, as a refresh at `now_unix`.
+        fn scanning(mut self, now_unix: u64) -> Self {
+            self.scan_at = Some(now_unix);
+            self
         }
 
         /// Offline routes fail with `failure`.
@@ -1910,7 +2402,7 @@ mod tests {
             let routes = &self.routes;
             let failure = &self.failure;
             let requested = &mut self.requested;
-            fetch_snapshot_with(|url| {
+            fetch_snapshot_with(self.scan_at, |url| {
                 requested.push(url.to_string());
                 let (_, reply) = routes
                     .iter()
@@ -2092,7 +2584,7 @@ mod tests {
         /// The refresh's result and every URL it requested, in order.
         fn fetch(&self) -> (FetchResult, Vec<String>) {
             let mut requested = Vec::new();
-            let result = fetch_snapshot_with(|url| {
+            let result = fetch_snapshot_with(None, |url| {
                 requested.push(url.to_string());
                 scripted(self.answer(url), &offline_failure())
             });
@@ -2335,6 +2827,7 @@ mod tests {
             assert_eq!(
                 api.fetch(),
                 FetchResult::Ok {
+                    review: ReviewScan::NotRun,
                     pull_requests: rows_of(
                         &a_page(vec![a_pr(1, "2026-09-01T10:00:00+00:00")]).to_string()
                     )
@@ -2378,7 +2871,7 @@ mod tests {
 
     #[test]
     fn a_429_carries_its_hint_back() {
-        let fetched = fetch_snapshot_with(|url| {
+        let fetched = fetch_snapshot_with(None, |url| {
             if url.ends_with("/user") {
                 Ok(Reply::Read(json!({ "uuid": "{me}" }).to_string()))
             } else {
@@ -2582,10 +3075,10 @@ mod tests {
                 }),
                 Request::User
             ),
-            Err(FetchResult::Unavailable(RequestFailure::because(
+            Err(Box::new(FetchResult::Unavailable(RequestFailure::because(
                 "/2.0/user",
                 UnavailableReason::UnexpectedResponse
-            )))
+            ))))
         );
     }
 
@@ -2596,9 +3089,8 @@ mod tests {
         let failure = transport(UnavailableReason::Timeout, "timeout: global");
         assert_eq!(
             body_of(Ok(Reply::Unread(failure.clone())), Request::Workspaces),
-            Err(FetchResult::Unavailable(RequestFailure::transport(
-                "/2.0/user/workspaces",
-                failure
+            Err(Box::new(FetchResult::Unavailable(
+                RequestFailure::transport("/2.0/user/workspaces", failure)
             )))
         );
         assert_eq!(
@@ -2615,6 +3107,7 @@ mod tests {
         assert_eq!(
             api.fetch(),
             FetchResult::Ok {
+                review: ReviewScan::NotRun,
                 pull_requests: Vec::new(),
                 skipped_workspaces: Vec::new(),
                 skipped_statuses: SkippedStatuses::default(),
@@ -2663,6 +3156,7 @@ mod tests {
         let ok = next_state(
             &prev,
             FetchResult::Ok {
+                review: ReviewScan::NotRun,
                 pull_requests: vec![row(2, 200)],
                 skipped_workspaces: vec!["w9".to_string()],
                 skipped_statuses: SkippedStatuses::default(),
@@ -2673,6 +3167,7 @@ mod tests {
         assert_eq!(
             ok,
             BitbucketPullRequestsState {
+                review_requested: Vec::new(),
                 status: PullRequestsStatus::Ok,
                 stale: false,
                 fetched_at_unix: Some(5_000),
@@ -2809,6 +3304,7 @@ mod tests {
         let next = next_state(
             &prev,
             FetchResult::Ok {
+                review: ReviewScan::NotRun,
                 pull_requests: vec![row(1, 100)],
                 skipped_workspaces: Vec::new(),
                 skipped_statuses: SkippedStatuses::default(),
@@ -2847,6 +3343,7 @@ mod tests {
 
     fn fetched() -> FetchResult {
         FetchResult::Ok {
+            review: ReviewScan::NotRun,
             pull_requests: vec![row(1, 100)],
             skipped_workspaces: Vec::new(),
             skipped_statuses: SkippedStatuses::default(),
@@ -2957,6 +3454,7 @@ mod tests {
     /// A successful refresh that skipped workspaces answering `statuses`.
     fn fetched_skipping(statuses: &[u16]) -> FetchResult {
         FetchResult::Ok {
+            review: ReviewScan::NotRun,
             pull_requests: vec![row(1, 100)],
             skipped_workspaces: statuses.iter().map(|_| "acme".to_string()).collect(),
             skipped_statuses: skipping(statuses),
@@ -3245,7 +3743,7 @@ mod tests {
 
         let agent = usage_http::following_agent_trusting(roots_with(vec![certificate(CA)]));
         let refresh_on = |port: u16| {
-            fetch_snapshot_with(|url| {
+            fetch_snapshot_with(None, |url| {
                 let local = url.replacen(API_BASE, &format!("https://127.0.0.1:{port}/2.0"), 1);
                 read_reply(
                     agent
@@ -3387,6 +3885,7 @@ mod tests {
         identity: BitbucketActorIdentity,
     ) -> Option<FetchResult> {
         Some(FetchResult::Ok {
+            review: ReviewScan::NotRun,
             pull_requests: rows,
             skipped_workspaces: Vec::new(),
             skipped_statuses: SkippedStatuses::default(),
@@ -3949,6 +4448,7 @@ mod tests {
                 Ok(Reply::Read(json!({ "uuid": "{me}" }).to_string()))
             },
             || !limits.holds_poller(NOW),
+            None,
         );
         assert_eq!(refreshed, None, "stopped short, the result is dropped");
         assert_eq!(requested, [format!("{API_BASE}/user")]);
@@ -3971,10 +4471,11 @@ mod tests {
                 scripted(reply.clone(), &offline_failure())
             },
             || true,
+            None,
         );
         assert_eq!(refreshed, Some(expected));
         // Switched off before its first request: nothing is sent.
-        assert_eq!(refresh(|_| panic!("nothing is sent"), || false), None);
+        assert_eq!(refresh(|_| panic!("nothing is sent"), || false, None), None);
     }
 
     /// `pull-request-viewer`: *At most two detail reads per provider* — the
@@ -4008,9 +4509,11 @@ mod tests {
         let overshoot = 2 * DETAIL_MAX_REQUESTS - 1;
         let refreshes_an_hour = (3_600 / MIN_REFRESH_SECS) as usize;
         let poller = refreshes_an_hour * (2 + BUDGET_WORKSPACES);
-        assert_eq!((overshoot, poller), (45, 540));
-        assert!(DETAIL_BUDGET + overshoot + poller <= 1_000);
-        assert_eq!(DETAIL_BUDGET, 400);
+        let scans_an_hour = (3_600 / REVIEW_SCAN_SECS) as usize;
+        let scan = scans_an_hour * (BUDGET_WORKSPACES + REVIEW_REPOS);
+        assert_eq!((overshoot, poller, scan), (45, 540, 132));
+        assert!(DETAIL_BUDGET + overshoot + poller + scan <= 1_000);
+        assert_eq!(DETAIL_BUDGET, 280);
     }
 
     /// The overshoot the budget leaves room for: two reads admitted just
@@ -4171,5 +4674,877 @@ mod tests {
         );
         assert_eq!(handle.identity(), Some(identity));
         assert!(events.try_recv().is_err());
+    }
+
+    /// `bitbucket-pull-requests`: *Review-Requested Pull-Request Discovery*,
+    /// *Reviewer Scan Cadence*, *Reviewer Scan Failures*, *Review-Requested
+    /// Rows Carry Their Author's Identity*.
+    mod review_requests {
+        use super::*;
+        use crate::review_actions::{RowProvenance, SnapshotRow};
+
+        // Around `NOW` (2027-01-15T08:00:00Z): the window's first second, the
+        // one before it, two and ninety days ago.
+        const SINCE: &str = "2026-12-16T08:00:00+00:00";
+        const BEFORE_SINCE: &str = "2026-12-16T07:59:59+00:00";
+        const TWO_DAYS_AGO: &str = "2027-01-13T08:00:00+00:00";
+        const NINETY_DAYS_AGO: &str = "2026-10-17T08:00:00+00:00";
+
+        fn repo(slug: &str, updated_on: &str) -> Value {
+            json!({ "slug": slug, "updated_on": updated_on })
+        }
+
+        fn repos(values: Vec<Value>) -> Value {
+            json!({ "values": values })
+        }
+
+        fn recent_repos(count: usize) -> Value {
+            repos(
+                (0..count)
+                    .map(|i| repo(&format!("r{i}"), TWO_DAYS_AGO))
+                    .collect(),
+            )
+        }
+
+        /// An open pull request of `repo_full_name` awaiting the account's
+        /// review, by Dana.
+        fn review_pr(id: u64, repo_full_name: &str, updated_on: &str) -> Value {
+            json!({
+                "id": id,
+                "title": format!("Review {id}"),
+                "destination": { "repository": { "full_name": repo_full_name } },
+                "author": { "uuid": "{dana}", "account_id": "dana-acct", "display_name": "Dana Reyes" },
+                "participants": [],
+                "reviewers": [ { "uuid": "{me}", "account_id": "me" } ],
+                "updated_on": updated_on,
+                "links": { "html": { "href": format!("https://bitbucket.org/{repo_full_name}/pull-requests/{id}") } }
+            })
+        }
+
+        /// One account in the given workspaces, each listing no authored
+        /// pull request, scanning at `NOW`.
+        fn api(workspaces: &[&str]) -> FakeApi {
+            let mut api = FakeApi::new().scanning(NOW).route(
+                "/user/workspaces",
+                200,
+                json!({
+                    "values": workspaces
+                        .iter()
+                        .map(|slug| json!({ "workspace": { "slug": slug } }))
+                        .collect::<Vec<_>>()
+                }),
+            );
+            api = api.route("/user", 200, json!({ "uuid": "{me}", "account_id": "me" }));
+            for slug in workspaces {
+                api = api.route(
+                    &format!("/workspaces/{slug}/pullrequests/"),
+                    200,
+                    a_page(vec![]),
+                );
+            }
+            api
+        }
+
+        fn scan_of(result: FetchResult) -> ReviewScan {
+            match result {
+                FetchResult::Ok { review, .. } => review,
+                other => panic!("expected an ok refresh, got {other:?}"),
+            }
+        }
+
+        fn done(scan: ReviewScan) -> (Vec<PullRequestSummary>, Vec<ReviewAuthor>) {
+            match scan {
+                ReviewScan::Done { rows, authors } => (rows, authors),
+                other => panic!("expected a finished scan, got {other:?}"),
+            }
+        }
+
+        fn reviewer_queries(requested: &[String]) -> Vec<String> {
+            requested
+                .iter()
+                .filter(|url| url.contains("/pullrequests?q="))
+                .map(|url| {
+                    url.trim_start_matches(API_BASE)
+                        .split('?')
+                        .next()
+                        .unwrap()
+                        .to_string()
+                })
+                .collect()
+        }
+
+        fn listings(requested: &[String]) -> Vec<String> {
+            requested
+                .iter()
+                .filter_map(|url| url.strip_prefix(&format!("{API_BASE}/repositories/")))
+                .filter_map(|rest| rest.split_once('?'))
+                .filter(|(path, _)| !path.contains('/'))
+                .map(|(path, _)| path.to_string())
+                .collect()
+        }
+
+        // ------------------------------------------------------------ URLs
+
+        #[test]
+        fn the_repository_listing_is_one_page_of_the_most_recently_updated() {
+            assert_eq!(
+                build_repositories_url("my ws"),
+                "https://api.bitbucket.org/2.0/repositories/my%20ws\
+                 ?sort=-updated_on&pagelen=15&fields=values.slug%2Cvalues.updated_on"
+            );
+        }
+
+        #[test]
+        fn the_reviewer_filter_names_the_id_the_account_goes_by() {
+            assert_eq!(
+                reviewer_filter(&identity_of_uuid("{me}")).as_deref(),
+                Some(r#"state="OPEN" AND reviewers.uuid="{me}""#)
+            );
+            let by_account = BitbucketActorIdentity {
+                account_id: Some("me-acct".to_string()),
+                ..BitbucketActorIdentity::default()
+            };
+            assert_eq!(
+                reviewer_filter(&by_account).as_deref(),
+                Some(r#"state="OPEN" AND reviewers.account_id="me-acct""#)
+            );
+            assert_eq!(reviewer_filter(&BitbucketActorIdentity::default()), None);
+        }
+
+        #[test]
+        fn the_reviewer_query_encodes_its_filter_and_the_review_fields() {
+            let filter = reviewer_filter(&identity_of_uuid("{me}")).unwrap();
+            assert_eq!(
+                build_review_requests_url("a ws", "a/b", &filter),
+                "https://api.bitbucket.org/2.0/repositories/a%20ws/a%2Fb/pullrequests\
+                 ?q=state%3D%22OPEN%22%20AND%20reviewers.uuid%3D%22%7Bme%7D%22\
+                 &sort=-updated_on&pagelen=50\
+                 &fields=%2Bvalues.participants%2C%2Bvalues.reviewers"
+            );
+        }
+
+        // ------------------------------------------------------------ parsers
+
+        #[test]
+        fn only_repositories_updated_within_the_window_are_kept_in_order() {
+            let since = NOW - REVIEW_WINDOW_SECS;
+            let body = repos(vec![
+                repo("edge", SINCE),
+                repo("old", BEFORE_SINCE),
+                json!({ "slug": "undated" }),
+                repo("", TWO_DAYS_AGO),
+                json!({ "updated_on": TWO_DAYS_AGO }),
+                repo("new", TWO_DAYS_AGO),
+            ]);
+            assert_eq!(
+                parse_recent_repositories(&body.to_string(), since),
+                Some(vec!["edge".to_string(), "new".to_string()])
+            );
+            assert_eq!(parse_recent_repositories("{}", since), None);
+            assert_eq!(parse_recent_repositories("nope", since), None);
+        }
+
+        #[test]
+        fn a_review_page_names_each_author_and_keeps_their_ids() {
+            let mut anonymous = review_pr(13, "acme/web", TWO_DAYS_AGO);
+            anonymous.as_object_mut().unwrap().remove("author");
+            let body = a_page(vec![
+                review_pr(12, "acme/api", TWO_DAYS_AGO),
+                json!({ "title": "no id" }),
+                anonymous,
+            ]);
+            let (rows, authors) = parse_review_requests(&body.to_string()).unwrap();
+            assert_eq!(
+                rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+                vec![12, 13]
+            );
+            assert_eq!(rows[0].author.as_deref(), Some("Dana Reyes"));
+            assert_eq!(rows[0].repo_full_name, "acme/api");
+            assert_eq!(rows[1].author, None);
+            assert_eq!(
+                authors,
+                vec![
+                    ReviewAuthor {
+                        repo_full_name: "acme/api".to_string(),
+                        id: 12,
+                        uuid: Some("{dana}".to_string()),
+                        account_id: Some("dana-acct".to_string()),
+                    },
+                    ReviewAuthor {
+                        repo_full_name: "acme/web".to_string(),
+                        id: 13,
+                        uuid: None,
+                        account_id: None,
+                    },
+                ]
+            );
+            assert_eq!(parse_review_requests("{}"), None);
+            assert_eq!(parse_review_requests("nope"), None);
+        }
+
+        // ------------------------------------------------------------ the scan
+
+        #[test]
+        fn recently_active_repositories_are_scanned_for_review_requests() {
+            let mut api = api(&["w1"])
+                .route(
+                    "/repositories/w1/api/pullrequests?",
+                    200,
+                    a_page(vec![review_pr(12, "w1/api", TWO_DAYS_AGO)]),
+                )
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![
+                        repo("api", TWO_DAYS_AGO),
+                        repo("legacy", NINETY_DAYS_AGO),
+                    ]),
+                );
+            let (rows, authors) = done(scan_of(api.fetch()));
+            assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), vec![12]);
+            assert_eq!(rows[0].author.as_deref(), Some("Dana Reyes"));
+            assert_eq!(authors.len(), 1);
+            assert_eq!(
+                reviewer_queries(&api.requested),
+                vec!["/repositories/w1/api/pullrequests".to_string()]
+            );
+            let query = api
+                .requested
+                .iter()
+                .find(|url| url.contains("/api/pullrequests?"))
+                .unwrap();
+            assert!(query.contains("reviewers.uuid%3D%22%7Bme%7D%22"), "{query}");
+            // The scan comes after every authored request.
+            let first_scan = api
+                .requested
+                .iter()
+                .position(|url| url.contains("/repositories/"))
+                .unwrap();
+            assert!(api.requested[..first_scan]
+                .iter()
+                .any(|url| url.contains("/workspaces/w1/pullrequests/")));
+        }
+
+        #[test]
+        fn a_refresh_without_a_due_scan_sends_no_scan_request() {
+            let mut api = api(&["w1"]);
+            api.scan_at = None;
+            assert_eq!(scan_of(api.fetch()), ReviewScan::NotRun);
+            assert!(api
+                .requested
+                .iter()
+                .all(|url| !url.contains("/repositories/")));
+        }
+
+        #[test]
+        fn an_account_without_a_uuid_is_matched_by_account_id() {
+            let mut api = FakeApi::new()
+                .scanning(NOW)
+                .route(
+                    "/user/workspaces",
+                    200,
+                    json!({ "values": [ { "workspace": { "slug": "w1" } } ] }),
+                )
+                .route("/user", 200, json!({ "account_id": "me-acct" }))
+                .route("/workspaces/w1/pullrequests/", 200, a_page(vec![]))
+                .route("/repositories/w1/api/pullrequests?", 200, a_page(vec![]))
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![repo("api", TWO_DAYS_AGO)]),
+                );
+            done(scan_of(api.fetch()));
+            assert!(api
+                .requested
+                .iter()
+                .any(|url| url.contains("reviewers.account_id%3D%22me-acct%22")));
+        }
+
+        #[test]
+        fn the_scan_queries_at_most_fifteen_repositories_across_workspaces() {
+            let mut api = api(&["w1", "w2", "w3"])
+                .route("/repositories/w1/", 200, a_page(vec![]))
+                .route("/repositories/w2/", 200, a_page(vec![]))
+                .route("/repositories/w1?", 200, recent_repos(10))
+                .route("/repositories/w2?", 200, recent_repos(10));
+            done(scan_of(api.fetch()));
+            let queries = reviewer_queries(&api.requested);
+            assert_eq!(queries.len(), REVIEW_REPOS);
+            assert_eq!(
+                queries
+                    .iter()
+                    .filter(|q| q.starts_with("/repositories/w2/"))
+                    .count(),
+                5
+            );
+            assert!(queries.contains(&"/repositories/w2/r4/pullrequests".to_string()));
+            assert_eq!(
+                listings(&api.requested),
+                vec!["w1", "w2"],
+                "w3 is never listed"
+            );
+        }
+
+        #[test]
+        fn a_full_first_workspace_takes_every_query() {
+            let mut api = api(&["w1", "w2"])
+                .route("/repositories/w1/", 200, a_page(vec![]))
+                .route("/repositories/w1?", 200, recent_repos(16));
+            done(scan_of(api.fetch()));
+            assert_eq!(reviewer_queries(&api.requested).len(), REVIEW_REPOS);
+            assert_eq!(listings(&api.requested), vec!["w1"]);
+        }
+
+        #[test]
+        fn a_skipped_workspace_is_not_scanned() {
+            let mut api = FakeApi::new()
+                .scanning(NOW)
+                .route(
+                    "/user/workspaces",
+                    200,
+                    json!({ "values": [
+                        { "workspace": { "slug": "w1" } },
+                        { "workspace": { "slug": "w2" } }
+                    ] }),
+                )
+                .route("/user", 200, json!({ "uuid": "{me}" }))
+                .route("/workspaces/w1/pullrequests/", 200, a_page(vec![]))
+                .route("/workspaces/w2/pullrequests/", 404, json!({}))
+                .route("/repositories/w1?", 200, repos(vec![]));
+            done(scan_of(api.fetch()));
+            assert_eq!(listings(&api.requested), vec!["w1"]);
+        }
+
+        #[test]
+        fn an_unreadable_workspace_or_repository_is_skipped_silently() {
+            let mut api = api(&["w1", "w2"])
+                .route("/repositories/w2/locked/pullrequests?", 403, json!({}))
+                .route("/repositories/w2/gone/pullrequests?", 404, json!({}))
+                .route(
+                    "/repositories/w2/open/pullrequests?",
+                    200,
+                    a_page(vec![review_pr(5, "w2/open", TWO_DAYS_AGO)]),
+                )
+                .route("/repositories/w1?", 403, json!({}))
+                .route(
+                    "/repositories/w2?",
+                    200,
+                    repos(vec![
+                        repo("locked", TWO_DAYS_AGO),
+                        repo("gone", TWO_DAYS_AGO),
+                        repo("open", TWO_DAYS_AGO),
+                    ]),
+                );
+            let result = api.fetch();
+            let FetchResult::Ok {
+                skipped_workspaces,
+                review,
+                ..
+            } = result
+            else {
+                panic!("expected an ok refresh");
+            };
+            assert!(skipped_workspaces.is_empty(), "nothing is named");
+            let (rows, _) = done(review);
+            assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), vec![5]);
+        }
+
+        #[test]
+        fn rows_from_several_repositories_are_merged_newest_first() {
+            let mut api = api(&["w1"])
+                .route(
+                    "/repositories/w1/a/pullrequests?",
+                    200,
+                    a_page(vec![review_pr(1, "w1/a", NINETY_DAYS_AGO)]),
+                )
+                .route(
+                    "/repositories/w1/b/pullrequests?",
+                    200,
+                    a_page(vec![review_pr(2, "w1/b", TWO_DAYS_AGO)]),
+                )
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![repo("a", TWO_DAYS_AGO), repo("b", TWO_DAYS_AGO)]),
+                );
+            let (rows, _) = done(scan_of(api.fetch()));
+            assert_eq!(
+                rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+                vec![2, 1]
+            );
+        }
+
+        #[test]
+        fn a_failing_reviewer_query_ends_the_scan_but_not_the_refresh() {
+            let mut api = api(&["w1"])
+                .route("/repositories/w1/a/pullrequests?", 500, json!({}))
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![repo("a", TWO_DAYS_AGO), repo("b", TWO_DAYS_AGO)]),
+                );
+            let scan = scan_of(api.fetch());
+            assert_eq!(
+                scan,
+                ReviewScan::Failed {
+                    failure: Request::ReviewRequests
+                        .failed(UnavailableReason::HttpStatus { status: 500 }),
+                    retry_after: None,
+                }
+            );
+            assert_eq!(
+                reviewer_queries(&api.requested).len(),
+                1,
+                "b is never queried"
+            );
+        }
+
+        #[test]
+        fn an_offline_repository_listing_fails_the_scan_with_its_transport_reason() {
+            let mut api = api(&["w1"]).offline("/repositories/w1?");
+            let ReviewScan::Failed {
+                failure,
+                retry_after,
+            } = scan_of(api.fetch())
+            else {
+                panic!("expected a failed scan");
+            };
+            assert_eq!(failure.template, "/2.0/repositories/{workspace}");
+            assert_eq!(failure.reason, UnavailableReason::Connect);
+            assert_eq!(retry_after, None);
+        }
+
+        #[test]
+        fn a_rate_limited_scan_carries_its_hint() {
+            let reply = Ok(Reply::Status {
+                status: 429,
+                verdict: Verdict::RateLimited {
+                    retry_after: Some(30),
+                },
+            });
+            assert_eq!(
+                scan_body(reply, Request::Repositories),
+                Err(ReviewScan::Failed {
+                    failure: Request::Repositories.failed(UnavailableReason::RateLimited),
+                    retry_after: Some(30),
+                })
+            );
+            assert_eq!(
+                scan_body(Ok(Reply::Read("x".to_string())), Request::Repositories),
+                Ok(Some("x".to_string()))
+            );
+        }
+
+        #[test]
+        fn an_unparseable_scan_page_fails_the_scan() {
+            let mut listing = api(&["w1"]).route_raw("/repositories/w1?", 200, "nope");
+            assert_eq!(scan_of(listing.fetch()), scan_failed(Request::Repositories));
+
+            let mut query = api(&["w1"])
+                .route_raw("/repositories/w1/a/pullrequests?", 200, "nope")
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![repo("a", TWO_DAYS_AGO)]),
+                );
+            assert_eq!(scan_of(query.fetch()), scan_failed(Request::ReviewRequests));
+            assert_eq!(
+                scan_failed(Request::ReviewRequests),
+                ReviewScan::Failed {
+                    failure: RequestFailure::because(
+                        "/2.0/repositories/{workspace}/{repo}/pullrequests",
+                        UnavailableReason::UnexpectedResponse,
+                    ),
+                    retry_after: None,
+                }
+            );
+        }
+
+        #[test]
+        fn an_identity_without_ids_scans_nothing() {
+            let scan = scan_review_requests(
+                &["w1".to_string()],
+                &BitbucketActorIdentity::default(),
+                NOW,
+                |url: &str| -> Result<Reply, TransportFailure> { panic!("sent {url}") },
+            );
+            assert_eq!(scan, ReviewScan::NotRun);
+        }
+
+        // ------------------------------------------------------------ the snapshot
+
+        fn in_repo(id: u64, repo_full_name: &str) -> PullRequestSummary {
+            PullRequestSummary {
+                repo_full_name: repo_full_name.to_string(),
+                ..row(id, 100)
+            }
+        }
+
+        fn with_review(rows: Vec<PullRequestSummary>) -> BitbucketPullRequestsState {
+            BitbucketPullRequestsState {
+                review_requested: rows,
+                ..ok_state(vec![])
+            }
+        }
+
+        fn ok_with(authored: Vec<PullRequestSummary>, review: ReviewScan) -> FetchResult {
+            FetchResult::Ok {
+                pull_requests: authored,
+                skipped_workspaces: Vec::new(),
+                skipped_statuses: SkippedStatuses::default(),
+                identity: identity_of("{me}", "Me"),
+                review,
+            }
+        }
+
+        fn scanned(rows: Vec<PullRequestSummary>) -> ReviewScan {
+            ReviewScan::Done {
+                rows,
+                authors: Vec::new(),
+            }
+        }
+
+        fn failed_scan() -> ReviewScan {
+            ReviewScan::Failed {
+                failure: Request::ReviewRequests.failed(UnavailableReason::Timeout),
+                retry_after: None,
+            }
+        }
+
+        fn ids(rows: &[PullRequestSummary]) -> Vec<u64> {
+            rows.iter().map(|row| row.id).collect()
+        }
+
+        #[test]
+        fn rows_lists_authored_rows_first() {
+            let state = BitbucketPullRequestsState {
+                review_requested: vec![row(2, 900)],
+                ..ok_state(vec![row(1, 100)])
+            };
+            assert_eq!(
+                state.rows().map(|row| row.id).collect::<Vec<_>>(),
+                vec![1, 2]
+            );
+        }
+
+        #[test]
+        fn a_scan_replaces_the_review_rows_without_repeating_an_authored_one() {
+            let prev = with_review(vec![in_repo(9, "ws/old")]);
+            let next = next_state(
+                &prev,
+                ok_with(
+                    vec![in_repo(1, "ws/repo")],
+                    scanned(vec![
+                        in_repo(1, "WS/Repo"),
+                        in_repo(2, "ws/repo"),
+                        in_repo(1, "ws/other"),
+                    ]),
+                ),
+                NOW,
+            );
+            assert_eq!(ids(&next.pull_requests), vec![1]);
+            assert_eq!(ids(&next.review_requested), vec![2, 1]);
+            assert_eq!(next.review_requested[1].repo_full_name, "ws/other");
+        }
+
+        #[test]
+        fn a_refresh_that_does_not_scan_carries_the_previous_review_rows() {
+            let prev = with_review(vec![in_repo(2, "ws/repo"), in_repo(3, "ws/repo")]);
+            for review in [ReviewScan::NotRun, failed_scan()] {
+                let next = next_state(&prev, ok_with(vec![in_repo(3, "ws/repo")], review), NOW);
+                assert_eq!(ids(&next.review_requested), vec![2]);
+                assert!(!next.stale);
+                assert_eq!(next.reason, None);
+            }
+        }
+
+        #[test]
+        fn nothing_carries_from_a_snapshot_that_was_not_ok() {
+            let prev = BitbucketPullRequestsState {
+                review_requested: vec![row(2, 100)],
+                ..BitbucketPullRequestsState::unavailable(UnavailableReason::Timeout)
+            };
+            let next = next_state(&prev, ok_with(vec![], ReviewScan::NotRun), NOW);
+            assert!(next.review_requested.is_empty());
+        }
+
+        #[test]
+        fn review_rows_alone_are_kept_stale_after_a_failure() {
+            let prev = with_review(vec![row(2, 100)]);
+            let next = degrade_to_stale(&prev, UnavailableReason::Timeout);
+            assert!(next.stale);
+            assert_eq!(ids(&next.review_requested), vec![2]);
+        }
+
+        // ------------------------------------------------------------ adoption
+
+        fn author(id: u64, uuid: &str) -> ReviewAuthor {
+            ReviewAuthor::of_uuid("ws/repo", id, uuid)
+        }
+
+        fn adopt(handle: &BitbucketPullRequestsHandle, review: ReviewScan, token: &str) -> bool {
+            adopt_refresh(
+                handle,
+                &watcher(),
+                Some(ok_with(vec![row(1, 100)], review)),
+                Some(legacy_context("ada", token)),
+                Some(identity_of("{me}", "Me")),
+                NOW,
+            )
+        }
+
+        #[test]
+        fn a_scan_s_authors_are_kept_and_carried_with_its_rows() {
+            let handle = BitbucketPullRequestsHandle::new();
+            adopt(
+                &handle,
+                ReviewScan::Done {
+                    rows: vec![row(2, 100)],
+                    authors: vec![author(2, "{dana}")],
+                },
+                "tok-a",
+            );
+            assert_eq!(handle.review_authors(), vec![author(2, "{dana}")]);
+            // The next refresh under the same credential does not scan.
+            assert!(!adopt(&handle, ReviewScan::NotRun, "tok-a"));
+            assert_eq!(ids(&handle.get().review_requested), vec![2]);
+            assert_eq!(handle.review_authors(), vec![author(2, "{dana}")]);
+            // A scan that changes only an author is adopted.
+            assert!(adopt(
+                &handle,
+                ReviewScan::Done {
+                    rows: vec![row(2, 100)],
+                    authors: vec![author(2, "{erin}")],
+                },
+                "tok-a",
+            ));
+            assert_eq!(handle.review_authors(), vec![author(2, "{erin}")]);
+        }
+
+        #[test]
+        fn nothing_carries_to_another_credential() {
+            let handle = BitbucketPullRequestsHandle::new();
+            adopt(
+                &handle,
+                ReviewScan::Done {
+                    rows: vec![row(2, 100)],
+                    authors: vec![author(2, "{dana}")],
+                },
+                "tok-a",
+            );
+            adopt(&handle, failed_scan(), "tok-b");
+            assert!(handle.get().review_requested.is_empty());
+            assert!(handle.review_authors().is_empty());
+            assert_eq!(ids(&handle.get().pull_requests), vec![1]);
+        }
+
+        #[test]
+        fn a_stale_snapshot_keeps_its_review_authors() {
+            let handle = BitbucketPullRequestsHandle::new();
+            adopt(
+                &handle,
+                ReviewScan::Done {
+                    rows: vec![row(2, 100)],
+                    authors: vec![author(2, "{dana}")],
+                },
+                "tok-a",
+            );
+            adopt_refresh(
+                &handle,
+                &watcher(),
+                Some(timed_out()),
+                Some(legacy_context("ada", "tok-a")),
+                None,
+                NOW + 1,
+            );
+            assert!(handle.get().stale);
+            assert_eq!(handle.review_authors(), vec![author(2, "{dana}")]);
+        }
+
+        // ------------------------------------------------------------ authorisation
+
+        fn names(id: u64) -> PullRequestReference {
+            PullRequestReference {
+                provider: PullRequestProvider::Bitbucket,
+                owner: "WS".to_string(),
+                repo: "repo".to_string(),
+                number: id,
+            }
+        }
+
+        fn context_row(
+            identity: Option<BitbucketActorIdentity>,
+            authors: Vec<ReviewAuthor>,
+            id: u64,
+        ) -> Option<SnapshotRow> {
+            let handle = BitbucketPullRequestsHandle::new();
+            handle.adopt(
+                BitbucketPullRequestsState {
+                    review_requested: vec![row(2, 100), row(3, 100), row(1, 100)],
+                    ..ok_state(vec![row(1, 100)])
+                },
+                Some(legacy_context("ada", "tok-a")),
+                identity,
+                authors,
+            );
+            handle.authorisation_context(&names(id)).unwrap().row
+        }
+
+        #[test]
+        fn a_review_requested_row_is_trusted_with_its_author_s_uuid() {
+            let authors = vec![ReviewAuthor {
+                repo_full_name: "ws/REPO".to_string(),
+                id: 2,
+                uuid: Some("{dana}".to_string()),
+                account_id: Some("dana-acct".to_string()),
+            }];
+            assert_eq!(
+                context_row(Some(identity_of("{me}", "Me")), authors.clone(), 2),
+                Some(SnapshotRow::Trusted {
+                    provenance: RowProvenance::ReviewRequested,
+                    author: Some("{dana}".to_string()),
+                })
+            );
+            // An actor going by account id is compared by account id.
+            let by_account = BitbucketActorIdentity {
+                account_id: Some("me-acct".to_string()),
+                ..BitbucketActorIdentity::default()
+            };
+            assert_eq!(
+                context_row(Some(by_account), authors.clone(), 2),
+                Some(SnapshotRow::Trusted {
+                    provenance: RowProvenance::ReviewRequested,
+                    author: Some("dana-acct".to_string()),
+                })
+            );
+            // No stable actor: listed, trusted by nothing.
+            assert_eq!(context_row(None, authors, 2), Some(SnapshotRow::Untrusted));
+        }
+
+        #[test]
+        fn a_review_row_without_its_author_s_id_has_no_author() {
+            let other_row = vec![ReviewAuthor::of_uuid("ws/repo", 2, "{dana}")];
+            assert_eq!(
+                context_row(Some(identity_of("{me}", "Me")), other_row, 3),
+                Some(SnapshotRow::Trusted {
+                    provenance: RowProvenance::ReviewRequested,
+                    author: None,
+                })
+            );
+        }
+
+        #[test]
+        fn an_authored_row_stays_authored_whatever_else_lists_it() {
+            let authors = vec![ReviewAuthor::of_uuid("ws/repo", 1, "{dana}")];
+            assert_eq!(
+                context_row(Some(identity_of("{me}", "Me")), authors, 1),
+                Some(SnapshotRow::Trusted {
+                    provenance: RowProvenance::Authored,
+                    author: None,
+                })
+            );
+        }
+
+        // ------------------------------------------------------------ the loop's steps
+
+        #[test]
+        fn a_scan_failure_is_written_once_per_reason() {
+            let mut log = FailureLog::default();
+            let mut lines = Vec::new();
+            let failing = |status: u16| {
+                ok_with(
+                    vec![],
+                    ReviewScan::Failed {
+                        failure: Request::ReviewRequests
+                            .failed(UnavailableReason::HttpStatus { status }),
+                        retry_after: None,
+                    },
+                )
+            };
+            for result in [
+                failing(500),
+                failing(500),
+                ok_with(vec![], ReviewScan::NotRun),
+                failing(500),
+                failing(502),
+                ok_with(vec![], scanned(vec![])),
+                failing(502),
+            ] {
+                log.observe(&result, |line| lines.push(line.to_string()));
+            }
+            assert_eq!(lines.len(), 3, "{lines:?}");
+            assert!(lines[0].contains("GET /2.0/repositories/{workspace}/{repo}/pullrequests"));
+            assert!(lines[0].contains("500"));
+            assert!(lines[1].contains("502"));
+            assert!(lines[2].contains("502"));
+        }
+
+        #[test]
+        fn a_scan_is_due_every_ten_minutes_or_interval() {
+            let now = Instant::now();
+            let ago = |secs: u64| now.checked_sub(Duration::from_secs(secs));
+            let two_minutes = Duration::from_secs(120);
+            assert!(scan_due(None, true, two_minutes, now));
+            assert!(!scan_due(ago(599), true, two_minutes, now));
+            assert!(scan_due(ago(600), true, two_minutes, now));
+            assert!(scan_due(ago(1), false, two_minutes, now));
+            let fifteen_minutes = Duration::from_secs(900);
+            assert!(!scan_due(ago(899), true, fifteen_minutes, now));
+            assert!(scan_due(ago(900), true, fifteen_minutes, now));
+        }
+
+        #[test]
+        fn rows_carry_only_from_a_fresh_snapshot_under_the_same_credential() {
+            let handle = BitbucketPullRequestsHandle::new();
+            let a = legacy_context("ada", "tok-a");
+            assert!(!carries(&handle, &a), "a disabled snapshot carries nothing");
+            handle.set_with_context(ok_state(vec![]), Some(a.clone()), None);
+            assert!(carries(&handle, &a));
+            assert!(!carries(&handle, &legacy_context("ada", "tok-b")));
+            handle.set_with_context(
+                degrade_to_stale(&ok_state(vec![row(1, 1)]), UnavailableReason::Timeout),
+                Some(a.clone()),
+                None,
+            );
+            assert!(!carries(&handle, &a));
+        }
+
+        #[test]
+        fn only_a_finished_scan_resets_its_timer_and_a_failed_one_clears_it() {
+            let now = Instant::now();
+            let earlier = now.checked_sub(Duration::from_secs(60));
+            let after =
+                |result: Option<FetchResult>| last_scan_after(earlier, result.as_ref(), now);
+            assert_eq!(after(Some(ok_with(vec![], scanned(vec![])))), Some(now));
+            assert_eq!(after(Some(ok_with(vec![], failed_scan()))), None);
+            assert_eq!(after(Some(ok_with(vec![], ReviewScan::NotRun))), earlier);
+            assert_eq!(after(Some(timed_out())), earlier);
+            assert_eq!(after(None), earlier);
+        }
+
+        #[test]
+        fn a_rate_limited_scan_sets_the_deadline_as_a_refresh_does() {
+            let limited = |retry_after| FetchResult::RateLimited {
+                retry_after,
+                failure: Request::User.failed(UnavailableReason::RateLimited),
+            };
+            assert_eq!(rate_limit_hint(Some(&limited(Some(30)))), Some(Some(30)));
+            assert_eq!(rate_limit_hint(Some(&limited(None))), Some(None));
+            let scan_limited = ok_with(
+                vec![],
+                ReviewScan::Failed {
+                    failure: Request::Repositories.failed(UnavailableReason::RateLimited),
+                    retry_after: Some(5),
+                },
+            );
+            assert_eq!(rate_limit_hint(Some(&scan_limited)), Some(Some(5)));
+            assert_eq!(rate_limit_hint(Some(&ok_with(vec![], failed_scan()))), None);
+            assert_eq!(
+                rate_limit_hint(Some(&ok_with(vec![], ReviewScan::NotRun))),
+                None
+            );
+            assert_eq!(rate_limit_hint(Some(&timed_out())), None);
+            assert_eq!(rate_limit_hint(None), None);
+        }
     }
 }

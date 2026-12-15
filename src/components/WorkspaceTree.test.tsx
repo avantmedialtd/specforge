@@ -558,6 +558,7 @@ describe("provider notices", () => {
                     stale: false,
                     fetchedAtUnix: null,
                     pullRequests: [],
+                    reviewRequested: [],
                     skippedWorkspaces: [],
                     reason: null,
                 },

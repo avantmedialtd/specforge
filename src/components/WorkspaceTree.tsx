@@ -34,6 +34,7 @@ import { isNewWindowModifier } from "../platform"
 import { handlePullRequestClick, pullRequestAddressFor } from "../pullRequestOpen"
 import type { PullRequestSnapshot } from "../pullRequestSnapshot"
 import {
+    authorLabel,
     branchGroupName,
     branchGroups,
     mergedRowTitle,
@@ -1342,6 +1343,7 @@ function PullRequestRowSignals({
 }) {
     const { row } = pr
     const awaitingReview = pr.role === "reviewRequested"
+    const author = awaitingReview ? authorLabel(pr) : null
     return (
         <span className={`row-pr-signals${dimmed ? " row-pr-signals--stale" : ""}`}>
             <span className="row-pr-number">#{row.id}</span>
@@ -1356,9 +1358,9 @@ function PullRequestRowSignals({
                     Review
                 </span>
             )}
-            {awaitingReview && row.author && (
+            {author && (
                 <span className="row-pr-author" title={`Opened by ${row.author}`}>
-                    @{row.author}
+                    {author}
                 </span>
             )}
             <span className="row-pr-cells">

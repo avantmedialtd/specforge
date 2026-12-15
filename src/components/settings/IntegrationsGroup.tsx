@@ -701,8 +701,9 @@ function BitbucketCard({
                             Add the <strong>Pull requests</strong> write scope for
                             comments, replies, approvals and change requests. A read-only
                             token still powers the list and viewer, but not review
-                            actions. Current authored-only discovery lists only your own
-                            pull requests and offers <strong>Comment</strong> only.
+                            actions. Your own pull requests offer <strong>Comment</strong>{" "}
+                            only; pull requests awaiting your review also offer{" "}
+                            <strong>Approve</strong> and <strong>Request changes</strong>.
                         </p>
                     </details>
                 </>
@@ -942,7 +943,8 @@ function FileGroupsRow() {
                         .map((row) => repositoryKey("github", row.repoFullName))
                     : []),
                 ...(bitbucket.status === "fulfilled"
-                    ? (bitbucket.value?.pullRequests ?? []).map((row) => repositoryKey("bitbucket", row.repoFullName))
+                    ? [...(bitbucket.value?.pullRequests ?? []), ...(bitbucket.value?.reviewRequested ?? [])]
+                        .map((row) => repositoryKey("bitbucket", row.repoFullName))
                     : []),
             ]
             setListed(rows)

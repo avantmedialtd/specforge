@@ -2067,6 +2067,7 @@ mod tests {
         listed: &[u64],
     ) -> BitbucketPullRequestsState {
         BitbucketPullRequestsState {
+            review_requested: Vec::new(),
             status,
             stale,
             fetched_at_unix: Some(NOW),

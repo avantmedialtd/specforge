@@ -616,6 +616,14 @@ export const bitbucketPullRequests: BitbucketPullRequestsState = {
             updatedAtUnix: NOW - 8 * HOUR,
         }),
     ],
+    reviewRequested: [
+        summary(44, "Tighten the expense policy wording", "northwind/handbook", "expense-wording", {
+            url: "https://bitbucket.org/northwind/handbook/pull-requests/44",
+            author: "Dana Reyes",
+            checks: null,
+            updatedAtUnix: NOW - 2 * HOUR,
+        }),
+    ],
     skippedWorkspaces: [],
     reason: null,
 }
@@ -651,6 +659,8 @@ export const pullRequestLinks: PullRequestLinks = {
         { url: "https://github.com/northwind/atlas/pull/215", repoIds: [ATLAS_REPO] },
         { url: "https://github.com/northwind/beacon/pull/88", repoIds: [BEACON_REPO] },
         { url: "https://github.com/northwind/beacon/pull/90", repoIds: [BEACON_REPO] },
+        { url: "https://bitbucket.org/northwind/handbook/pull-requests/41", repoIds: [] },
+        { url: "https://bitbucket.org/northwind/handbook/pull-requests/44", repoIds: [] },
     ],
 }
 

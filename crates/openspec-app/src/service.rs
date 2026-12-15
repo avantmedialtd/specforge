@@ -1123,9 +1123,9 @@ impl AppService {
     /// call from a render path.
     pub fn bitbucket_pull_requests(&self) -> BitbucketPullRequestsState {
         let mut snapshot = self.bitbucket.get();
-        snapshot
-            .pull_requests
-            .retain(self.visible_pull_request("bitbucket"));
+        let visible = self.visible_pull_request("bitbucket");
+        snapshot.pull_requests.retain(&visible);
+        snapshot.review_requested.retain(visible);
         snapshot
     }
 
@@ -1165,7 +1165,7 @@ impl AppService {
         for (provider, row) in github
             .rows()
             .map(|row| ("github", row))
-            .chain(bitbucket.pull_requests.iter().map(|row| ("bitbucket", row)))
+            .chain(bitbucket.rows().map(|row| ("bitbucket", row)))
         {
             visibility
                 .entry(format!(
@@ -4817,7 +4817,7 @@ impl AppService {
     pub async fn pull_request_links(&self) -> crate::pull_request_links::PullRequestLinks {
         let bitbucket = self.bitbucket_pull_requests();
         let github = self.github_pull_requests();
-        if bitbucket.pull_requests.is_empty()
+        if bitbucket.rows().next().is_none()
             && github.authored.is_empty()
             && github.review_requested.is_empty()
         {
@@ -4872,12 +4872,7 @@ impl AppService {
     /// Skin*): opening a URL there would act on the serving host.
     pub fn open_pull_request(&self, url: &str) -> Result<String, String> {
         let listed = !url.is_empty()
-            && (self
-                .bitbucket
-                .get()
-                .pull_requests
-                .iter()
-                .any(|pr| pr.url == url)
+            && (self.bitbucket.get().rows().any(|pr| pr.url == url)
                 || self.github.get().rows().any(|pr| pr.url == url));
         if listed {
             Ok(url.to_string())
@@ -7096,6 +7091,11 @@ fn join_pull_request_links(
         PullRequestRole::Authored,
         &bitbucket.pull_requests,
     );
+    inputs.extend(listed(
+        PullRequestProvider::Bitbucket,
+        PullRequestRole::ReviewRequested,
+        &bitbucket.review_requested,
+    ));
     inputs.extend(listed(
         PullRequestProvider::Github,
         PullRequestRole::Authored,
@@ -10177,6 +10177,7 @@ mod tests {
     /// A snapshot listing one pull request per URL.
     fn listing(urls: &[&str]) -> BitbucketPullRequestsState {
         BitbucketPullRequestsState {
+            review_requested: Vec::new(),
             status: PullRequestsStatus::Ok,
             stale: false,
             fetched_at_unix: Some(1_700_000_000),
@@ -10327,6 +10328,25 @@ mod tests {
     /// Rows from either GitHub list open; a URL in neither snapshot does not,
     /// and the BitBucket rows keep opening beside them
     /// (`github-pull-requests`: *Opening a GitHub Pull Request*).
+    /// A BitBucket pull request awaiting the account's review opens like an
+    /// authored one, and a hidden repository's review rows are filtered from
+    /// the served snapshot like its authored rows.
+    #[test]
+    fn open_pull_request_accepts_rows_from_both_bitbucket_lists() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let mine = "https://bitbucket.org/acme/app/pull-requests/1";
+        let theirs = "https://bitbucket.org/acme/app/pull-requests/2";
+        let state = BitbucketPullRequestsState {
+            review_requested: listing(&[theirs]).pull_requests,
+            ..listing(&[mine])
+        };
+        svc.bitbucket.set(state.clone());
+        assert_eq!(svc.open_pull_request(mine), Ok(mine.to_string()));
+        assert_eq!(svc.open_pull_request(theirs), Ok(theirs.to_string()));
+        assert_eq!(svc.bitbucket_pull_requests(), state);
+    }
+
     #[test]
     fn open_pull_request_accepts_rows_from_both_github_lists() {
         let cfg = tempfile::tempdir().unwrap();
@@ -10450,11 +10470,15 @@ mod tests {
         svc.watcher.aggregate_and_emit();
 
         let bb = "https://bitbucket.org/acme/app/pull-requests/1";
+        let bb_theirs = "https://bitbucket.org/acme/app/pull-requests/4";
         let mine = "https://github.com/acme/app/pull/2";
         let theirs = "https://github.com/acme/app/pull/3";
         // Set out of order on purpose: the service must impose the order.
         svc.github.set(github_listing(&[mine], &[theirs]));
-        svc.bitbucket.set(listing(&[bb]));
+        svc.bitbucket.set(BitbucketPullRequestsState {
+            review_requested: listing(&[bb_theirs]).pull_requests,
+            ..listing(&[bb])
+        });
 
         let links = svc.pull_request_links().await;
         assert_eq!(links.worktrees.len(), 1, "{links:?}");
@@ -10470,6 +10494,11 @@ mod tests {
                     PullRequestProvider::Bitbucket,
                     PullRequestRole::Authored,
                     bb
+                ),
+                (
+                    PullRequestProvider::Bitbucket,
+                    PullRequestRole::ReviewRequested,
+                    bb_theirs
                 ),
                 (PullRequestProvider::Github, PullRequestRole::Authored, mine),
                 (
@@ -10978,6 +11007,7 @@ mod tests {
                 withheld: 0,
             }),
             Bitbucket => svc.bitbucket.set(BitbucketPullRequestsState {
+                review_requested: Vec::new(),
                 status: PullRequestsStatus::Ok,
                 stale: false,
                 fetched_at_unix: Some(READ_AT),
@@ -15208,6 +15238,7 @@ mod tests {
             .clone();
             svc.bitbucket.set_with_context(
                 BitbucketPullRequestsState {
+                    review_requested: Vec::new(),
                     status: PullRequestsStatus::Ok,
                     stale: false,
                     fetched_at_unix: Some(1_000),
@@ -15234,6 +15265,48 @@ mod tests {
                 Some(SnapshotRow::Trusted {
                     provenance: RowProvenance::Authored,
                     author: None,
+                })
+            );
+
+            // A review-requested row trusts through its author's id, so the
+            // gate can tell the actor from the author.
+            let review_context = BitbucketCredential::new(
+                "ada".to_string(),
+                "ATBB_tok".to_string(),
+                CredentialSource::Secure,
+            )
+            .context()
+            .clone();
+            svc.bitbucket.adopt(
+                BitbucketPullRequestsState {
+                    review_requested: vec![row(8)],
+                    status: PullRequestsStatus::Ok,
+                    stale: false,
+                    fetched_at_unix: Some(1_000),
+                    pull_requests: vec![row(7)],
+                    skipped_workspaces: Vec::new(),
+                    reason: None,
+                },
+                Some(review_context),
+                Some(crate::bitbucket::BitbucketActorIdentity::of_uuid(
+                    "bb-uuid-1",
+                )),
+                vec![crate::bitbucket::ReviewAuthor::of_uuid(
+                    "acme/api",
+                    8,
+                    "bb-uuid-2",
+                )],
+            );
+            let review_reference = PullRequestReference {
+                number: 8,
+                ..bitbucket_reference
+            };
+            let state = svc.review_authorisation_state(&review_reference);
+            assert_eq!(
+                state.snapshot.unwrap().row,
+                Some(SnapshotRow::Trusted {
+                    provenance: RowProvenance::ReviewRequested,
+                    author: Some("bb-uuid-2".to_string()),
                 })
             );
         }
@@ -21108,6 +21181,7 @@ mod tests {
             };
             svc.bitbucket.set_with_context(
                 crate::bitbucket::BitbucketPullRequestsState {
+                    review_requested: Vec::new(),
                     status: PullRequestsStatus::Ok,
                     stale: false,
                     fetched_at_unix: Some(1_000),
@@ -25301,6 +25375,7 @@ mod tests {
                 .clone();
                 svc.bitbucket.set_with_context(
                     crate::bitbucket::BitbucketPullRequestsState {
+                        review_requested: Vec::new(),
                         status: PullRequestsStatus::Ok,
                         stale: false,
                         fetched_at_unix: Some(1_000),

@@ -638,6 +638,7 @@ function bitbucketSnapshot(
     status: PullRequestsStatus,
     pullRequests: PullRequestSummary[] = [],
     stale = false,
+    reviewRequested: PullRequestSummary[] = [],
 ): PullRequestSnapshot {
     return {
         provider: "bitbucket",
@@ -646,6 +647,7 @@ function bitbucketSnapshot(
             stale,
             fetchedAtUnix: status === "ok" ? 1_700_000_000 : null,
             pullRequests,
+            reviewRequested,
             skippedWorkspaces: [],
             reason: null,
         },
@@ -737,6 +739,19 @@ describe("resolvePullRequestAddress", () => {
             github: githubSnapshot("ok", { reviewRequested: [acmeApi42] }),
         })
         expect(result.status).toBe("listed")
+    })
+
+    test("a BitBucket row awaiting review resolves as an authored one does", () => {
+        const row = prRow("acme/api", 12)
+        const result = resolvePullRequestAddress(prAddress("/pr/bitbucket/acme/api/12"), BOTH_ON, {
+            ...NOTHING_READ,
+            bitbucket: bitbucketSnapshot("ok", [], false, [row]),
+        })
+        expect(result).toEqual({
+            status: "listed",
+            row,
+            address: { kind: "pullRequest", provider: "bitbucket", owner: "acme", repo: "api", number: 12 },
+        })
     })
 
     test("a BitBucket address is looked up by workspace, repository and id", () => {

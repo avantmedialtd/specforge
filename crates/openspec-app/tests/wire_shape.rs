@@ -1045,6 +1045,10 @@ fn pull_request_payloads_are_camel_case() {
     assert_camel_case(
         "BitbucketPullRequestsState",
         BitbucketPullRequestsState {
+            review_requested: vec![pull_request_row(
+                43,
+                "https://bitbucket.org/acme/specforge/pull-requests/43",
+            )],
             status: PullRequestsStatus::Ok,
             stale: true,
             fetched_at_unix: Some(1_700_000_000),

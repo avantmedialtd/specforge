@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { CERTIFICATE_HINT, PROVIDER_MESSAGES, type PullRequestSnapshot } from "./pullRequestSnapshot"
 import {
+    authorLabel,
     branchGroupName,
     branchGroups,
     headBranchLabel,
@@ -84,6 +85,7 @@ function bitbucket(overrides: Partial<BitbucketPullRequestsState> = {}): PullReq
             stale: false,
             fetchedAtUnix: 1_700_000_000,
             pullRequests: [],
+            reviewRequested: [],
             skippedWorkspaces: [],
             reason: null,
             ...overrides,
@@ -198,9 +200,12 @@ function shape(groups: BranchGroup[]) {
 // ---- treePullRequests ----------------------------------------------------
 
 describe("treePullRequests", () => {
-    test("lists BitBucket's rows, then GitHub's own, then those awaiting review", () => {
+    test("lists each provider's own rows, then those awaiting review, BitBucket first", () => {
         const rows = treePullRequests(
-            bitbucket({ pullRequests: [summary({ id: 30 }), summary({ id: 31 })] }),
+            bitbucket({
+                pullRequests: [summary({ id: 30 }), summary({ id: 31 })],
+                reviewRequested: [summary({ id: 32 })],
+            }),
             github({
                 authored: [summary({ id: 7 })],
                 reviewRequested: [summary({ id: 9 }), summary({ id: 8 })],
@@ -209,6 +214,7 @@ describe("treePullRequests", () => {
         expect(rows.map((pr) => [pr.provider, pr.role, pr.row.id])).toEqual([
             ["bitbucket", "authored", 30],
             ["bitbucket", "authored", 31],
+            ["bitbucket", "reviewRequested", 32],
             ["github", "authored", 7],
             ["github", "reviewRequested", 9],
             ["github", "reviewRequested", 8],
@@ -257,6 +263,16 @@ describe("treePullRequests", () => {
                 github({ stale: true, authored: [summary()], reviewRequested: [summary({ id: 2 })] }),
             ).map((pr) => pr.stale),
         ).toEqual([true, true])
+    })
+})
+
+describe("authorLabel", () => {
+    test("names a GitHub author by login, a BitBucket one by display name", () => {
+        expect(authorLabel(listed("github", 1, { author: "octocat" }, "reviewRequested"))).toBe("@octocat")
+        expect(authorLabel(listed("bitbucket", 1, { author: "Dana Reyes" }, "reviewRequested"))).toBe(
+            "Dana Reyes",
+        )
+        expect(authorLabel(listed("bitbucket", 1, { author: null }, "reviewRequested"))).toBeNull()
     })
 })
 
