@@ -71,6 +71,16 @@ function markup(entries: ConversationEntry[], ops: PullRequestOps | null, provid
     )
 }
 
+test("Discussion shows comments and review summaries newest first without reordering the detail", () => {
+    const entries: ConversationEntry[] = [
+        entry("first", { postedAtUnix: 100 }),
+        { ...entry("summary", { postedAtUnix: 200 }), review: "approved" },
+        entry("last", { postedAtUnix: 300 }),
+    ]
+    expect(markup(entries, null).match(/Body of \w+/g)).toEqual(["Body of last", "Body of summary", "Body of first"])
+    expect(entries.map((item) => item.comment.id)).toEqual(["first", "summary", "last"])
+})
+
 test("unavailable actions offer no box, Reply, Edit or Delete", () => {
     const entries = [entry("c1", { viewerCanEdit: true, viewerCanDelete: true })]
     for (const ops of [null, { ...recordingOps("github"), available: false }]) {

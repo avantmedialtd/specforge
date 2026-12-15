@@ -107,6 +107,24 @@ test("the discussion list shows every comment of a thread, replies included", ()
     expect(html).toContain('<span class="pr-thread-state pr-thread-state--unresolved">Unresolved</span>')
 })
 
+test("a recent reply moves its thread up in Discussion but stays after the root", () => {
+    const threads = [
+        thread("newer", { comments: [comment("newer", { postedAtUnix: 200 })] }),
+        thread("older", { comments: [
+            comment("root", { postedAtUnix: 100 }),
+            comment("reply", { postedAtUnix: 300 }),
+        ] }),
+    ]
+    for (const filter of ["all", "unresolved"] as const) {
+        const html = renderToStaticMarkup(<PullRequestDiscussion threads={threads}
+            files={[]} reference={REFERENCE} filter={filter} onFilter={() => {}} onJump={() => {}}>
+            <p>General conversation</p>
+        </PullRequestDiscussion>)
+        expect(html.match(/Body of \w+/g)).toEqual(["Body of root", "Body of reply", "Body of newer"])
+    }
+    expect(threads.map((item) => item.id)).toEqual(["newer", "older"])
+})
+
 test("the way to the threads counts them when none is unresolved, and is absent without threads", () => {
     const render = (threads: ReviewThread[]) => renderToStaticMarkup(<PullRequestDiscussion threads={threads}
         files={[]} reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
