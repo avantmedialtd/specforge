@@ -37,6 +37,7 @@ import { linksRead, worktreeDestination } from "./pullRequestLinks"
 import { placePullRequests, treePullRequests } from "./pullRequestTree"
 import { useCommitGraph } from "./hooks/useCommitGraph"
 import { useCommitHistoryEnabled } from "./hooks/useCommitHistoryEnabled"
+import { useSidebarVisibility } from "./hooks/useSidebarVisibility"
 import { usePullRequestSnapshot } from "./hooks/usePullRequestSnapshot"
 import { usePullRequestProviderFlags } from "./hooks/usePullRequestProviderFlags"
 import { loadMath } from "./mathEngine"
@@ -868,9 +869,15 @@ function App({ history }: { history?: History } = {}) {
     }, [address, views, bitbucketSnapshot, githubSnapshot, treeLinks])
     const nodePath = address.kind === "pullRequest" ? pullRequestPath : viewsPath
     const treeRef = useRef<WorkspaceTreeHandle>(null)
+    // A commit or empty change can replace a review without changing its
+    // address. Only collapse while the review actually occupies the pane.
+    const reviewSidebar = useSidebarVisibility(
+        selectedCommit || emptyChange ? null : pullRequestShown?.address ?? null,
+    )
+    const treeVisible = !sidebarHidden && !reviewSidebar?.collapsed
     useEffect(() => {
-        treeRef.current?.reveal(nodePath)
-    }, [nodePath])
+        if (treeVisible) { treeRef.current?.reveal(nodePath) }
+    }, [nodePath, treeVisible])
 
     // The highlight: the exact clicked node id when there is one (B1), else
     // the address-derived leaf (cold load, Back/Forward, Dashboard, …).
@@ -1407,6 +1414,7 @@ function App({ history }: { history?: History } = {}) {
                     localStorage.setItem(RAIL_WIDTH_KEY, String(Math.round(w)))
                 }
                 leftHidden={sidebarHidden}
+                leftCollapse={reviewSidebar}
                 farHidden={railHidden}
                 onToggleLeft={() => setSidebarHidden((h) => !h)}
                 onToggleFar={() => setRailHidden((h) => !h)}
