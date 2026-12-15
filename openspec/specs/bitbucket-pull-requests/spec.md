@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines opt-in BitBucket pull-request tracking for SpecForge: a background poller in the headless app layer that lists the pull requests the configured account authored across every workspace it belongs to (the `/user`, `/user/workspaces`, `/workspaces/{ws}/pullrequests/{account}` recipe, read-only, with review state folded into the list response), credentials stored in the application settings write-only and overridable from the environment, polling with caching and backoff, a payload-less cache event announcing each new snapshot, the rows and notices the workspace tree renders from it in the desktop application and the browser skin, how a pull request is opened on each transport, the privacy posture, and the terminal frontend's deliberate toggle-only stance.
+Defines opt-in BitBucket pull-request tracking for SpecForge: a background poller in the headless app layer that lists the pull requests the configured account authored across every workspace it belongs to (the `/user`, `/user/workspaces`, `/workspaces/{ws}/pullrequests/{account}` recipe, read-only, with review state folded into the list response) and, from a bounded scan of recently active repositories, those awaiting its review, credentials stored in the application settings write-only and overridable from the environment, polling with caching and backoff, a payload-less cache event announcing each new snapshot, the rows and notices the workspace tree renders from it in the desktop application and the browser skin, how a pull request is opened on each transport, the privacy posture, and the terminal frontend's deliberate toggle-only stance.
 
 ## Requirements
 
@@ -33,7 +33,7 @@ Legacy settings containing a complete plaintext pair SHALL remain readable for l
 
 Credential resolution SHALL preserve this order: a complete non-empty `BITBUCKET_USERNAME` + `BITBUCKET_API_TOKEN` environment pair, then the complete active operating-system credential-store pair named by settings, then a complete legacy plaintext pair. A partial environment pair SHALL NOT shadow either stored pair. When no source yields both values the snapshot SHALL be unauthenticated. A durable resolution for a review-action boundary SHALL recover any credential transaction and read current settings under the settings inter-process lock rather than trust this process's older in-memory secure-source metadata. Review actions SHALL accept an environment or secure-store pair only after the action capability's fingerprint, actor, snapshot, commit and decision checks succeed.
 
-The Settings copy SHALL state that a Jira or Confluence API token is not accepted by BitBucket Cloud and where a BitBucket token is created. It SHALL name the account, workspace-membership, pull-request and other read scopes required by discovery and the pull-request viewer (see the *BitBucket Detail Reads* requirement in the `pull-request-viewer` capability). It SHALL separately name the pull-request write scope needed for comments, replies, approvals and change requests, explain that a read-only token still powers the pull-request list and viewer but not review actions, and state that current authored-only discovery exposes Comment only.
+The Settings copy SHALL state that a Jira or Confluence API token is not accepted by BitBucket Cloud and where a BitBucket token is created. It SHALL name the account, workspace-membership, pull-request and other read scopes required by discovery and the pull-request viewer (see the *BitBucket Detail Reads* requirement in the `pull-request-viewer` capability). It SHALL separately name the pull-request write scope needed for comments, replies, approvals and change requests, explain that a read-only token still powers the pull-request list and viewer but not review actions, and state that the account's own pull requests expose Comment only while pull requests awaiting its review also expose Approve and Request changes.
 
 #### Scenario: The token is never read back
 
@@ -116,7 +116,7 @@ While enabled and authenticated, the system SHALL list the pull requests authore
 
 Each per-workspace request SHALL carry `state=OPEN`, `sort=-updated_on`, a page length of 50, and the `fields` partial-response parameter adding `participants` and `reviewers` to the list values, with every `+` in that parameter percent-encoded as `%2B`. The workspace listing SHALL request a page length of 100 and SHALL follow the page's `next` link while one is present, up to a fixed bound of five pages, following only links that point back at the official API. Further pages of a workspace's pull requests SHALL be requested only as the *Pull-Request List Paging* requirement states.
 
-A workspace whose request answers HTTP 403 or 404 SHALL be skipped and named by slug in the snapshot; the remaining workspaces SHALL still be listed. Results from all workspaces SHALL be merged and ordered by `updated_on`, most recent first. Because every discovered row is authored by the authenticated actor, each row SHALL expose Comment as its only review decision; approval and request-changes capability SHALL require a future reviewer-discovery source and SHALL NOT be inferred from participant fields.
+A workspace whose request answers HTTP 403 or 404 SHALL be skipped and named by slug in the snapshot; the remaining workspaces SHALL still be listed. Results from all workspaces SHALL be merged and ordered by `updated_on`, most recent first, as the snapshot's authored list. Every row of that list is authored by the authenticated actor, so it SHALL expose Comment as its only review decision; approval and request-changes capability SHALL come only from a row of the review-requested list (see *Review-Requested Pull-Request Discovery*) and SHALL NOT be inferred from participant fields.
 
 #### Scenario: Pull requests are listed from every workspace
 
@@ -161,7 +161,7 @@ A workspace whose request answers HTTP 403 or 404 SHALL be skipped and named by 
 
 #### Scenario: Authored rows do not advertise reviewer decisions
 
-- **WHEN** an authored row's participants include reviewers who approved or requested changes
+- **WHEN** an authored row's participants include reviewers who approved or requested changes, or list the authenticated account among the reviewers
 - **THEN** the row still exposes Comment only to the authenticated author
 - **AND** it does not infer that the author is authorised to approve or request changes
 
@@ -343,7 +343,7 @@ The pull request's BitBucket web page SHALL open from the "Open on BitBucket" co
 
 The system SHALL send the BitBucket credential only to `https://api.bitbucket.org`, and only in the `Authorization` header of:
 
-- the requests named in *Authored Pull-Request Discovery*;
+- the requests named in *Authored Pull-Request Discovery* and *Review-Requested Pull-Request Discovery*;
 - the pull-request viewer's detail and changed-file image reads (see the *BitBucket Detail Reads* and *Pull-Request Image Reads* requirements in the `pull-request-viewer` capability); and
 - the bounded reads and writes required by *BitBucket Submission Is Sequential and Durably Partial* in the `pull-request-actions` capability.
 
@@ -620,7 +620,7 @@ When the feature is enabled, the desktop application and the browser skin SHALL 
 - the open-task count when it is non-zero;
 - the updated time relative to now.
 
-The BitBucket snapshot carries no checks state, no conflict flag and no review-requested rows, so a BitBucket row SHALL show no checks indicator, no conflict marker, no "Review" tag and no author. The row's tooltip SHALL name BitBucket and the pull request as `workspace/repo#id`. The repository and the source branch SHALL NOT appear on the row's lines.
+The BitBucket snapshot carries no checks state and no conflict flag, so a BitBucket row SHALL show no checks indicator and no conflict marker. A row of the review-requested list SHALL show the "Review" tag and its author's display name, as a GitHub row awaiting the viewer's review does; a row of the authored list SHALL show neither. The row's tooltip SHALL name BitBucket and the pull request as `workspace/repo#id`. The repository and the source branch SHALL NOT appear on the row's lines.
 
 **Stale.** While the snapshot is stale its rows SHALL remain listed and operable, and SHALL be rendered de-emphasised.
 
@@ -638,6 +638,12 @@ An ok snapshot that holds no rows SHALL render nothing: no row, no notice, and n
 - **WHEN** the snapshot is ok and holds pull request 7 into `release`, listed under a registered repository whose default branch is `main`, with two approvals, no change requests, one pending reviewer and three open tasks
 - **THEN** its row shows the title on its first line
 - **AND** its second line shows `#7`, the destination branch `release`, a review cell reading two approvals and one pending, with no count for change requests, the count three for tasks, and a relative updated time
+
+#### Scenario: A review-requested row carries the Review tag
+
+- **WHEN** the snapshot's review-requested list holds pull request 12, authored by Dana Reyes
+- **THEN** its row shows the "Review" tag and `Dana Reyes` on its second line
+- **AND** an authored row of the same snapshot shows neither
 
 #### Scenario: An unknown review state is shown as unknown
 
@@ -780,3 +786,73 @@ While both `BITBUCKET_USERNAME` and `BITBUCKET_API_TOKEN` hold non-empty values,
 
 - **WHEN** both environment variables are set and the user saves a new pair in native Settings
 - **THEN** the save MAY read the secure entries it replaces, to roll back safely
+
+### Requirement: Review-Requested Pull-Request Discovery
+
+While enabled and authenticated, a refresh whose authored discovery succeeded SHALL also list the open pull requests on which the account is a reviewer, as the snapshot's review-requested list, when a **reviewer scan** is due. It SHALL use only HTTP GET requests, sent after every authored page, and they SHALL NOT count toward the authored paging bound of *Pull-Request List Paging*.
+
+For each workspace that authored discovery did not skip, in workspace order, the scan SHALL request one page of `GET /2.0/repositories/{workspace}` with `sort=-updated_on`, a page length of 15 and the `fields` parameter `values.slug,values.updated_on`, and SHALL follow no `next` link. It SHALL keep each repository whose `updated_on` lies within the 30 days before the refresh, in response order, and SHALL keep at most 15 repositories across all workspaces. Once 15 are kept, it SHALL list no further workspace.
+
+For each kept repository the scan SHALL request one page of `GET /2.0/repositories/{workspace}/{repo}/pullrequests` with `sort=-updated_on`, a page length of 50, the review `fields` parameter of *Authored Pull-Request Discovery* encoded as it is there, and the query `q` set to `state="OPEN" AND reviewers.uuid="{uuid}"` when the account has a `uuid`, otherwise `state="OPEN" AND reviewers.account_id="{account_id}"`. It SHALL follow no `next` link. Each row SHALL carry its author's display name. A pull request that the authored list also holds, compared by workspace, repository and id case-insensitively, SHALL be left out of the review-requested list. The list SHALL be ordered by `updated_on`, most recent first.
+
+#### Scenario: Recently active repositories are scanned
+
+- **WHEN** a scan is due, and workspace `acme` lists repositories `api` updated 2 days ago and `legacy` updated 90 days ago
+- **THEN** a reviewer query is requested for `acme/api` with `q` naming `state="OPEN"` and the account's uuid among `reviewers.uuid`
+- **AND** no reviewer query is requested for `acme/legacy`
+
+#### Scenario: The scan is capped at fifteen repositories
+
+- **WHEN** a scan is due and the first workspace lists fifteen repositories updated this week
+- **THEN** fifteen reviewer queries are requested
+- **AND** the repositories of the second workspace are not listed
+
+#### Scenario: A pull request awaiting review is listed
+
+- **WHEN** the reviewer query for `acme/api` returns open pull request 12 authored by another account
+- **THEN** the snapshot's review-requested list holds pull request 12 of `acme/api` with that account's display name as its author
+
+#### Scenario: An authored pull request is listed once
+
+- **WHEN** a reviewer query returns a pull request that the authored list also holds
+- **THEN** it is listed only in the authored list
+
+### Requirement: Reviewer Scan Cadence
+
+A scan SHALL be due when no scan has succeeded under the current credential since the feature was enabled, when the snapshot before the refresh was not ok, or when at least the larger of 600 seconds and the refresh interval has passed since the last successful scan. A refresh that does not scan SHALL keep the previous snapshot's review-requested rows, and their authorisation context, unchanged.
+
+#### Scenario: A scan is not repeated within ten minutes
+
+- **WHEN** a scan succeeded three minutes ago under the same credential and the refresh interval is 120 seconds
+- **THEN** the refresh sends no repository listing and no reviewer query
+- **AND** the snapshot keeps the previous review-requested rows
+
+#### Scenario: A new credential scans at once
+
+- **WHEN** the credential changes and the next refresh succeeds
+- **THEN** that refresh sends a scan, and keeps no review-requested row read under the earlier credential
+
+### Requirement: Reviewer Scan Failures
+
+A repository listing or reviewer query answering HTTP 403 or 404 SHALL skip that workspace's repositories or that repository, without naming it in the snapshot. Any other failure of the scan SHALL end the scan, keep the previous scan's rows, and leave the scan due for the next refresh; it SHALL NOT change the snapshot's status, staleness or reason. A 429 SHALL also set the provider deadline as *Polling With Caching and Backoff* states. A scan failure SHALL write one standard-error line, naming the failed request by its path template (`/2.0/repositories/{workspace}` or `/2.0/repositories/{workspace}/{repo}/pullrequests`), when its reason differs from the previous scan's, and nothing while it stays the same.
+
+#### Scenario: A failed scan keeps the authored list fresh
+
+- **WHEN** a reviewer query answers HTTP 500 during a refresh whose authored discovery succeeded
+- **THEN** the snapshot is ok, not stale, with the new authored rows and the previous scan's review-requested rows
+- **AND** the next refresh scans again
+
+#### Scenario: An unreadable repository is skipped silently
+
+- **WHEN** the reviewer query for one repository answers HTTP 403
+- **THEN** the remaining repositories are still queried
+- **AND** the snapshot names no skipped repository
+
+### Requirement: Review-Requested Rows Carry Their Author's Identity
+
+The private snapshot context SHALL keep, for each review-requested row, its author's `uuid` and `account_id`. A review-requested row SHALL be trusted as review-requested, with the author's id of the kind the actor's request identifier is (`uuid` when the account has one, otherwise `account_id`) as its author; a row without that id SHALL be trusted with no author, which exposes Comment only.
+
+#### Scenario: A review-requested row authorises decisions
+
+- **WHEN** a fresh snapshot lists pull request 12 of `acme/api` as review-requested, authored by an account whose uuid differs from the actor's
+- **THEN** its authorisation context trusts it as review-requested, with that uuid as its author

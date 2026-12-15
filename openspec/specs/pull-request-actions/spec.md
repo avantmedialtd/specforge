@@ -78,7 +78,7 @@ A present summary and every inline-comment or reply body SHALL be stored exactly
 
 The service SHALL return provider-neutral capabilities for Comment, Approve, Request changes, inline comment and reply, each either available or unavailable with a reason, and SHALL validate the selected operation against them rather than trusting hidden or disabled controls. Comment SHALL require at least one non-empty summary or item. Approve SHALL permit an otherwise empty review. Request changes SHALL require at least one non-empty summary or item.
 
-For current GitHub discovery, a review-requested pull request whose authenticated actor is not the author SHALL expose Comment, Approve and Request changes, while a pull request authored by the authenticated actor SHALL expose Comment but SHALL NOT expose self-approval or self-request-changes. A provider permission rejection SHALL stop submission as the provider failure boundary requires; capability visibility SHALL NOT turn a failed write into a retry. For current BitBucket discovery, which lists only the authenticated actor's authored pull requests, Comment SHALL be the only exposed decision. BitBucket Approve and Request changes SHALL remain unavailable until reviewer discovery supplies a row that authorises them.
+For GitHub and BitBucket discovery alike, a review-requested pull request whose authenticated actor is known not to be the author SHALL expose Comment, Approve and Request changes, while a pull request authored by the authenticated actor, or a review-requested one whose author cannot be compared with the actor, SHALL expose Comment but SHALL NOT expose self-approval or self-request-changes. A provider permission rejection SHALL stop submission as the provider failure boundary requires; capability visibility SHALL NOT turn a failed write into a retry. A BitBucket row of the authored list SHALL expose Comment as its only decision; a BitBucket row of the review-requested list SHALL expose Approve and Request changes on the terms above (see *Review-Requested Pull-Request Discovery* in the `bitbucket-pull-requests` capability).
 
 #### Scenario: A comment is anchored to one current line
 
@@ -110,9 +110,14 @@ For current GitHub discovery, a review-requested pull request whose authenticate
 
 #### Scenario: Authored-only BitBucket discovery exposes Comment
 
-- **WHEN** an actionable BitBucket row comes from the current authored-pull-request snapshot
+- **WHEN** an actionable BitBucket row comes from the current snapshot's authored list
 - **THEN** Comment is the only available decision
 - **AND** the implemented approval and request-changes protocols remain capability-gated
+
+#### Scenario: A BitBucket pull request awaiting review exposes every decision
+
+- **WHEN** an actionable BitBucket row comes from the current snapshot's review-requested list and its author's uuid differs from the actor's
+- **THEN** Comment, Approve and Request changes are available
 
 #### Scenario: A comment spans lines of one hunk
 
