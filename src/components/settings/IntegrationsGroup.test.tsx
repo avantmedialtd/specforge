@@ -688,7 +688,7 @@ describe("the native credential editor", () => {
         }
     })
 
-    test("states the BitBucket read and write scopes and the authored-only limitation", async () => {
+    test("states the BitBucket read and write scopes and which rows offer which decisions", async () => {
         const bitbucket = bitbucketConfig({ enabled: true })
         const desktop = installDesktop(
             baseAnswers(() => githubConfig(), () => bitbucket),
@@ -701,7 +701,9 @@ describe("the native credential editor", () => {
             expect(text).toContain("Repositories")
             expect(text).toContain("Pull requests write scope")
             expect(text).toContain("A read-only token still powers the list and viewer")
-            expect(text).toContain("offers Comment only")
+            expect(text).toContain("Your own pull requests offer Comment only")
+            expect(text).toContain("awaiting your review also offer Approve and Request changes")
+            expect(text).not.toContain("authored-only")
             expect(text).toContain("https://id.atlassian.com/manage-profile/security/api-tokens")
         } finally {
             await mounted.unmount()

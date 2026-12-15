@@ -51,8 +51,9 @@ export interface TreePullRequest {
     update?: string
 }
 
-/// Every pull request both snapshots list: BitBucket's, then GitHub's own,
-/// then those awaiting the viewer's review on GitHub. A snapshot not read yet
+/// Every pull request both snapshots list, provider by provider: BitBucket's
+/// own, then those awaiting the viewer's review there, then GitHub's in the
+/// same order. A snapshot not read yet
 /// (`null`), a disabled provider and one with no list (unauthenticated,
 /// unavailable) contribute nothing; a stale list contributes its rows, marked.
 export function treePullRequests(
@@ -67,12 +68,20 @@ function snapshotRows(tagged: PullRequestSnapshot | null): TreePullRequest[] {
     const { stale } = tagged.snapshot
     const rows = (role: PullRequestRole, list: PullRequestSummary[]): TreePullRequest[] =>
         list.map((row) => ({ provider: tagged.provider, role, row, stale }))
-    return tagged.provider === "bitbucket"
-        ? rows("authored", tagged.snapshot.pullRequests)
-        : [
-              ...rows("authored", tagged.snapshot.authored),
-              ...rows("reviewRequested", tagged.snapshot.reviewRequested),
-          ]
+    const authored = tagged.provider === "bitbucket" ? tagged.snapshot.pullRequests : tagged.snapshot.authored
+    return [
+        ...rows("authored", authored),
+        ...rows("reviewRequested", tagged.snapshot.reviewRequested),
+    ]
+}
+
+/// How a row awaiting the viewer's review names its author: GitHub's login
+/// as a mention, BitBucket's display name as it is, since a display name is
+/// no handle. `null` when the row names no author.
+export function authorLabel(pr: TreePullRequest): string | null {
+    const { author } = pr.row
+    if (!author) { return null }
+    return pr.provider === "github" ? `@${author}` : author
 }
 
 // ---- Placement -----------------------------------------------------------

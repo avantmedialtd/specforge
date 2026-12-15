@@ -442,12 +442,11 @@ export function resolvePullRequestAddress(
     return NOT_LISTED
 }
 
-/// Every row a provider lists: for GitHub, both of its lists, the account's
-/// own and those awaiting its review.
+/// Every row a provider lists: both of its lists, the account's own and those
+/// awaiting its review.
 function listedRows(tagged: PullRequestSnapshot): PullRequestSummary[] {
-    return tagged.provider === "github"
-        ? [...tagged.snapshot.authored, ...tagged.snapshot.reviewRequested]
-        : tagged.snapshot.pullRequests
+    const authored = tagged.provider === "github" ? tagged.snapshot.authored : tagged.snapshot.pullRequests
+    return [...authored, ...tagged.snapshot.reviewRequested]
 }
 
 // ---- Shared helpers --------------------------------------------------
