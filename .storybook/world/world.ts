@@ -769,6 +769,13 @@ export const pullRequestDetail: PullRequestDetail = {
     unlistedFiles: 0,
     readAtUnix: NOW - 60,
     noLongerListed: false,
+    state: "open",
+    // As the row counts them: one approval, one review still awaited.
+    reviewers: [{ name: "priya-raman", stance: "approved" }],
+    awaitedReviewers: ["sam-okoro"],
+    awaitedTeams: 0,
+    omittedComments: 0,
+    omittedThreads: 0,
 }
 
 export function progressOf(file: DiffFile, state: FileReviewProgress["state"]): FileReviewProgress {

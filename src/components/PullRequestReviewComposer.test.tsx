@@ -100,7 +100,7 @@ function row(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
     }
 }
 
-function detail(): PullRequestDetail {
+function detail(overrides: Partial<PullRequestDetail> = {}): PullRequestDetail {
     return {
         reference: REFERENCE,
         row: row(),
@@ -117,6 +117,13 @@ function detail(): PullRequestDetail {
         unlistedFiles: 0,
         readAtUnix: 1_000,
         noLongerListed: false,
+        state: "open",
+        reviewers: [],
+        awaitedReviewers: [],
+        awaitedTeams: 0,
+        omittedComments: 0,
+        omittedThreads: 0,
+        ...overrides,
     }
 }
 
@@ -1036,6 +1043,90 @@ describe("the composer in each presentation", () => {
 
 // A server bound off loopback refuses every review action (`web-ui`). The
 // sheet then says why, in the server's words, and holds nothing to draft with.
+// `pull-request-viewer`: *Pull-Request State and Reviewers*, *Detail Lists
+// Keep the Newest Entries*: the whole view, as the detail's new fields read.
+describe("the detail's state, reviewers and omitted entries", () => {
+    test("a merged pull request says so in the header and in Merge, and offers neither action", async () => {
+        const desktop = installDesktop({
+            ...nativeAnswers(actionState()),
+            get_pull_request_detail: () => ({ kind: "detail", detail: detail({ state: "merged" }) }),
+        })
+        const view = await mountView({ pane: PANE, desktop })
+        try {
+            const chip = byClass(view.container, "pr-state-chip")
+            expect(chip.map((element) => element.textContent)).toEqual(["Merged"])
+            const merge = byClass(view.container, "pr-state-actions")[0]!
+            expect(merge.textContent).toContain("This pull request was merged.")
+            expect(merge.findAll("button")).toHaveLength(0)
+        } finally {
+            await view.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("an open pull request carries no state chip", async () => {
+        const desktop = installDesktop(nativeAnswers(actionState()))
+        const view = await mountView({ pane: PANE, desktop })
+        try {
+            expect(byClass(view.container, "pr-state-chip")).toHaveLength(0)
+            expect(byClass(view.container, "pr-omitted-note")).toHaveLength(0)
+        } finally {
+            await view.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("Overview names the reviewers, then the awaited people and teams", async () => {
+        const desktop = installDesktop({
+            ...nativeAnswers(actionState()),
+            get_pull_request_detail: () => ({
+                kind: "detail",
+                detail: detail({
+                    reviewers: [{ name: "priya-raman", stance: "approved" }],
+                    awaitedReviewers: ["sam-okoro"],
+                    awaitedTeams: 1,
+                }),
+            }),
+        })
+        const view = await mountView({ pane: PANE, desktop })
+        try {
+            const rows = byClass(view.container, "pr-reviewers")[0]!.findAll("li").map((li) => li.textContent)
+            expect(rows).toEqual(["priya-ramanApproved", "sam-okoroAwaited", "and 1 teamAwaited"])
+        } finally {
+            await view.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("Discussion and Files say how many entries the read left out", async () => {
+        const desktop = installDesktop({
+            ...nativeAnswers(actionState()),
+            get_pull_request_detail: () => ({
+                kind: "detail",
+                detail: detail({ omittedComments: 40, omittedThreads: 3 }),
+            }),
+        })
+        const view = await mountView({ pane: PANE, desktop })
+        try {
+            const notes = byClass(view.container, "pr-omitted-note").map((note) => note.textContent)
+            expect(notes).toContain("40 comments are not shown. See them on GitHub")
+            expect(notes).toContain("3 threads are not shown. See them on GitHub")
+            // The desktop opens the page through the application, from a
+            // button: no link the webview could follow by itself.
+            const notices = byClass(view.container, "pr-omitted-note")
+            expect(notices.flatMap((note) => note.findAll("a"))).toHaveLength(0)
+            const buttons = notices.flatMap((note) => note.findAll("button"))
+            expect(buttons.length).toBeGreaterThanOrEqual(2)
+            expect(new Set(buttons.map((button) => button.textContent))).toEqual(new Set(["See them on GitHub"]))
+            await fire(buttons[0]!, "onClick", {})
+            expect(desktop.calls("open_pull_request").map((call) => call.args.url)).toEqual([row().url])
+        } finally {
+            await view.unmount()
+            desktop.uninstall()
+        }
+    })
+})
+
 describe("a browser tab of a server that refuses review actions", () => {
     test("shows the server's reason and offers no draft control", async () => {
         const transport = installFakeTransport((command) => {

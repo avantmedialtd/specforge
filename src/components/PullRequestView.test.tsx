@@ -706,6 +706,12 @@ function detailWith(
         unlistedFiles: 0,
         readAtUnix: 1_000,
         noLongerListed: false,
+        state: "open",
+        reviewers: [],
+        awaitedReviewers: [],
+        awaitedTeams: 0,
+        omittedComments: 0,
+        omittedThreads: 0,
     }
 }
 
@@ -1670,8 +1676,22 @@ describe("review threads render where their line is", () => {
         }
     })
 
-    test("ranged, outdated and missing-line threads keep the file's preamble", async () => {
+    // `pull-request-viewer`: *A ranged thread renders at its last line*.
+    test("a current ranged thread sits on its last line, its heading naming the range", async () => {
         const ranged = thread("ranged", { startSide: "new", startLine: 20 })
+        const mounted = await mountFiles(detailWith([ranged]))
+        try {
+            const a = sectionOf(mounted.container, "src/a.ts")
+            expect(byClass(a, "diff-file-preamble")).toHaveLength(0)
+            expect(slotLabels(a)).toEqual(["new line 22"])
+            expect(slotTexts(a)[0]).toContain("new lines 20–22")
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("outdated, missing-line and unrendered ranged threads keep the file's preamble", async () => {
+        const ranged = thread("ranged", { startSide: "new", startLine: 90, line: 99 })
         const outdated = thread("outdated", { outdated: true, originalLine: 22 })
         const missing = thread("missing", { line: 99 })
         const mounted = await mountFiles(detailWith([ranged, outdated, missing]))
@@ -1680,7 +1700,7 @@ describe("review threads render where their line is", () => {
             expect(byClass(a, "diff-line-slot")).toHaveLength(0)
             const preamble = byClass(a, "diff-file-preamble")[0]
             expect(preamble).toBeDefined()
-            expect(preamble!.textContent).toContain("new lines 20–22")
+            expect(preamble!.textContent).toContain("new lines 90–99")
             expect(preamble!.textContent).toContain("originally new line 22")
             expect(preamble!.textContent).toContain("new line 99")
             expect(preamble!.textContent).not.toContain("src/a.ts")
@@ -1725,8 +1745,8 @@ describe("review threads render where their line is", () => {
             comments: [comment("line-1", { body: "On the line.", minimizedReason: "spam" })],
         })
         const inPreamble = thread("preamble", {
-            startSide: "new",
-            startLine: 20,
+            outdated: true,
+            originalLine: 22,
             comments: [
                 comment("pre-1", { body: "In the preamble.", minimizedReason: "outdated" }),
             ],

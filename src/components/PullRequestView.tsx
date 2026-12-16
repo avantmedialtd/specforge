@@ -53,7 +53,6 @@ import {
     popOutAddress,
     progressByPath,
     progressWords,
-    reviewerStates,
     providerPage,
     PROVIDER_NAMES,
     readFor,
@@ -61,6 +60,9 @@ import {
     resolutionNotice,
     reviewNewlySubmitted,
     reviewStateLabel,
+    stateChipText,
+    awaitedTeamsText,
+    omittedText,
     SETTINGS_INTEGRATIONS,
     shownRow,
     skipMark,
@@ -489,7 +491,10 @@ export function PullRequestView({
         <button type="button" className="pull-request-view-action" disabled={!nextThread}
             title="Next unresolved thread (N)" onClick={goNextThread}>Next unresolved thread →</button>
     )
-    const reviewers = detail ? reviewerStates(detail.conversation, author) : []
+    const reviewers = detail?.reviewers ?? []
+    const awaited = detail?.awaitedReviewers ?? []
+    const awaitedTeams = detail ? awaitedTeamsText(detail.awaitedTeams, awaited.length) : null
+    const stateChip = detail ? stateChipText(provider, detail.state) : null
 
     const view = (
         <div className="detail-pane pull-request-view" ref={rootRef}>
@@ -541,6 +546,12 @@ export function PullRequestView({
                     </span>
                     <BranchChip head={head} base={base} />
                     {author && <span className="pull-request-view-author">by {author}</span>}
+                    {stateChip && (
+                        <span className={`pr-state-chip pr-state-chip--${detail?.state ?? "open"}`}
+                            title={`Its last read says it was ${stateChip.toLowerCase()}.`}>
+                            {stateChip}
+                        </span>
+                    )}
                     <PullRequestMarkers pr={headed} />
                     {!detail && <PullRequestSignalCells pr={headed} />}
                     {(row === null || detail?.noLongerListed) && (
@@ -680,13 +691,22 @@ export function PullRequestView({
                         <section className="pull-request-view-section" id="pr-reviews" tabIndex={-1}>
                             <h2 className="pull-request-view-heading">Reviews</h2>
                             <p className="pr-review-summary">{reviewCellTitle(headed.review)}</p>
-                            {reviewers.length > 0 && <ul className="pr-reviewers">
-                                {reviewers.map((reviewer) => <li key={reviewer.name}>
+                            {(reviewers.length > 0 || awaited.length > 0 || awaitedTeams) && <ul className="pr-reviewers">
+                                {/* BitBucket's display names need not be unique. */}
+                                {reviewers.map((reviewer, index) => <li key={`reviewed:${index}:${reviewer.name}`}>
                                     <span className="pr-reviewer-name"><EscapedText text={reviewer.name} /></span>
-                                    <span className={`pull-request-view-review-state pull-request-view-review-state--${reviewer.state}`}>
-                                        {reviewStateLabel(reviewer.state)}
+                                    <span className={`pull-request-view-review-state pull-request-view-review-state--${reviewer.stance}`}>
+                                        {reviewStateLabel(reviewer.stance)}
                                     </span>
                                 </li>)}
+                                {awaited.map((name, index) => <li key={`awaited:${index}:${name}`}>
+                                    <span className="pr-reviewer-name"><EscapedText text={name} /></span>
+                                    <span className="pull-request-view-review-state pr-reviewer-awaited">Awaited</span>
+                                </li>)}
+                                {awaitedTeams && <li key="teams">
+                                    <span className="pr-reviewer-name">{awaitedTeams}</span>
+                                    <span className="pull-request-view-review-state pr-reviewer-awaited">Awaited</span>
+                                </li>}
                             </ul>}
                         </section>
                             <section className="pull-request-view-section" id="pr-checks" tabIndex={-1}>
@@ -709,7 +729,8 @@ export function PullRequestView({
                                     </ul>
                                 </details>}
                             </section>
-                            <PullRequestStateActions listed={row !== null && !detail.noLongerListed} />
+                            <PullRequestStateActions listed={row !== null && !detail.noLongerListed}
+                                state={detail.state} />
                         </aside>
                     </div>
                     </div>
@@ -718,7 +739,10 @@ export function PullRequestView({
                     <div id="pr-panel-discussion" role="tabpanel" aria-labelledby="pr-tab-discussion"
                         hidden={workspace.tab !== "discussion"} className="pull-request-view-body">
                         <PullRequestDiscussion threads={detail.threads} files={detail.files} reference={reference} filter={threadFilter}
-                            onFilter={setThreadFilter} onJump={jumpThread}>
+                            onFilter={setThreadFilter} onJump={jumpThread}
+                            threadNotice={<OmittedNotice count={detail.omittedThreads} noun="thread"
+                                page={page} reference={reference} />}>
+                        <OmittedNotice count={detail.omittedComments} noun="comment" page={page} reference={reference} />
                         <PullRequestConversation entries={detail.conversation} reference={reference} />
                         </PullRequestDiscussion>
                     </div>
@@ -739,6 +763,8 @@ export function PullRequestView({
                         defaultFilter={defaultFileFilter}
                         actions={nextThreadControl || null}
                         onNextThread={goNextThread}
+                        notice={<OmittedNotice count={detail.omittedThreads} noun="thread"
+                            page={page} reference={reference} />}
                     />}
                     </div>
                     </PullRequestLoadingScope>
@@ -972,19 +998,54 @@ function ProviderControl({
             </a>
         )
     }
-    const open = () => {
-        const opening =
-            page.through === "snapshot"
-                ? openProviderPage(page.url)
-                : openPullRequestLink(reference, page.url)
-        opening.catch((err: unknown) => console.warn(`failed to open ${page.url}`, err))
-    }
     return (
         <button type="button" className="pull-request-view-action pull-request-view-action--icon"
-            aria-label={label} title={label} onClick={open}>
+            aria-label={label} title={label} onClick={() => openPage(page, reference)}>
             <ExternalLink width={14} height={14} />
         </button>
     )
+}
+
+/// Opens the pull request's own page on the desktop: through
+/// `openPullRequest` while it is listed, and through `openPullRequestLink`
+/// with its cached detail's URL once it is not.
+function openPage(page: { url: string; through: "snapshot" | "link" }, reference: PullRequestReference) {
+    const opening =
+        page.through === "snapshot"
+            ? openProviderPage(page.url)
+            : openPullRequestLink(reference, page.url)
+    opening.catch((err: unknown) => console.warn(`failed to open ${page.url}`, err))
+}
+
+/// What a read left out of a list, said where the list is, with the way to
+/// the pull request's page on its provider, which shows everything
+/// (`pull-request-viewer`: *Detail Lists Keep the Newest Entries*). Nothing
+/// at all when nothing was left out.
+function OmittedNotice({
+    count,
+    noun,
+    page,
+    reference,
+}: {
+    count: number
+    noun: "comment" | "thread"
+    page: { url: string; through: "snapshot" | "link" } | null
+    reference: PullRequestReference
+}) {
+    const text = omittedText(count, noun)
+    if (text === null) { return null }
+    const label = `See ${count === 1 ? "it" : "them"} on ${PROVIDER_NAMES[reference.provider]}`
+    let link: ReactNode = null
+    if (page && isWeb()) {
+        link = <a className="pr-omitted-link" href={page.url}
+            target="_blank" rel="noopener noreferrer">{label}</a>
+    } else if (page) {
+        // The desktop opens it through the application, as the header's
+        // provider control does: a button, never a link the webview follows.
+        link = <button type="button" className="pr-omitted-link"
+            onClick={() => openPage(page, reference)}>{label}</button>
+    }
+    return <p className="pull-request-view-note pr-omitted-note">{text}{link && <> {link}</>}</p>
 }
 
 /// The two branches as one chip. Activating it copies the head branch's name,
@@ -1228,6 +1289,7 @@ export function PullRequestFiles({
     defaultFilter = "all",
     actions = null,
     onNextThread,
+    notice = null,
 }: {
     detail: PullRequestDetail
     reference: PullRequestReference
@@ -1246,6 +1308,9 @@ export function PullRequestFiles({
     actions?: ReactNode
     /// Goes to the next unresolved thread, for the `n` shortcut.
     onNextThread?: () => void
+    /// What the host says above the files, such as the review threads the
+    /// read left out.
+    notice?: ReactNode
 }) {
     const { headCommit: head, baseCommit: base } = detail
     const loading = usePullRequestLoading()
@@ -1660,6 +1725,7 @@ export function PullRequestFiles({
             {/* The Files tab already names the section and its count. */}
             <h2 className="sr-only">Files changed {total}</h2>
             {unlisted && <p className="pull-request-view-note">{unlisted}</p>}
+            {notice}
             {detail.files.length === 0 ? (
                 <>
                     {actions && <div className="diff-toolbar">
@@ -1719,8 +1785,9 @@ interface SlotHandlers {
 ///   preview, an image file stored in Git LFS or one whose versions cannot
 ///   all be shown (*A too-large file links to its diff on the host*), above
 ///   its review threads that its diff cannot render on their line — outdated,
-///   ranged, without a line, or on a line the diff does not render;
-/// - its line slots: every other review thread, on its side-qualified line,
+///   without a line, or on a line the diff does not render;
+/// - its line slots: every other review thread, on its side-qualified line
+///   (a range on its last line),
 ///   the reviewer's placed draft comments, and the line's comment affordance
 ///   while inline comments are offered (`pull-request-viewer`: *Changed Files
 ///   in the Pull-Request View*).

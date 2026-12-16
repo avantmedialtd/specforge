@@ -54,24 +54,56 @@ test("a thread's failure is shown beside its own control", () => {
 })
 
 test("a listed pull request offers merge methods and closing in its provider's words", () => {
-    const github = render(ops("github", true), <PullRequestStateActions listed={true} />)
+    const github = render(ops("github", true), <PullRequestStateActions listed={true} state="open" />)
     expect(github).toContain("Squash and merge")
     expect(github).toContain("Merge…")
     expect(github).toContain("Close pull request…")
-    const bitbucket = render(ops("bitbucket", true), <PullRequestStateActions listed={true} />)
+    const bitbucket = render(ops("bitbucket", true), <PullRequestStateActions listed={true} state="open" />)
     expect(bitbucket).toContain("Fast-forward")
     expect(bitbucket).toContain("Decline pull request…")
 })
 
-test("an unlisted pull request offers Reopen on GitHub and nothing on BitBucket", () => {
-    const github = render(ops("github", true), <PullRequestStateActions listed={false} />)
-    expect(github).toContain("Reopen pull request")
-    expect(github).not.toContain("Merge…")
-    expect(render(ops("bitbucket", true), <PullRequestStateActions listed={false} />)).toBe("")
+// `pull-request-actions`: *A closed GitHub pull request offers reopen*.
+test("a closed pull request offers Reopen on GitHub and nothing on BitBucket", () => {
+    for (const listed of [true, false]) {
+        const github = render(ops("github", true), <PullRequestStateActions listed={listed} state="closed" />)
+        expect(github).toContain("Reopen pull request")
+        expect(github).toContain("closed without merging")
+        expect(github).not.toContain("Merge…")
+        expect(github).not.toContain("Close pull request")
+        const bitbucket = render(ops("bitbucket", true), <PullRequestStateActions listed={listed} state="closed" />)
+        expect(bitbucket).toContain("This pull request was declined.")
+        expect(bitbucket).not.toContain("<button")
+    }
+})
+
+// `pull-request-actions`: *A merged pull request offers no reopen*.
+test("a merged pull request offers nothing and says it was merged", () => {
+    for (const provider of ["github", "bitbucket"] as const) {
+        const html = render(ops(provider, true), <PullRequestStateActions listed={true} state="merged" />)
+        expect(html).toContain("This pull request was merged.")
+        expect(html).not.toContain("<button")
+        expect(html).not.toContain("<select")
+    }
+})
+
+// `pull-request-actions`: *A pull request that left the list while open offers nothing*.
+test("one that left the list while last read open offers nothing and says why", () => {
+    for (const provider of ["github", "bitbucket"] as const) {
+        const html = render(ops(provider, true), <PullRequestStateActions listed={false} state="open" />)
+        expect(html).toContain("It may have been merged or closed")
+        expect(html).not.toContain("<button")
+    }
 })
 
 test("without access the section says so and offers no control", () => {
-    const html = render(ops("github", false), <PullRequestStateActions listed={true} />)
+    const html = render(ops("github", false), <PullRequestStateActions listed={true} state="open" />)
     expect(html).toContain("unavailable now")
     expect(html).not.toContain("<button")
+    const closed = render(ops("github", false), <PullRequestStateActions listed={false} state="closed" />)
+    expect(closed).toContain("unavailable now")
+    expect(closed).not.toContain("<button")
+    const merged = render(ops("github", false), <PullRequestStateActions listed={true} state="merged" />)
+    expect(merged).toContain("was merged")
+    expect(merged).not.toContain("unavailable now")
 })

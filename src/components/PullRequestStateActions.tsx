@@ -14,15 +14,16 @@ import { actOnPullRequest } from "../api"
 import {
     actionFailureText,
     actionsAvailable,
-    canReopen,
     closeLabel,
     mergeMethods,
+    stateActionsOffer,
     threadResolution,
 } from "../pullRequestActions"
 import type {
     MergeMethod,
     PullRequestAction,
     PullRequestReference,
+    PullRequestState,
     ReviewActionState,
     ReviewThread,
 } from "../types"
@@ -160,19 +161,23 @@ export function useThreadFold(thread: ReviewThread, holdsDrafts: boolean): Threa
     return { folded, reveal, toggle, body: { id, hidden: folded, ref: bodyRef } }
 }
 
-/// Merge, Close and Reopen, in Overview's side column. Merging and closing
-/// ask once more in place, since neither can be undone from here; the merge
-/// is pinned to the head commit last read, so a push in between is refused.
-/// Reopen is offered for a pull request its provider no longer lists, on
-/// GitHub alone.
-export function PullRequestStateActions({ listed }: { listed: boolean }) {
+/// Merge, Close and Reopen, in Overview's side column, as the last read's
+/// state and the list allow (`stateActionsOffer`): Merge and Close while the
+/// pull request is listed and open, Reopen for a closed GitHub one, and for
+/// a merged one, or one that left the list while open, nothing but where it
+/// stands. Merging and closing ask once more in place, since neither can be
+/// undone from here; the merge is pinned to the head commit last read, so a
+/// push in between is refused.
+export function PullRequestStateActions({ listed, state }: { listed: boolean; state: PullRequestState }) {
     const ops = useContext(PullRequestOpsContext)
     const methods = useMemo(() => ops ? mergeMethods(ops.reference.provider) : [], [ops])
     const [method, setMethod] = useState<MergeMethod>("merge")
     const [asking, setAsking] = useState<"merge" | "close" | null>(null)
     if (!ops) { return null }
     const provider = ops.reference.provider
-    if (!listed && !canReopen(provider)) { return null }
+    const offer = stateActionsOffer(provider, state, listed)
+    const offered = offer.mergeAndClose || offer.reopen
+    const mergeable = ops.available && offer.mergeAndClose
     const closing = closeLabel(provider)
     const methodLabel = methods.find((entry) => entry.method === method)?.label ?? ""
     const idle = ops.busy === null
@@ -184,16 +189,14 @@ export function PullRequestStateActions({ listed }: { listed: boolean }) {
     return (
         <section className="pull-request-view-section pr-state-actions" aria-label="Merge">
             <h2 className="pull-request-view-heading">Merge</h2>
-            {!ops.available && (
+            {offer.note && <p className="pull-request-view-empty pr-state-actions-note">{offer.note}</p>}
+            {offered && !ops.available && (
                 <p className="pull-request-view-empty">
                     Merging and closing need the same access as reviewing, which is unavailable now.
                 </p>
             )}
-            {ops.available && !listed && (
+            {ops.available && offer.reopen && (
                 <>
-                    <p className="pull-request-view-empty">
-                        This pull request is no longer listed. If it was closed, it can be reopened.
-                    </p>
                     <button type="button" className="pull-request-view-action" disabled={!idle}
                         aria-busy={ops.busy === "reopen" || undefined}
                         onClick={() => void ops.run("reopen", { kind: "reopen" })}>
@@ -202,7 +205,7 @@ export function PullRequestStateActions({ listed }: { listed: boolean }) {
                     <Failure ops={ops} id="reopen" />
                 </>
             )}
-            {ops.available && listed && asking === null && (
+            {mergeable && asking === null && (
                 <div className="pr-state-actions-row">
                     <label className="pr-state-actions-method">
                         <span className="sr-only">Merge method</span>
@@ -221,7 +224,7 @@ export function PullRequestStateActions({ listed }: { listed: boolean }) {
                     </button>
                 </div>
             )}
-            {ops.available && listed && asking !== null && (
+            {mergeable && asking !== null && (
                 <div className="pr-state-actions-confirm" role="group"
                     aria-label={asking === "merge" ? "Confirm merge" : `Confirm ${closing.toLowerCase()}`}>
                     <p>

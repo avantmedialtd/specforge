@@ -2482,6 +2482,12 @@ mod draft_content_tests {
             unlisted_files: 0,
             read_at_unix: 1_700_000_000,
             no_longer_listed: false,
+            state: crate::pull_request_detail::PullRequestState::Open,
+            reviewers: Vec::new(),
+            awaited_reviewers: Vec::new(),
+            awaited_teams: 0,
+            omitted_comments: 0,
+            omitted_threads: 0,
         }
     }
 

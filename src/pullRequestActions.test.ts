@@ -10,6 +10,7 @@ import {
     mergeMethods,
     quoteReply,
     repliesThread,
+    stateActionsOffer,
     threadResolution,
 } from "./pullRequestActions"
 import { blockedReasonText } from "./reviewActions"
@@ -80,6 +81,45 @@ test("each provider names its merge methods, closing and reopening its own way",
     expect(closeLabel("bitbucket")).toBe("Decline pull request")
     expect(canReopen("github")).toBe(true)
     expect(canReopen("bitbucket")).toBe(false)
+})
+
+// `pull-request-actions`: *Immediate Pull-Request Actions*; design D4.
+test("an open, listed pull request offers Merge and Close and says nothing", () => {
+    for (const provider of ["github", "bitbucket"] as const) {
+        expect(stateActionsOffer(provider, "open", true)).toEqual({ mergeAndClose: true, reopen: false, note: null })
+    }
+})
+
+test("a merged pull request offers nothing and says it was merged, listed or not", () => {
+    for (const provider of ["github", "bitbucket"] as const) {
+        for (const listed of [true, false]) {
+            expect(stateActionsOffer(provider, "merged", listed)).toEqual({
+                mergeAndClose: false, reopen: false, note: "This pull request was merged.",
+            })
+        }
+    }
+})
+
+test("a closed GitHub pull request offers Reopen alone, and a declined BitBucket one nothing", () => {
+    for (const listed of [true, false]) {
+        expect(stateActionsOffer("github", "closed", listed)).toEqual({
+            mergeAndClose: false, reopen: true, note: "This pull request was closed without merging.",
+        })
+        expect(stateActionsOffer("bitbucket", "closed", listed)).toEqual({
+            mergeAndClose: false, reopen: false, note: "This pull request was declined.",
+        })
+    }
+})
+
+test("one that left the list while last read open offers nothing and says why it may have left", () => {
+    const github = stateActionsOffer("github", "open", false)
+    expect(github.mergeAndClose).toBe(false)
+    expect(github.reopen).toBe(false)
+    expect(github.note).toBe(
+        "This pull request is no longer listed. It may have been merged or closed, "
+            + "or your review is no longer requested; its page on GitHub says where it stands.",
+    )
+    expect(stateActionsOffer("bitbucket", "open", false).note).toContain("its page on BitBucket says")
 })
 
 test("the comment refusals are recognised and worded", () => {

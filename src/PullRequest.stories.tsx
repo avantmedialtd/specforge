@@ -2,13 +2,18 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { WindowAt } from "../.storybook/WindowAt"
 import {
     awkwardDetail,
+    bareApprovalDetail,
     BITBUCKET_PULL_REQUEST,
     bitbucketDetail,
+    closedDetail,
     DECISION_UNAVAILABLE,
+    mergedDetail,
     mixedProgress,
+    omittedDetail,
     pausedOperation,
     pullRequestCommands,
     type PullRequestWorld,
+    rangedThreadDetail,
     reviewDraft,
     runningOperation,
     staleDraft,
@@ -164,8 +169,9 @@ export const DeferredWithLastRead: Story = {
     }),
 }
 
-/// Merged or closed since it was read: shown from the last read, with
-/// reopening offered where the provider allows it.
+/// Left the list while its last read said open: shown from the last read,
+/// offering nothing, and saying it may have been merged or closed, or the
+/// review request withdrawn.
 export const NoLongerListed: Story = {
     parameters: inState(
         { detail: { ...pullRequestDetail, noLongerListed: true } },
@@ -181,6 +187,41 @@ export const NoLongerListed: Story = {
         },
     ),
 }
+
+// --------------------------------------------- state, reviewers, reads ----
+
+/// Merged and read again while still listed: the header says Merged, and the
+/// merge section says so and offers nothing.
+export const Merged: Story = { parameters: inState({ detail: mergedDetail }) }
+
+/// Closed without merging: Reopen is offered, Merge and Close are not.
+export const Closed: Story = { parameters: inState({ detail: closedDetail }) }
+
+/// A reviewer who approved without writing anything is named in Overview,
+/// beside the person and the team still awaited.
+export const BareApprovalAndAwaited: Story = { parameters: inState({ detail: bareApprovalDetail }) }
+
+/// The same approval in Discussion: one line, no card, no Reply.
+export const BareApprovalInDiscussion: Story = {
+    ...DISCUSSION,
+    parameters: inState({ detail: bareApprovalDetail }),
+}
+
+/// A current thread across a range renders under the range's last line.
+export const RangedThreadAtItsLine: Story = {
+    parameters: inState({ detail: rangedThreadDetail }),
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
+        await userEvent.click(await canvas.findByRole("treeitem", { name: /client\.ts/ }))
+    },
+}
+
+/// A busy pull request: Discussion says how many comments and threads
+/// the read left out, with the way to GitHub.
+export const OmittedEntries: Story = { ...DISCUSSION, parameters: inState({ detail: omittedDetail }) }
+
+/// Files says how many threads the read left out.
+export const OmittedThreadsInFiles: Story = { ...FILES, parameters: inState({ detail: omittedDetail }) }
 
 // ---------------------------------------------------- awkward content ----
 

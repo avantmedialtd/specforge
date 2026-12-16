@@ -11,7 +11,7 @@ import { ThreadResolution, useThreadFold } from "./PullRequestStateActions"
 export type ThreadFilter = "all" | "unresolved" | "outdated"
 
 export function PullRequestDiscussion({
-    threads, files, reference, filter, onFilter, onJump, children,
+    threads, files, reference, filter, onFilter, onJump, threadNotice = null, children,
 }: {
     threads: readonly ReviewThread[]
     files: readonly DiffFile[]
@@ -19,6 +19,9 @@ export function PullRequestDiscussion({
     filter: ThreadFilter
     onFilter: (filter: ThreadFilter) => void
     onJump: (thread: ReviewThread) => void
+    /// What the host says under the thread index's heading, such as the
+    /// threads the read left out.
+    threadNotice?: ReactNode
     children: ReactNode
 }) {
     const shown = useMemo(() => threads
@@ -74,6 +77,7 @@ export function PullRequestDiscussion({
                     </select>
                 </label>
             </div>
+            {threadNotice}
             {shown.length === 0 && <p className="pull-request-view-empty">No matching threads.</p>}
             <ol className="pr-thread-index pr-thread-index--cards">
                 {shown.map(({ thread }) =>

@@ -40,9 +40,10 @@ use crate::github::{
 };
 use crate::pull_request_cache::{FileFetch, ImageFetch};
 use crate::pull_request_detail::{
-    hunk_digests, ConversationEntry, DiffSide, FetchPaths, Fetched, PatchDigest, PullRequestCheck,
-    PullRequestCheckState, PullRequestComment, PullRequestReference, ReadEnd, ReadFile, ReadFiles,
-    ReadParts, ReusedFiles, ReviewState, ReviewThread, Versions,
+    hunk_digests, ConversationEntry, DetailReviewer, DiffSide, FetchPaths, Fetched, PatchDigest,
+    PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestReference,
+    PullRequestState, ReadEnd, ReadFile, ReadFiles, ReadParts, ReusedFiles, ReviewState,
+    ReviewThread, Versions,
 };
 use crate::pull_request_limits::Deadlines;
 use crate::pull_requests::saturating_u32;
@@ -66,22 +67,35 @@ const WEB_URL_PREFIX: &str = "https://github.com/";
 /// and every `PENDING` one dropped. Thread and comment ids, and each thread's
 /// sides, are read now so a later change can reply and anchor without
 /// changing this text.
+///
+/// Every list asks for its newest entries with its total, so a busy pull
+/// request loses its oldest activity, counted, never its newest
+/// (`pull-request-viewer`: *Detail Lists Keep the Newest Entries*). A thread
+/// asks for its first comment and its newest 49 as two windows, merged by id,
+/// so a long one keeps the question it answers. A review request names a
+/// person, a bot or a mannequin by login and reads nothing of a team but its
+/// `__typename`: any field of a team needs a token scope the documented token
+/// lacks, and GitHub fails the whole query for it (design D7).
 pub(crate) const DETAIL_QUERY: &str = r#"query SpecForgePullRequestDetail($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      body author { login }
+      state body author { login }
       baseRefName headRefName baseRefOid headRefOid
-      reviews(first: 50, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+      reviews(last: 50, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+        totalCount
         nodes { id author { login } state body submittedAt url isMinimized minimizedReason viewerCanUpdate }
       }
+      latestOpinionatedReviews(first: 100) { nodes { state author { login } submittedAt } }
+      reviewRequests(first: 20) { totalCount nodes { requestedReviewer { __typename ... on User { login } ... on Mannequin { login } ... on Bot { login } } } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
         ... on CheckRun { name status conclusion detailsUrl }
         ... on StatusContext { context state targetUrl }
       } } } } } }
-      comments(first: 100) { nodes { id author { login } body createdAt url isMinimized minimizedReason viewerCanUpdate viewerCanDelete } }
-      reviewThreads(first: 100) { nodes {
+      comments(last: 100) { totalCount nodes { id author { login } body createdAt url isMinimized minimizedReason viewerCanUpdate viewerCanDelete } }
+      reviewThreads(last: 100) { totalCount nodes {
         id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide
-        comments(first: 50) { nodes { id author { login } body createdAt url state isMinimized minimizedReason } }
+        root: comments(first: 1) { nodes { id author { login } body createdAt url state isMinimized minimizedReason } }
+        latest: comments(last: 49) { totalCount nodes { id author { login } body createdAt url state isMinimized minimizedReason } }
       } }
       files(first: 100) { totalCount }
     }
@@ -627,19 +641,144 @@ fn line(value: &Value, field: &str) -> Option<u32> {
 /// Everything the query read, beside the files the pages listed or the
 /// cached detail's files a re-read of the same commits reuses.
 fn parts(pull_request: &Value, files: ReadFiles) -> ReadParts {
+    let author = login(pull_request);
+    let conversation = conversation(pull_request);
+    let (threads, omitted_replies) = threads(pull_request);
+    let (awaited_reviewers, awaited_teams) = awaited(pull_request);
+    let omitted_comments = omitted(pull_request, "/comments")
+        .saturating_add(omitted(pull_request, "/reviews"))
+        .saturating_add(omitted_replies);
     ReadParts {
         head_branch: text(pull_request, "/headRefName"),
         base_branch: text(pull_request, "/baseRefName"),
         head_commit: text(pull_request, "/headRefOid"),
         base_commit: text(pull_request, "/baseRefOid"),
-        author: login(pull_request),
+        reviewers: reviewers(pull_request, author.as_deref()),
+        author,
         description: text(pull_request, "/body"),
-        conversation: conversation(pull_request),
+        conversation,
         checks: checks(pull_request),
-        threads: threads(pull_request),
+        threads,
         files,
         links: None,
+        state: pull_request_state(&text(pull_request, "/state")),
+        awaited_reviewers,
+        awaited_teams,
+        omitted_comments: saturating_u32(omitted_comments),
+        omitted_threads: saturating_u32(omitted(pull_request, "/reviewThreads")),
     }
+}
+
+/// How many entries of the list at `pointer` the query did not return: its
+/// `totalCount` less the nodes it did, never below zero. A list that reports
+/// no total counts nothing.
+fn omitted(value: &Value, pointer: &str) -> u64 {
+    let Some(list) = value.pointer(pointer) else {
+        return 0;
+    };
+    let received = list
+        .get("nodes")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    list.get("totalCount")
+        .and_then(Value::as_u64)
+        .map_or(0, |total| total.saturating_sub(received as u64))
+}
+
+/// The pull request's state: `OPEN`, `CLOSED` or `MERGED`, and open for a
+/// value this version does not know, or none.
+fn pull_request_state(state: &str) -> PullRequestState {
+    match state {
+        "CLOSED" => PullRequestState::Closed,
+        "MERGED" => PullRequestState::Merged,
+        _ => PullRequestState::Open,
+    }
+}
+
+/// Everyone who reviewed, in the order they first reviewed (design D6). A
+/// person's approval or request for changes comes from GitHub's latest
+/// opinionated reviews, which no number of later comments pushes out of
+/// reach; a dismissal or a comment there says nothing. Anyone else in the
+/// reviews window stands at their latest dismissal, else as having
+/// commented. The pull request's author and deleted accounts name no
+/// reviewer (design D3).
+fn reviewers(pull_request: &Value, author: Option<&str>) -> Vec<DetailReviewer> {
+    let opinionated =
+        nodes(pull_request, "/latestOpinionatedReviews/nodes").filter_map(
+            |node| match review_state(&text(node, "/state"))? {
+                stance @ (ReviewState::Approved | ReviewState::ChangesRequested) => {
+                    Some((node, stance))
+                }
+                ReviewState::Commented | ReviewState::Dismissed => None,
+            },
+        );
+    let window = nodes(pull_request, "/reviews/nodes").filter_map(|node| {
+        let stance = match review_state(&text(node, "/state"))? {
+            ReviewState::Dismissed => ReviewState::Dismissed,
+            _ => ReviewState::Commented,
+        };
+        Some((node, stance))
+    });
+    let mut reviews: Vec<(&Value, ReviewState, bool)> = opinionated
+        .map(|(node, stance)| (node, stance, true))
+        .chain(window.map(|(node, stance)| (node, stance, false)))
+        .collect();
+    reviews.sort_by_key(|(node, _, _)| posted_at(node, "submittedAt"));
+    let mut reviewers: Vec<(DetailReviewer, bool)> = Vec::new();
+    for (node, stance, decided) in reviews {
+        let Some(name) = login(node) else {
+            continue;
+        };
+        if Some(name.as_str()) == author {
+            continue;
+        }
+        let Some(at) = reviewers
+            .iter()
+            .position(|(reviewer, _)| reviewer.name == name)
+        else {
+            reviewers.push((DetailReviewer { name, stance }, decided));
+            continue;
+        };
+        let (reviewer, held) = &mut reviewers[at];
+        if decided {
+            reviewer.stance = stance;
+            *held = true;
+        } else if !*held && stance == ReviewState::Dismissed {
+            reviewer.stance = stance;
+        }
+    }
+    reviewers
+        .into_iter()
+        .map(|(reviewer, _)| reviewer)
+        .collect()
+}
+
+/// The outstanding review requests: a person, a bot or a mannequin by login,
+/// once each, and how many name anything else — a team, a reviewer kind this
+/// version does not know, a request the token may not see (answered as
+/// null), or one past those the query listed — which are counted, never
+/// named (design D7).
+fn awaited(pull_request: &Value) -> (Vec<String>, u32) {
+    let mut names: Vec<String> = Vec::new();
+    let mut teams = saturating_u32(omitted(pull_request, "/reviewRequests"));
+    let listed = pull_request
+        .pointer("/reviewRequests/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for node in listed {
+        let reviewer = node.get("requestedReviewer").unwrap_or(&Value::Null);
+        match reviewer.get("__typename").and_then(Value::as_str) {
+            Some("User" | "Bot" | "Mannequin") => {
+                let name = text(reviewer, "/login");
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            _ => teams = teams.saturating_add(1),
+        }
+    }
+    (names, teams)
 }
 
 /// A comment or a review, with its time read from `posted`.
@@ -649,11 +788,7 @@ fn comment(node: &Value, posted: &str) -> PullRequestComment {
         id: text(node, "/id"),
         author: login(node),
         body: text(node, "/body"),
-        posted_at_unix: node
-            .get(posted)
-            .and_then(Value::as_str)
-            .and_then(parse_rfc3339_to_unix)
-            .unwrap_or(0),
+        posted_at_unix: posted_at(node, posted),
         url: node
             .get("url")
             .and_then(Value::as_str)
@@ -668,6 +803,14 @@ fn comment(node: &Value, posted: &str) -> PullRequestComment {
         viewer_can_delete: flag(node, "viewerCanDelete"),
         author_ids: Vec::new(),
     }
+}
+
+/// The time in `field`, in Unix seconds; 0 when there is none.
+fn posted_at(node: &Value, field: &str) -> u64 {
+    node.get(field)
+        .and_then(Value::as_str)
+        .and_then(parse_rfc3339_to_unix)
+        .unwrap_or(0)
 }
 
 /// A boolean field GitHub states as `true`; anything else is `false`.
@@ -688,10 +831,14 @@ fn review_state(state: &str) -> Option<ReviewState> {
     }
 }
 
-/// The pull request's comments and its submitted reviews with a body, as one
-/// list in submission order. The sort is stable, and the comments go in
-/// first, so entries posted in the same second keep GitHub's own order, a
-/// comment before a review.
+/// The pull request's comments and its submitted reviews, as one list in
+/// submission order. An approval, request for changes or dismissal without
+/// a body is kept with its empty body, which the view shows as a one-line
+/// event; a commented review without one is dropped, since github.com makes
+/// one for every inline comment and reply, which its thread already shows
+/// (design D6). The
+/// sort is stable, and the comments go in first, so entries posted in the
+/// same second keep GitHub's own order, a comment before a review.
 fn conversation(pull_request: &Value) -> Vec<ConversationEntry> {
     let comments = nodes(pull_request, "/comments/nodes").map(|node| ConversationEntry {
         review: None,
@@ -701,11 +848,13 @@ fn conversation(pull_request: &Value) -> Vec<ConversationEntry> {
     let reviews = nodes(pull_request, "/reviews/nodes").filter_map(|node| {
         let review = review_state(node.get("state")?.as_str()?)?;
         let mut comment = comment(node, "submittedAt");
+        if review == ReviewState::Commented && comment.body.trim().is_empty() {
+            return None;
+        }
         // A submitted review is never deleted, only its summary edited,
         // whatever its node says.
         comment.viewer_can_delete = false;
-        // A review without a body, such as a bare approval, adds nothing.
-        (!comment.body.trim().is_empty()).then_some(ConversationEntry {
+        Some(ConversationEntry {
             review: Some(review),
             comment,
             resolved: None,
@@ -725,13 +874,33 @@ fn side(value: Option<&Value>) -> Option<DiffSide> {
     }
 }
 
+/// A thread's comments: its first comment, then its newest ones, merged by
+/// id, as the two windows of the query read them.
+fn thread_comments(thread: &Value) -> Vec<&Value> {
+    let root: Vec<&Value> = nodes(thread, "/root/nodes").collect();
+    let latest = nodes(thread, "/latest/nodes")
+        .filter(|node| !root.iter().any(|first| first.get("id") == node.get("id")));
+    let mut comments = root.clone();
+    comments.extend(latest);
+    comments
+}
+
 /// The review threads, each without its `PENDING` comments: the account's
 /// own unsubmitted review, which nobody else can see. A thread left with no
-/// comment is dropped.
-fn threads(pull_request: &Value) -> Vec<ReviewThread> {
-    nodes(pull_request, "/reviewThreads/nodes")
+/// comment is dropped. Beside them, how many of their comments the query's
+/// windows left out, counted from what it returned before the pending ones
+/// are dropped.
+fn threads(pull_request: &Value) -> (Vec<ReviewThread>, u64) {
+    let mut omitted: u64 = 0;
+    let threads = nodes(pull_request, "/reviewThreads/nodes")
         .filter_map(|node| {
-            let comments: Vec<PullRequestComment> = nodes(node, "/comments/nodes")
+            let received = thread_comments(node);
+            let total = node.pointer("/latest/totalCount").and_then(Value::as_u64);
+            omitted = omitted.saturating_add(
+                total.map_or(0, |total| total.saturating_sub(received.len() as u64)),
+            );
+            let comments: Vec<PullRequestComment> = received
+                .into_iter()
                 .filter(|comment| comment.get("state").and_then(Value::as_str) != Some("PENDING"))
                 .map(|node| comment(node, "createdAt"))
                 .collect();
@@ -755,7 +924,8 @@ fn threads(pull_request: &Value) -> Vec<ReviewThread> {
                 comments,
             })
         })
-        .collect()
+        .collect();
+    (threads, omitted)
 }
 
 /// A check run's state, from its `status` and, once it has completed, its
@@ -1088,8 +1258,14 @@ mod tests {
         for field in [
             "repository(owner: $owner, name: $name)",
             "pullRequest(number: $number)",
-            "states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]",
-            "reviewThreads(first: 100)",
+            "state body author { login }",
+            "reviews(last: 50, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {\n        totalCount",
+            "comments(last: 100) { totalCount nodes {",
+            "reviewThreads(last: 100) { totalCount nodes {",
+            "root: comments(first: 1) { nodes {",
+            "latest: comments(last: 49) { totalCount nodes {",
+            "reviewRequests(first: 20) { totalCount nodes { requestedReviewer { __typename ... on User { login } ... on Mannequin { login } ... on Bot { login } } } }",
+            "latestOpinionatedReviews(first: 100) { nodes { state author { login } submittedAt } }",
             "id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide",
             "url state isMinimized minimizedReason",
             "isMinimized minimizedReason",
@@ -1100,6 +1276,18 @@ mod tests {
         ] {
             assert!(DETAIL_QUERY.contains(field), "{field}");
         }
+        // Newest first, never the oldest: no list but the files' asks for
+        // its first entries, and a thread's root asks for one.
+        assert_eq!(
+            DETAIL_QUERY.matches("(first: ").count(),
+            5,
+            "files, contexts, root, requests, opinionated reviews"
+        );
+        // No field of a team: it needs `read:org`, and GitHub would fail the
+        // whole query as unauthenticated without it (design D7).
+        assert!(!DETAIL_QUERY.contains("on Team"));
+        assert!(!DETAIL_QUERY.contains("Team {"));
+        assert!(!DETAIL_QUERY.contains("combinedSlug"));
     }
 
     /// `github-pull-requests`: *The detail query cannot write and does not
@@ -1940,7 +2128,7 @@ mod tests {
             .iter()
             .all(|entry| entry.comment.author_ids.is_empty()));
         assert!(DETAIL_QUERY.contains(
-            "comments(first: 100) { nodes { id author { login } body createdAt url isMinimized minimizedReason viewerCanUpdate viewerCanDelete } }"
+            "comments(last: 100) { totalCount nodes { id author { login } body createdAt url isMinimized minimizedReason viewerCanUpdate viewerCanDelete } }"
         ));
         assert!(DETAIL_QUERY.contains(
             "nodes { id author { login } state body submittedAt url isMinimized minimizedReason viewerCanUpdate }"
@@ -2002,22 +2190,36 @@ mod tests {
     }
 
     /// `pull-request-viewer`: *A review without a body adds nothing to the
-    /// conversation*; nor does a pending review, nor a state this version
-    /// does not know.
+    /// conversation*: a bare decision stays, with its empty body, never
+    /// deletable, to show as a one-line event; a commented review without a
+    /// body (github.com's wrapper for an inline comment or a reply), a
+    /// pending review and a state this version does not know add nothing.
     #[test]
-    fn a_body_less_or_pending_review_adds_nothing() {
+    fn a_body_less_decision_is_kept_and_a_body_less_comment_adds_nothing() {
         let at = "2026-09-01T10:00:00Z";
+        let mut bare = review("bare", "APPROVED", "", at);
+        bare["viewerCanDelete"] = json!(true);
         let entries = conversation_of(
             Vec::new(),
             vec![
-                review("bare", "APPROVED", "", at),
-                review("blank", "APPROVED", "  \n", at),
+                bare,
+                review("blank", "CHANGES_REQUESTED", "  \n", at),
+                review("dismissed", "DISMISSED", "", at),
+                review("wrapper", "COMMENTED", "", at),
+                review("blank-wrapper", "COMMENTED", " \n ", at),
                 review("pending", "PENDING", "Draft thoughts", at),
                 review("new", "SOMETHING_NEW", "Body", at),
+                review("said", "COMMENTED", "A summary", at),
                 review("kept", "CHANGES_REQUESTED", "Fix the tests", at),
             ],
         );
-        assert_eq!(ids(&entries), ["kept"]);
+        assert_eq!(
+            ids(&entries),
+            ["bare", "blank", "dismissed", "said", "kept"]
+        );
+        assert_eq!(entries[0].review, Some(ReviewState::Approved));
+        assert_eq!(entries[0].comment.body, "");
+        assert!(!entries[0].comment.viewer_can_delete);
     }
 
     #[test]
@@ -2075,12 +2277,16 @@ mod tests {
         })
     }
 
+    /// A thread whose comments all fit both windows: the first in `root`,
+    /// and all of them in `latest`, as GitHub answers a short thread.
     fn thread(id: &str, comments: Vec<Value>) -> Value {
+        let root: Vec<Value> = comments.iter().take(1).cloned().collect();
         json!({
             "id": id, "isResolved": false, "isOutdated": false, "path": "src/api.ts",
             "line": 12, "originalLine": 10, "startLine": null, "originalStartLine": null,
             "diffSide": "LEFT", "startDiffSide": null,
-            "comments": { "nodes": comments },
+            "root": { "nodes": root },
+            "latest": { "totalCount": comments.len(), "nodes": comments },
         })
     }
 
@@ -2088,6 +2294,7 @@ mod tests {
         threads(&pull_request(
             json!({ "reviewThreads": { "nodes": nodes } }),
         ))
+        .0
     }
 
     /// `pull-request-viewer`: *The account's pending review is never shown*.
@@ -2320,6 +2527,348 @@ mod tests {
             |page| page_of(0, page),
         ));
         assert_eq!(ghost.author, None);
+    }
+
+    // ------------------------------------------------------------ windows and totals
+
+    /// A thread comment numbered `n`, submitted.
+    fn numbered(n: usize) -> Value {
+        let mut comment = thread_comment(&format!("c{n}"), "SUBMITTED");
+        comment["createdAt"] = json!(format!("2026-09-01T10:{:02}:00Z", n % 60));
+        comment
+    }
+
+    /// `pull-request-viewer`: *A long thread keeps its first comment*: of
+    /// 60 comments, the first and the newest 49 are kept, in order, and the
+    /// 10 between them counted.
+    #[test]
+    fn a_sixty_comment_thread_keeps_its_root_and_newest_49_and_counts_ten() {
+        let mut long = thread("long", Vec::new());
+        long["root"] = json!({ "nodes": [numbered(1)] });
+        long["latest"] = json!({
+            "totalCount": 60,
+            "nodes": (12..=60).map(numbered).collect::<Vec<_>>(),
+        });
+        let (threads, omitted) = threads(&pull_request(
+            json!({ "reviewThreads": { "totalCount": 1, "nodes": [long] } }),
+        ));
+        let kept: Vec<String> = threads[0].comments.iter().map(|c| c.id.clone()).collect();
+        let expected: Vec<String> = std::iter::once(1)
+            .chain(12..=60)
+            .map(|n| format!("c{n}"))
+            .collect();
+        assert_eq!(kept, expected);
+        assert_eq!(omitted, 10);
+    }
+
+    /// A short thread's first comment is in both windows and is kept once;
+    /// nothing is omitted.
+    #[test]
+    fn a_short_threads_first_comment_is_kept_once() {
+        let short = thread("short", (1..=3).map(numbered).collect());
+        let (threads, omitted) = threads(&pull_request(
+            json!({ "reviewThreads": { "nodes": [short] } }),
+        ));
+        assert_eq!(ids_of(&threads[0].comments), ["c1", "c2", "c3"]);
+        assert_eq!(omitted, 0);
+    }
+
+    fn ids_of(comments: &[PullRequestComment]) -> Vec<&str> {
+        comments.iter().map(|comment| comment.id.as_str()).collect()
+    }
+
+    /// The omitted count is taken before the account's pending comments are
+    /// dropped, so it counts only what the windows left out.
+    #[test]
+    fn a_threads_omitted_count_ignores_its_dropped_pending_comments() {
+        let mut mixed = thread(
+            "mixed",
+            vec![numbered(1), thread_comment("p1", "PENDING"), numbered(2)],
+        );
+        mixed["latest"]["totalCount"] = json!(5);
+        let (threads, omitted) = threads(&pull_request(
+            json!({ "reviewThreads": { "nodes": [mixed] } }),
+        ));
+        assert_eq!(ids_of(&threads[0].comments), ["c1", "c2"]);
+        assert_eq!(omitted, 2, "5 total, 3 received");
+    }
+
+    /// `pull-request-viewer`: *A busy pull request keeps its newest
+    /// comments*, and every list's count: comments, reviews and thread
+    /// comments add up as conversation entries, threads on their own.
+    #[test]
+    fn the_omitted_counts_add_each_lists_total_less_what_it_returned() {
+        let mut long = thread("long", vec![numbered(1), numbered(2)]);
+        long["latest"]["totalCount"] = json!(7);
+        let parts = parts_of(read(
+            query_reply(pull_request(json!({
+                "comments": {
+                    "totalCount": 140,
+                    "nodes": (0..100).map(|n| issue_comment(&format!("c{n}"), "Hi", "2026-09-01T10:00:00Z")).collect::<Vec<_>>(),
+                },
+                "reviews": {
+                    "totalCount": 52,
+                    "nodes": [review("r1", "APPROVED", "", "2026-09-01T10:00:00Z")],
+                },
+                "reviewThreads": { "totalCount": 104, "nodes": [long] },
+            }))),
+            |page| page_of(0, page),
+        ));
+        assert_eq!(parts.omitted_comments, 40 + 51 + 5);
+        assert_eq!(parts.omitted_threads, 103);
+    }
+
+    /// `pull-request-viewer`: *Nothing omitted says nothing*: a list with
+    /// no total, or one the nodes reach, counts nothing.
+    #[test]
+    fn lists_without_totals_or_within_them_count_nothing() {
+        let parts = parts_of(read(
+            query_reply(pull_request(json!({
+                "comments": { "totalCount": 1, "nodes": [issue_comment("c1", "Hi", "2026-09-01T10:00:00Z")] },
+                "reviews": { "nodes": [review("r1", "APPROVED", "", "2026-09-01T10:00:00Z")] },
+                "reviewThreads": { "nodes": [thread("t", vec![numbered(1)])] },
+            }))),
+            |page| page_of(0, page),
+        ));
+        assert_eq!((parts.omitted_comments, parts.omitted_threads), (0, 0));
+        let mut untotalled = thread("t", vec![numbered(1)]);
+        untotalled["latest"]
+            .as_object_mut()
+            .unwrap()
+            .remove("totalCount");
+        let (_, omitted) = threads(&pull_request(
+            json!({ "reviewThreads": { "nodes": [untotalled] } }),
+        ));
+        assert_eq!(omitted, 0);
+        assert_eq!(omitted_of(json!({ "totalCount": 3 })), 3, "no nodes at all");
+        assert_eq!(omitted_of(json!({ "totalCount": 1, "nodes": [{}, {}] })), 0);
+        assert_eq!(super::omitted(&json!({}), "/comments"), 0, "no list");
+    }
+
+    fn omitted_of(list: Value) -> u64 {
+        super::omitted(&json!({ "comments": list }), "/comments")
+    }
+
+    // ------------------------------------------------------------ state and reviewers
+
+    /// `pull-request-viewer`: *Pull-Request State and Reviewers*: each of
+    /// GitHub's three states as its own, and open for anything else.
+    #[test]
+    fn every_pull_request_state_maps_to_its_own_and_the_rest_read_open() {
+        for (state, expected) in [
+            ("OPEN", PullRequestState::Open),
+            ("CLOSED", PullRequestState::Closed),
+            ("MERGED", PullRequestState::Merged),
+            ("SOMETHING_NEW", PullRequestState::Open),
+            ("", PullRequestState::Open),
+        ] {
+            assert_eq!(pull_request_state(state), expected, "{state}");
+        }
+        let parts = parts_of(read(
+            query_reply(pull_request(json!({ "state": "MERGED" }))),
+            |page| page_of(0, page),
+        ));
+        assert_eq!(parts.state, PullRequestState::Merged);
+    }
+
+    fn reviewed_by(author: &str, id: &str, state: &str, body: &str, minute: u32) -> Value {
+        let mut node = review(id, state, body, &format!("2026-09-01T10:{minute:02}:00Z"));
+        node["author"] = json!({ "login": author });
+        node
+    }
+
+    fn reviewers_of(reviews: Vec<Value>, opinionated: Vec<Value>) -> Vec<(String, ReviewState)> {
+        parts_of(read(
+            query_reply(pull_request(json!({
+                "author": { "login": "robin" },
+                "reviews": { "nodes": reviews },
+                "latestOpinionatedReviews": { "nodes": opinionated },
+            }))),
+            |page| page_of(0, page),
+        ))
+        .reviewers
+        .into_iter()
+        .map(|reviewer| (reviewer.name, reviewer.stance))
+        .collect()
+    }
+
+    /// A node of `latestOpinionatedReviews`: a state, an author and a time.
+    fn opinion(author: &str, state: &str, minute: u32) -> Value {
+        json!({
+            "state": state,
+            "author": { "login": author },
+            "submittedAt": format!("2026-09-01T10:{minute:02}:00Z"),
+        })
+    }
+
+    fn named(name: &str, stance: ReviewState) -> (String, ReviewState) {
+        (name.to_string(), stance)
+    }
+
+    /// `pull-request-viewer`: *A bare approval names its reviewer*, *A later
+    /// bare approval replaces a request for changes*, *The author names no
+    /// reviewer*: a decision comes from the latest opinionated reviews, a
+    /// later comment or dismissal in the window does not replace it, a
+    /// dismissal or comment among the opinionated says nothing, and a
+    /// deleted account and the author name nobody.
+    #[test]
+    fn reviewers_take_their_decision_from_the_opinionated_reviews() {
+        let mut ghost = reviewed_by("x", "r7", "APPROVED", "", 7);
+        ghost["author"] = Value::Null;
+        let mut ghost_opinion = opinion("x", "APPROVED", 7);
+        ghost_opinion["author"] = Value::Null;
+        let reviewers = reviewers_of(
+            vec![
+                reviewed_by("grace", "r1", "CHANGES_REQUESTED", "Fix the tests", 1),
+                reviewed_by("linus", "r2", "COMMENTED", "", 2),
+                reviewed_by("ada", "r3", "APPROVED", "", 3),
+                reviewed_by("grace", "r4", "APPROVED", "", 4),
+                reviewed_by("grace", "r5", "COMMENTED", "One more nit", 5),
+                reviewed_by("grace", "r5b", "DISMISSED", "", 5),
+                reviewed_by("sam", "r6", "APPROVED", "", 6),
+                ghost,
+                reviewed_by("sam", "r8", "DISMISSED", "", 8),
+                reviewed_by("sam", "r8b", "COMMENTED", "", 9),
+                reviewed_by("linus", "r9", "APPROVED", "Not opinionated", 9),
+                reviewed_by("robin", "r10", "COMMENTED", "My own", 10),
+            ],
+            vec![
+                opinion("grace", "APPROVED", 4),
+                opinion("robin", "APPROVED", 10),
+                opinion("sam", "DISMISSED", 8),
+                opinion("linus", "COMMENTED", 9),
+                opinion("ada", "SOMETHING_NEW", 3),
+                ghost_opinion,
+            ],
+        );
+        assert_eq!(
+            reviewers,
+            [
+                named("grace", ReviewState::Approved),
+                named("linus", ReviewState::Commented),
+                named("ada", ReviewState::Commented),
+                named("sam", ReviewState::Dismissed),
+            ]
+        );
+    }
+
+    /// An earlier decision is found however many review wrappers came after
+    /// it: sixty body-less comments push it out of the reviews window, and
+    /// none of them adds a line to the conversation.
+    #[test]
+    fn an_approval_outside_the_window_still_names_its_reviewer() {
+        let wrappers: Vec<Value> = (0..50)
+            .map(|n| reviewed_by("sam", &format!("w{n}"), "COMMENTED", "", 10 + n % 40))
+            .collect();
+        let parts = parts_of(read(
+            query_reply(pull_request(json!({
+                "reviews": { "totalCount": 61, "nodes": wrappers },
+                "latestOpinionatedReviews": { "nodes": [opinion("priya", "APPROVED", 1)] },
+            }))),
+            |page| page_of(0, page),
+        ));
+        let reviewers: Vec<(String, ReviewState)> = parts
+            .reviewers
+            .into_iter()
+            .map(|reviewer| (reviewer.name, reviewer.stance))
+            .collect();
+        assert_eq!(
+            reviewers,
+            [
+                named("priya", ReviewState::Approved),
+                named("sam", ReviewState::Commented),
+            ]
+        );
+        assert!(parts.conversation.is_empty());
+    }
+
+    /// Reviewers are listed in the order they first reviewed, by submission
+    /// time, not the order GitHub listed the reviews in, and a request for
+    /// changes stands as one.
+    #[test]
+    fn reviewers_follow_submission_order() {
+        let reviewers = reviewers_of(
+            vec![
+                reviewed_by("grace", "r2", "COMMENTED", "Later", 9),
+                reviewed_by("linus", "r1", "COMMENTED", "Earlier", 1),
+            ],
+            vec![opinion("grace", "CHANGES_REQUESTED", 5)],
+        );
+        assert_eq!(
+            reviewers,
+            [
+                named("linus", ReviewState::Commented),
+                named("grace", ReviewState::ChangesRequested),
+            ]
+        );
+    }
+
+    /// A decision holds against a dismissal the window shows later: only a
+    /// reviewer with no decision stands at a dismissal.
+    #[test]
+    fn a_decision_outranks_a_later_dismissal_in_the_window() {
+        let reviewers = reviewers_of(
+            vec![reviewed_by("grace", "r1", "DISMISSED", "", 9)],
+            vec![opinion("grace", "APPROVED", 1)],
+        );
+        assert_eq!(reviewers, [named("grace", ReviewState::Approved)]);
+    }
+
+    fn request(kind: &str, login: Option<&str>) -> Value {
+        let mut reviewer = json!({ "__typename": kind });
+        if let Some(login) = login {
+            reviewer["login"] = json!(login);
+        }
+        json!({ "requestedReviewer": reviewer })
+    }
+
+    /// `pull-request-viewer`: *Awaited reviewers are named*: a person, a
+    /// bot and a mannequin by login, once each; a team, an enterprise team,
+    /// a kind this version does not know and a request the token may not
+    /// see (null) counted; a person naming no login names nothing.
+    #[test]
+    fn awaited_people_are_named_and_teams_counted() {
+        let parts = parts_of(read(
+            query_reply(pull_request(json!({ "reviewRequests": { "nodes": [
+                request("User", Some("sam-okoro")),
+                request("Team", None),
+                request("Bot", Some("renovate")),
+                request("Mannequin", Some("old-hand")),
+                request("User", Some("sam-okoro")),
+                request("EnterpriseTeam", None),
+                request("SomethingNew", None),
+                request("User", None),
+                { "requestedReviewer": null },
+                null,
+            ] } }))),
+            |page| page_of(0, page),
+        ));
+        assert_eq!(
+            parts.awaited_reviewers,
+            ["sam-okoro", "renovate", "old-hand"]
+        );
+        assert_eq!(parts.awaited_teams, 5);
+        let none = parts_of(read(query_reply(pull_request(json!({}))), |page| {
+            page_of(0, page)
+        }));
+        assert!(none.awaited_reviewers.is_empty());
+        assert_eq!(none.awaited_teams, 0);
+    }
+
+    /// Requests past the 20 the query lists are counted from its total.
+    #[test]
+    fn requests_past_those_listed_are_counted() {
+        let listed: Vec<Value> = (0..20)
+            .map(|n| request("User", Some(&format!("person-{n}"))))
+            .collect();
+        let parts = parts_of(read(
+            query_reply(pull_request(json!({
+                "reviewRequests": { "totalCount": 23, "nodes": listed },
+            }))),
+            |page| page_of(0, page),
+        ));
+        assert_eq!(parts.awaited_reviewers.len(), 20);
+        assert_eq!(parts.awaited_teams, 3);
     }
 
     // ------------------------------------------------------------ the gate

@@ -37,6 +37,7 @@ import type {
     PullRequestLinks,
     PullRequestProvider,
     PullRequestReference,
+    PullRequestState,
     PullRequestSummary,
     ReviewActionState,
     ReviewProgress,
@@ -381,7 +382,7 @@ export function noticeWords(
                 text:
                     provider === "github"
                         ? "SpecForge reads only the open GitHub pull requests you authored or were asked to review, and this isn't one of them."
-                        : "SpecForge reads only the open BitBucket pull requests you authored, and this isn't one of them.",
+                        : "SpecForge reads only the open BitBucket pull requests you authored or were asked to review, and this isn't one of them.",
                 settings: false,
             }
         case "transient":
@@ -621,6 +622,56 @@ const REVIEW_STATE_LABELS: Record<ReviewState, string> = {
 /// A review summary's state, as its conversation entry names it.
 export function reviewStateLabel(state: ReviewState): string {
     return REVIEW_STATE_LABELS[state]
+}
+
+/// Whether a conversation entry is a review submitted without a body, which
+/// the conversation shows as a one-line event — the reviewer, their decision
+/// and its time — with no card and no Reply, Edit or Delete.
+export function isReviewEvent(entry: ConversationEntry): boolean {
+    return entry.review !== null && entry.comment.body.trim() === ""
+}
+
+const REVIEW_EVENT_WORDS: Record<ReviewState, string> = {
+    approved: "approved these changes",
+    changesRequested: "requested changes",
+    commented: "reviewed",
+    dismissed: "reviewed (dismissed)",
+}
+
+/// What a review submitted without a body did, after its reviewer's name:
+/// "approved these changes", "requested changes", "reviewed".
+export function reviewEventWords(state: ReviewState): string {
+    return REVIEW_EVENT_WORDS[state]
+}
+
+/// The header's state chip for a pull request whose last read says it is no
+/// longer open: "Merged", or "Closed" (BitBucket: "Declined"); null while
+/// open (`pull-request-viewer`: *Pull-Request State and Reviewers*).
+export function stateChipText(provider: PullRequestProvider, state: PullRequestState): string | null {
+    if (state === "merged") { return "Merged" }
+    if (state === "closed") { return provider === "github" ? "Closed" : "Declined" }
+    return null
+}
+
+/// What Discussion or Files says of the entries the read left out: "40
+/// comments are not shown", "1 thread is not shown"; null when nothing was
+/// left out. Never "older": providers order what they leave out differently
+/// (`pull-request-viewer`: *Detail Lists Keep the Newest Entries*).
+export function omittedText(count: number, noun: "comment" | "thread"): string | null {
+    if (count <= 0) { return null }
+    return count === 1
+        ? `1 ${noun} is not shown.`
+        : `${count} ${noun}s are not shown.`
+}
+
+/// Overview's count of the teams whose review is still awaited, after any
+/// awaited people: "and 1 team", or "2 teams" when no person is awaited.
+/// Teams are counted, never named, since naming one needs a token scope
+/// SpecForge does not ask for.
+export function awaitedTeamsText(teams: number, people: number): string | null {
+    if (teams <= 0) { return null }
+    const count = `${teams} ${teams === 1 ? "team" : "teams"}`
+    return people > 0 ? `and ${count}` : count
 }
 
 /// What a minimised comment shows in place of its body: GitHub's stated
@@ -1019,28 +1070,6 @@ export function fileSlotSignature(file: DiffFile, inputs: FileSlotInputs): reado
         inputs.head,
         inputs.base,
     ]
-}
-
-/// The people who reviewed, each with where they stand, from the
-/// conversation's review summaries in submission order: a person's latest
-/// approval, request for changes or dismissal, else "commented". The author's
-/// own reviews and deleted accounts name no reviewer. Reviewers still pending
-/// have submitted nothing, so only the row's count knows of them.
-export interface Reviewer {
-    name: string
-    state: ReviewState
-}
-export function reviewerStates(
-    conversation: readonly ConversationEntry[],
-    author: string | null,
-): Reviewer[] {
-    const states = new Map<string, ReviewState>()
-    for (const entry of conversation) {
-        const name = entry.comment.author
-        if (entry.review === null || name === null || name === author) { continue }
-        if (entry.review !== "commented" || !states.has(name)) { states.set(name, entry.review) }
-    }
-    return [...states].map(([name, state]) => ({ name, state }))
 }
 
 /// A comment's first line of prose as plain text, for the one-line heading a

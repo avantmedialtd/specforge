@@ -757,7 +757,7 @@ fn web_url(pr: &Value) -> String {
 
 /// Whether two users are the same account: by `account_id` when both carry
 /// one, else by `uuid`.
-fn same_account(a: Option<&Value>, b: Option<&Value>) -> bool {
+pub(crate) fn same_account(a: Option<&Value>, b: Option<&Value>) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return false;
     };
@@ -773,11 +773,11 @@ fn same_account(a: Option<&Value>, b: Option<&Value>) -> bool {
     matches!((field(a, "uuid"), field(b, "uuid")), (Some(x), Some(y)) if x == y)
 }
 
-fn has_approved(participant: &Value) -> bool {
+pub(crate) fn has_approved(participant: &Value) -> bool {
     participant.get("approved").and_then(Value::as_bool) == Some(true)
 }
 
-fn has_requested_changes(participant: &Value) -> bool {
+pub(crate) fn has_requested_changes(participant: &Value) -> bool {
     participant.get("state").and_then(Value::as_str) == Some("changes_requested")
 }
 

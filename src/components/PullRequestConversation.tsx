@@ -1,14 +1,16 @@
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { appendParagraph, quoteReply, repliesThread } from "../pullRequestActions"
+import { isReviewEvent } from "../pullRequestView"
 import { bodyBytes, MAX_BODY_BYTES, nearByteLimit } from "../reviewActions"
 import type { ConversationEntry, PullRequestAction, PullRequestReference } from "../types"
-import { CommentBlock } from "./PullRequestComment"
+import { CommentBlock, ReviewEvent } from "./PullRequestComment"
 import { PullRequestOpsContext, type PullRequestOps } from "./PullRequestStateActions"
 
 /// The key a new conversation comment's post runs under.
 const NEW_COMMENT = "comment:new"
 
-/// Discussion's general conversation, newest submission first, with the
+/// Discussion's general conversation, newest submission first — a review
+/// submitted without a body as one line (`ReviewEvent`) — with the
 /// conversation comment actions while they are available
 /// (`pr-review-workspace`: *The Conversation Takes Comments*): a comment box
 /// after the last entry, and Reply, Edit and Delete on each comment as it
@@ -23,7 +25,7 @@ export function PullRequestConversation({
 }) {
     const context = useContext(PullRequestOpsContext)
     const ops = context?.available ? context : null
-    // The shared detail stays oldest first for reviewerStates.
+    // The shared detail stays oldest first, in submission order.
     const newestFirst = useMemo(
         () => [...entries].sort((a, b) => b.comment.postedAtUnix - a.comment.postedAtUnix),
         [entries],
@@ -54,7 +56,9 @@ export function PullRequestConversation({
             <ol className="pull-request-view-entries pr-timeline">
                 {newestFirst.map((entry) => (
                     <li key={entry.comment.id}>
-                        <ConversationComment entry={entry} reference={reference} ops={ops} onQuote={quote} />
+                        {entry.review !== null && isReviewEvent(entry)
+                            ? <ReviewEvent comment={entry.comment} review={entry.review} />
+                            : <ConversationComment entry={entry} reference={reference} ops={ops} onQuote={quote} />}
                     </li>
                 ))}
             </ol>

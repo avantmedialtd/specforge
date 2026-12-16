@@ -9,6 +9,7 @@ import type {
     PullRequestAction,
     PullRequestActionRefusal,
     PullRequestProvider,
+    PullRequestState,
     ReviewActionState,
 } from "./types"
 
@@ -111,6 +112,45 @@ export function closeLabel(provider: PullRequestProvider): string {
 /// reopen a declined one.
 export function canReopen(provider: PullRequestProvider): boolean {
     return provider === "github"
+}
+
+/// Which of Merge, Close and Reopen a pull request offers, and what the merge
+/// section says about where it stands (`pull-request-actions`: *Immediate
+/// Pull-Request Actions*; design D4). The state is the last read's: a pull
+/// request that has left its list is never read again, so one last read as
+/// open may since have been merged or closed, and offers nothing.
+export interface StateActionsOffer {
+    /// Merge and Close (BitBucket: Decline).
+    mergeAndClose: boolean
+    reopen: boolean
+    /// Where the pull request stands, when that is why something is not
+    /// offered; null for an open, listed one.
+    note: string | null
+}
+
+export function stateActionsOffer(
+    provider: PullRequestProvider,
+    state: PullRequestState,
+    listed: boolean,
+): StateActionsOffer {
+    const name = PROVIDER[provider]
+    switch (state) {
+        case "merged":
+            return { mergeAndClose: false, reopen: false, note: "This pull request was merged." }
+        case "closed":
+            return canReopen(provider)
+                ? { mergeAndClose: false, reopen: true, note: "This pull request was closed without merging." }
+                : { mergeAndClose: false, reopen: false, note: "This pull request was declined." }
+        case "open":
+            return listed
+                ? { mergeAndClose: true, reopen: false, note: null }
+                : {
+                    mergeAndClose: false,
+                    reopen: false,
+                    note: "This pull request is no longer listed. It may have been merged or closed, "
+                        + `or your review is no longer requested; its page on ${name} says where it stands.`,
+                }
+    }
 }
 
 /// A GitHub conversation reply's opening (`pr-review-workspace`: *The

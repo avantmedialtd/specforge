@@ -233,6 +233,70 @@ export const awkwardDetail: PullRequestDetail = {
     files: [...syncFiles, iconFile, generatedFile, lockFile],
     unlistedFiles: 37,
     row: { ...pullRequestDetail.row, checks: "failing", unresolvedThreads: 3 },
+    reviewers: [
+        { name: "priya-raman", stance: "approved" },
+        { name: "sam-okoro", stance: "dismissed" },
+    ],
+}
+
+// ------------------------------------------------------ state and reads ----
+
+/// Merged from SpecForge and read again while still listed: the header says
+/// so, and Merge offers nothing more.
+export const mergedDetail: PullRequestDetail = { ...pullRequestDetail, state: "merged" }
+
+/// Closed without merging: GitHub can reopen it.
+export const closedDetail: PullRequestDetail = { ...pullRequestDetail, state: "closed" }
+
+/// A reviewer who approved without writing anything, one person and one team
+/// still awaited. The row counts the same: two approvals, two pending.
+export const bareApprovalDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    row: { ...pullRequestDetail.row, review: { approvals: 2, changesRequested: 0, pending: 2 } },
+    conversation: [
+        ...pullRequestDetail.conversation,
+        { review: "approved", resolved: null, comment: comment("c8", "sam-okoro", "", HOUR) },
+    ],
+    reviewers: [
+        { name: "priya-raman", stance: "approved" },
+        { name: "sam-okoro", stance: "approved" },
+    ],
+    awaitedReviewers: ["lee-chen"],
+    awaitedTeams: 1,
+}
+
+/// A current thread across new lines 18–20 of `src/sync/client.ts`, which
+/// renders under line 20, its heading naming the range.
+export const rangedThreadDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    threads: [
+        ...pullRequestDetail.threads,
+        {
+            id: "t5",
+            path: "src/sync/client.ts",
+            side: "new",
+            line: 20,
+            startSide: "new",
+            startLine: 18,
+            originalLine: 20,
+            originalStartLine: 18,
+            resolved: false,
+            outdated: false,
+            replyable: true,
+            comments: [
+                comment("t5c1", "sam-okoro", "These three lines read as one decision. Extract `sendOrQueue`?", 3 * HOUR),
+            ],
+        },
+    ],
+    row: { ...pullRequestDetail.row, unresolvedThreads: 2 },
+}
+
+/// A busy pull request: the read kept the newest entries and counted the
+/// rest.
+export const omittedDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    omittedComments: 40,
+    omittedThreads: 3,
 }
 
 // ---------------------------------------------------------- bitbucket ----
@@ -318,6 +382,12 @@ export const bitbucketDetail: PullRequestDetail = {
     unlistedFiles: 0,
     readAtUnix: NOW - 120,
     noLongerListed: false,
+    state: "open",
+    reviewers: [],
+    awaitedReviewers: ["Sam Okoro"],
+    awaitedTeams: 0,
+    omittedComments: 0,
+    omittedThreads: 0,
 }
 
 // ----------------------------------------------------------- commands ----

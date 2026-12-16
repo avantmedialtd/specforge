@@ -3,7 +3,11 @@ import {
     authorHue,
     authorInitials,
     commentExcerpt,
-    reviewerStates,
+    awaitedTeamsText,
+    isReviewEvent,
+    omittedText,
+    reviewEventWords,
+    stateChipText,
     announcementCallsForRead,
     answeredRead,
     askedRead,
@@ -110,6 +114,12 @@ function detail(overrides: Partial<PullRequestDetail> = {}): PullRequestDetail {
         unlistedFiles: 0,
         readAtUnix: 900,
         noLongerListed: false,
+        state: "open",
+        reviewers: [],
+        awaitedReviewers: [],
+        awaitedTeams: 0,
+        omittedComments: 0,
+        omittedThreads: 0,
         ...overrides,
     }
 }
@@ -496,7 +506,7 @@ describe("noticeWords", () => {
             "you authored or were asked to review",
         )
         expect(noticeWords("bitbucket", { kind: "notListed" }, context).text).toContain(
-            "you authored, and",
+            "you authored or were asked to review, and",
         )
     })
 
@@ -757,25 +767,33 @@ describe("the conversation's and the checks' words", () => {
         expect(checkStateLabel("unknown")).toBe("Unknown")
     })
 
-    test("each reviewer stands at their latest decision", () => {
-        const entry = (author: string | null, review: ConversationEntry["review"]): ConversationEntry => ({
+    // *A bare approval names its reviewer*: a review without a body is a
+    // one-line event, one with a body a comment.
+    test("a review without a body is a one-line event", () => {
+        const entry = (review: ConversationEntry["review"], body: string): ConversationEntry => ({
             review,
             comment: {
-                id: `${author}:${review}`, author, body: "", postedAtUnix: 0, url: null,
-                minimizedReason: null, deleted: false,
-            } as ConversationEntry["comment"],
+                id: "r", author: "ada", body, postedAtUnix: 0, url: null,
+                minimizedReason: null, deleted: false, viewerCanEdit: false, viewerCanDelete: false,
+            },
             resolved: null,
         })
-        expect(reviewerStates([
-            entry("ada", "changesRequested"), entry("grace", "commented"), entry("me", "approved"),
-            entry(null, "approved"), entry("ada", null), entry("ada", "approved"),
-            entry("ada", "commented"), entry("lin", "approved"), entry("lin", "dismissed"),
-        ], "me")).toEqual([
-            { name: "ada", state: "approved" },
-            { name: "grace", state: "commented" },
-            { name: "lin", state: "dismissed" },
-        ])
-        expect(reviewerStates([], "me")).toEqual([])
+        expect(isReviewEvent(entry("approved", ""))).toBe(true)
+        expect(isReviewEvent(entry("commented", "  \n"))).toBe(true)
+        expect(isReviewEvent(entry("approved", "Ship it"))).toBe(false)
+        expect(isReviewEvent(entry(null, ""))).toBe(false)
+        expect(reviewEventWords("approved")).toBe("approved these changes")
+        expect(reviewEventWords("changesRequested")).toBe("requested changes")
+        expect(reviewEventWords("commented")).toBe("reviewed")
+        expect(reviewEventWords("dismissed")).toBe("reviewed (dismissed)")
+    })
+
+    // *Awaited reviewers are named*: teams are counted after the people.
+    test("awaited teams are counted after any awaited people", () => {
+        expect(awaitedTeamsText(0, 2)).toBeNull()
+        expect(awaitedTeamsText(1, 1)).toBe("and 1 team")
+        expect(awaitedTeamsText(2, 1)).toBe("and 2 teams")
+        expect(awaitedTeamsText(1, 0)).toBe("1 team")
     })
 
     test("a review summary's state", () => {
@@ -791,6 +809,30 @@ describe("the conversation's and the checks' words", () => {
 })
 
 // ---- Threads -----------------------------------------------------------
+
+// `pull-request-viewer`: *Pull-Request State and Reviewers*.
+describe("stateChipText", () => {
+    test("a merged or closed pull request is named so, an open one not at all", () => {
+        expect(stateChipText("github", "merged")).toBe("Merged")
+        expect(stateChipText("bitbucket", "merged")).toBe("Merged")
+        expect(stateChipText("github", "closed")).toBe("Closed")
+        expect(stateChipText("bitbucket", "closed")).toBe("Declined")
+        expect(stateChipText("github", "open")).toBeNull()
+        expect(stateChipText("bitbucket", "open")).toBeNull()
+    })
+})
+
+// `pull-request-viewer`: *Detail Lists Keep the Newest Entries*.
+describe("omittedText", () => {
+    test("says how many are not shown, and nothing when none are left out", () => {
+        expect(omittedText(40, "comment")).toBe("40 comments are not shown.")
+        expect(omittedText(1, "comment")).toBe("1 comment is not shown.")
+        expect(omittedText(3, "thread")).toBe("3 threads are not shown.")
+        expect(omittedText(1, "thread")).toBe("1 thread is not shown.")
+        expect(omittedText(0, "comment")).toBeNull()
+        expect(omittedText(-1, "thread")).toBeNull()
+    })
+})
 
 describe("threadPlace", () => {
     // `pull-request-viewer`: *A thread names its file, side and line*.
