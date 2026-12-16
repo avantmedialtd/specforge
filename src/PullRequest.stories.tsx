@@ -169,7 +169,7 @@ export const ReviewProgress: Story = {
 /// `.gitattributes` marks `linguist-generated`: each stays in the tree with
 /// a quiet "generated" marker and counts among the files to view, and the
 /// selected one says "Generated (.gitattributes)" in its header and starts
-/// collapsed (`pull-request-viewer`: *Generated Files Are Skipped*).
+/// collapsed (`pull-request-viewer`: *Generated Files Are Collapsed*).
 export const GeneratedFiles: Story = {
     parameters: inState({ detail: generatedFilesDetail, ...generatedProgress }),
     play: async (context) => {

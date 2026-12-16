@@ -674,7 +674,7 @@ pub(crate) fn read_pull_request_commits(
 }
 
 /// The blocking attributes read of a pull request (`pull-request-viewer`:
-/// *Generated Files Are Skipped*), of `pull_request` as its matched row
+/// *Generated Files Are Collapsed*), of `pull_request` as its matched row
 /// spells it, by what the cache said it needs: one request of the base
 /// commit's root `.gitattributes`, governed as a file text read's is — the
 /// credential resolved as the poller resolves it, admitted by the provider's

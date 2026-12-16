@@ -1558,7 +1558,7 @@ describe("skipMark", () => {
         expect(skipMark(undefined)).toBeNull()
     })
 
-    // *Generated Files Are Skipped*: the attribute never skips, so it offers
+    // *Generated Files Are Collapsed*: the attribute never skips, so it offers
     // neither control; a pattern that matches a generated file does.
     test("a generated file offers no skip control, and a pattern is named as for any file", () => {
         for (const state of ["unviewed", "viewed", "partlyViewed", "changedSinceViewed"] as const) {
@@ -1573,7 +1573,7 @@ describe("skipMark", () => {
 })
 
 describe("newlyGenerated", () => {
-    // *A generated file is skipped*: it starts collapsed, once.
+    // *A generated file is counted and collapsed*: it starts collapsed, once.
     test("with no previous read, every generated file is new, whatever its state", () => {
         const next = progressOf([
             fileProgress("dist/a.js", "unviewed", null, false, true),

@@ -242,7 +242,7 @@ describe("review-aware file candidates", () => {
         ])
         expect([...list.remaining]).toEqual(["src/0.ts", "src/2.ts", "src/3.ts"])
     })
-    // *Generated Files Are Skipped*: a generated file carries the marker and
+    // *Generated Files Are Collapsed*: a generated file carries the marker and
     // says so in its row's name and tooltip, whatever its state, and stays a
     // file to review: a candidate, and remaining while unreviewed.
     test("a generated file says so in its badge and stays a file to review", () => {

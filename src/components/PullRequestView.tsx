@@ -2025,7 +2025,7 @@ export function PullRequestFiles({
     // on opening, after the patterns change, and after a Skip, here or in
     // another view. So does each file it first flags generated, which starts
     // collapsed but stays a file to review (`pull-request-viewer`:
-    // *Generated Files Are Skipped*). Compared by path with the last read
+    // *Generated Files Are Collapsed*). Compared by path with the last read
     // the files section had, whichever detail each was for, so a file a push
     // leaves skipped or generated keeps whatever the reader made of its
     // section; and a failed read, which leaves no progress, is no read to

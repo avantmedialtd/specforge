@@ -28,7 +28,7 @@
 //! `.gitattributes` marks `linguist-generated` is flagged `generated`, which
 //! the view collapses, but it is never skipped and always counted: whoever
 //! controls `.gitattributes` must not decide what goes unreviewed
-//! (`pull-request-viewer`: *Generated Files Are Skipped*). The service
+//! (`pull-request-viewer`: *Generated Files Are Collapsed*). The service
 //! matches it once per detail. An entry
 //! untouched for [`PRUNE_AFTER_SECS`] whose provider is
 //! enabled and no longer lists its pull request is pruned, but only while
@@ -89,7 +89,7 @@ pub enum FileReviewState {
 
 /// What would skip a file while nothing stored holds it: only ever a skip
 /// pattern, never the `linguist-generated` attribute (`pull-request-viewer`:
-/// *Generated Files Are Skipped*).
+/// *Generated Files Are Collapsed*).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SkipReason {
@@ -121,7 +121,7 @@ pub struct FileReviewProgress {
     /// The base commit's root `.gitattributes` marks the file
     /// `linguist-generated`: the view labels it and starts it collapsed, but
     /// it stays a file to review, whatever its state (`pull-request-viewer`:
-    /// *Generated Files Are Skipped*).
+    /// *Generated Files Are Collapsed*).
     pub generated: bool,
     /// The reader included the file's path in the review.
     pub included: bool,
@@ -2959,7 +2959,7 @@ mod tests {
         )
     }
 
-    /// `pull-request-viewer`: *A generated file is skipped*: with nothing
+    /// `pull-request-viewer`: *A generated file is counted and collapsed*: with nothing
     /// stored it is unviewed, flagged generated and counted among the files
     /// to view, never skipped. A file a pattern also matches is skipped for
     /// the pattern and still flagged; a file neither marks is neither.

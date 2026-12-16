@@ -116,7 +116,7 @@ pub(crate) struct CachedDetail {
     /// same head and base commits, and drops them otherwise.
     commits: Option<ReadCommits>,
     /// What is known of the base commit's root `.gitattributes`
-    /// (`pull-request-viewer`: *Generated Files Are Skipped*), never the
+    /// (`pull-request-viewer`: *Generated Files Are Collapsed*), never the
     /// head's, which the author controls. A new read of the pull request
     /// keeps attributes it learnt while that read reports the same base
     /// commit, and drops them otherwise; a failed read is forgotten by any
@@ -134,7 +134,7 @@ pub(crate) struct CachedDetail {
 }
 
 /// What a cached detail knows of its base commit's root `.gitattributes`
-/// (`pull-request-viewer`: *Generated Files Are Skipped*).
+/// (`pull-request-viewer`: *Generated Files Are Collapsed*).
 #[derive(Debug, Clone, Default)]
 pub(crate) enum Attributes {
     /// Not learnt yet: the first progress read at this base reads it.
@@ -190,7 +190,7 @@ impl AttributesFetch {
 pub(crate) type AttributesReadKey = (PullRequestKey, String, CredentialFingerprint);
 
 /// What the generated paths of a cached detail take (`pull-request-viewer`:
-/// *Generated Files Are Skipped*), all to be done outside the cache lock.
+/// *Generated Files Are Collapsed*), all to be done outside the cache lock.
 #[derive(Debug, Clone)]
 pub(crate) enum GeneratedStep {
     /// Matched already.
@@ -3185,7 +3185,7 @@ mod tests {
         }
     }
 
-    /// `pull-request-viewer`: *Generated Files Are Skipped*: with nothing
+    /// `pull-request-viewer`: *Generated Files Are Collapsed*: with nothing
     /// learnt, an attributes read needs the cached commits and credential,
     /// and nothing cached answers nothing.
     #[test]

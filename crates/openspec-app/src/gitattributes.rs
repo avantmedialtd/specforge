@@ -1,5 +1,5 @@
 //! Which files a pull request's base commit marks generated
-//! (`pull-request-viewer`: *Generated Files Are Skipped*): the
+//! (`pull-request-viewer`: *Generated Files Are Collapsed*): the
 //! `linguist-generated` attribute of the root `.gitattributes`, read as git
 //! reads an attributes file and matched as git matches its patterns. Pure.
 //!
@@ -645,7 +645,7 @@ mod tests {
         generated(&format!("{pattern} linguist-generated"), path)
     }
 
-    /// `pull-request-viewer`: *A generated file is skipped*: `dist/**`
+    /// `pull-request-viewer`: *A generated file is counted and collapsed*: `dist/**`
     /// marks every file under `dist/`, at any depth, and nothing else.
     #[test]
     fn a_trailing_globstar_marks_everything_under_its_directory() {

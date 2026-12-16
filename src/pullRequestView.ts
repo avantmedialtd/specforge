@@ -1034,7 +1034,7 @@ export function unlistedFilesText(count: number, provider: PullRequestProvider):
 const GITATTRIBUTES_PATH = ".gitattributes"
 
 /// The note Files shows while a pull request changes `.gitattributes`
-/// (`pull-request-viewer`: *Generated Files Are Skipped*).
+/// (`pull-request-viewer`: *Generated Files Are Collapsed*).
 export const GITATTRIBUTES_NOTE =
     "This pull request changes .gitattributes; generated files follow the base branch's"
 
@@ -1161,7 +1161,7 @@ export function skipMark(file: FileReviewProgress | undefined): SkipMark | null 
 /// The paths of the files `next` flags generated that `previous`, the
 /// view's previous progress read of this pull request, did not: the files
 /// the view asks the diff view to collapse, once, as it does a newly skipped
-/// file (`pull-request-viewer`: *Generated Files Are Skipped*). Compared by
+/// file (`pull-request-viewer`: *Generated Files Are Collapsed*). Compared by
 /// path, whatever detail either read was for, so a later read, a push
 /// included, never collapses a generated file the reader expanded. With no
 /// previous read, every generated file is new.

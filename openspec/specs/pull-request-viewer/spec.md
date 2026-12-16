@@ -1251,11 +1251,11 @@ The digest SHALL be the full, hex-encoded SHA-256 of the bytes as received, neve
 
 After any write to a file whose hunks are known, no stored hunk key of that file matches none of its current hunks.
 
-**States.** A file's state SHALL be derived from its keys, its inclusion, the skip patterns and the generated attribute alone:
+**States.** A file's state SHALL be derived from its keys, its inclusion and the skip patterns alone:
 
 $$\text{state}(f) = \begin{cases} \text{viewed} & S_f = k \;\lor\; \bigl(H \text{ known} \wedge \forall h \in H:\ \text{viewed}(h)\bigr) \\ \text{changed since viewed} & \text{else when } S_f \text{ is stored} \\ \text{partly viewed} & \text{else when } \bigl(H \text{ known} \wedge \exists h \in H:\ \text{viewed}(h)\bigr) \lor \bigl(H \text{ not known} \wedge S_h \ne \emptyset\bigr) \\ \text{skipped} & \text{else when } \text{match}(f) \ne \bot \wedge \text{path}(f) \notin I \\ \text{unviewed} & \text{otherwise} \end{cases}$$
 
-where $$I$$ is the entry's included paths and $$\text{match}(f)$$ is the first skip pattern that matches the file, else the generated attribute when the head commit's root `.gitattributes` marks the file generated (see *Generated Files Are Skipped*), or $$\bot$$ when neither does (see *Review Skip Patterns*). The reader's marks therefore always come first: a file with any stored mark keeps the state those marks give it, whether or not a pattern matches it. A skipped file has nothing stored, so a push or a retarget never makes it changed since viewed. Each file's progress SHALL carry the pattern that matches it, whether or not the file is skipped, and whether its path is included.
+where $$I$$ is the entry's included paths and $$\text{match}(f)$$ is the first skip pattern that matches the file, or $$\bot$$ when none does (see *Review Skip Patterns*). The reader's marks therefore always come first: a file with any stored mark keeps the state those marks give it, whether or not a pattern matches it. A skipped file has nothing stored, so a push or a retarget never makes it changed since viewed. Each file's progress SHALL carry the pattern that matches it, whether or not the file is skipped, whether its path is included, and a separate `generated` flag, set when the base commit's root `.gitattributes` marks the file generated (see *Generated Files Are Collapsed*). The flag SHALL take no part in the state or in the counts: a generated file is a file to view like any other.
 
 The view's header SHALL show "n of m files viewed", how many files are skipped when any are, and how many files are changed since viewed, counted from these states. Skipped files SHALL be left out of the files the header counts, never counted as viewed:
 
@@ -1519,10 +1519,11 @@ where $$p(e)$$ is the entry's provider.
 - **THEN** the file is viewed while its key holds
 - **AND** it is changed since viewed, not skipped, after a push changes it
 
-#### Scenario: A generated file is skipped
-- **WHEN** the head commit's root `.gitattributes` holds `dist/** linguist-generated` and the pull request changes `dist/app.js`
-- **THEN** `dist/app.js` is skipped, its reason "Generated (.gitattributes)", and left out of the files to view
-- **AND** including it makes it unviewed
+#### Scenario: A generated file is counted and collapsed
+- **WHEN** the base commit's root `.gitattributes` holds `dist/** linguist-generated` and the pull request changes `dist/app.js`, which no skip pattern matches
+- **THEN** `dist/app.js` is not skipped: it is unviewed, flagged generated, and counted among the files to view
+- **AND** it starts collapsed, labelled "Generated (.gitattributes)"
+- **AND** marking it viewed counts it in "n of m files viewed"
 
 ### Requirement: Pull-Request Content Is Untrusted
 
@@ -2278,14 +2279,20 @@ The rail SHALL list each commit's short id, headline (with hidden-character esca
 - **WHEN** a BitBucket pull request's detail is read
 - **THEN** the detail read sends the same requests it did before, and no commits GET
 
-### Requirement: Generated Files Are Skipped
+### Requirement: Generated Files Are Collapsed
 
-A pull request's **generated files** SHALL be those its head commit's root `.gitattributes` marks with `linguist-generated` set, as linguist reads the attribute, by the last matching line, read with git's attribute pattern rules for that file: the attribute set, or given any value but `false` (`linguist-generated`, `=true`, `=1`, `=yes`), SHALL mark the file; `-linguist-generated`, `!linguist-generated` and `linguist-generated=false` SHALL NOT. No other attribute, macro or nested `.gitattributes` SHALL be honoured. A generated file SHALL take the skipped state as a skip pattern's match does (see *Review Progress*), its reason named "Generated (.gitattributes)", and a skip pattern that matches the same file SHALL be named instead.
+A pull request's **generated files** SHALL be those its base commit's root `.gitattributes` marks with `linguist-generated` set, as linguist reads the attribute, by the last matching line, read with git's attribute pattern rules for that file: the attribute set, or given any value but `false` (`linguist-generated`, `=true`, `=1`, `=yes`), SHALL mark the file; `-linguist-generated`, `!linguist-generated` and `linguist-generated=false` SHALL NOT. No other attribute, macro or nested `.gitattributes` SHALL be honoured.
 
-The `.gitattributes` text SHALL come, once per cached detail's head commit, from the diff when the pull request changes that file and its new version arrived whole, and otherwise from one **attributes read**, sent when review progress is first asked for at that head: a GitHub contents `GET` of `.gitattributes` at the head commit, or a BitBucket `src` `GET` of `.gitattributes` at the head commit, scoped, budgeted, deadlined, redirect-free and classified as that provider's file text reads are (see *Pull-Request File Text Reads*). A 404 SHALL mean no file and nothing generated. Any failure SHALL leave nothing generated and SHALL send nothing more until the next detail read of the pull request, which SHALL allow one retry, whether or not it reports new commits. When the attributes are learnt, the service SHALL raise `review-progress-changed` for the pull request. The text SHALL be kept with the cached detail under the terms its files are kept.
+**Never the rules' own file.** A file whose new or old path is the root `.gitattributes`, compared without regard to ASCII case, SHALL never be generated, so neither a change to the rules nor a rename out of them is hidden.
+
+**The base branch's, never the pull request's own.** The attributes SHALL be read at the cached detail's base commit, the base branch's, never at the head and never from the diff: a pull request's own changes to `.gitattributes` SHALL NOT decide which of its files are generated. While a pull request changes `.gitattributes`, Files SHALL say so in a note above its file list, whether or not any file is generated ("This pull request changes .gitattributes; generated files follow the base branch's").
+
+**Collapsed, never skipped.** The base is not always reviewed code: in a stacked pull request, or one retargeted to a branch the author owns, the author writes it too. A generated file SHALL therefore never be skipped and SHALL NOT leave the files to view, as GitHub's convention has it: it SHALL count in "n of m files viewed", Previous and Next SHALL reach it, and it SHALL be marked and unmarked as any file is. Its progress SHALL carry the `generated` flag (see *Review Progress*). The view SHALL label it "Generated (.gitattributes)" in its header and with a quiet "generated" marker in its file-tree row, whose tooltip says it in full, and SHALL start its section collapsed the first time a progress read flags it, once: the reader can expand it, and a later read, a push included, SHALL NOT collapse it again while the view lives. A reader who wants a file out of the review uses their own skip patterns (see *Review Skip Patterns*).
+
+The `.gitattributes` text SHALL come, once per cached detail's base commit and credential, whatever the head, from one **attributes read**, sent when review progress is first asked for at those commits: a GitHub contents `GET` of `.gitattributes` at the base commit, or a BitBucket `src` `GET` of `.gitattributes` at the base commit, scoped, budgeted, deadlined, redirect-free and classified as that provider's file text reads are (see *Pull-Request File Text Reads*). A base that is not a whole commit id (40 hexadecimal digits on GitHub; a payload commit on BitBucket) SHALL send nothing and leave nothing generated. A 404 SHALL mean no file and nothing generated. Any failure SHALL leave nothing generated and SHALL send nothing more until the next detail read of the pull request, which SHALL allow one retry, whether or not it reports new commits. A push while a read is out SHALL keep what it learns. When the attributes are learnt, the service SHALL raise `review-progress-changed` for the pull request. The text SHALL be kept with the cached detail under the terms its files are kept.
 
 #### Scenario: The attributes are read once
-- **WHEN** a pull request's progress is asked for twice at the same head commit, its `.gitattributes` unchanged by the pull request
+- **WHEN** a pull request's progress is asked for twice at the same commits
 - **THEN** one attributes read is sent
 
 #### Scenario: No .gitattributes
@@ -2304,6 +2311,24 @@ The `.gitattributes` text SHALL come, once per cached detail's head commit, from
 - **WHEN** the attributes read answers 500, and progress is asked for again
 - **THEN** no second read is sent
 - **AND** after a re-read of the same commits, the next progress ask sends one read
+
+#### Scenario: A pull request cannot skip its own files
+- **WHEN** the base commit has no `.gitattributes` and the pull request adds one holding `src/** linguist-generated`
+- **THEN** no file is generated, every changed file under `src/` stays to be viewed
+- **AND** Files says the pull request changes `.gitattributes`
+
+#### Scenario: .gitattributes is never generated
+- **WHEN** the base commit's `.gitattributes` holds `* linguist-generated` and the pull request changes `.gitattributes`, or renames `.GitAttributes` to `attributes.txt`
+- **THEN** that file is not generated, and every other changed file is
+- **AND** every file, generated or not, counts among the files to view
+
+#### Scenario: A generated file starts collapsed once
+- **WHEN** the reader expands a generated file's section and a later progress read, after a push, still flags it generated
+- **THEN** the section stays expanded
+
+#### Scenario: A base that is not a commit id sends nothing
+- **WHEN** a GitHub pull request's cached base commit is not 40 hexadecimal digits
+- **THEN** no attributes read is sent and no file is generated
 
 ### Requirement: GitHub Viewed Marks Can Be Imported
 

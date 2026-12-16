@@ -250,7 +250,7 @@ export function reviewFileList(
     const groups = new Map(progress?.files.map((file) => [file.path, file.group]))
     // Generated files carry a quiet marker in their row and say so in its
     // name and tooltip, as their header does, whatever their state
-    // (`pull-request-viewer`: *Generated Files Are Skipped*).
+    // (`pull-request-viewer`: *Generated Files Are Collapsed*).
     const generated = new Set(progress?.files.filter((file) => file.generated).map((file) => file.path))
     const byFile = splitThreads(threads, files).byFile
     const candidates = new Set<string>()
