@@ -54,8 +54,9 @@ use crate::bitbucket::{
     encode, has_approved, has_requested_changes, same_account, BitbucketLimits, API_BASE,
     DETAIL_MAX_PAGES, USER_AGENT,
 };
+use crate::gitattributes::ATTRIBUTES_PATH;
 use crate::github_detail::{is_commit, VERSION_READ_LIMIT};
-use crate::pull_request_cache::{CommitsFetch, ImageFetch, TextFetch};
+use crate::pull_request_cache::{AttributesFetch, CommitsFetch, ImageFetch, TextFetch};
 use crate::pull_request_detail::{
     file_path, hunk_digests, ConversationEntry, DetailReviewer, DiffSide, PatchDigest,
     PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestCommit,
@@ -695,6 +696,39 @@ fn listed_commit(value: &Value) -> Option<PullRequestCommit> {
             .filter(|url| url.starts_with(WEB_URL_PREFIX))
             .map(str::to_string),
     })
+}
+
+/// One attributes read of `pull_request` (`pull-request-viewer`: *Generated
+/// Files Are Skipped*; `bitbucket-pull-requests`: *Privacy and Safety*),
+/// spelt as its matched row spells it, over an injected transport: exactly
+/// one `src` GET of the fixed root path `.gitattributes` at the cached head
+/// commit, built from the row and the cached detail, read and classified as
+/// a file text read's is, so a redirect is redirected and never followed,
+/// save that a 404 is the answer that the head has no such file:
+/// `Ok(None)`. A head that is not [`is_payload_commit`] is unavailable
+/// before anything is sent. `clear` is asked before the request and ends the
+/// read when it may not be sent. Returns the file's bytes, up to one past
+/// the per-file ceiling.
+pub(crate) fn read_attributes_with(
+    pull_request: &PullRequestReference,
+    fetch: &AttributesFetch,
+    mut get: impl FnMut(&str, Body) -> Result<Reply, TransportFailure>,
+    clear: impl Fn() -> Result<(), ReadEnd>,
+    limits: &BitbucketLimits,
+    now: impl Fn() -> u64,
+) -> Result<Option<Vec<u8>>, ReadEnd> {
+    if !is_payload_commit(&fetch.head) {
+        return Err(ReadEnd::Unavailable);
+    }
+    clear()?;
+    let reply = get(
+        &src_url(pull_request, &fetch.head, ATTRIBUTES_PATH),
+        Body::Raw,
+    );
+    if reply.as_ref().is_ok_and(|reply| reply.status == 404) {
+        return Ok(None);
+    }
+    image_verdict(reply, limits, now()).map(Some)
 }
 
 // ---- replies ----
@@ -3116,6 +3150,93 @@ mod tests {
                 || NOW,
             );
             assert_eq!(read, Err(ReadEnd::Unavailable), "{old:?} {new:?}");
+        }
+        assert_eq!(sent.take(), 0);
+    }
+
+    fn attributes_fetch(head: &str) -> AttributesFetch {
+        AttributesFetch {
+            head: head.to_string(),
+            base: "0123456789ab".to_string(),
+            credential_fingerprint: crate::credential_store::test_fingerprint("fixture"),
+        }
+    }
+
+    /// `bitbucket-pull-requests`: *Privacy and Safety*, for an attributes
+    /// read: one `src` GET of the fixed root `.gitattributes` at the cached
+    /// head commit, read raw, cleared first.
+    #[test]
+    fn an_attributes_read_sends_one_src_get_of_the_root_file_at_the_head() {
+        let limits = BitbucketLimits::new();
+        let sent = RefCell::new(Vec::new());
+        let cleared = RefCell::new(0);
+        let read = read_attributes_with(
+            &acme(),
+            &attributes_fetch("abc123def456"),
+            |url: &str, body: Body| {
+                sent.borrow_mut().push((url.to_string(), body));
+                ok("*.lock linguist-generated\n")
+            },
+            || {
+                *cleared.borrow_mut() += 1;
+                Ok(())
+            },
+            &limits,
+            || NOW,
+        );
+        assert_eq!(read, Ok(Some(b"*.lock linguist-generated\n".to_vec())));
+        assert_eq!(
+            sent.take(),
+            [(
+                "https://api.bitbucket.org/2.0/repositories/acme/api/src/abc123def456/.gitattributes"
+                    .to_string(),
+                Body::Raw
+            )]
+        );
+        assert_eq!(cleared.take(), 1);
+    }
+
+    /// `pull-request-viewer`: *No .gitattributes*: a 404 is no file, never a
+    /// failure; a redirect is redirected and never followed; the rest is
+    /// classified as a text read's; and a read that may not send, or whose
+    /// head could add a path segment, sends nothing.
+    #[test]
+    fn an_attributes_read_answers_none_on_a_404_and_classifies_the_rest() {
+        let limits = BitbucketLimits::new();
+        let read = |reply: Result<Reply, TransportFailure>| {
+            read_attributes_with(
+                &acme(),
+                &attributes_fetch("abc123def456"),
+                |_: &str, _: Body| reply.clone(),
+                || Ok(()),
+                &limits,
+                || NOW,
+            )
+        };
+        assert_eq!(read(status(404)), Ok(None));
+        assert_eq!(read(status(302)), Err(ReadEnd::Redirected));
+        assert_eq!(read(status(401)), Err(ReadEnd::Unauthenticated));
+        assert_eq!(read(status(500)), Err(ReadEnd::Transient));
+        assert_eq!(read(Err(timed_out())), Err(ReadEnd::Transient));
+
+        let sent = RefCell::new(0);
+        for (head, clear) in [
+            ("abc123def456", Err(ReadEnd::Abandoned)),
+            ("../../pullrequests/7", Ok(())),
+            ("abc123def456/..", Ok(())),
+        ] {
+            let held = read_attributes_with(
+                &acme(),
+                &attributes_fetch(head),
+                |_: &str, _: Body| {
+                    *sent.borrow_mut() += 1;
+                    ok("")
+                },
+                || clear,
+                &limits,
+                || NOW,
+            );
+            assert!(held.is_err(), "{head}");
         }
         assert_eq!(sent.take(), 0);
     }

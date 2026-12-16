@@ -1675,6 +1675,10 @@ export type FileReviewState =
     | "skipped"
     | "unviewed"
 
+/** What would skip a file of a pull request. Mirrors `SkipReason` in
+ *  `crates/openspec-app/src/review_progress.rs`. */
+export type SkipReason = "pattern" | "generated"
+
 /** One file of a pull request's review progress, by its key path
  *  (`newPath ?? oldPath`). */
 export interface FileReviewProgress {
@@ -1694,6 +1698,11 @@ export interface FileReviewProgress {
     /** The first skip pattern that matches the file, as the list holds it,
      *  whether or not the file is skipped; null when none does. */
     matched: string | null
+    /** What would skip the file, whether or not it is skipped: `pattern`
+     *  beside the pattern `matched` names, else `generated` when the head
+     *  commit's root `.gitattributes` marks it `linguist-generated`; null when
+     *  neither does. */
+    reason: SkipReason | null
     /** The reader included the file's path in the review. */
     included: boolean
     /** The name of the first review file group with a pattern that matches

@@ -31,10 +31,12 @@ use crate::bitbucket::{self, BitbucketLimits};
 use crate::bitbucket_detail::{self, Body};
 use crate::credential_store::{BitbucketCredential, CredentialFingerprint, GithubCredential};
 use crate::events::PullRequestProvider;
+use crate::gitattributes::GitAttributes;
 use crate::github::{self, GithubLimits};
 use crate::github_detail;
 use crate::pull_request_cache::{
-    CommitsFetch, FileFetch, ImageFetch, PullRequestDetails, ReadDetail, RowSignature, TextFetch,
+    AttributesFetch, CommitsFetch, FileFetch, ImageFetch, PullRequestDetails, ReadDetail,
+    RowSignature, TextFetch,
 };
 use crate::pull_request_detail::{
     assemble, Assembled, Fetched, FileLines, FileReadFailure, ImageSide, PullRequestCommitsOutcome,
@@ -669,6 +671,82 @@ pub(crate) fn read_pull_request_commits(
         Err(end) => end,
     };
     commits_failure(end, context.enabled(provider))
+}
+
+/// The blocking attributes read of a pull request (`pull-request-viewer`:
+/// *Generated Files Are Skipped*), of `pull_request` as its matched row
+/// spells it, by what the cache said it needs: one request of the head
+/// commit's root `.gitattributes`, governed as a file text read's is — the
+/// credential resolved as the poller resolves it, admitted by the provider's
+/// limits, and the request cleared by the provider's flag, its credential
+/// generation and the permit, which counts it against the detail budget.
+/// Nothing is sent when the cached detail has learnt its attributes since
+/// `fetch` was taken, as when another read has landed.
+///
+/// A 404 is learnt as no attributes. A version that is not text, or is past
+/// the per-file ceiling, and a read that ends without a reply, are kept as a
+/// failure, so nothing is generated and nothing is read again before a detail
+/// read of new commits. Either is kept only under the same check as the
+/// text read's lines. Returns whether attributes that could mark a file
+/// generated were kept: when the reader's progress may have changed.
+pub(crate) fn read_pull_request_attributes(
+    context: &ReadContext,
+    pull_request: &PullRequestReference,
+    fetch: &AttributesFetch,
+    io: &dyn DetailIo,
+) -> bool {
+    let key = pull_request.key();
+    if !context.details.attributes_unread(&key, fetch) {
+        return false;
+    }
+    let provider = pull_request.provider;
+    let generation = context.details.generation(provider);
+    let current = || context.still_current(provider, generation);
+    let enabled = || context.enabled(provider);
+    let read = || -> Result<Option<Vec<u8>>, ReadEnd> {
+        match provider {
+            PullRequestProvider::Github => {
+                let credential = io
+                    .github_credential(&context.settings)
+                    .ok_or(ReadEnd::Unauthenticated)?;
+                let limits = &context.github_limits;
+                let permit = admitted(limits.admit(enabled, || io.now()))?;
+                github_detail::read_attributes_with(
+                    pull_request,
+                    fetch,
+                    |url| io.github_get_raw(credential.token(), url),
+                    || clear_to_send(&current, &permit, io.now()),
+                    limits,
+                    || io.now(),
+                )
+            }
+            PullRequestProvider::Bitbucket => {
+                let credential = io
+                    .bitbucket_credential(&context.settings)
+                    .ok_or(ReadEnd::Unauthenticated)?;
+                let limits = &context.bitbucket_limits;
+                let permit = admitted(limits.admit(enabled, || io.now()))?;
+                bitbucket_detail::read_attributes_with(
+                    pull_request,
+                    fetch,
+                    |url, body| {
+                        io.bitbucket_get(credential.username(), credential.api_token(), url, body)
+                    },
+                    || clear_to_send(&current, &permit, io.now()),
+                    limits,
+                    || io.now(),
+                )
+            }
+        }
+    };
+    let attributes = match read() {
+        Ok(None) => Some(GitAttributes::default()),
+        Ok(Some(bytes)) => GitAttributes::from_bytes(&bytes),
+        Err(_) => None,
+    };
+    context
+        .details
+        .keep_attributes(&key, fetch, attributes, generation, enabled)
 }
 
 /// How a commits read that ended without its commits is answered, as

@@ -1060,30 +1060,50 @@ export function viewedMark(
     }
 }
 
-/// What a file's header says of the skip pattern that matches it, and the
-/// control beside it (`pull-request-viewer`: *Changed Files in the
-/// Pull-Request View*):
+/// How the view words the reason of a file skipped because the head
+/// commit's root `.gitattributes` marks it `linguist-generated`, wherever a
+/// skip pattern's reason shows (`pull-request-viewer`: *Generated Files Are
+/// Skipped*).
+export const GENERATED_REASON = "Generated (.gitattributes)"
+
+/// What a file's header says of what would skip it, and the control beside
+/// it (`pull-request-viewer`: *Changed Files in the Pull-Request View*,
+/// *Generated Files Are Skipped*):
 ///
-/// - a skipped file says `skipped · matches <pattern>` and offers **Review**,
-///   which includes it in the review;
-/// - a file whose path is included says `matches <pattern>` beside whatever
-///   its state gives, and offers **Skip**, which excludes it again.
+/// - a skipped file says `skipped · matches <pattern>`, or
+///   `skipped · Generated (.gitattributes)` when no pattern matches it and
+///   it is generated, and offers **Review**, which includes it in the review;
+/// - a file whose path is included says `matches <pattern>`, or
+///   `Generated (.gitattributes)`, beside whatever its state gives, and
+///   offers **Skip**, which excludes it again.
 ///
-/// `null` for a file no pattern matches, and for one that its own older marks
-/// keep out of the skipped state without an inclusion, which neither control
-/// would change.
-export interface SkipMark {
-    words: "skipped · matches" | "matches"
-    pattern: string
-    control: "review" | "skip"
-}
+/// A pattern is named before the attribute. `null` for a file neither
+/// marks, and for one that its own older marks keep out of the skipped state
+/// without an inclusion, which neither control would change.
+export type SkipMark =
+    | {
+        words: "skipped · matches" | "matches"
+        pattern: string
+        control: "review" | "skip"
+    }
+    | {
+        words: "skipped ·" | null
+        reason: typeof GENERATED_REASON
+        control: "review" | "skip"
+    }
 
 export function skipMark(file: FileReviewProgress | undefined): SkipMark | null {
-    if (!file || file.matched === null) { return null }
-    if (file.state === "skipped") {
-        return { words: "skipped · matches", pattern: file.matched, control: "review" }
+    if (!file) { return null }
+    const skipped = file.state === "skipped"
+    if (!skipped && !file.included) { return null }
+    const control = skipped ? "review" : "skip"
+    if (file.matched !== null) {
+        return { words: skipped ? "skipped · matches" : "matches", pattern: file.matched, control }
     }
-    return file.included ? { words: "matches", pattern: file.matched, control: "skip" } : null
+    if (file.reason === "generated") {
+        return { words: skipped ? "skipped ·" : null, reason: GENERATED_REASON, control }
+    }
+    return null
 }
 
 /// The paths of the files `next` shows skipped that `previous`, the view's
