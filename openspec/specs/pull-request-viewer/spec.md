@@ -1251,11 +1251,11 @@ The digest SHALL be the full, hex-encoded SHA-256 of the bytes as received, neve
 
 After any write to a file whose hunks are known, no stored hunk key of that file matches none of its current hunks.
 
-**States.** A file's state SHALL be derived from its keys, its inclusion and the skip patterns alone:
+**States.** A file's state SHALL be derived from its keys, its inclusion, the skip patterns and the generated attribute alone:
 
 $$\text{state}(f) = \begin{cases} \text{viewed} & S_f = k \;\lor\; \bigl(H \text{ known} \wedge \forall h \in H:\ \text{viewed}(h)\bigr) \\ \text{changed since viewed} & \text{else when } S_f \text{ is stored} \\ \text{partly viewed} & \text{else when } \bigl(H \text{ known} \wedge \exists h \in H:\ \text{viewed}(h)\bigr) \lor \bigl(H \text{ not known} \wedge S_h \ne \emptyset\bigr) \\ \text{skipped} & \text{else when } \text{match}(f) \ne \bot \wedge \text{path}(f) \notin I \\ \text{unviewed} & \text{otherwise} \end{cases}$$
 
-where $$I$$ is the entry's included paths and $$\text{match}(f)$$ is the first skip pattern that matches the file, or $$\bot$$ when none does (see *Review Skip Patterns*). The reader's marks therefore always come first: a file with any stored mark keeps the state those marks give it, whether or not a pattern matches it. A skipped file has nothing stored, so a push or a retarget never makes it changed since viewed. Each file's progress SHALL carry the pattern that matches it, whether or not the file is skipped, and whether its path is included.
+where $$I$$ is the entry's included paths and $$\text{match}(f)$$ is the first skip pattern that matches the file, else the generated attribute when the head commit's root `.gitattributes` marks the file generated (see *Generated Files Are Skipped*), or $$\bot$$ when neither does (see *Review Skip Patterns*). The reader's marks therefore always come first: a file with any stored mark keeps the state those marks give it, whether or not a pattern matches it. A skipped file has nothing stored, so a push or a retarget never makes it changed since viewed. Each file's progress SHALL carry the pattern that matches it, whether or not the file is skipped, and whether its path is included.
 
 The view's header SHALL show "n of m files viewed", how many files are skipped when any are, and how many files are changed since viewed, counted from these states. Skipped files SHALL be left out of the files the header counts, never counted as viewed:
 
@@ -1518,6 +1518,11 @@ where $$p(e)$$ is the entry's provider.
 - **WHEN** an entry written before skip patterns stores the key of `src/app.test.ts` and no `included`, and the skip patterns hold `*.test.{js,jsx,ts,tsx,mjs,cjs}`
 - **THEN** the file is viewed while its key holds
 - **AND** it is changed since viewed, not skipped, after a push changes it
+
+#### Scenario: A generated file is skipped
+- **WHEN** the head commit's root `.gitattributes` holds `dist/** linguist-generated` and the pull request changes `dist/app.js`
+- **THEN** `dist/app.js` is skipped, its reason "Generated (.gitattributes)", and left out of the files to view
+- **AND** including it makes it unviewed
 
 ### Requirement: Pull-Request Content Is Untrusted
 
@@ -2272,3 +2277,30 @@ The rail SHALL list each commit's short id, headline (with hidden-character esca
 #### Scenario: Detail reads are unchanged
 - **WHEN** a BitBucket pull request's detail is read
 - **THEN** the detail read sends the same requests it did before, and no commits GET
+
+### Requirement: Generated Files Are Skipped
+
+A pull request's **generated files** SHALL be those its head commit's root `.gitattributes` marks with `linguist-generated` set, as linguist reads the attribute, by the last matching line, read with git's attribute pattern rules for that file: the attribute set, or given any value but `false` (`linguist-generated`, `=true`, `=1`, `=yes`), SHALL mark the file; `-linguist-generated`, `!linguist-generated` and `linguist-generated=false` SHALL NOT. No other attribute, macro or nested `.gitattributes` SHALL be honoured. A generated file SHALL take the skipped state as a skip pattern's match does (see *Review Progress*), its reason named "Generated (.gitattributes)", and a skip pattern that matches the same file SHALL be named instead.
+
+The `.gitattributes` text SHALL come, once per cached detail's head commit, from the diff when the pull request changes that file and its new version arrived whole, and otherwise from one **attributes read**, sent when review progress is first asked for at that head: a GitHub contents `GET` of `.gitattributes` at the head commit, or a BitBucket `src` `GET` of `.gitattributes` at the head commit, scoped, budgeted, deadlined, redirect-free and classified as that provider's file text reads are (see *Pull-Request File Text Reads*). A 404 SHALL mean no file and nothing generated. Any failure SHALL leave nothing generated and SHALL send nothing more until the next detail read of the pull request, which SHALL allow one retry, whether or not it reports new commits. When the attributes are learnt, the service SHALL raise `review-progress-changed` for the pull request. The text SHALL be kept with the cached detail under the terms its files are kept.
+
+#### Scenario: The attributes are read once
+- **WHEN** a pull request's progress is asked for twice at the same head commit, its `.gitattributes` unchanged by the pull request
+- **THEN** one attributes read is sent
+
+#### Scenario: No .gitattributes
+- **WHEN** the attributes read answers 404
+- **THEN** no file is generated and progress is unchanged
+
+#### Scenario: Unset wins when it comes last
+- **WHEN** `.gitattributes` holds `*.js linguist-generated` then `src/*.js -linguist-generated`
+- **THEN** `src/app.js` is not generated and `dist/app.js` is
+
+#### Scenario: Any value but false sets it
+- **WHEN** `.gitattributes` holds `*.js linguist-generated=1` and `*.json linguist-generated=false`
+- **THEN** `app.js` is generated and `app.json` is not
+
+#### Scenario: A failed read is retried once per detail read
+- **WHEN** the attributes read answers 500, and progress is asked for again
+- **THEN** no second read is sent
+- **AND** after a re-read of the same commits, the next progress ask sends one read
