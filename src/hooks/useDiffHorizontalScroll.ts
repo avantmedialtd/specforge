@@ -12,6 +12,8 @@ export function useDiffHorizontalScroll(
     collapsed: boolean,
     slots: HunkSlots | undefined,
     shown: ReadonlySet<number> | undefined,
+    /// Wrapped lines fit their column, which leaves nothing to scroll.
+    wrap = false,
 ) {
     const sectionRef = useRef<HTMLElement>(null)
     const barRef = useRef<HTMLDivElement>(null)
@@ -38,7 +40,9 @@ export function useDiffHorizontalScroll(
         const section = sectionRef.current
         const bar = barRef.current
         if (!section) { return }
-        if (layout !== "split" || collapsed || !bar) {
+        // Wrapped lines fit their column: nothing scrolls sideways, and a
+        // sub-pixel remainder must not show a bar.
+        if (layout !== "split" || collapsed || !bar || wrap) {
             portsRef.current = []
             section.removeAttribute("data-horizontal-overflow")
             return
@@ -75,7 +79,7 @@ export function useDiffHorizontalScroll(
             .find((element) => element.textContent !== "")
         if (text) { observer.observe(text) }
         return () => observer.disconnect()
-    }, [layout, content, collapsed, slots, shown, synchronize])
+    }, [layout, content, collapsed, slots, shown, wrap, synchronize])
 
     return { sectionRef, barRef, onScrollCapture }
 }

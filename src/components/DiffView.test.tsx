@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { act, createRef, useState, type ReactNode } from "react"
 import { FakeElement, FakeNode, installFakeDom, type FakeDocument } from "../testing/fakeDom"
 import { fileKey, type NavigatorReviewBadge } from "../diffFiles"
-import { DIFF_LAYOUT_STORAGE_KEY } from "../diffLayout"
+import { DIFF_LAYOUT_STORAGE_KEY, DIFF_WRAP_STORAGE_KEY } from "../diffLayout"
 import { createSlotCache, lineSlotLookup } from "../slotCache"
 import type { DiffFile, Hunk, Line, ImageVersions } from "../types"
 import { PrContentLoading } from "../prContentLoading"
@@ -160,15 +160,25 @@ afterAll(() => {
 })
 
 let layout: "unified" | "split" = "unified"
+/// The surface's stored wrap value, `null` for none.
+let wrapStored: string | null = null
 
 beforeEach(() => {
     layout = "unified"
+    wrapStored = null
     widths.sections = 2000
     FakeResizeObserver.all.length = 0
     g.localStorage = {
-        getItem: (key: string) => (key === DIFF_LAYOUT_STORAGE_KEY ? layout : null),
-        setItem: (_key: string, value: string) => {
-            layout = value === "split" ? "split" : "unified"
+        getItem: (key: string) => {
+            if (key === DIFF_LAYOUT_STORAGE_KEY) { return layout }
+            return key === DIFF_WRAP_STORAGE_KEY ? wrapStored : null
+        },
+        setItem: (key: string, value: string) => {
+            if (key === DIFF_WRAP_STORAGE_KEY) { wrapStored = value }
+            else { layout = value === "split" ? "split" : "unified" }
+        },
+        removeItem: (key: string) => {
+            if (key === DIFF_WRAP_STORAGE_KEY) { wrapStored = null }
         },
     }
 })
@@ -667,7 +677,8 @@ describe("host-selected file visibility", () => {
                     }
                     expect(port.scrollTop).toBe(240)
                     expect(section.hidden).toBe(false)
-                    expect(sectionOf(view.container, "a.ts").hidden).toBe(true)
+                    // Never selected, so never built.
+                    expect(hasSection(view.container, "a.ts")).toBe(false)
                     expect(row.getAttribute("aria-current")).toBe("true")
                     expect(section.findAll("textarea")[0]).toBe(editor)
                     expect(editor.value).toBe("keep this draft")
@@ -683,13 +694,13 @@ describe("host-selected file visibility", () => {
         })
         try {
             const a = sectionOf(view.container, "a.ts")
-            const b = sectionOf(view.container, "b.ts")
             const editor = view.container.findAll("textarea")[0]
             editor.value = "still typing"
             expect(a.hidden).toBe(false)
-            expect(b.hidden).toBe(true)
+            expect(hasSection(view.container, "b.ts")).toBe(false)
             await press(byClass(a, "diff-file-toggle")[0])
             await press(byClass(view.container, "diff-nav-row--file")[1])
+            const b = sectionOf(view.container, "b.ts")
             expect(a.hidden).toBe(true)
             expect(b.hidden).toBe(false)
             expect(byClass(view.container, "diff-nav-row--file")[1].getAttribute("aria-current")).toBe("true")
@@ -740,6 +751,49 @@ describe("host-selected file visibility", () => {
             expect(sectionOf(view.container, "b.ts").hidden).toBe(false)
             expect(byClass(view.container, "pr-file-controls")[0].textContent)
                 .toContain("Current file is outside this filter: b.ts")
+        } finally { await view.unmount() }
+    })
+    // `diff-view`: *Unopened files are not built*.
+    test("only files selected or revealed are built, and each stays built while the model holds it", async () => {
+        const files = Array.from({ length: 300 }, (_, index) => fileAt(`f${index}.ts`))
+        const handle = createRef<DiffViewHandle>()
+        const view = await mount(files, undefined, {
+            selectedPath: "f0.ts", handle, navigation: navigationFor(files),
+        })
+        try {
+            expect(byClass(view.container, "diff-file").map((section) => section.getAttribute("data-file-key")))
+                .toEqual(["f0.ts"])
+            const first = sectionOf(view.container, "f0.ts")
+            await press(byClass(view.container, "diff-nav-row--file")[1])
+            expect(byClass(view.container, "diff-file")).toHaveLength(2)
+            expect(first.hidden).toBe(true)
+            expect(sectionOf(view.container, "f1.ts").hidden).toBe(false)
+            // A reveal selects its file, which builds it.
+            await act(async () => handle.current!.reveal("f250.ts"))
+            expect(sectionOf(view.container, "f250.ts").hidden).toBe(false)
+            expect(handle.current!.section("f250.ts")).toBe(sectionOf(view.container, "f250.ts") as unknown as HTMLElement)
+            expect(handle.current!.section("f9.ts")).toBeNull()
+            // Sections keep the model's order, and returning shows the same one.
+            await press(byClass(view.container, "diff-nav-row--file")[0])
+            expect(sectionOf(view.container, "f0.ts")).toBe(first)
+            expect(first.hidden).toBe(false)
+            expect(byClass(view.container, "diff-file").map((section) => section.getAttribute("data-file-key")))
+                .toEqual(["f0.ts", "f1.ts", "f250.ts"])
+            expect(byClass(view.container, "diff-file").filter((section) => !section.hidden)).toHaveLength(1)
+            // A new model keeps every shown file it still holds built, the
+            // same elements, and a file it lost is gone.
+            await view.rerender(
+                files.filter((item) => item.newPath !== "f250.ts").map((item) => ({ ...item })),
+                undefined,
+            )
+            expect(byClass(view.container, "diff-file").map((section) => section.getAttribute("data-file-key")))
+                .toEqual(["f0.ts", "f1.ts"])
+            expect(sectionOf(view.container, "f0.ts")).toBe(first)
+            expect(first.hidden).toBe(false)
+            // A file that left and comes back is built again only when shown.
+            await view.rerender(files.map((item) => ({ ...item })), undefined)
+            expect(byClass(view.container, "diff-file").map((section) => section.getAttribute("data-file-key")))
+                .toEqual(["f0.ts", "f1.ts"])
         } finally { await view.unmount() }
     })
     test("without selection every file section remains visible", async () => {
@@ -1622,6 +1676,114 @@ describe("a host's line action sits in its line's gutter", () => {
     })
 })
 
+// `diff-view`: *Changed Words Are Emphasised*.
+describe("changed words", () => {
+    for (const chosen of ["unified", "split"] as const) {
+        test(`a one-word edit emphasises that word on each line (${chosen})`, async () => {
+            layout = chosen
+            const mounted = await mount([file()], undefined)
+            try {
+                const words = byClass(mounted.container, "diff-word")
+                expect(words.map((word) => word.textContent)).toEqual(["41", "42"])
+                // Presentation only: a span with a class and nothing else.
+                for (const word of words) {
+                    expect(word.getAttribute("class")).toBe("diff-word")
+                    for (const name of ["role", "aria-label", "aria-hidden", "title", "data-copy"]) {
+                        expect(word.getAttribute(name)).toBeNull()
+                    }
+                }
+                const codes = byClass(mounted.container, "diff-code")
+                    .map((code) => byClass(code, "diff-text")[0].textContent)
+                expect(codes).toContain("const answer = 41")
+                expect(codes).toContain("const answer = 42")
+            } finally {
+                await mounted.unmount()
+            }
+        })
+    }
+
+    test("a rewritten line and a context line carry none", async () => {
+        const rewritten: Hunk = {
+            ...hunk(),
+            lines: [
+                line("context", 20, 20, "const before = true"),
+                line("removed", 21, null, "const answer = 41"),
+                line("added", null, 22, "return everything(now)"),
+            ],
+        }
+        const mounted = await mount([file({ content: { kind: "hunks", hunks: [rewritten] } })], undefined)
+        try {
+            expect(byClass(mounted.container, "diff-word")).toEqual([])
+        } finally {
+            await mounted.unmount()
+        }
+    })
+})
+
+// `diff-view`: *Lines Can Wrap*.
+describe("wrapping lines", () => {
+    const wrapSwitch = (container: FakeElement) =>
+        allElements(container).find((element) => element.getAttribute("role") === "switch")!
+    const flip = async (control: FakeElement, checked: boolean) => {
+        await act(async () => {
+            ;(reactProps(control).onChange as (event: unknown) => void)({ currentTarget: { checked } })
+        })
+    }
+
+    test("a surface that never stored the choice opens unwrapped, its switch off beside the layout", async () => {
+        const mounted = await mount([file()], undefined)
+        try {
+            const view = byClass(mounted.container, "diff-view")[0]
+            expect(view.hasAttribute("data-wrap")).toBe(false)
+            const control = wrapSwitch(mounted.container)
+            expect(reactProps(control).checked).toBe(false)
+            const label = allElements(mounted.container).find((element) => element.localName === "label" &&
+                element.getAttribute("for") === control.getAttribute("id"))!
+            expect(label.textContent).toBe("Wrap lines")
+            // Beside the layout choice, in the toolbar.
+            const toolbar = byClass(mounted.container, "diff-toolbar")[0]
+            expect(allElements(toolbar)).toContain(control)
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("turning it on wraps at once and stores exactly on; the next diff opens wrapped", async () => {
+        const mounted = await mount([file()], undefined)
+        try {
+            await flip(wrapSwitch(mounted.container), true)
+            expect(byClass(mounted.container, "diff-view")[0].hasAttribute("data-wrap")).toBe(true)
+            expect(wrapStored).toBe("on")
+        } finally {
+            await mounted.unmount()
+        }
+        const next = await mount([file()], undefined)
+        try {
+            expect(byClass(next.container, "diff-view")[0].hasAttribute("data-wrap")).toBe(true)
+            expect(reactProps(wrapSwitch(next.container)).checked).toBe(true)
+            await flip(wrapSwitch(next.container), false)
+            expect(byClass(next.container, "diff-view")[0].hasAttribute("data-wrap")).toBe(false)
+            expect(wrapStored).toBeNull()
+        } finally {
+            await next.unmount()
+        }
+    })
+
+    test("only exactly on opens wrapped, and wrapping changes no line or layout", async () => {
+        wrapStored = "true"
+        const plain = await mount([file()], undefined)
+        const rows = rowSnapshot(plain.container)
+        try {
+            expect(byClass(plain.container, "diff-view")[0].hasAttribute("data-wrap")).toBe(false)
+            await flip(wrapSwitch(plain.container), true)
+            expect(rowSnapshot(plain.container)).toEqual(rows)
+            expect(layout).toBe("unified")
+        } finally {
+            await plain.unmount()
+        }
+    })
+})
+
 describe("a line slot follows its side-qualified line", () => {
     test("unified renders it immediately after its line, across the section", async () => {
         const mounted = await mount(
@@ -2134,6 +2296,13 @@ class SlotHost {
 
 function fileAt(path: string, overrides: Partial<DiffFile> = {}): DiffFile {
     return file({ oldPath: path, newPath: path, ...overrides })
+}
+
+/// Whether the view has built a section for `key`, hidden or not.
+function hasSection(container: FakeElement, key: string): boolean {
+    return allElements(container).some(
+        (element) => classesOf(element).includes("diff-file") && element.getAttribute("data-file-key") === key,
+    )
 }
 
 function sectionOf(container: FakeElement, key: string): FakeElement {

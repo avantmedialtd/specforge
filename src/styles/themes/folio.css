@@ -150,6 +150,8 @@
     --diff-removed-bg: #fbe9ec;
     --diff-added-num-bg: #c5e0d1;
     --diff-removed-num-bg: #e5c6cb;
+    --diff-added-word-bg: #cfe6d9;
+    --diff-removed-word-bg: #f2dbdf;
     --diff-filler-bg: #f1f1f4;
     --diff-added-ink: var(--ok-strong);
     --diff-removed-ink: var(--warn);
@@ -224,6 +226,8 @@
     --diff-removed-bg: #1f1318;
     --diff-added-num-bg: #233c30;
     --diff-removed-num-bg: #462028;
+    --diff-added-word-bg: #233c30;
+    --diff-removed-word-bg: #462028;
     --diff-filler-bg: #1b1b1f;
     --diff-image-check-a: #2b2a3a;
     --diff-image-check-b: #353447;

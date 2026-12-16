@@ -9,6 +9,7 @@ import {
     storeClosedFileGroups,
     storeNavigatorWidth,
     DIFF_LAYOUT_STORAGE_KEY,
+    DIFF_WRAP_STORAGE_KEY,
     NARROW_FALLBACK_TEXT,
     SPLIT_ENTER_CH,
     SPLIT_LEAVE_CH,
@@ -28,16 +29,20 @@ import {
     placeKey,
     pruneShown,
     readStoredLayout,
+    readStoredWrap,
     splitRowIdentity,
     splitRows,
     storeLayout,
+    storeWrap,
     topmostVisible,
     widthInCh,
     withShown,
+    wrappedRowOffset,
     type CodePosition,
     type CopyRequest,
     type DiffLayout,
     type DiffLayoutStore,
+    type DiffWrapStore,
     type SplitRow,
 } from "./diffLayout"
 import { escapeLine, sourceOffset } from "./hiddenChars"
@@ -493,6 +498,91 @@ describe("the stored choice", () => {
         expect(readStoredLayout(store)).toBe("split")
         expect(storeLayout("unified", store)).toBe(true)
         expect(readStoredLayout(store)).toBe("unified")
+    })
+})
+
+// `diff-view`: *Lines Can Wrap*.
+describe("wrappedRowOffset", () => {
+    test("a row partly above the top restores with its top at the port's", () => {
+        // A row wrapped to eight lines, most of it above the top: restored as
+        // recorded, it would unwrap to one line 125 px out of view.
+        expect(wrappedRowOffset(-125)).toBe(0)
+        expect(wrappedRowOffset(-3)).toBe(0)
+    })
+    test("a row at or below the top keeps its offset", () => {
+        expect(wrappedRowOffset(0)).toBe(0)
+        expect(wrappedRowOffset(36)).toBe(36)
+    })
+})
+
+describe("the stored wrap choice", () => {
+    /// A store holding the given wrap value, with removal.
+    function wrapStore(initial?: string): DiffWrapStore & { data: Map<string, string> } {
+        const data = new Map<string, string>()
+        if (initial !== undefined) { data.set(DIFF_WRAP_STORAGE_KEY, initial) }
+        return {
+            data,
+            getItem: (key) => data.get(key) ?? null,
+            setItem: (key, value) => { data.set(key, value) },
+            removeItem: (key) => { data.delete(key) },
+        }
+    }
+    const throwingWrapStore: DiffWrapStore = {
+        ...throwingStore,
+        removeItem: () => { throw new Error("blocked") },
+    }
+
+    test("the choice lives under its own view-state key, beside the layout's", () => {
+        expect(DIFF_WRAP_STORAGE_KEY).toBe("specforge.diffWrap")
+    })
+
+    test("no stored value reads as off, the default", () => {
+        expect(readStoredWrap(wrapStore())).toBe(false)
+    })
+
+    test("only exactly on reads as on", () => {
+        expect(readStoredWrap(wrapStore("on"))).toBe(true)
+        for (const value of ["On", "on ", "ON", "true", "1", "", "off", "wrap"]) {
+            expect(readStoredWrap(wrapStore(value))).toBe(false)
+        }
+    })
+
+    test("a read that throws, or no store at all, reads as off", () => {
+        expect(readStoredWrap(throwingWrapStore)).toBe(false)
+        expect(readStoredWrap(null)).toBe(false)
+    })
+
+    test("on stores exactly on, and off leaves no value", () => {
+        const store = wrapStore()
+        expect(storeWrap(true, store)).toBe(true)
+        expect(store.data.get(DIFF_WRAP_STORAGE_KEY)).toBe("on")
+        expect(readStoredWrap(store)).toBe(true)
+        expect(storeWrap(false, store)).toBe(true)
+        expect(store.data.has(DIFF_WRAP_STORAGE_KEY)).toBe(false)
+        expect(readStoredWrap(store)).toBe(false)
+    })
+
+    test("a write that throws reports failure, and the stored choice stays for the next diff", () => {
+        expect(storeWrap(true, throwingWrapStore)).toBe(false)
+        expect(storeWrap(false, throwingWrapStore)).toBe(false)
+        expect(storeWrap(true, null)).toBe(false)
+        const store = wrapStore("on")
+        const refusing: DiffWrapStore = {
+            getItem: (key) => store.getItem(key),
+            setItem: () => { throw new Error("quota") },
+            removeItem: () => { throw new Error("blocked") },
+        }
+        expect(storeWrap(false, refusing)).toBe(false)
+        expect(readStoredWrap(store)).toBe(true)
+    })
+
+    test("the wrap choice and the layout choice are independent", () => {
+        const store = wrapStore()
+        storeWrap(true, store)
+        expect(readStoredLayout(store)).toBe("unified")
+        store.data.set(DIFF_LAYOUT_STORAGE_KEY, "split")
+        storeWrap(false, store)
+        expect(readStoredLayout(store)).toBe("split")
     })
 })
 

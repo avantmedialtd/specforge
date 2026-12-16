@@ -821,6 +821,15 @@ async function mountFiles(
     }
 }
 
+/// Whether the diff has built a section for `key`: a file's section is built
+/// the first time it is selected (`diff-view`: *Host-Selected File
+/// Visibility*).
+function hasSection(container: FakeElement, key: string): boolean {
+    return allElements(container).some(
+        (element) => classesOf(element).includes("diff-file") && element.getAttribute("data-file-key") === key,
+    )
+}
+
 function sectionOf(container: FakeElement, key: string): FakeElement {
     const found = allElements(container).find(
         (element) =>
@@ -1681,8 +1690,11 @@ describe("review threads render where their line is", () => {
         const files = () => ["a.ts", "b.ts"].map(path => changedFile(path, { content: { kind: "withheld" } }))
         const detail = detailWith([], files())
         const view = await mountFiles(detail, null, null, () => { refreshes++ })
-        const load = (path: string) => press(sectionOf(view.container, path).findAll("button")
-            .find(button => button.textContent === "Load diff")!)
+        const load = async (path: string) => {
+            await showFile(view.container, path)
+            await press(sectionOf(view.container, path).findAll("button")
+                .find(button => button.textContent === "Load diff")!)
+        }
         try {
             await load("a.ts")
             await load("b.ts")
@@ -1780,7 +1792,8 @@ describe("review threads render where their line is", () => {
                 expect(shown(mounted).matches).toBe("1 matching file")
                 expect(shown(mounted).clear).toBeDefined()
                 expect(sectionOf(mounted.container, "src/a.ts").getAttribute("hidden")).toBeNull()
-                expect(sectionOf(mounted.container, "src/b.ts").getAttribute("hidden")).not.toBeNull()
+                // Never selected, so never built.
+                expect(hasSection(mounted.container, "src/b.ts")).toBe(false)
             } finally { await mounted.unmount() }
         })
 
@@ -2067,6 +2080,7 @@ describe("review threads render where their line is", () => {
         })
         const mounted = await mountFiles(detailWith([onLine, inPreamble, afterFiles]))
         try {
+            await showFile(mounted.container, "src/b.ts")
             const b = sectionOf(mounted.container, "src/b.ts")
             const onLineSlot = byClass(b, "diff-line-slot")[0]!
             const preamble = byClass(sectionOf(mounted.container, "src/a.ts"), "diff-file-preamble")[0]!
@@ -2126,6 +2140,17 @@ function reactProps(element: FakeElement): Record<string, unknown> {
         if (fiber.memoizedProps !== undefined) { return fiber.memoizedProps }
     }
     throw new Error("the element carries no React props")
+}
+
+/// Selects the file `path` from the navigator, as a reader's click does,
+/// which builds its section.
+async function showFile(container: FakeElement, path: string): Promise<void> {
+    const name = path.slice(path.lastIndexOf("/") + 1)
+    const row = byClass(container, "diff-nav-row--file").find((candidate) =>
+        candidate.getAttribute("aria-label")?.split(";")[0] === path ||
+        (candidate.getAttribute("aria-label") === null && candidate.textContent.includes(name)))
+    if (row === undefined) { throw new Error(`no navigator row for ${path}`) }
+    await press(row)
 }
 
 async function press(element: FakeElement): Promise<void> {

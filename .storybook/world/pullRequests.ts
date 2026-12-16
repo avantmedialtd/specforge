@@ -30,7 +30,7 @@ import type {
     ReviewProgress,
     ReviewThread,
 } from "../../src/types"
-import { hunk, syncClient, syncDocs, syncFiles, syncQueue, syncTest } from "./diff"
+import { hunk, readingAidFiles, syncClient, syncDocs, syncFiles, syncQueue, syncTest } from "./diff"
 import { ICON_HEIGHT, ICON_WIDTH, iconAfter, iconBefore } from "./images"
 import {
     BASE,
@@ -380,6 +380,14 @@ const outdatedSuggestingThread: ReviewThread = {
             DAY,
         ),
     ],
+}
+
+/// The world's pull request with one-word edits and long Markdown lines
+/// among its files (`diff-view`: *Changed Words Are Emphasised*, *Lines Can
+/// Wrap*).
+export const readingAidsDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    files: [...readingAidFiles, ...pullRequestDetail.files],
 }
 
 /// The world's pull request with `src/sync/api.ts` among its files.

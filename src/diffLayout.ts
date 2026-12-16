@@ -13,7 +13,7 @@
 /// tests are these decisions' only automated coverage. Every export is a total
 /// function of its arguments. `splitRows` memoises per hunk object, which the
 /// model allows because nothing mutates it once it has arrived; the only
-/// ambient thing touched is `localStorage`, and only through the two
+/// ambient thing touched is `localStorage`, and only through the
 /// stored-choice helpers, which take an injectable store.
 
 import type { Hunk, Line, LineKind } from "./types"
@@ -363,7 +363,7 @@ export interface DiffLayoutStore {
 /// The ambient store, or `null` where there isn't one. Reading
 /// `globalThis.localStorage` can itself throw (blocked site data, a non-browser
 /// runtime), so the access is guarded, not just the call.
-function ambientStore(): DiffLayoutStore | null {
+function ambientStore(): DiffWrapStore | null {
     try {
         return globalThis.localStorage ?? null
     } catch {
@@ -398,6 +398,56 @@ export function storeLayout(
     } catch {
         return false
     }
+}
+
+// -------------------------------------------------------------------------
+// The stored wrap choice (`diff-view`: *Lines Can Wrap*)
+// -------------------------------------------------------------------------
+
+/// Where a surface keeps whether its diffs wrap lines: per-surface view state
+/// beside the layout's, for the same reason, and never an application setting
+/// (design D3).
+export const DIFF_WRAP_STORAGE_KEY = "specforge.diffWrap"
+
+/// The subset of `Storage` the wrap choice uses: off is no value at all.
+export interface DiffWrapStore extends DiffLayoutStore {
+    removeItem(key: string): void
+}
+
+/// Whether the surface's diffs wrap, read once as a view mounts. Only the
+/// exact `on` reads as on; no value, any other value and a store that throws
+/// all read as off, the default. Never throws.
+export function readStoredWrap(store: DiffLayoutStore | null = ambientStore()): boolean {
+    try {
+        return store?.getItem(DIFF_WRAP_STORAGE_KEY) === "on"
+    } catch {
+        return false
+    }
+}
+
+/// Store the wrap choice for the diffs this surface opens next: `on`, or no
+/// value for off. Best-effort, as `storeLayout` is, and reports whether the
+/// write landed. Never throws.
+export function storeWrap(wrap: boolean, store: DiffWrapStore | null = ambientStore()): boolean {
+    if (!store) { return false }
+    try {
+        if (wrap) { store.setItem(DIFF_WRAP_STORAGE_KEY, "on") }
+        else { store.removeItem(DIFF_WRAP_STORAGE_KEY) }
+        return true
+    } catch {
+        return false
+    }
+}
+
+/// The offset to keep for the reader's place when it was recorded on a row
+/// across a wrap switch, or a layout switch while lines wrap. A wrapped row
+/// can stand many lines tall, and the part of it above the port's top says
+/// nothing about where its first line sits once it reflows: restored as it
+/// was, a row that unwraps to one line lands far above the top, out of view.
+/// So a row partly above the top restores with its top at the port's, and the
+/// line the reader was on is in view; a row below the top keeps its offset.
+export function wrappedRowOffset(offset: number): number {
+    return Math.max(offset, 0)
 }
 
 // -------------------------------------------------------------------------
