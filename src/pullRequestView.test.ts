@@ -12,6 +12,8 @@ import {
     shortCommit,
     authorHue,
     changedSinceViewedWords,
+    changesGitattributes,
+    GITATTRIBUTES_NOTE,
     authorInitials,
     commentExcerpt,
     awaitedTeamsText,
@@ -64,7 +66,7 @@ import {
     reviewStateLabel,
     sheetProgressText,
     shownRow,
-    GENERATED_REASON,
+    newlyGenerated,
     skipMark,
     splitThreads,
     threadPlace,
@@ -1164,6 +1166,35 @@ describe("splitThreads", () => {
     })
 })
 
+describe("changesGitattributes", () => {
+    test("holds for a listed root .gitattributes added, modified, renamed or deleted", () => {
+        for (const changed of [
+            file(".gitattributes", null),
+            file(".gitattributes"),
+            file(".gitattributes", "attributes.txt"),
+            file("attributes.txt", ".gitattributes"),
+            file(null, ".gitattributes"),
+            file(".GitAttributes", null),
+            file("attributes.txt", ".GITATTRIBUTES"),
+        ]) {
+            expect(changesGitattributes(detail({ files: [file("src/a.ts"), changed] }))).toBe(true)
+        }
+    })
+
+    test("does not hold for other files, a nested one included", () => {
+        expect(changesGitattributes(detail({ files: [] }))).toBe(false)
+        expect(changesGitattributes(detail({
+            files: [file("src/a.ts"), file("docs/.gitattributes"), file(".gitattributes.bak"), file(".gitignore")],
+        }))).toBe(false)
+    })
+
+    test("the note says the base branch's attributes still decide", () => {
+        expect(GITATTRIBUTES_NOTE).toBe(
+            "This pull request changes .gitattributes; generated files follow the base branch's",
+        )
+    })
+})
+
 describe("unlistedFilesText", () => {
     test("says how many files are not listed and where every file is", () => {
         expect(unlistedFilesText(200, "github")).toBe(
@@ -1188,6 +1219,7 @@ describe("viewedMark", () => {
         hunks,
         matched: null,
         reason: null,
+        generated: false,
         included: false, group: null,
     })
 
@@ -1278,6 +1310,7 @@ describe("viewedMark", () => {
                     hunks: null,
                     matched: null,
                     reason: null,
+                    generated: false,
                     included: false, group: null,
                 },
                 {
@@ -1287,6 +1320,7 @@ describe("viewedMark", () => {
                     hunks: null,
                     matched: null,
                     reason: null,
+                    generated: false,
                     included: false, group: null,
                 },
             ],
@@ -1315,6 +1349,7 @@ describe("hunk marks", () => {
                 hunks: [true, false],
                 matched: null,
                 reason: null,
+                generated: false,
                 included: false, group: null,
             },
             {
@@ -1324,6 +1359,7 @@ describe("hunk marks", () => {
                 hunks: null,
                 matched: null,
                 reason: null,
+                generated: false,
                 included: false, group: null,
             },
         ],
@@ -1389,15 +1425,17 @@ describe("hunk marks", () => {
 
 // ---- Skipped files ---------------------------------------------------------
 
-/// A file's progress: `state`, matched by `matched`, `included` or not.
+/// A file's progress: `state`, matched by `matched`, `included` or not,
+/// generated or not.
 function fileProgress(
     path: string,
     state: FileReviewProgress["state"],
     matched: string | null = null,
     included = false,
-    reason: FileReviewProgress["reason"] = matched === null ? null : "pattern",
+    generated = false,
 ): FileReviewProgress {
-    return { path, state, keyedByHead: false, hunks: null, matched, reason, included, group: null }
+    const reason = matched === null ? null : "pattern"
+    return { path, state, keyedByHead: false, hunks: null, matched, reason, generated, included, group: null }
 }
 
 /// Progress of `files` read for the detail at `head`.
@@ -1427,7 +1465,7 @@ describe("importing the provider's viewed marks", () => {
         fileProgress("b.rs", "partlyViewed"),
         fileProgress("c.rs", "viewed"),
         fileProgress("d.rs", "changedSinceViewed"),
-        fileProgress("e.rs", "skipped", null, false, "generated"),
+        fileProgress("e.rs", "skipped", "*.rs.gen"),
         fileProgress("f.rs", "unviewed"),
         fileProgress("g.rs", "unviewed"),
     ])
@@ -1520,31 +1558,44 @@ describe("skipMark", () => {
         expect(skipMark(undefined)).toBeNull()
     })
 
-    // *Generated Files Are Skipped*: a file the head commit's
-    // `.gitattributes` marks generated says why in the pattern's place.
-    test("a generated file names the attribute in the pattern's place, with the same controls", () => {
-        expect(skipMark(fileProgress("dist/app.js", "skipped", null, false, "generated"))).toEqual({
-            words: "skipped ·",
-            reason: "Generated (.gitattributes)",
-            control: "review",
-        })
+    // *Generated Files Are Skipped*: the attribute never skips, so it offers
+    // neither control; a pattern that matches a generated file does.
+    test("a generated file offers no skip control, and a pattern is named as for any file", () => {
         for (const state of ["unviewed", "viewed", "partlyViewed", "changedSinceViewed"] as const) {
-            expect(skipMark(fileProgress("dist/app.js", state, null, true, "generated"))).toEqual({
-                words: null,
-                reason: GENERATED_REASON,
-                control: "skip",
-            })
+            expect(skipMark(fileProgress("dist/app.js", state, null, false, true))).toBeNull()
         }
-        expect(skipMark(fileProgress("dist/app.js", "viewed", null, false, "generated"))).toBeNull()
-    })
-
-    // *A skip pattern is named first*.
-    test("a pattern that matches a generated file is named instead", () => {
-        expect(skipMark(fileProgress("dist/app.js", "skipped", "dist/**", false, "pattern"))).toEqual({
+        expect(skipMark(fileProgress("dist/app.js", "skipped", "dist/**", false, true))).toEqual({
             words: "skipped · matches",
             pattern: "dist/**",
             control: "review",
         })
+    })
+})
+
+describe("newlyGenerated", () => {
+    // *A generated file is skipped*: it starts collapsed, once.
+    test("with no previous read, every generated file is new, whatever its state", () => {
+        const next = progressOf([
+            fileProgress("dist/a.js", "unviewed", null, false, true),
+            fileProgress("src/a.rs", "unviewed"),
+            fileProgress("dist/b.js", "viewed", null, false, true),
+        ])
+        expect(newlyGenerated(null, next)).toEqual(["dist/a.js", "dist/b.js"])
+    })
+
+    // A later read, a push included, never collapses a generated file the
+    // reader expanded; a file newly generated, as after a retarget, is new.
+    test("a file still generated is not new, and one newly generated is", () => {
+        const before = progressOf([
+            fileProgress("dist/a.js", "unviewed", null, false, true),
+            fileProgress("dist/b.js", "unviewed"),
+        ], "head1")
+        const after = progressOf([
+            fileProgress("dist/a.js", "viewed", null, false, true),
+            fileProgress("dist/b.js", "unviewed", null, false, true),
+            fileProgress("dist/c.js", "unviewed"),
+        ], "head2")
+        expect(newlyGenerated(before, after)).toEqual(["dist/b.js"])
     })
 })
 

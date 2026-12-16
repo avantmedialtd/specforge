@@ -7548,6 +7548,18 @@ body[data-surface="image"] #root {
     display: inline-flex;
 }
 
+/* A generated file's quiet marker, in the counts' column: it gives way to
+   the counts where they show, and the row's tooltip says it in full. */
+.pr-file-generated {
+    grid-column: 3;
+    color: var(--text-faint);
+    font-size: var(--text-xs);
+}
+
+.diff-view[data-review-navigation] .diff-nav-row--file:is(:hover, :focus-visible) .pr-file-generated {
+    display: none;
+}
+
 /* What the marks mean, at the navigator's foot. */
 .pr-file-legend {
     flex: none;
@@ -9256,6 +9268,12 @@ body[data-surface="image"] #root {
 }
 
 .pull-request-view-changed-reason {
+    color: var(--text-muted);
+}
+
+/* "Generated (.gitattributes)": why the file started collapsed, as quiet
+   as the reasons beside it. */
+.pull-request-view-generated {
     color: var(--text-muted);
 }
 

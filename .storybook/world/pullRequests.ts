@@ -795,7 +795,7 @@ export const agreeingProgress: Pick<PullRequestWorld, "progress"> = {
     },
 }
 
-/// A file the build writes into `dist/`, which the head commit's root
+/// A file the build writes into `dist/`, which the base commit's root
 /// `.gitattributes` marks `linguist-generated`.
 function builtFile(path: string, additions: number): DiffFile {
     return { ...generatedFile, oldPath: null, newPath: path, oldMode: null, status: { kind: "added" }, additions, deletions: 0 }
@@ -809,13 +809,27 @@ export const generatedFilesDetail: PullRequestDetail = {
     files: [...pullRequestDetail.files, builtFile("dist/sync.js", 1840), builtFile("dist/sync.js.map", 1)],
 }
 
-/// Its progress: one bundle skipped for the attribute alone, the other
-/// matched by a skip pattern as well, which is named instead.
+/// Its progress: both bundles generated, so each is labelled and starts
+/// collapsed, yet both stay files to view and count in the figures.
 export const generatedProgress: Pick<PullRequestWorld, "progress"> = {
     progress: {
-        "dist/sync.js": { state: "skipped", reason: "generated", included: false },
-        "dist/sync.js.map": { state: "skipped", matched: "*.map", reason: "pattern", included: false },
+        "dist/sync.js": { generated: true },
+        "dist/sync.js.map": { generated: true },
     },
+}
+
+/// The world's pull request adding a root `.gitattributes` that marks
+/// everything under `src/` generated: were the head's attributes read, its
+/// own source files would leave the review. The base branch has no such
+/// file, so nothing is generated and every file under `src/` stays to be
+/// viewed (`pull-request-viewer`: *A pull request cannot skip its own
+/// files*).
+export const gitattributesAddedDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    files: [
+        addedFile(".gitattributes", ["# Build output", "src/** linguist-generated"]),
+        ...pullRequestDetail.files,
+    ],
 }
 
 // ------------------------------------------------------ OpenSpec change ----

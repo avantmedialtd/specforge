@@ -675,7 +675,7 @@ pub(crate) fn read_pull_request_commits(
 
 /// The blocking attributes read of a pull request (`pull-request-viewer`:
 /// *Generated Files Are Skipped*), of `pull_request` as its matched row
-/// spells it, by what the cache said it needs: one request of the head
+/// spells it, by what the cache said it needs: one request of the base
 /// commit's root `.gitattributes`, governed as a file text read's is — the
 /// credential resolved as the poller resolves it, admitted by the provider's
 /// limits, and the request cleared by the provider's flag, its credential
@@ -685,8 +685,8 @@ pub(crate) fn read_pull_request_commits(
 ///
 /// A 404 is learnt as no attributes. A version that is not text, or is past
 /// the per-file ceiling, and a read that ends without a reply, are kept as a
-/// failure, so nothing is generated and nothing is read again before a detail
-/// read of new commits. Either is kept only under the same check as the
+/// failure, so nothing is generated and nothing is read again before the
+/// next detail read. Either is kept only under the same check as the
 /// text read's lines. Returns whether attributes that could mark a file
 /// generated were kept: when the reader's progress may have changed.
 pub(crate) fn read_pull_request_attributes(
@@ -826,6 +826,9 @@ pub(crate) mod fake {
     pub(crate) struct Pushed {
         /// Its head commit: GitHub's `headRefOid`, BitBucket's source commit.
         pub(crate) head: String,
+        /// Its base commit: GitHub's `baseRefOid`, BitBucket's destination
+        /// commit. A test that changes it retargets the pull request.
+        pub(crate) base: String,
         /// GitHub's one page of changed files.
         pub(crate) github_files: Value,
         /// BitBucket's diff text, whose files the diffstat does not list
@@ -925,6 +928,7 @@ pub(crate) mod fake {
         fn default() -> Self {
             Self {
                 head: HEAD.to_string(),
+                base: BASE.to_string(),
                 github_files: json!([
                     { "filename": "src/lib.rs", "status": "modified", "additions": 1, "deletions": 0,
                       "sha": "sha-lib", "patch": added(1) },
@@ -1107,7 +1111,7 @@ pub(crate) mod fake {
                 "body": "Adds rate limits.",
                 "author": { "login": "ada" },
                 "baseRefName": "main", "headRefName": "feature",
-                "baseRefOid": BASE, "headRefOid": pushed.head,
+                "baseRefOid": pushed.base, "headRefOid": pushed.head,
                 "files": { "totalCount": total },
             } } } }))
         }
@@ -1219,10 +1223,10 @@ pub(crate) mod fake {
                 let mut payload = json!({
                     "description": "Adds rate limits.",
                     "source": { "branch": { "name": "feature" }, "commit": { "hash": pushed.head } },
-                    "destination": { "branch": { "name": "main" }, "commit": { "hash": BASE } },
+                    "destination": { "branch": { "name": "main" }, "commit": { "hash": pushed.base } },
                     "links": {
-                        "diff": { "href": format!("{api}/acme/api/diff/acme/api:{}%0D{BASE}?topic=true", pushed.head) },
-                        "diffstat": { "href": format!("{api}/acme/api/diffstat/acme/api:{}%0D{BASE}?topic=true", pushed.head) },
+                        "diff": { "href": format!("{api}/acme/api/diff/acme/api:{}%0D{}?topic=true", pushed.head, pushed.base) },
+                        "diffstat": { "href": format!("{api}/acme/api/diffstat/acme/api:{}%0D{}?topic=true", pushed.head, pushed.base) },
                     },
                 });
                 if let Some(link) = pushed.bitbucket_commits_link {

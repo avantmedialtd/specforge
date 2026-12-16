@@ -5355,9 +5355,7 @@ impl AppService {
     /// What every write to review progress shares: refused while the provider
     /// is disabled or with nothing cached; `write_of` checks the request
     /// against the cached detail and computes the write's keys, under the
-    /// skip patterns in effect now; a mark or unmark of a file the head's
-    /// `.gitattributes` marks generated includes it, as one of a file a skip
-    /// pattern matches does; a stored write raises
+    /// skip patterns in effect now; a stored write raises
     /// `review-progress-changed`, carrying the reference as the detail spells
     /// it, on the notice broadcast.
     fn write_review_marks(
@@ -5376,21 +5374,10 @@ impl AppService {
         }
         let key = reference.key();
         let rule = self.settings.skip_rule();
-        // Whether the one path written is generated, matched outside the
-        // cache lock, and applied only to the detail it was matched for.
-        let generated = self.path_generated(&key, path);
         let (spelt, write) = self
             .pull_request_details
             .with_entry(&key, |detail, files| {
-                let generated = generated
-                    .as_ref()
-                    .is_some_and(|(generated, at)| *generated && at.matches(detail));
-                write_of(detail, files, &rule).map(|write| {
-                    (
-                        detail.reference.clone(),
-                        write.including_generated(generated),
-                    )
-                })
+                write_of(detail, files, &rule).map(|write| (detail.reference.clone(), write))
             })
             .ok_or_else(|| "no detail of this pull request is cached".to_string())??;
         let stored = self
@@ -5412,9 +5399,9 @@ impl AppService {
     /// `get_pull_request_detail` is, and with nothing cached, since the
     /// states are the cached files'.
     ///
-    /// The first answer at a head commit also starts the attributes read of
-    /// its root `.gitattributes`, unless the diff holds the file whole
-    /// (`pull-request-viewer`: *Generated Files Are Skipped*). The answer does
+    /// The first answer at a detail's commits also starts the attributes
+    /// read of the base commit's root `.gitattributes`, never the head's nor
+    /// the diff's (`pull-request-viewer`: *Generated Files Are Skipped*). The answer does
     /// not wait for it: once it learns a file that could mark one generated,
     /// it raises `review-progress-changed`, and the view reads again.
     pub fn review_progress(
@@ -5484,7 +5471,7 @@ impl AppService {
         Ok((progress, learning))
     }
 
-    /// The paths of `key`'s cached detail its head commit's root
+    /// The paths of `key`'s cached detail its base commit's root
     /// `.gitattributes` marks generated (`pull-request-viewer`: *Generated
     /// Files Are Skipped*), the commits and credential they are of, and
     /// whether an attributes read is still to learn the file. Matched once,
@@ -5506,35 +5493,15 @@ impl AppService {
                 details.keep_generated(key, &at, &attributes, generated.clone());
                 (generated, false)
             }
-            GeneratedStep::Parse { text, paths } => {
-                let attributes = GitAttributes::parse(text);
-                let generated = matched(&attributes, &paths);
-                details.keep_learnt(key, &at, attributes, generated.clone());
-                (generated, false)
-            }
             GeneratedStep::Unknown { read } => (Arc::default(), read),
         };
         Some((generated, at, read))
     }
 
-    /// Whether `path` alone is generated in `key`'s cached detail, and the
-    /// commits and credential that answer is of: from the kept set when
-    /// there is one, else by matching that one path, outside the cache lock.
-    fn path_generated(&self, key: &PullRequestKey, path: &str) -> Option<(bool, AttributesFetch)> {
-        let (step, at) = self.pull_request_details.generated_step(key)?;
-        let one = |attributes: &GitAttributes| attributes.generated([path]).contains(path);
-        let generated = match step {
-            GeneratedStep::Known(generated) => generated.contains(path),
-            GeneratedStep::Match { attributes, .. } => one(&attributes),
-            GeneratedStep::Parse { text, .. } => one(&GitAttributes::parse(text)),
-            GeneratedStep::Unknown { .. } => false,
-        };
-        Some((generated, at))
-    }
-
-    /// Starts the attributes read of `reference`'s head commit
+    /// Starts the attributes read of `reference`'s base commit
     /// (`pull-request-viewer`: *Generated Files Are Skipped*), at most one
-    /// per pull request and commits at a time, and answers its task. Nothing
+    /// per pull request, base and credential at a time, whatever the head,
+    /// and answers its task. Nothing
     /// starts, and nothing is sent, for a pull request its provider's
     /// snapshot does not list now, or off a runtime. A read that learns
     /// attributes that could mark a file generated raises
@@ -5550,7 +5517,7 @@ impl AppService {
         let listed = listed_row(reference, &self.bitbucket.get(), &self.github.get())
             .and_then(|row| PullRequestReference::of_row(provider, &row))?;
         let runtime = tokio::runtime::Handle::try_current().ok()?;
-        let key = (listed.key(), fetch.head.clone(), fetch.base.clone());
+        let key = fetch.read_key(listed.key());
         let context = self.read_context();
         let details = self.pull_request_details.clone();
         let notices = self.notices.clone();
@@ -14171,9 +14138,12 @@ mod tests {
     /// The head a push moves every scripted pull request to, in the
     /// attributes tests.
     const ATTRIBUTES_PUSHED: &str = "6666666666666666666666666666666666666666";
+    /// The base a retarget moves every scripted pull request to, in the
+    /// attributes tests.
+    const ATTRIBUTES_RETARGETED: &str = "7777777777777777777777777777777777777777";
 
     /// A service listing `provider`'s `acme/api#42`, whose files include
-    /// `dist/app.js`, with `attributes` as its head's root `.gitattributes`
+    /// `dist/app.js`, with `attributes` as its base's root `.gitattributes`
     /// when given, read once so its detail is cached.
     async fn serving_attributes(
         provider: PullRequestProvider,
@@ -14191,15 +14161,64 @@ mod tests {
         io.push(|pushed| {
             fake::image(pushed, "dist/app.js", "added", None, Some(b"x"));
             if let Some(attributes) = attributes {
-                let head = pushed.head.clone();
+                let base = pushed.base.clone();
                 pushed
                     .versions
-                    .push((".gitattributes".to_string(), head, attributes.to_vec()));
+                    .push((".gitattributes".to_string(), base, attributes.to_vec()));
             }
         });
         let acme = pull_request(provider, "acme", "api", 42);
         detail(ask(&svc, &acme, false, false, &io).await);
         (cfg, svc, io, acme)
+    }
+
+    /// Adds to `pushed`, on both providers, a change of the root
+    /// `.gitattributes` with `status` (`added`, `modified` or `removed`): an
+    /// added or modified one's new version holds `line`, the pull request's
+    /// own attributes, which must decide nothing.
+    fn change_gitattributes(pushed: &mut fake::Pushed, status: &str, line: &str) {
+        let (header, old, new, hunk) = match status {
+            "added" => (
+                "new file mode 100644\n",
+                "/dev/null",
+                "b/.gitattributes",
+                format!("@@ -0,0 +1 @@\n+{line}"),
+            ),
+            "removed" => (
+                "deleted file mode 100644\n",
+                "a/.gitattributes",
+                "/dev/null",
+                "@@ -1 +0,0 @@\n-*.png binary".to_string(),
+            ),
+            _ => (
+                "",
+                "a/.gitattributes",
+                "b/.gitattributes",
+                format!("@@ -1 +1 @@\n-*.png binary\n+{line}"),
+            ),
+        };
+        if let Some(files) = pushed.github_files.as_array_mut() {
+            files.push(serde_json::json!({
+                "filename": ".gitattributes", "status": status, "additions": 1,
+                "deletions": 1, "sha": "sha-attributes", "patch": hunk,
+            }));
+        }
+        let section = format!(
+            "diff --git a/.gitattributes b/.gitattributes\n{header}--- {old}\n+++ {new}\n{hunk}\n"
+        );
+        pushed.bitbucket_diff.extend_from_slice(section.as_bytes());
+    }
+
+    /// The state of every file in `progress`, by path, and whether it is
+    /// generated.
+    fn states(
+        progress: &ReviewProgress,
+    ) -> std::collections::BTreeMap<String, (FileReviewState, bool)> {
+        progress
+            .files
+            .iter()
+            .map(|file| (file.path.clone(), (file.state, file.generated)))
+            .collect()
     }
 
     /// The progress of `reference` over `io`, and whether that ask started
@@ -14219,37 +14238,38 @@ mod tests {
         (progress, learnt)
     }
 
-    /// `dist/app.js`'s state and reason in `progress`.
-    fn dist(progress: &ReviewProgress) -> (FileReviewState, Option<review_progress::SkipReason>) {
+    /// `dist/app.js`'s state in `progress`, and whether it is generated.
+    fn dist(progress: &ReviewProgress) -> (FileReviewState, bool) {
         let file = progress
             .files
             .iter()
             .find(|file| file.path == "dist/app.js")
             .expect("dist/app.js is a file of the detail");
-        (file.state, file.reason)
+        (file.state, file.generated)
     }
 
     /// `pull-request-viewer`: *A generated file is skipped* and *The
     /// attributes are read once*; `github-pull-requests` and
     /// `bitbucket-pull-requests`, for an attributes read: the first progress
-    /// ask sends one GET of the root `.gitattributes` at the head, answers
+    /// ask sends one GET of the root `.gitattributes` at the base, answers
     /// before it lands, and once it lands `review-progress-changed` is raised
-    /// and `dist/app.js` is skipped as generated. Later asks send nothing.
+    /// and `dist/app.js` is flagged generated, still unviewed and counted,
+    /// never skipped. Later asks send nothing.
     #[tokio::test]
-    async fn the_first_progress_ask_reads_the_attributes_once_and_skips_generated_files() {
+    async fn the_first_progress_ask_reads_the_attributes_once_and_flags_generated_files() {
         for (provider, request) in [
             (
                 Github,
                 format!(
                     "GET https://api.github.com/repos/acme/api/contents/.gitattributes?ref={}",
-                    fake::HEAD
+                    fake::BASE
                 ),
             ),
             (
                 Bitbucket,
                 format!(
                     "GET https://api.bitbucket.org/2.0/repositories/acme/api/src/{}/.gitattributes",
-                    fake::HEAD
+                    fake::BASE
                 ),
             ),
         ] {
@@ -14260,7 +14280,7 @@ mod tests {
             let (before, learnt) = learn(&svc, &acme, &io).await;
             assert_eq!(
                 dist(&before),
-                (FileReviewState::Unviewed, None),
+                (FileReviewState::Unviewed, false),
                 "{provider:?}"
             );
             assert_eq!(learnt, Some(true), "{provider:?}");
@@ -14274,21 +14294,19 @@ mod tests {
                 let (after, learnt) = learn(&svc, &acme, &io).await;
                 assert_eq!(
                     dist(&after),
-                    (
-                        FileReviewState::Skipped,
-                        Some(review_progress::SkipReason::Generated)
-                    ),
+                    (FileReviewState::Unviewed, true),
                     "{provider:?}"
                 );
-                assert_eq!(after.skipped, 1);
+                assert_eq!(
+                    (after.skipped, after.total),
+                    (before.skipped, before.total),
+                    "{provider:?}: counted as before"
+                );
                 assert_eq!(learnt, None, "{provider:?}");
             }
             assert_eq!(io.requests().len(), sent + 1, "{provider:?}");
             // The public read answers from the cache, and so sends nothing.
-            assert_eq!(
-                dist(&svc.review_progress(&acme).unwrap()).0,
-                FileReviewState::Skipped
-            );
+            assert!(dist(&svc.review_progress(&acme).unwrap()).1);
             assert_eq!(io.requests().len(), sent + 1, "{provider:?}");
         }
     }
@@ -14308,7 +14326,7 @@ mod tests {
                 let (after, learnt) = learn(&svc, &acme, &io).await;
                 assert_eq!(learnt, None, "{provider:?}");
                 assert_eq!(after, before, "{provider:?}");
-                assert_eq!(dist(&after), (FileReviewState::Unviewed, None));
+                assert_eq!(dist(&after), (FileReviewState::Unviewed, false));
                 assert_eq!(io.requests().len(), sent + 1, "{provider:?}");
                 assert!(heard(&mut notices).is_empty(), "{provider:?}");
             }
@@ -14343,7 +14361,7 @@ mod tests {
             assert_eq!(learn(&svc, &acme, &io).await.1, Some(false), "{provider:?}");
             let (progress, learnt) = learn(&svc, &acme, &io).await;
             assert_eq!(learnt, None, "{provider:?}");
-            assert_eq!(dist(&progress), (FileReviewState::Unviewed, None));
+            assert_eq!(dist(&progress), (FileReviewState::Unviewed, false));
             assert_eq!(io.requests().len(), sent + 1, "{provider:?}");
             assert!(heard(&mut notices).is_empty(), "{provider:?}");
 
@@ -14358,10 +14376,10 @@ mod tests {
             // The next one's retry succeeds.
             io.push(|pushed| {
                 pushed.contents_status = 200;
-                let head = pushed.head.clone();
+                let base = pushed.base.clone();
                 pushed.versions = vec![(
                     ".gitattributes".to_string(),
-                    head,
+                    base,
                     b"dist/** linguist-generated\n".to_vec(),
                 )];
             });
@@ -14372,91 +14390,162 @@ mod tests {
             assert_eq!(io.requests().len(), sent + 1, "{provider:?}");
             assert_eq!(
                 dist(&learn(&svc, &acme, &io).await.0),
-                (
-                    FileReviewState::Skipped,
-                    Some(review_progress::SkipReason::Generated)
-                ),
+                (FileReviewState::Unviewed, true),
                 "{provider:?}"
             );
             assert_eq!(io.requests().len(), sent + 1, "{provider:?}");
         }
     }
 
-    /// `pull-request-viewer`: *Generated Files Are Skipped*: a pull request
-    /// that deletes `.gitattributes` reads it at the head, where it is gone:
-    /// the 404 leaves nothing generated.
+    /// `pull-request-viewer`: *A pull request cannot skip its own files*,
+    /// on both providers: the base has no `.gitattributes` and the pull
+    /// request adds one marking `src/**` generated. The one attributes read
+    /// names the base, answers 404, and nothing is generated: every changed
+    /// file under `src/` stays to be viewed.
     #[tokio::test]
-    async fn a_deleted_gitattributes_marks_nothing_generated() {
+    async fn a_pull_request_adding_gitattributes_skips_nothing() {
+        for provider in [Github, Bitbucket] {
+            let (_cfg, svc, io) = serving(
+                provider,
+                vec![listed_pull_request(provider, "acme/api", 42)],
+            );
+            io.push(|pushed| {
+                fake::image(pushed, "src/app.rs", "added", None, Some(b"x"));
+                fake::image(pushed, "src/lib/mod.rs", "modified", Some(b"x"), Some(b"y"));
+                change_gitattributes(pushed, "added", "src/** linguist-generated");
+                // The head holds the pull request's file; only the base is
+                // ever read.
+                let head = pushed.head.clone();
+                pushed.versions.push((
+                    ".gitattributes".to_string(),
+                    head,
+                    b"src/** linguist-generated\n".to_vec(),
+                ));
+            });
+            let acme = pull_request(provider, "acme", "api", 42);
+            detail(ask(&svc, &acme, false, false, &io).await);
+            let sent = io.requests().len();
+            let mut notices = svc.subscribe_notices();
+            assert_eq!(learn(&svc, &acme, &io).await.1, Some(false), "{provider:?}");
+            let request = match provider {
+                Github => format!(
+                    "GET https://api.github.com/repos/acme/api/contents/.gitattributes?ref={}",
+                    fake::BASE
+                ),
+                Bitbucket => format!(
+                    "GET https://api.bitbucket.org/2.0/repositories/acme/api/src/{}/.gitattributes",
+                    fake::BASE
+                ),
+            };
+            assert_eq!(io.requests()[sent..], [request], "{provider:?}");
+            assert!(heard(&mut notices).is_empty(), "{provider:?}");
+            let (progress, _) = learn(&svc, &acme, &io).await;
+            let states = states(&progress);
+            for path in ["src/app.rs", "src/lib/mod.rs", ".gitattributes"] {
+                assert_eq!(
+                    states.get(path),
+                    Some(&(FileReviewState::Unviewed, false)),
+                    "{provider:?} {path}"
+                );
+            }
+            assert_eq!(progress.skipped, 0, "{provider:?}");
+        }
+    }
+
+    /// `pull-request-viewer`: *Generated Files Are Skipped*, on both
+    /// providers: a pull request that modifies or deletes `.gitattributes`
+    /// still follows the base's, whatever its own version says.
+    #[tokio::test]
+    async fn a_pull_request_changing_gitattributes_follows_the_bases() {
+        for provider in [Github, Bitbucket] {
+            for status in ["modified", "removed"] {
+                let (_cfg, svc, io) = serving(
+                    provider,
+                    vec![listed_pull_request(provider, "acme/api", 42)],
+                );
+                io.push(|pushed| {
+                    fake::image(pushed, "dist/app.js", "added", None, Some(b"x"));
+                    fake::image(pushed, "src/app.rs", "added", None, Some(b"x"));
+                    change_gitattributes(pushed, status, "src/** linguist-generated");
+                    let base = pushed.base.clone();
+                    pushed.versions.push((
+                        ".gitattributes".to_string(),
+                        base,
+                        b"dist/** linguist-generated\n".to_vec(),
+                    ));
+                });
+                let acme = pull_request(provider, "acme", "api", 42);
+                detail(ask(&svc, &acme, false, false, &io).await);
+                assert_eq!(learn(&svc, &acme, &io).await.1, Some(true), "{provider:?}");
+                let states = states(&learn(&svc, &acme, &io).await.0);
+                assert_eq!(
+                    states.get("dist/app.js"),
+                    Some(&(FileReviewState::Unviewed, true)),
+                    "{provider:?} {status}"
+                );
+                assert_eq!(
+                    states.get("src/app.rs"),
+                    Some(&(FileReviewState::Unviewed, false)),
+                    "{provider:?} {status}"
+                );
+            }
+        }
+    }
+
+    /// `pull-request-viewer`: *.gitattributes is never generated*: with the
+    /// base's `* linguist-generated`, every changed file but `.gitattributes`
+    /// is flagged generated.
+    #[tokio::test]
+    async fn gitattributes_itself_is_never_generated() {
         let (_cfg, svc, io) = serving(Github, vec![listed_pull_request(Github, "acme/api", 42)]);
         io.push(|pushed| {
             fake::image(pushed, "dist/app.js", "added", None, Some(b"x"));
-            if let Some(files) = pushed.github_files.as_array_mut() {
-                files.push(serde_json::json!({
-                    "filename": ".gitattributes", "status": "removed", "additions": 0,
-                    "deletions": 1, "sha": "sha-attributes",
-                    "patch": "@@ -1 +0,0 @@\n-dist/** linguist-generated",
-                }));
-            }
+            change_gitattributes(pushed, "modified", "*.png binary");
+            let base = pushed.base.clone();
+            pushed.versions.push((
+                ".gitattributes".to_string(),
+                base,
+                b"* linguist-generated\n".to_vec(),
+            ));
         });
         let acme = pull_request(Github, "acme", "api", 42);
         detail(ask(&svc, &acme, false, false, &io).await);
-        let sent = io.requests().len();
-        let (_, learnt) = learn(&svc, &acme, &io).await;
-        assert_eq!(learnt, Some(false));
+        assert_eq!(learn(&svc, &acme, &io).await.1, Some(true));
+        let states = states(&learn(&svc, &acme, &io).await.0);
         assert_eq!(
-            io.requests()[sent..],
-            [format!(
-                "GET https://api.github.com/repos/acme/api/contents/.gitattributes?ref={}",
-                fake::HEAD
-            )]
+            states.get(".gitattributes"),
+            Some(&(FileReviewState::Unviewed, false))
         );
         assert_eq!(
-            dist(&learn(&svc, &acme, &io).await.0),
-            (FileReviewState::Unviewed, None)
+            states.get("dist/app.js"),
+            Some(&(FileReviewState::Unviewed, true))
         );
     }
 
-    /// A mark of a generated file includes it whether or not its paths have
-    /// been matched yet: with the attributes learnt but nothing matched, and
-    /// with the file only in the diff; and a mark of a file the attributes
-    /// do not mark includes nothing.
+    /// `pull-request-viewer`: *A generated file is skipped*: a generated
+    /// file is marked as any file is, counts among the files viewed, and a
+    /// mark or an unmark includes nothing, since nothing skips it.
     #[tokio::test]
-    async fn a_mark_before_any_match_still_includes_a_generated_file() {
-        let included = |svc: &AppService, acme: &PullRequestReference, path: &str| {
-            svc.set_file_viewed(acme, path, true, fake::HEAD, fake::BASE)
-                .unwrap();
-            svc.set_file_viewed(acme, path, false, fake::HEAD, fake::BASE)
-                .unwrap();
-            progress_of(svc, acme, path).included
-        };
+    async fn a_generated_file_is_marked_and_counted_as_any_file() {
         let (_cfg, svc, io, acme) =
             serving_attributes(Github, Some(b"dist/** linguist-generated\n")).await;
         assert_eq!(learn(&svc, &acme, &io).await.1, Some(true));
-        assert!(matches!(
-            svc.pull_request_details.generated_step(&acme.key()),
-            Some((GeneratedStep::Match { .. }, _))
-        ));
-        assert!(included(&svc, &acme, "dist/app.js"));
-        assert!(!included(&svc, &acme, "src/lib.rs"));
-
-        let (_cfg, svc, io) = serving(Github, vec![listed_pull_request(Github, "acme/api", 42)]);
-        io.push(|pushed| {
-            fake::image(pushed, "dist/app.js", "added", None, Some(b"x"));
-            if let Some(files) = pushed.github_files.as_array_mut() {
-                files.push(serde_json::json!({
-                    "filename": ".gitattributes", "status": "added", "additions": 1,
-                    "deletions": 0, "sha": "sha-attributes",
-                    "patch": "@@ -0,0 +1 @@\n+dist/** linguist-generated",
-                }));
-            }
-        });
-        let acme = pull_request(Github, "acme", "api", 42);
-        detail(ask(&svc, &acme, false, false, &io).await);
-        assert!(matches!(
-            svc.pull_request_details.generated_step(&acme.key()),
-            Some((GeneratedStep::Parse { .. }, _))
-        ));
-        assert!(included(&svc, &acme, "dist/app.js"));
+        let before = learn(&svc, &acme, &io).await.0;
+        svc.set_file_viewed(&acme, "dist/app.js", true, fake::HEAD, fake::BASE)
+            .unwrap();
+        let viewed = learn(&svc, &acme, &io).await.0;
+        assert_eq!(dist(&viewed), (FileReviewState::Viewed, true));
+        assert_eq!(
+            (viewed.viewed, viewed.skipped, viewed.total),
+            (before.viewed + 1, 0, before.total)
+        );
+        svc.set_file_viewed(&acme, "dist/app.js", false, fake::HEAD, fake::BASE)
+            .unwrap();
+        let file = progress_of(&svc, &acme, "dist/app.js");
+        assert_eq!(
+            (file.state, file.included, file.generated),
+            (FileReviewState::Unviewed, false, true)
+        );
     }
 
     /// The generated paths are matched once per detail: a later progress
@@ -14479,67 +14568,46 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &kept(&svc)));
     }
 
-    /// A push reads the new head's attributes; a re-read of the same head
-    /// does not.
+    /// The attributes are kept per base commit: a push keeps them and sends
+    /// nothing, and a retarget reads the new base's, on both providers.
     #[tokio::test]
-    async fn the_attributes_are_kept_per_head_commit() {
-        let (_cfg, svc, io, acme) =
-            serving_attributes(Github, Some(b"dist/** linguist-generated\n")).await;
-        assert_eq!(learn(&svc, &acme, &io).await.1, Some(true));
-        read_after_push(&svc, &acme, &io, READ_AT + 60).await;
-        let sent = io.requests().len();
-        assert_eq!(learn(&svc, &acme, &io).await.1, None, "same head");
-        assert_eq!(io.requests().len(), sent);
+    async fn the_attributes_are_kept_per_base_commit() {
+        for provider in [Github, Bitbucket] {
+            let (_cfg, svc, io, acme) =
+                serving_attributes(provider, Some(b"dist/** linguist-generated\n")).await;
+            assert_eq!(learn(&svc, &acme, &io).await.1, Some(true), "{provider:?}");
+            io.push(|pushed| pushed.head = ATTRIBUTES_PUSHED.to_string());
+            read_after_push(&svc, &acme, &io, READ_AT + 60).await;
+            let sent = io.requests().len();
+            let (progress, learnt) = learn(&svc, &acme, &io).await;
+            assert_eq!(learnt, None, "{provider:?}: a push keeps the base's");
+            assert_eq!(io.requests().len(), sent, "{provider:?}");
+            assert_eq!(
+                dist(&progress),
+                (FileReviewState::Unviewed, true),
+                "{provider:?}"
+            );
 
-        io.push(|pushed| {
-            pushed.head = ATTRIBUTES_PUSHED.to_string();
-            pushed.versions.clear();
-        });
-        read_after_push(&svc, &acme, &io, READ_AT + 120).await;
-        let sent = io.requests().len();
-        let (_, learnt) = learn(&svc, &acme, &io).await;
-        assert_eq!(learnt, Some(false), "no file at the new head");
-        assert_eq!(
-            io.requests()[sent..],
-            [format!(
-                "GET https://api.github.com/repos/acme/api/contents/.gitattributes?ref={ATTRIBUTES_PUSHED}"
-            )]
-        );
-        assert_eq!(
-            dist(&learn(&svc, &acme, &io).await.0),
-            (FileReviewState::Unviewed, None)
-        );
-    }
-
-    /// `pull-request-viewer`: *Generated Files Are Skipped*: a pull request
-    /// that adds `.gitattributes` whole is read from its diff, with no
-    /// attributes read and no notice.
-    #[tokio::test]
-    async fn an_added_gitattributes_is_read_from_the_diff() {
-        let (_cfg, svc, io) = serving(Github, vec![listed_pull_request(Github, "acme/api", 42)]);
-        io.push(|pushed| {
-            fake::image(pushed, "dist/app.js", "added", None, Some(b"x"));
-            if let Some(files) = pushed.github_files.as_array_mut() {
-                files.push(serde_json::json!({
-                    "filename": ".gitattributes", "status": "added", "additions": 1,
-                    "deletions": 0, "sha": "sha-attributes",
-                    "patch": "@@ -0,0 +1 @@\n+dist/** linguist-generated",
-                }));
-            }
-        });
-        let acme = pull_request(Github, "acme", "api", 42);
-        detail(ask(&svc, &acme, false, false, &io).await);
-        let sent = io.requests().len();
-        let (progress, learnt) = learn(&svc, &acme, &io).await;
-        assert_eq!(learnt, None);
-        assert_eq!(
-            dist(&progress),
-            (
-                FileReviewState::Skipped,
-                Some(review_progress::SkipReason::Generated)
-            )
-        );
-        assert_eq!(io.requests().len(), sent);
+            io.push(|pushed| pushed.base = ATTRIBUTES_RETARGETED.to_string());
+            read_after_push(&svc, &acme, &io, READ_AT + 120).await;
+            let sent = io.requests().len();
+            let (_, learnt) = learn(&svc, &acme, &io).await;
+            assert_eq!(learnt, Some(false), "{provider:?}: no file at the new base");
+            let request = match provider {
+                Github => format!(
+                    "GET https://api.github.com/repos/acme/api/contents/.gitattributes?ref={ATTRIBUTES_RETARGETED}"
+                ),
+                Bitbucket => format!(
+                    "GET https://api.bitbucket.org/2.0/repositories/acme/api/src/{ATTRIBUTES_RETARGETED}/.gitattributes"
+                ),
+            };
+            assert_eq!(io.requests()[sent..], [request], "{provider:?}");
+            assert_eq!(
+                dist(&learn(&svc, &acme, &io).await.0),
+                (FileReviewState::Unviewed, false),
+                "{provider:?}"
+            );
+        }
     }
 
     /// `github-pull-requests` and `bitbucket-pull-requests`: *No request
@@ -14629,42 +14697,6 @@ mod tests {
             .unwrap();
         assert!(learning.is_none());
         assert_eq!(io.requests().len(), sent);
-    }
-
-    /// `pull-request-viewer`: *A generated file is skipped*: including it
-    /// makes it unviewed, and marking then unmarking it leaves it included
-    /// rather than skipped again, as a pattern's file is.
-    #[tokio::test]
-    async fn a_generated_file_can_be_included_and_a_mark_includes_it() {
-        let (_cfg, svc, io, acme) =
-            serving_attributes(Github, Some(b"dist/** linguist-generated\n")).await;
-        assert_eq!(learn(&svc, &acme, &io).await.1, Some(true));
-        let file = |svc: &AppService| progress_of(svc, &acme, "dist/app.js");
-        assert_eq!(file(&svc).state, FileReviewState::Skipped);
-
-        svc.set_file_included(&acme, "dist/app.js", true, fake::HEAD, fake::BASE)
-            .unwrap();
-        assert_eq!(
-            (file(&svc).state, file(&svc).included),
-            (FileReviewState::Unviewed, true)
-        );
-        svc.set_file_included(&acme, "dist/app.js", false, fake::HEAD, fake::BASE)
-            .unwrap();
-        assert_eq!(file(&svc).state, FileReviewState::Skipped);
-
-        svc.set_file_viewed(&acme, "dist/app.js", true, fake::HEAD, fake::BASE)
-            .unwrap();
-        assert_eq!(file(&svc).state, FileReviewState::Viewed);
-        svc.set_file_viewed(&acme, "dist/app.js", false, fake::HEAD, fake::BASE)
-            .unwrap();
-        assert_eq!(
-            (file(&svc).state, file(&svc).included, file(&svc).reason),
-            (
-                FileReviewState::Unviewed,
-                true,
-                Some(review_progress::SkipReason::Generated)
-            )
-        );
     }
 
     // ------------------------------------------------------- commits reads

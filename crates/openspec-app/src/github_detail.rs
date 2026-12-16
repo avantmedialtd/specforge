@@ -515,9 +515,11 @@ fn listed_commit(commit: &Value) -> Option<PullRequestCommit> {
 /// Files Are Skipped*; `github-pull-requests`: *GitHub Privacy and Safety*),
 /// spelt as its matched row spells it, over an injected transport: exactly
 /// one contents GET of the fixed root path `.gitattributes` at the cached
-/// head commit through `get_raw`, as raw bytes, sent and classified as a
-/// file text read's is, save that a 404 is the answer that the head has no
-/// such file: `Ok(None)`. `clear` is asked before the request and ends the
+/// base commit, never the head the author controls, through `get_raw`, as
+/// raw bytes, sent and classified as a file text read's is, save that a 404
+/// is the answer that the base has no such file: `Ok(None)`. A base that is
+/// not [`is_commit`], 40 hexadecimal digits, is unavailable before anything
+/// is sent. `clear` is asked before the request and ends the
 /// read when it may not be sent. Returns the file's bytes, up to one past
 /// the per-file ceiling.
 pub(crate) fn read_attributes_with(
@@ -528,11 +530,14 @@ pub(crate) fn read_attributes_with(
     limits: &GithubLimits,
     now: impl Fn() -> u64,
 ) -> Result<Option<Vec<u8>>, ReadEnd> {
+    if !is_commit(&fetch.base) {
+        return Err(ReadEnd::Unavailable);
+    }
     clear()?;
     let PullRequestReference {
         owner, repo: name, ..
     } = pull_request;
-    let reply = get_raw(&contents_url(owner, name, ATTRIBUTES_PATH, &fetch.head));
+    let reply = get_raw(&contents_url(owner, name, ATTRIBUTES_PATH, &fetch.base));
     if reply.as_ref().is_some_and(|reply| reply.status == 404) {
         return Ok(None);
     }
@@ -1992,19 +1997,22 @@ mod tests {
         assert_eq!(sent.take(), 0);
     }
 
+    /// The cached base commit every attributes read test names.
+    const ATTRIBUTES_BASE: &str = "0123456789abcdef0123456789abcdef01234567";
+
     fn attributes_fetch() -> AttributesFetch {
         AttributesFetch {
             head: "head2".to_string(),
-            base: "base1".to_string(),
+            base: ATTRIBUTES_BASE.to_string(),
             credential_fingerprint: crate::credential_store::test_fingerprint("fixture"),
         }
     }
 
     /// `github-pull-requests`: *GitHub Privacy and Safety*, for an
     /// attributes read: one contents GET of the fixed root `.gitattributes`
-    /// at the cached head commit, cleared first.
+    /// at the cached base commit, never the head, cleared first.
     #[test]
-    fn an_attributes_read_sends_one_contents_get_of_the_root_file_at_the_head() {
+    fn an_attributes_read_sends_one_contents_get_of_the_root_file_at_the_base() {
         let limits = GithubLimits::new();
         let sent = RefCell::new(Vec::new());
         let cleared = RefCell::new(0);
@@ -2025,14 +2033,15 @@ mod tests {
         assert_eq!(read, Ok(Some(b"dist/** linguist-generated\n".to_vec())));
         assert_eq!(
             sent.take(),
-            ["https://api.github.com/repos/acme/api/contents/.gitattributes?ref=head2"]
+            [format!("https://api.github.com/repos/acme/api/contents/.gitattributes?ref={ATTRIBUTES_BASE}")]
         );
         assert_eq!(cleared.take(), 1);
     }
 
     /// `pull-request-viewer`: *No .gitattributes*: a 404 is no file, never a
     /// failure; every other reply is classified as a text read's, a redirect
-    /// never followed, and a read that may not send sends nothing.
+    /// never followed, and a read that may not send, or whose base is not a
+    /// whole commit id, sends nothing.
     #[test]
     fn an_attributes_read_answers_none_on_a_404_and_classifies_the_rest() {
         let limits = GithubLimits::new();
@@ -2066,6 +2075,24 @@ mod tests {
             || NOW,
         );
         assert_eq!(held, Err(ReadEnd::Abandoned));
+        let long = format!("{ATTRIBUTES_BASE}0");
+        for base in ["", "main", &ATTRIBUTES_BASE[..39], &long, "../../x"] {
+            let held = read_attributes_with(
+                &pr("acme", "api", 42),
+                &AttributesFetch {
+                    base: base.to_string(),
+                    ..attributes_fetch()
+                },
+                |_| {
+                    *sent.borrow_mut() += 1;
+                    raw(200, b"")
+                },
+                || Ok(()),
+                &limits,
+                || NOW,
+            );
+            assert_eq!(held, Err(ReadEnd::Unavailable), "{base}");
+        }
         assert_eq!(sent.take(), 0);
     }
 
