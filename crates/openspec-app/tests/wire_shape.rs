@@ -1033,6 +1033,9 @@ fn pull_request_row(id: u64, url: &str) -> PullRequestSummary {
         conflicting: true,
         unresolved_threads: 2,
         source_repo_full_name: "ada/specforge".to_string(),
+        head_commit: Some("0123456789abcdef0123456789abcdef01234567".to_string()),
+        commits: Some(4),
+        comments: Some(9),
     }
 }
 
@@ -2595,9 +2598,20 @@ fn github_row_and_snapshot_keys_match_the_declared_mirror() {
         "unresolvedThreads",
         "openTasks",
         "sourceRepoFullName",
+        "headCommit",
+        "commits",
+        "comments",
     ] {
         assert!(row.get(key).is_some(), "row key {key}");
     }
+    // The update signals, by value as well as by name (`spec-browser`:
+    // *Pull-Request Update Badges*).
+    assert_eq!(
+        row["headCommit"],
+        "0123456789abcdef0123456789abcdef01234567"
+    );
+    assert_eq!(row["commits"], 4);
+    assert_eq!(row["comments"], 9);
     let snapshot = serde_json::to_value(GithubPullRequestsState {
         status: PullRequestsStatus::Ok,
         stale: false,

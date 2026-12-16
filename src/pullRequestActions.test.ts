@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+    actionChangesFeedback,
     actionFailureText,
     actionRefusal,
     actionRefusalText,
@@ -154,4 +155,22 @@ test("a quote joins what the reader has written as a paragraph of its own", () =
 test("only BitBucket threads a conversation reply", () => {
     expect(repliesThread("bitbucket")).toBe(true)
     expect(repliesThread("github")).toBe(false)
+})
+
+test("comments and resolutions change a row's feedback; state changes do not", () => {
+    for (const action of [
+        { kind: "addComment", body: "Yes" },
+        { kind: "addComment", body: "Yes", replyTo: "c1" },
+        { kind: "editComment", commentId: "c1", body: "Yes" },
+        { kind: "deleteComment", commentId: "c1" },
+        { kind: "resolveThread", threadId: "t1" },
+        { kind: "unresolveThread", threadId: "t1" },
+    ] as const) {
+        expect(actionChangesFeedback(action)).toBe(true)
+    }
+    for (const action of [
+        { kind: "merge", method: "squash" }, { kind: "close" }, { kind: "reopen" },
+    ] as const) {
+        expect(actionChangesFeedback(action)).toBe(false)
+    }
 })

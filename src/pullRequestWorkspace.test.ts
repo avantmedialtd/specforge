@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
     reviewShortcut, REVIEW_KEYS, focusFollowsSelection, checkSummary, groupedChecks, nextCandidate, openingFile, orderedReviewThreads, progressFilter,
     fileTabStatus, readWorkspace, restoredOffset, reviewFileList, workspaceKey, workspaceScrollPort, writeWorkspace, WORKSPACE_TABS,
-    FILE_FILTERS, normalizeFileFilter,
+    FILE_FILTERS, normalizeFileFilter, firstChangedSinceViewed,
 } from "./pullRequestWorkspace"
 
 test("a filter read off the wire is one this build offers, else All", () => {
@@ -14,7 +14,7 @@ test("a filter read off the wire is one this build offers, else All", () => {
         .toEqual(["all", "unreviewed", "changed", "discussion", "skipped"])
 })
 import type {
-    DiffFile, PullRequestCheck, PullRequestReference, ReviewProgress, ReviewThread,
+    DiffFile, FileReviewState, PullRequestCheck, PullRequestReference, ReviewProgress, ReviewThread,
 } from "./types"
 
 const reference: PullRequestReference = { provider: "github", owner: "ACME", repo: "App", number: 7 }
@@ -271,6 +271,16 @@ describe("review-aware file candidates", () => {
         expect(nextCandidate(order, candidates, "removed", -1)).toBe("d")
         expect(nextCandidate(order, new Set(["c"]), "c", -1)).toBeNull()
         expect(nextCandidate([], new Set(), null, -1)).toBeNull()
+    })
+    test("Show them selects the first file in the order that changed since viewed", () => {
+        const states: Record<string, FileReviewState> = {
+            "a.ts": "viewed", "b.ts": "partlyViewed", "c.ts": "changedSinceViewed", "d.ts": "changedSinceViewed",
+        }
+        const state = (key: string) => states[key]
+        expect(firstChangedSinceViewed(["a.ts", "b.ts", "c.ts", "d.ts"], state)).toBe("c.ts")
+        expect(firstChangedSinceViewed(["d.ts", "c.ts"], state)).toBe("d.ts")
+        expect(firstChangedSinceViewed(["a.ts", "b.ts", "gone.ts"], state)).toBeNull()
+        expect(firstChangedSinceViewed([], state)).toBeNull()
     })
     test("a view opens on the first file that is not skipped", () => {
         const skipped = (key: string) => key.endsWith(".lock")

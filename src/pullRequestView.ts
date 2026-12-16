@@ -713,6 +713,18 @@ export function progressWords(counts: FileCounts | null): ProgressWords | null {
     }
 }
 
+/// The notice Files shows while files changed since the reader viewed them:
+/// `3 files changed since you viewed them`, and its control's name, `Show
+/// them`. `null` while progress is unknown or no file changed
+/// (`pr-review-workspace`: *Files Offers What Changed Since Viewed*).
+export function changedSinceViewedWords(counts: FileCounts | null): { text: string; show: string } | null {
+    const changed = counts?.review?.changedSinceViewed ?? 0
+    if (changed <= 0) { return null }
+    return changed === 1
+        ? { text: "1 file changed since you viewed it", show: "Show it" }
+        : { text: `${changed} files changed since you viewed them`, show: "Show them" }
+}
+
 /// The Files toolbar's count of files left to view: `4 left`, or `All
 /// viewed` once none is, with the name assistive technology reads; while
 /// some changed files are not listed it stays `0 left`, read as every

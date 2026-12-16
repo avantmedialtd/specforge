@@ -96,6 +96,9 @@ function row(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
         checks: null,
         conflicting: false,
         unresolvedThreads: 0,
+        headCommit: null,
+        commits: null,
+        comments: null,
         ...overrides,
     }
 }

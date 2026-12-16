@@ -4,6 +4,7 @@ import {
     ATLAS_SYNC as ATLAS_SYNC_WORKTREE,
     emptyDashboard,
     githubPullRequests,
+    seenBeforeAPush,
     worldCommands,
 } from "../.storybook/world/world"
 import { shortHash } from "./routing/slug"
@@ -133,6 +134,19 @@ export const ProvidersUnreachable: Story = {
                 reason: { kind: "certificateUntrusted" },
             }),
         }),
+    },
+}
+
+/// Pull requests with news since the reader last saw them: #212 under atlas
+/// reads Updated, "2 new commits · 3 new comments" on hover and to assistive
+/// technology, and BitBucket's #41 "New commits", its listing carrying no
+/// commit count (`spec-browser`: *Pull-Request Update Badges*).
+export const PullRequestsUpdated: Story = {
+    args: { at: { kind: "home" } },
+    beforeEach: () => {
+        const [key, value] = seenBeforeAPush
+        localStorage.setItem(key, value)
+        return () => localStorage.removeItem(key)
     },
 }
 

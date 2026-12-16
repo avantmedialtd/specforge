@@ -227,6 +227,32 @@ export function openingFile(order: readonly string[], skipped: (key: string) => 
     return order.find((key) => !skipped(key)) ?? order[0] ?? ""
 }
 
+/// The changed-since-viewed notices the reader dismissed in this window's
+/// session, by pull request and commits: reopening the same pull request at
+/// the same commits keeps it away, and a push brings it back. Never stored.
+const dismissedNotices = new Set<string>()
+
+export function changedNoticeKey(reference: PullRequestReference, head: string, base: string): string {
+    return `${referenceKey(reference)}@${head}..${base}`
+}
+
+export function changedNoticeDismissed(key: string): boolean {
+    return dismissedNotices.has(key)
+}
+
+export function dismissChangedNotice(key: string): void {
+    dismissedNotices.add(key)
+}
+
+/// The file Show them selects: the first in `order`, the navigator's, that
+/// changed since it was viewed; `null` when none did.
+export function firstChangedSinceViewed(
+    order: readonly string[],
+    state: (key: string) => FileReviewState | null | undefined,
+): string | null {
+    return order.find((key) => state(key) === "changedSinceViewed") ?? null
+}
+
 export function nextCandidate(
     order: readonly string[],
     candidates: ReadonlySet<string>,

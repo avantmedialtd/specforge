@@ -7,6 +7,7 @@ import {
     bareApprovalDetail,
     BITBUCKET_PULL_REQUEST,
     bitbucketDetail,
+    changedSincePush,
     closedDetail,
     commentingDetail,
     DECISION_UNAVAILABLE,
@@ -100,6 +101,29 @@ export const ReadFourMinutesAgo: Story = {
 export const ReviewProgress: Story = {
     ...FILES,
     parameters: inState({ detail: awkwardDetail, ...mixedProgress }),
+}
+
+/// Back after a push: three viewed files changed since, and Files says so
+/// above the diff, with Show them and Dismiss; the filter and the file stay
+/// where they were (`pr-review-workspace`: *Files Offers What Changed Since
+/// Viewed*).
+export const ChangedSinceViewed: Story = {
+    ...FILES,
+    parameters: inState(changedSincePush),
+}
+
+/// Show them taken: the Changed since review filter, and the first of those
+/// files in the navigator's order selected, its heading focused. A dismissal
+/// lasts the session for the pull request at its commits, so this story's
+/// pull request sits at a head of its own, leaving the notice in
+/// `ChangedSinceViewed` until a dismissal there (a reload brings it back).
+export const ChangedSinceViewedShown: Story = {
+    parameters: inState({ ...changedSincePush, detail: { ...pullRequestDetail, headCommit: "5a1e5a1e".padEnd(40, "c") } }),
+    play: async (context) => {
+        await FILES.play!(context)
+        const { canvas, userEvent } = context
+        await userEvent.click(await canvas.findByRole("button", { name: "Show them" }))
+    },
 }
 
 /// Seven files listed, two skipped, one viewed, 37 not listed: the Files

@@ -3104,6 +3104,9 @@ mod tests {
                         conflicting: false,
                         unresolved_threads: 0,
                         source_repo_full_name: String::new(),
+                        head_commit: None,
+                        commits: None,
+                        comments: None,
                     };
                     let detail = crate::pull_request_detail::assemble(
                         pr("acme", "api", 42),

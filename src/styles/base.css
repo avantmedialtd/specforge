@@ -8647,6 +8647,52 @@ body[data-surface="image"] #root {
     vertical-align: super;
 }
 
+/* Files changed since the reader viewed them, above the diff, with the
+   offer to show them and the way to set the notice aside: in-text controls
+   drawn as the tree's notice controls are (`.tree-notice-action`). */
+.pr-notice-action {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.pr-notice-action + .pr-notice-action {
+    margin-left: var(--space-2);
+}
+
+.pr-notice-action:hover {
+    color: var(--accent-hover);
+}
+
+.pr-notice-action:focus-visible {
+    outline: none;
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-focus);
+}
+
+/* Under a finger each control's target grows, not its paint, and the two
+   stand far enough apart that their targets do not meet. */
+@media (pointer: coarse) {
+    .pr-notice-action {
+        position: relative;
+    }
+
+    .pr-notice-action + .pr-notice-action {
+        margin-left: var(--space-4);
+    }
+
+    .pr-notice-action::after {
+        content: "";
+        position: absolute;
+        inset: -12px -8px;
+    }
+}
+
 /* A minimised comment, collapsed behind its stated reason until opened. */
 .pull-request-view-minimised > summary {
     font-size: var(--text-sm);

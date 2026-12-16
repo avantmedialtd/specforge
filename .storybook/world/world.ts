@@ -65,6 +65,7 @@ import type {
     WorkspaceGarden,
     WorkspaceView,
 } from "../../src/types"
+import { updateKey, updateSignals } from "../../src/pullRequestUpdates"
 import { syncFiles, versionText } from "./diff"
 import * as documents from "./documents"
 
@@ -534,6 +535,9 @@ export const emptyDashboard: DashboardData = {
 
 // ------------------------------------------------------ pull requests ----
 
+export const HEAD = "4f1d2c3b".padEnd(40, "a")
+export const BASE = "9e8d7c6b".padEnd(40, "b")
+
 export const PULL_REQUEST: PullRequestReference = {
     provider: "github",
     owner: "northwind",
@@ -565,6 +569,9 @@ export function summary(
         checks: "passing",
         conflicting: false,
         unresolvedThreads: 0,
+        headCommit: null,
+        commits: null,
+        comments: null,
         ...more,
     }
 }
@@ -573,6 +580,9 @@ export const offlineSyncRow = summary(212, "Queue mutations made offline", "nort
     review: { approvals: 1, changesRequested: 0, pending: 1 },
     unresolvedThreads: 1,
     updatedAtUnix: NOW - 50 * 60,
+    headCommit: HEAD,
+    commits: 5,
+    comments: 9,
 })
 
 export const githubPullRequests: GithubPullRequestsState = {
@@ -605,18 +615,39 @@ export const githubPullRequests: GithubPullRequestsState = {
     withheld: 0,
 }
 
+const onboardingRow = summary(41, "Rewrite the onboarding week", "northwind/handbook", "onboarding-week", {
+    url: "https://bitbucket.org/northwind/handbook/pull-requests/41",
+    author: "Priya Raman",
+    openTasks: 2,
+    checks: null,
+    updatedAtUnix: NOW - 8 * HOUR,
+    headCommit: "c0ffee0b1e55",
+    comments: 4,
+})
+
+/// The tree's update baselines (`specforge.prSeen.v1`, kept by
+/// `usePullRequestUpdates`) as the reader last saw two pull requests: #212
+/// two commits and three comments ago, and BitBucket's #41 before a push,
+/// which its listing cannot count. Their rows read Updated, named "2 new
+/// commits · 3 new comments" and "New commits" (`spec-browser`:
+/// *Pull-Request Update Badges*).
+export const seenBeforeAPush: [string, string] = [
+    "specforge.prSeen.v1",
+    JSON.stringify([
+        [
+            updateKey("github", offlineSyncRow),
+            updateSignals({ ...offlineSyncRow, headCommit: "1b2a3c4d".padEnd(40, "e"), commits: 3, comments: 6 }),
+        ],
+        [updateKey("bitbucket", onboardingRow), updateSignals({ ...onboardingRow, headCommit: "5eed5eed5eed" })],
+    ]),
+]
+
 export const bitbucketPullRequests: BitbucketPullRequestsState = {
     status: "ok",
     stale: false,
     fetchedAtUnix: NOW - 4 * 60,
     pullRequests: [
-        summary(41, "Rewrite the onboarding week", "northwind/handbook", "onboarding-week", {
-            url: "https://bitbucket.org/northwind/handbook/pull-requests/41",
-            author: "Priya Raman",
-            openTasks: 2,
-            checks: null,
-            updatedAtUnix: NOW - 8 * HOUR,
-        }),
+        onboardingRow,
     ],
     reviewRequested: [
         summary(44, "Tighten the expense policy wording", "northwind/handbook", "expense-wording", {
@@ -666,8 +697,6 @@ export const pullRequestLinks: PullRequestLinks = {
     ],
 }
 
-export const HEAD = "4f1d2c3b".padEnd(40, "a")
-export const BASE = "9e8d7c6b".padEnd(40, "b")
 
 export function comment(id: string, author: string, body: string, secondsAgo: number) {
     return {
