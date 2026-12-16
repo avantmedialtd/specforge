@@ -5,6 +5,7 @@ import {
     CONTRAST_PAIRS,
     LIGHTNESS_PAIRS,
     LIGHTNESS_STEP,
+    TEXT_FLOOR,
     contrastRatio,
     darkSelector,
     lightSelector,
@@ -125,6 +126,55 @@ describe("every theme meets the legibility floors", () => {
             const accent = lightness(tokenColor("--accent", tokens, SHARED))
             const removal = lightness(tokenColor("--diff-removed-ink", tokens, SHARED))
             expect(Math.abs(accent - removal)).toBeGreaterThanOrEqual(LIGHTNESS_STEP)
+        }
+    })
+
+    // `diff-view`: *Changed Words Are Emphasised* — a changed word's tint is
+    // a step stronger than its line's: darker in a light scheme, lighter in
+    // a dark one (where a line's tint sits near black), by enough to tell in
+    // greyscale. Its legibility is in `CONTRAST_PAIRS`.
+    for (const theme of THEME_IDS) {
+        for (const scheme of SCHEMES) {
+            test(`${theme}, ${scheme}: a changed word's tint is stronger than its line's`, () => {
+                const tokens = THEMES[theme][scheme]
+                for (const kind of ["added", "removed"]) {
+                    const line = lightness(tokenColor(`--diff-${kind}-bg`, tokens, SHARED))
+                    const word = lightness(tokenColor(`--diff-${kind}-word-bg`, tokens, SHARED))
+                    expect(scheme === "light" ? line - word : word - line).toBeGreaterThanOrEqual(4)
+                }
+            })
+        }
+    }
+
+    // Mycelium's dark diff sets its own code inks on `.diff-text`, outside
+    // the token block `CONTRAST_PAIRS` reads, so they are measured here on
+    // the changed-word tints. The function indigo is too dark for either at
+    // any tint a step above its line's, so an emphasised function name takes
+    // the title indigo instead, which must then clear the floor.
+    test("Mycelium dark's own code inks clear the floor on a changed word's tints", () => {
+        const blocks = parseBlocks(sheet("themes/mycelium.css"))
+        const prefix = '[data-theme="mycelium"][data-scheme="dark"] .diff-text'
+        const inks = parseDeclarations(blocks.find((block) => block.selector === prefix)!.body)
+        const tokens = { ...THEMES.mycelium.dark, ...inks }
+        const word = (name: string) => `${name} on word tints`
+        const below: string[] = []
+        for (const name of Object.keys(inks)) {
+            const ink = parseColor(resolveValue(inks[name], tokens, SHARED))
+            if (!ink) { continue }
+            for (const kind of ["added", "removed"]) {
+                const tint = tokenColor(`--diff-${kind}-word-bg`, tokens, SHARED)
+                if (contrastRatio(ink, tint) < TEXT_FLOOR && !below.includes(word(name))) { below.push(word(name)) }
+            }
+        }
+        expect(below).toEqual([word("--diff-function")])
+        const redirect = blocks.find((block) => block.selector === `${prefix} .hljs-title.function_ .diff-word`)
+        expect(redirect?.body.replace(/\s+/g, "")).toBe("color:var(--hl-title);")
+        for (const kind of ["added", "removed"]) {
+            const ratio = contrastRatio(
+                tokenColor("--hl-title", tokens, SHARED),
+                tokenColor(`--diff-${kind}-word-bg`, tokens, SHARED),
+            )
+            expect(ratio).toBeGreaterThanOrEqual(TEXT_FLOOR)
         }
     })
 })

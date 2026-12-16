@@ -304,6 +304,17 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
                 why: "code on a diff tint",
             })),
     ),
+    // A changed word's code, on its emphasis tint (`diff-view`: *Changed
+    // Words Are Emphasised*), held to the same floor as the line's own tint.
+    ...["--hl-keyword", "--hl-string", "--hl-number", "--hl-type", "--hl-title", "--text", "--text-muted"].flatMap(
+        (fg) =>
+            ["--diff-added-word-bg", "--diff-removed-word-bg"].map((bg) => ({
+                fg,
+                bg,
+                floor: TEXT_FLOOR,
+                why: "a changed word on its emphasis tint",
+            })),
+    ),
     // A changed line's numbers, on the gutter's stronger tint.
     ...["--diff-added-num-bg", "--diff-removed-num-bg"].map((bg) => ({
         fg: "--text",

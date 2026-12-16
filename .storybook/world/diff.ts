@@ -218,3 +218,66 @@ export const syncDocs: DiffFile = file("docs/sync.md", 4, 1, {
 })
 
 export const syncFiles: DiffFile[] = [syncQueue, syncClient, syncTest, syncDocs]
+
+// --------------------------------------------------- reading aids ----
+
+/// One-word edits in code (`diff-view`: *Changed Words Are Emphasised*): a
+/// renamed limit, a changed number and string, a word added to a call, a
+/// block of two pairs, and one line rewritten so far that it carries none.
+export const wordEdits: DiffFile = file("src/sync/retry.ts", 7, 7, {
+    kind: "hunks",
+    hunks: [
+        hunk(4, 4, null, [
+            ' import { log } from "./log";',
+            " ",
+            "-export const MAX_ATTEMPTS = 5;",
+            "+export const MAX_ATTEMPTS = 8;",
+            "-export const BACKOFF_MS = 250;",
+            "+export const BACKOFF_MS = 400;",
+            " ",
+            "-export function retry<T>(run: () => Promise<T>, attempts = MAX_ATTEMPTS): Promise<T> {",
+            "+export async function retry<T>(run: () => Promise<T>, attempts = MAX_ATTEMPTS): Promise<T> {",
+        ]),
+        hunk(18, 18, "export async function retry<T>(", [
+            "     } catch (error) {",
+            '-        log.warn("retrying", { attempt, error });',
+            '+        log.info("retry scheduled", { attempt, error });',
+            "-        await sleep(BACKOFF_MS * attempt);",
+            "+        await sleep(BACKOFF_MS * 2 ** attempt);",
+            "-        if (attempt === attempts) throw error;",
+            "+        return Promise.reject(new RetryExhausted(attempts, error));",
+            "     }",
+        ]),
+    ],
+})
+
+/// A Markdown file whose paragraphs are each one long line, one of them over
+/// 400 characters, with one-word edits in them (`diff-view`: *Lines Can
+/// Wrap*): unwrapped, they run far past the column. Its second hunk's heading
+/// is as long, so a heading wraps too.
+export const longProse: DiffFile = file("docs/offline-sync.md", 3, 3, {
+    kind: "hunks",
+    hunks: [
+        hunk(1, 1, null, [
+            " # Offline sync",
+            " ",
+            "-When the connection drops, every mutation the reader makes is written to the local queue before it is sent, so nothing typed while offline is lost. The queue is persisted together with its counter, which is what lets a restart between two edits resume exactly where it stopped; replay happens oldest first once the connection returns, and a mutation the server refuses on replay is surfaced as a conflict while the rest of the queue still drains.",
+            "+When the connection drops, every mutation the reader makes is written to the durable queue before it is sent, so nothing typed while offline is lost. The queue is persisted together with its counter, which is what lets a restart between two edits resume exactly where it stopped; replay happens oldest first once the connection returns, and a mutation the server rejects on replay is surfaced as a conflict while the rest of the queue still drains.",
+            " ",
+            "-A long URL never breaks a word: https://example.com/a/very/long/path/that/keeps/going/and/going/without/a/single/space/anywhere/in/it/so/that/only/breaking/anywhere/can/wrap/it",
+            "+A long URL never breaks a line: https://example.com/a/very/long/path/that/keeps/going/and/going/without/a/single/space/anywhere/in/it/so/that/only/breaking/anywhere/can/wrap/it",
+        ]),
+        hunk(
+            12,
+            12,
+            "## Replay order, refused mutations, and what the reader sees while the rest of the queue drains after the connection returns, including the conflict notice, the retry control, and the counter that lets a restart between two edits resume exactly where it stopped",
+            [
+                " ",
+                "-A refused mutation stays in the queue until the reader resolves it.",
+                "+A refused mutation stays in the queue until the reader discards it.",
+            ],
+        ),
+    ],
+})
+
+export const readingAidFiles: DiffFile[] = [wordEdits, longProse]

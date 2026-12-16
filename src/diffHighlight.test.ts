@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import {
     drawTokens,
+    emphasise,
+    emphasisedTokens,
+    hunkEmphasis,
     hunkTokens,
     languageFor,
     unifiedSide,
@@ -265,5 +268,112 @@ describe("drawTokens", () => {
 
     test("an empty line draws nothing", () => {
         expect(drawTokens([], [])).toEqual([])
+    })
+})
+
+// `diff-view`: *Changed Words Are Emphasised*; design D2.
+describe("emphasise", () => {
+    const tokens: TokenLine = [
+        { text: "const", scopes: ["hljs-keyword"] },
+        { text: " limit = ", scopes: [] },
+        { text: "10", scopes: ["hljs-number"] },
+        { text: ";", scopes: [] },
+    ]
+
+    test("a range inside one token splits it, the piece inside keeping its scopes", () => {
+        expect(emphasise(tokens, [{ start: 8, end: 11 }])).toEqual([
+            { text: "const", scopes: ["hljs-keyword"] },
+            { text: " li", scopes: [] },
+            { text: "mit", scopes: [], emphasis: true },
+            { text: " = ", scopes: [] },
+            { text: "10", scopes: ["hljs-number"] },
+            { text: ";", scopes: [] },
+        ])
+    })
+
+    test("a range across token boundaries emphasises a piece of each", () => {
+        expect(emphasise(tokens, [{ start: 3, end: 7 }, { start: 14, end: 17 }])).toEqual([
+            { text: "con", scopes: ["hljs-keyword"] },
+            { text: "st", scopes: ["hljs-keyword"], emphasis: true },
+            { text: " l", scopes: [], emphasis: true },
+            { text: "imit = ", scopes: [] },
+            { text: "10", scopes: ["hljs-number"], emphasis: true },
+            { text: ";", scopes: [], emphasis: true },
+        ])
+    })
+
+    test("the texts still re-spell the line, and no ranges return the same tokens", () => {
+        const line = "const limit = 10;"
+        const ranges = [{ start: 0, end: 1 }, { start: 5, end: 6 }, { start: 16, end: 17 }]
+        expect(emphasise(tokens, ranges).map((token) => token.text).join("")).toBe(line)
+        expect(emphasise(tokens, [])).toBe(tokens)
+        expect(emphasise([], [{ start: 0, end: 3 }])).toEqual([])
+    })
+
+    test("drawing keeps the mark, and an escape is drawn whole in the piece it starts in", () => {
+        const text = "a\u200bb = 1"
+        const plain: TokenLine = [{ text, scopes: [] }]
+        // The zero-width space at 1 starts an emphasised piece that ends at 2.
+        const drawn = drawTokens(emphasise(plain, [{ start: 1, end: 3 }]), escapeText(text).segments)
+        expect(drawn.map((token) => token.emphasis === true)).toEqual([false, true, false])
+        expect(drawn[1].pieces.map((piece) => piece.kind)).toEqual(["escape", "text"])
+        expect(drawn[0]).not.toHaveProperty("emphasis")
+    })
+})
+
+describe("hunkEmphasis and emphasisedTokens", () => {
+    test("a one-word edit emphasises that word on the removed and the added line", () => {
+        const h = hunk([" let a = 1", "-const limit = 10;", "+const limit = 20;", " end"])
+        const ranges = hunkEmphasis(h)
+        expect(ranges).toEqual([null, [{ start: 14, end: 16 }], [{ start: 14, end: 16 }], null])
+        const tokens = emphasisedTokens(h, "ts")
+        const marked = (line: TokenLine | null) =>
+            (line ?? []).filter((token) => token.emphasis).map((token) => token.text).join("")
+        expect(marked(tokens.old[1])).toBe("10")
+        expect(marked(tokens.new[2])).toBe("20")
+        expectWhole(h, tokens)
+        // Context lines keep highlighting's own token lines.
+        const plain = hunkTokens(h, "ts")
+        expect(tokens.new[0]).toBe(plain.new[0])
+        expect(tokens.old[3]).toBe(plain.old[3])
+        // The emphasised number keeps its syntax scope.
+        expect(tokens.new[2]!.find((token) => token.emphasis)!.scopes.join(" ")).toContain("hljs-number")
+    })
+
+    test("lines pair as side by side pairs them, by position within a block", () => {
+        const h = hunk([
+            "-alpha one", "-beta two", "-gamma", "+alpha uno", "+beta dos",
+        ])
+        const ranges = hunkEmphasis(h)
+        expect(ranges[0]).toEqual([{ start: 6, end: 9 }])
+        expect(ranges[1]).toEqual([{ start: 5, end: 8 }])
+        // The third removed line has no partner.
+        expect(ranges[2]).toBeNull()
+        expect(ranges[3]).toEqual([{ start: 6, end: 9 }])
+        expect(ranges[4]).toEqual([{ start: 5, end: 8 }])
+    })
+
+    test("an added line never pairs with a removed line after it", () => {
+        const h = hunk(["+value = 2", "-value = 1"])
+        expect(hunkEmphasis(h)).toEqual([null, null])
+    })
+
+    test("a rewritten pair is left alone, and a hunk with no emphasis draws highlighting's tokens", () => {
+        const h = hunk(["-const limit = 10;", "+return everything(now);"])
+        expect(hunkEmphasis(h)).toEqual([null, null])
+        expect(emphasisedTokens(h, "ts")).toBe(hunkTokens(h, "ts"))
+    })
+
+    test("both are memoised per hunk object and language", () => {
+        const h = hunk(["-x = 1", "+x = 2"])
+        expect(hunkEmphasis(h)).toBe(hunkEmphasis(h))
+        const ts = emphasisedTokens(h, "ts")
+        expect(emphasisedTokens(h, "ts")).toBe(ts)
+        const plain = emphasisedTokens(h, null)
+        expect(plain).not.toBe(ts)
+        expect(plain.old[0]).toEqual([
+            { text: "x = ", scopes: [] },
+            { text: "1", scopes: [], emphasis: true },
+        ])
     })
 })

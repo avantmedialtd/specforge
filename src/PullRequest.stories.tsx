@@ -17,6 +17,7 @@ import {
     pullRequestCommands,
     type PullRequestWorld,
     rangedThreadDetail,
+    readingAidsDetail,
     reviewDraft,
     runningOperation,
     staleDraft,
@@ -311,6 +312,67 @@ export const ComposerOverRange: Story = {
     },
 }
 
+// ---------------------------------------------------- reading aids ----
+
+/// Sets this surface's stored view state before the window mounts, and clears
+/// it afterwards, with whatever the story's own clicks stored.
+function stored(entries: Record<string, string>): Pick<Story, "beforeEach"> {
+    const keys = [...Object.keys(entries), "specforge.diffLayout", "specforge.diffWrap"]
+    return {
+        beforeEach: () => {
+            for (const [key, value] of Object.entries(entries)) { localStorage.setItem(key, value) }
+            return () => {
+                for (const key of keys) { localStorage.removeItem(key) }
+            }
+        },
+    }
+}
+
+/// Files, showing the named file from the tree, then, for side by side,
+/// choosing it: the navigator folds away beside side by side at desktop
+/// widths, so the tree is used while unified.
+function showing(file: RegExp, sideBySide = false): Pick<Story, "play"> {
+    return {
+        play: async ({ canvas, userEvent }) => {
+            await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
+            await userEvent.click(await canvas.findByRole("treeitem", { name: file }))
+            if (sideBySide) { await userEvent.click(await canvas.findByRole("radio", { name: "Side by side" })) }
+        },
+    }
+}
+
+/// One-word edits in Files, unified: the changed words carry a stronger tint
+/// than their line, over the syntax colours (`diff-view`: *Changed Words
+/// Are Emphasised*).
+export const ChangedWordsInFiles: Story = {
+    ...stored({}),
+    ...showing(/retry\.ts/),
+    parameters: inState({ detail: readingAidsDetail }),
+}
+
+/// The same edits side by side.
+export const ChangedWordsSideBySide: Story = {
+    ...stored({}),
+    ...showing(/retry\.ts/, true),
+    parameters: inState({ detail: readingAidsDetail }),
+}
+
+/// Wrap lines on, unified: long Markdown lines wrap within the column, their
+/// numbers and markers on the first visual line (`diff-view`: *Lines Can
+/// Wrap*).
+export const WrappedLinesInFiles: Story = {
+    ...stored({ "specforge.diffWrap": "on" }),
+    ...showing(/offline-sync\.md/),
+    parameters: inState({ detail: readingAidsDetail }),
+}
+
+/// Wrap lines on, side by side: each half wraps within its own column.
+export const WrappedLinesSideBySide: Story = {
+    ...stored({ "specforge.diffWrap": "on" }),
+    ...showing(/offline-sync\.md/, true),
+    parameters: inState({ detail: readingAidsDetail }),
+}
+
 /// A busy pull request: Discussion says how many comments and threads
 /// the read left out, with the way to GitHub.
 export const OmittedEntries: Story = { ...DISCUSSION, parameters: inState({ detail: omittedDetail }) }
@@ -395,6 +457,27 @@ export const PhoneFiles: Story = {
     ...PHONE,
     ...FILES,
     parameters: inState({ draft: reviewDraft }),
+}
+
+/// A phone with Wrap lines on: the Markdown file's long lines wrap at the
+/// phone's width.
+export const PhoneWrappedLines: Story = {
+    ...PHONE,
+    beforeEach: () => {
+        const keys = ["specforge.sidebarHidden", "specforge.railHidden", "specforge.diffWrap"]
+        localStorage.setItem("specforge.sidebarHidden", "true")
+        localStorage.setItem("specforge.railHidden", "true")
+        localStorage.setItem("specforge.diffWrap", "on")
+        return () => {
+            for (const key of keys) { localStorage.removeItem(key) }
+        }
+    },
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
+        await userEvent.click(await canvas.findByRole("button", { name: "Files and filters" }))
+        await userEvent.click(await canvas.findByRole("treeitem", { name: /offline-sync\.md/ }))
+    },
+    parameters: inState({ detail: readingAidsDetail }),
 }
 
 /// A phone's bar, pinned: the tabs and Finish review fill it, and the title

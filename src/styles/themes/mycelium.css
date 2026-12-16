@@ -200,6 +200,8 @@
     --diff-removed-bg: #fef1f1;
     --diff-added-num-bg: #c4e3d7;
     --diff-removed-num-bg: #f3cfcf;
+    --diff-added-word-bg: #d1eadf;
+    --diff-removed-word-bg: #f8dede;
     --diff-filler-bg: #eef1f5;
     /* A file's counts: additions in --ok-strong, removals in a red that
        reads on --surface and --surface-2, which --warn does not. */
@@ -304,6 +306,8 @@
     --diff-removed-bg: #1f0f1b;
     --diff-added-num-bg: #152e2d;
     --diff-removed-num-bg: #331929;
+    --diff-added-word-bg: #152e2d;
+    --diff-removed-word-bg: #331929;
     --diff-filler-bg: #1a1f27;
     --diff-removed-ink: var(--warn);
     --diff-image-check-a: #1b212b;
@@ -350,6 +354,13 @@
 
 [data-theme="mycelium"][data-scheme="dark"] .diff-text .hljs-title.function_ {
     color: var(--diff-function);
+}
+
+/* A function name in a changed word takes the title indigo: the function
+   indigo cannot reach 4.5:1 on a word tint a step above its line's, and
+   `themeContrast.test.ts` holds the inks above to the floor there. */
+[data-theme="mycelium"][data-scheme="dark"] .diff-text .hljs-title.function_ .diff-word {
+    color: var(--hl-title);
 }
 
 [data-theme="mycelium"][data-scheme="dark"] .diff-text .hljs-literal {

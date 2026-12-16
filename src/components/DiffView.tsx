@@ -18,6 +18,7 @@ import {
     type RefObject,
 } from "react"
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup"
+import { Switch } from "./settings/Switch"
 import {
     Check, ChevronDown, ChevronRight, Circle, CommentIcon, HelpCircle, Maximize, Minus, PartialCircle, RotateCcw,
 } from "./icons"
@@ -55,7 +56,7 @@ import {
 } from "../lineActionFocus"
 import {
     drawTokens,
-    hunkTokens,
+    emphasisedTokens,
     languageFor,
     unifiedSide,
     type DrawnToken,
@@ -79,6 +80,7 @@ import {
     placeKey,
     pruneShown,
     readStoredLayout,
+    readStoredWrap,
     readClosedFileGroups,
     readStoredNavigatorWidth,
     storeClosedFileGroups,
@@ -89,9 +91,11 @@ import {
     splitRowIdentity,
     splitRows,
     storeLayout,
+    storeWrap,
     topmostVisible,
     widthInCh,
     withShown,
+    wrappedRowOffset,
     type CodePosition,
     type DiffLayout,
     type ShownHunks,
@@ -346,6 +350,9 @@ export function DiffView({
     ref,
 }: DiffViewProps) {
     const [chosen, setChosen] = useState<DiffLayout>(() => readStoredLayout())
+    // Whether lines wrap (`diff-view`: *Lines Can Wrap*): the surface's stored
+    // choice, read once as the view mounts, like the layout.
+    const [wrap, setWrap] = useState(() => readStoredWrap())
     // The navigator's width, once the reader has dragged it: null leaves the
     // stylesheet's. Published as the custom property the probe also reads, so
     // the fold side by side needs follows the dragged width.
@@ -378,7 +385,34 @@ export function DiffView({
     const images = imageState.files === files ? imageState.byKey : NO_IMAGES
     const [modeState, setModeState] = useState(() => ({ files, byKey: NO_MODES }))
     const modes = modeState.files === files ? modeState.byKey : NO_MODES
+    // Under host selection, the files whose sections have been built: each
+    // the first time it is selected or revealed, then kept, hidden when not
+    // selected, so its loads, folds and editors survive (`diff-view`:
+    // *Host-Selected File Visibility*; design D4). A file never shown is
+    // never built. Unlike loaded content, a key outlives a new `files` array:
+    // a re-read after a push must not drop a shown file's unsent reply or
+    // edit. A key the new model lacks is pruned (rendering maps over `files`,
+    // so it would draw nothing anyway), so a file that leaves and comes back
+    // is built again only when shown. Grown during render, so the section a
+    // selection names is in the very commit that selects it.
+    const [builtState, setBuiltState] = useState(() => ({ files, keys: NO_KEYS }))
+    let built = builtState.keys
+    let builtChanged = false
+    if (builtState.files !== files) {
+        const present = new Set(files.map(fileKey))
+        const kept = Array.from(built).filter((key) => present.has(key))
+        built = kept.length === built.size ? built : new Set(kept)
+        builtChanged = true
+    }
+    if (selectedPath !== undefined && !built.has(selectedPath)) {
+        built = new Set(built).add(selectedPath)
+        builtChanged = true
+    }
+    if (builtChanged) {
+        setBuiltState({ files, keys: built })
+    }
     const fallbackId = useId()
+    const wrapId = useId()
 
     const rootRef = useRef<HTMLDivElement>(null)
     const toolbarRef = useRef<HTMLDivElement>(null)
@@ -506,12 +540,23 @@ export function DiffView({
 
     // ---- The layout control ---------------------------------------------
 
+    // While lines wrap, a row reflows across a switch: its place keeps its
+    // top in view (`wrappedRowOffset`).
     const choose = useCallback((next: DiffLayout) => {
-        placeRef.current = recordPlace(sectionsRef.current)
+        placeRef.current = wrap ? recordWrappedPlace(sectionsRef.current) : recordPlace(sectionsRef.current)
         // Best-effort: a refused write keeps the choice for this view alone,
         // and the next diff opens in the layout stored before.
         storeLayout(next)
         setChosen(next)
+    }, [wrap])
+
+    // Wrapping changes every long line's height, so the reader's place is
+    // kept across it as across a layout switch, a row recorded wrapped
+    // keeping its top in view.
+    const chooseWrap = useCallback((next: boolean) => {
+        placeRef.current = recordWrappedPlace(sectionsRef.current)
+        storeWrap(next)
+        setWrap(next)
     }, [])
 
     // ---- Collapse and loading -------------------------------------------
@@ -827,7 +872,14 @@ export function DiffView({
                 )
             },
             reveal(path: string) {
-                if (filesRef.current.some((file) => fileKey(file) === path)) { selectFile?.(path) }
+                if (filesRef.current.some((file) => fileKey(file) === path)) {
+                    selectFile?.(path)
+                    setBuiltState((previous) =>
+                        previous.keys.has(path)
+                            ? previous
+                            : { files: previous.files, keys: new Set(previous.keys).add(path) },
+                    )
+                }
                 setCollapsed((previous) => {
                     const next = new Set(previous)
                     next.delete(path)
@@ -986,6 +1038,7 @@ export function DiffView({
 
     return (
         <div className="diff-view" ref={rootRef} data-review-navigation={navigation ? "" : undefined}
+            data-wrap={wrap ? "" : undefined}
             data-navigator-open={navigatorOpen ? "" : undefined}
             style={navigatorWidth === null ? undefined
                 : { "--diff-navigator-width": `${navigatorWidth}px` } as CSSProperties}>
@@ -1006,6 +1059,10 @@ export function DiffView({
                     label="Diff layout"
                     describedBy={fallback ? fallbackId : undefined}
                 />
+                <span className="diff-wrap-control">
+                    <Switch id={wrapId} checked={wrap} onChange={chooseWrap} />
+                    <label htmlFor={wrapId}>Wrap lines</label>
+                </span>
                 {fallback && (
                     <span id={fallbackId} className="diff-toolbar-note">
                         {NARROW_FALLBACK_TEXT}
@@ -1048,6 +1105,7 @@ export function DiffView({
                     {inEffect !== null &&
                         files.map((file, index) => {
                             const key = fileKey(file)
+                            if (selectedPath !== undefined && !built.has(key)) { return null }
                             return (
                                 <FileSection
                                     key={key}
@@ -1059,6 +1117,7 @@ export function DiffView({
                                     load={loads.get(key)}
                                     collapsed={collapsed.has(key)}
                                     layout={inEffect}
+                                    wrap={wrap}
                                     onToggle={toggle}
                                     onLoad={requestLoad}
                                     headerExtra={allSlots.get(key)?.headerExtra}
@@ -1162,6 +1221,15 @@ function recordPlace(sections: HTMLElement | null): Place | null {
         hunk,
         offset: anchor.getBoundingClientRect().top - portTop,
     }
+}
+
+/// The reader's place, recorded across a wrap switch or a layout switch while
+/// lines wrap: a row's offset keeps its top at or below the port's, since the
+/// row reflows (`wrappedRowOffset`). A section's offset is kept as it is.
+function recordWrappedPlace(sections: HTMLElement | null): Place | null {
+    const place = recordPlace(sections)
+    if (!place || (place.key === null && place.hunk === null)) { return place }
+    return { ...place, offset: wrappedRowOffset(place.offset) }
 }
 
 /// Scroll the line or section a place names back to where it sat, and return
@@ -1734,7 +1802,7 @@ const Navigator = memo(function Navigator({
     }, [recompute, files, layout, collapsed, loads, folds])
 
     const activate = useCallback(
-        (index: number, key: string) => {
+        (_index: number, key: string) => {
             // A different selection scrolls after its section becomes visible.
             // The current file is already visible and must scroll even though
             // its host-controlled selection will not change.
@@ -1742,7 +1810,10 @@ const Navigator = memo(function Navigator({
                 selectFile(key)
                 return
             }
-            const section = sectionsRef.current?.children[index]
+            // By key: under selection only the files shown so far have a
+            // section, so a section's place among its siblings is no index.
+            const section = Array.from(sectionsRef.current?.children ?? []).find(
+                (element) => element instanceof HTMLElement && element.dataset.fileKey === key)
             const port = scrollPortOf(sectionsRef.current)
             if (!section || !port) { return }
             port.scrollTop += section.getBoundingClientRect().top - port.getBoundingClientRect().top -
@@ -2107,6 +2178,8 @@ interface FileSectionProps {
     load: FileLoad | undefined
     collapsed: boolean
     layout: DiffLayout
+    /// Whether lines wrap, which changes how far the code scrolls sideways.
+    wrap: boolean
     onToggle: (key: string) => void
     onLoad: (file: DiffFile) => void
     /// The host's header extra and preamble for this file, if any: values,
@@ -2174,6 +2247,7 @@ const FileSection = memo(function FileSection({
     load,
     collapsed,
     layout,
+    wrap,
     onToggle,
     onLoad,
     headerExtra,
@@ -2221,7 +2295,7 @@ const FileSection = memo(function FileSection({
     // to this file's toggle rather than falling to the page.
     const refocusRef = useRef(false)
     const loading = load?.status === "loading"
-    const horizontal = useDiffHorizontalScroll(layout, content, collapsed, slots, shown)
+    const horizontal = useDiffHorizontalScroll(layout, content, collapsed, slots, shown, wrap)
     const lineActions = useLineActionStop(horizontal.sectionRef, lineAction !== undefined, layout === "split")
     useLayoutEffect(() => {
         if (load?.status !== "loaded" || !refocusRef.current) { return }
@@ -2939,8 +3013,9 @@ function plainEscaped(text: string): string {
 // -------------------------------------------------------------------------
 
 /// One column in the model's order (`diff-view`: *Unified and Side-by-Side
-/// Layouts*). Lines never wrap: they scroll sideways in a scroller that holds
-/// the lines alone, with the sticky header outside it.
+/// Layouts*). Unless the reader turns on Wrap lines (`data-wrap` on the root),
+/// lines do not wrap: they scroll sideways in a scroller that holds the lines
+/// alone, with the sticky header outside it.
 ///
 /// Rows are drawn by plain functions rather than components, here and side by
 /// side: a page at the budget holds thousands of them, and a component per row
@@ -2973,7 +3048,7 @@ function UnifiedHunks({
                         </div>
                     )
                     if (folded) { return <Fragment key={h}>{heading}</Fragment> }
-                    const tokens = hunkTokens(hunk, language)
+                    const tokens = emphasisedTokens(hunk, language)
                     const end = folds.slots?.end(h, hunk)
                     return (
                         <Fragment key={h}>
@@ -3047,8 +3122,10 @@ const COLUMN_HEADERS: Record<Side, readonly [string, string]> = {
 /// One grid per file in two fixed, equal halves: old number, old code, new
 /// number, new code, exposed as a table with visually hidden column headers.
 /// A file whose every line is on one side takes one full-width column headed
-/// by that side instead (`oneColumnSide`). Source lines never wrap; their
-/// viewports scroll together while the table's paired rows remain level.
+/// by that side instead (`oneColumnSide`). Unless the reader turns on Wrap
+/// lines, source lines do not wrap: their viewports scroll together while the
+/// table's paired rows remain level. Wrapped, each half wraps at its own width
+/// and a row grows to its taller half.
 function SplitHunks({
     hunks,
     language,
@@ -3102,7 +3179,7 @@ function SplitHunks({
                         </tr>
                     )
                     if (folded) { return <Fragment key={h}>{heading}</Fragment> }
-                    const tokens = hunkTokens(hunk, language)
+                    const tokens = emphasisedTokens(hunk, language)
                     const end = folds.slots?.end(h, hunk)
                     return (
                         <Fragment key={h}>
@@ -3377,7 +3454,7 @@ function lineNumber(side: Side, number: number | null, kind: LineKind): ReactNod
 /// Each line's tokens with its escapes drawn inside them, kept per token line
 /// they were drawn from (a context line is drawn from both sides' tokens side
 /// by side), so a layout switch draws no line again. The model's lines and
-/// `hunkTokens`' arrays are stable, so both serve as keys.
+/// `emphasisedTokens`' arrays are stable, so both serve as keys.
 const drawnByLine = new WeakMap<Line, Map<TokenLine | null, DrawnToken[]>>()
 
 function drawnTokens(line: Line, tokens: TokenLine | null): DrawnToken[] {
@@ -3403,7 +3480,10 @@ function lineMarker(kind: LineKind): ReactNode {
 }
 
 /// A code cell's tokens with their escapes and no-newline badge; unified also
-/// includes the marker here. Only tokens contribute to copied source text.
+/// includes the marker here. Only tokens contribute to copied source text. A
+/// changed word's piece sits in one more span, innermost, which only tints it
+/// (`diff-view`: *Changed Words Are Emphasised*): no role, no label, and no
+/// text of its own.
 function codeLine(line: Line, tokens: TokenLine | null, marker = true): ReactNode {
     const drawn = drawnTokens(line, tokens)
     return (
@@ -3411,7 +3491,12 @@ function codeLine(line: Line, tokens: TokenLine | null, marker = true): ReactNod
             {marker && lineMarker(line.kind)}
             <span className="diff-text">
                 {drawn.map((token, index) =>
-                    scoped(token.scopes, token.pieces.map(drawSegment), index),
+                    scoped(
+                        token.scopes,
+                        token.emphasis ? <span className="diff-word">{token.pieces.map(drawSegment)}</span>
+                            : token.pieces.map(drawSegment),
+                        index,
+                    ),
                 )}
             </span>
             {line.noNewline && (

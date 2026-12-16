@@ -11,15 +11,22 @@
 /// result is split back into lines, and the token lines are memoised per hunk,
 /// so both layouts read the same ones and a switch tokenises nothing again.
 ///
+/// Changed words are an overlay on those tokens (`diff-view`: *Changed Words
+/// Are Emphasised*; design D2): each removed line that side by side pairs with
+/// an added line is compared with it (`wordDiff.ts`), and the differing runs
+/// split the tokens they fall in, the pieces inside marked `emphasis`. Scopes
+/// stay, so syntax colours stay. Memoised per hunk beside the highlighting.
+///
 /// Highlighting runs here rather than in the model because it is
 /// presentation, which keeps the payload text-only. Pure, for the reason
 /// `diffLayout.ts` gives in its header.
 
 import type { ElementContent, Root, RootContent } from "hast"
 import { common, createLowlight } from "lowlight"
-import type { Side } from "./diffLayout"
+import { splitRows, type Side } from "./diffLayout"
 import type { Segment } from "./hiddenChars"
 import type { Hunk, LineKind } from "./types"
+import { wordEmphasis, type WordRange } from "./wordDiff"
 
 const lowlight = createLowlight(common)
 
@@ -27,10 +34,12 @@ const lowlight = createLowlight(common)
 /// spans that enclose it, outermost first, each one span's classes joined by
 /// spaces. A renderer nests one span per scope, as `rehype-highlight` does, so
 /// rules that select a token inside another match in a diff as they do in
-/// fenced code. Plain text has no scopes.
+/// fenced code. Plain text has no scopes. `emphasis` marks a run of a
+/// changed word, which a renderer wraps in one more span, innermost.
 export interface Token {
     text: string
     scopes: readonly string[]
+    emphasis?: boolean
 }
 
 /// A line's tokens, in order, their texts concatenating to the line's text.
@@ -81,11 +90,12 @@ export function hunkTokens(hunk: Hunk, language: string | null): HunkTokens {
     return tokens
 }
 
-/// One token as drawn: its scopes, and the parts of its line's escape
-/// segments that fall inside it.
+/// One token as drawn: its scopes, the parts of its line's escape segments
+/// that fall inside it, and whether it is a changed word's.
 export interface DrawnToken {
     scopes: readonly string[]
     pieces: readonly Segment[]
+    emphasis?: boolean
 }
 
 /// A line's tokens with its escapes drawn inside them. The escapes are
@@ -120,9 +130,90 @@ export function drawTokens(tokens: TokenLine, segments: readonly Segment[]): Dra
             }
             if (covered >= segmentEnd) { next += 1 }
         }
-        if (pieces.length > 0) { drawn.push({ scopes: token.scopes, pieces }) }
+        if (pieces.length > 0) {
+            drawn.push(token.emphasis ? { scopes: token.scopes, pieces, emphasis: true } : { scopes: token.scopes, pieces })
+        }
     }
     return drawn
+}
+
+// -------------------------------------------------------------------------
+// Changed words
+// -------------------------------------------------------------------------
+
+/// A hunk's changed words, indexed like its `lines`: the emphasis ranges of
+/// a removed or added line that side by side pairs with a line of the other
+/// kind, else null (context lines, lines with no partner, and pairs
+/// `wordEmphasis` leaves alone).
+export type HunkEmphasis = readonly (readonly WordRange[] | null)[]
+
+const emphasisByHunk = new WeakMap<Hunk, HunkEmphasis>()
+
+/// A hunk's changed words, computed once per hunk object. Pairs are side by
+/// side's rows (`splitRows`), so both layouts emphasise the same words.
+export function hunkEmphasis(hunk: Hunk): HunkEmphasis {
+    const cached = emphasisByHunk.get(hunk)
+    if (cached) { return cached }
+    const ranges: (readonly WordRange[] | null)[] = hunk.lines.map(() => null)
+    for (const row of splitRows(hunk)) {
+        if (row.old === null || row.new === null || row.old === row.new) { continue }
+        const emphasis = wordEmphasis(hunk.lines[row.old].text, hunk.lines[row.new].text)
+        if (emphasis === null) { continue }
+        ranges[row.old] = emphasis.old
+        ranges[row.new] = emphasis.new
+    }
+    emphasisByHunk.set(hunk, ranges)
+    return ranges
+}
+
+const emphasisedByHunk = new WeakMap<Hunk, { language: string | null; tokens: HunkTokens }>()
+
+/// `hunkTokens` with each changed line's words emphasised, computed once per
+/// hunk object: what both layouts draw. A line with no emphasis keeps its
+/// token line from `hunkTokens` as it is, and a hunk with none returns
+/// `hunkTokens`' own value.
+export function emphasisedTokens(hunk: Hunk, language: string | null): HunkTokens {
+    const cached = emphasisedByHunk.get(hunk)
+    if (cached && cached.language === language) { return cached.tokens }
+    const plain = hunkTokens(hunk, language)
+    const ranges = hunkEmphasis(hunk)
+    let tokens = plain
+    if (ranges.some((line) => line !== null && line.length > 0)) {
+        const overlay = (side: readonly (TokenLine | null)[]) => side.map((line, index) => {
+            const emphasis = ranges[index]
+            return line === null || emphasis === null ? line : emphasise(line, emphasis)
+        })
+        tokens = { old: overlay(plain.old), new: overlay(plain.new) }
+    }
+    emphasisedByHunk.set(hunk, { language, tokens })
+    return tokens
+}
+
+/// A line's tokens with `ranges` (offsets into the line's text, in order and
+/// apart) emphasised: each token a range boundary falls inside is split
+/// there, and the pieces inside a range carry `emphasis`, keeping their
+/// scopes. The texts still concatenate to the line's. No ranges returns the
+/// same tokens.
+export function emphasise(tokens: TokenLine, ranges: readonly WordRange[]): TokenLine {
+    if (ranges.length === 0) { return tokens }
+    const out: Token[] = []
+    let offset = 0
+    let next = 0
+    for (const token of tokens) {
+        const end = offset + token.text.length
+        let at = offset
+        while (at < end) {
+            while (next < ranges.length && ranges[next].end <= at) { next += 1 }
+            const range = ranges[next]
+            const inside = range !== undefined && range.start <= at
+            const until = range === undefined ? end : Math.min(end, inside ? range.end : range.start)
+            const text = token.text.slice(at - offset, until - offset)
+            out.push(inside ? { text, scopes: token.scopes, emphasis: true } : { text, scopes: token.scopes })
+            at = until
+        }
+        offset = end
+    }
+    return out
 }
 
 /// One side of a hunk, highlighted as one text and split back into its lines.

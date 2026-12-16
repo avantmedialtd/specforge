@@ -221,6 +221,8 @@
     --diff-removed-bg: #fbe8e4;
     --diff-added-num-bg: #c2dbcd;
     --diff-removed-num-bg: #e4c6c2;
+    --diff-added-word-bg: #cce2d5;
+    --diff-removed-word-bg: #f0d7d3;
     --diff-filler-bg: #efeee9;
     --diff-added-ink: var(--ok-strong);
     --diff-removed-ink: var(--warn);
@@ -298,6 +300,8 @@
         --diff-removed-bg: #1d1412;
         --diff-added-num-bg: #23382d;
         --diff-removed-num-bg: #421e1b;
+        --diff-added-word-bg: #23382d;
+        --diff-removed-word-bg: #421e1b;
         --diff-filler-bg: #1f1d1b;
         --diff-image-check-a: #262421;
         --diff-image-check-b: #302d29;
@@ -4659,6 +4663,21 @@ body[data-platform="mac"] .split-pane-far {
     margin-left: auto;
 }
 
+/* "Wrap lines" (`diff-view`: *Lines Can Wrap*): the settings switch with its
+   name beside it, which a click on the name operates too. */
+.diff-wrap-control {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.diff-wrap-control label {
+    cursor: pointer;
+}
+
 .diff-toolbar-note,
 .diff-toolbar-count {
     font-size: var(--text-xs);
@@ -5480,6 +5499,17 @@ body[data-surface="image"] #root {
     background: var(--diff-removed-bg);
 }
 
+/* A changed word (`diff-view`: *Changed Words Are Emphasised*): a stronger
+   step of its line's tint behind the syntax colours, which stay. The span
+   only tints, so copying, selection and assistive technology never see it. */
+.diff-line--added .diff-word {
+    background: var(--diff-added-word-bg);
+}
+
+.diff-line--removed .diff-word {
+    background: var(--diff-removed-word-bg);
+}
+
 /* A changed line's numbers sit on a stronger step of its tint, in full ink,
    so the gutter marks the change at a glance while the code keeps a quiet
    ground. Unified, the row carries the kind; side by side, the cell does. */
@@ -5627,7 +5657,7 @@ body[data-surface="image"] #root {
     color: var(--text-muted);
 }
 
-/* ---- Unified: one column, lines never wrap ---------------------------- */
+/* ---- Unified: one column, lines wrap only under Wrap lines ------------ */
 
 /* The sideways scroller holds the lines alone, as `.diff-block` did; the
    sticky header is outside it. Never a vertical scroller of its own. */
@@ -5885,8 +5915,9 @@ body[data-surface="image"] #root {
     padding-right: var(--space-2);
 }
 
-/* Hunk descriptions may wrap, but source lines never do. Their shared
-   horizontal range keeps indentation and facing code columns aligned. */
+/* Hunk descriptions may wrap; source lines wrap only under Wrap lines (see
+   below). Unwrapped, their shared horizontal range keeps indentation and
+   facing code columns aligned. */
 .diff-split .diff-hunk {
     white-space: pre-wrap;
     word-break: normal;
@@ -5898,6 +5929,50 @@ body[data-surface="image"] #root {
     white-space: pre;
     word-break: normal;
     overflow-wrap: normal;
+}
+
+/* ---- Wrapped lines (`diff-view`: *Lines Can Wrap*) ---------------------
+
+   While the reader turns wrapping on, code wraps within its column, breaking
+   anywhere a word is longer than the column, and nothing scrolls sideways:
+   unified's lines take the section's width, and side by side each half's
+   viewport holds its text at its own width. Hunk headings wrap the same
+   way (side by side's always do). Rows grow downwards: a number, a marker,
+   a line action and a no-newline badge keep to the first visual line. */
+.diff-view[data-wrap] .diff-unified-lines {
+    width: auto;
+}
+
+.diff-view[data-wrap] .diff-unified .diff-code {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.diff-view[data-wrap] .diff-code-scroll-content {
+    width: auto;
+    min-width: 0;
+}
+
+.diff-view[data-wrap] .diff-unified .diff-text,
+.diff-view[data-wrap] .diff-split .diff-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.diff-view[data-wrap] .diff-unified .diff-hunk {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.diff-view[data-wrap] .diff-line-action {
+    bottom: auto;
+    height: calc(var(--leading-code) * 1em);
+}
+
+.diff-view[data-wrap] .diff-badge {
+    align-self: start;
 }
 
 .diff-horizontal-scroll,
