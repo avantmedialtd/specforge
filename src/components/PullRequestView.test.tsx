@@ -366,11 +366,18 @@ describe("a listed pull request, before its first read answers", () => {
 
     // *The header posts nothing by itself*: the browser skin's header offers
     // the review sheet's control, as the desktop's does, and every review
-    // control lives in that sheet, which is closed.
-    test("the header offers Finish review, and no control there comments, approves, requests changes or merges", () => {
+    // control lives in that sheet, which is closed. The control ends the tab
+    // bar, after its pinned title, and is nowhere in the title row
+    // (*Persistent Finish-Review Sheet*, *Pinned Tab Bar*).
+    test("the tab bar ends with Finish review, and no control there comments, approves, requests changes or merges", () => {
         const html = render(listed(), { pane: PANE })
-        expect(html).toContain("pr-finish-review")
-        expect(html).toContain("Finish review (0)")
+        expect(html.replace(/<[^>]*>/g, "")).toContain("Finish review (0)")
+        const bar = html.slice(html.indexOf('class="pr-workspace-bar"'))
+        expect(bar.indexOf("pr-workspace-bar-title")).toBeGreaterThan(bar.indexOf('role="tablist"'))
+        expect(bar.indexOf("pr-finish-review")).toBeGreaterThan(bar.indexOf("pr-workspace-bar-title"))
+        expect(html.match(/pr-finish-review"/g)).toHaveLength(1)
+        const identity = html.slice(html.indexOf("pull-request-view-identity"), html.indexOf("pull-request-view-meta"))
+        expect(identity).not.toContain("pr-finish-review")
         const lower = html.toLowerCase()
         for (const action of ["approve", "merge", "request changes", "reply", "comment"]) {
             expect(lower).not.toContain(`>${action}`)
@@ -754,6 +761,8 @@ async function mountFiles(
         reloadProgress?: () => Promise<ReviewProgress | null>
         /// The stored default file filter the view passes down.
         defaultFilter?: FileFilter
+        onNextThread?: () => void
+        onPreviousThread?: () => void
     } = {},
 ) {
     const container = dom.document.createElement("div")
@@ -774,6 +783,8 @@ async function mountFiles(
                 defaultFilter={currentDefault}
                 jump={options.jump}
                 onJumpFinished={options.onJumpFinished}
+                onNextThread={options.onNextThread}
+                onPreviousThread={options.onPreviousThread}
             />
         )
         return currentEditor === null ? (
@@ -997,9 +1008,12 @@ describe("review threads render where their line is", () => {
         const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"].map(path => changedFile(path))
         const detail = detailWith([], files)
         const states = ["unviewed", "viewed", "skipped", "partlyViewed", "changedSinceViewed"] as const
-        const progress = progressFor(files.map((file, index) => ({
-            ...viewedHunk(file.newPath!), state: states[index], hunks: [states[index] === "viewed"],
-        })))
+        const progress = {
+            ...progressFor(files.map((file, index) => ({
+                ...viewedHunk(file.newPath!), state: states[index], hunks: [states[index] === "viewed"],
+            }))),
+            viewed: 1, skipped: 1, changedSinceViewed: 1,
+        }
         const calls: string[] = []
         const transport = installFakeTransport((command) => { calls.push(command); throw Error(command) })
         const mounted = await mountFiles(detail, progress)
@@ -1010,11 +1024,17 @@ describe("review threads render where their line is", () => {
             .find(button => button.getAttribute("aria-label") === label)!)
         try {
             expect(current()).toEqual(["a.ts"])
-            expect(navigation().textContent).toContain("File 1 of 5")
+            // How far there is to go, never a position: of the four files
+            // not skipped, one is viewed (*Bidirectional Unreviewed File
+            // Controls*).
+            const left = byClass(navigation(), "pr-files-left")[0]
+            expect(left.getAttribute("role")).toBe("status")
+            expect(left.textContent).toBe("3 left3 files left to view")
+            expect(navigation().textContent).not.toContain(" of 5")
             expect(navigation().parentElement).toBe(byClass(mounted.container, "diff-toolbar")[0])
             await move("Next unreviewed")
             expect(current()).toEqual(["d.ts"])
-            expect(navigation().textContent).toContain("File 4 of 5")
+            expect(left.textContent).toBe("3 left3 files left to view")
             await move("Next unreviewed")
             expect(current()).toEqual(["e.ts"])
             await move("Next unreviewed")
@@ -1115,6 +1135,255 @@ describe("review threads render where their line is", () => {
             await pressMark("b.ts")
             expect(current()).toEqual(["c.ts"])
         } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    // *Ticking Viewed keeps the keyboard in place*, *Walking the tree keeps
+    // focus in the tree* (`pr-review-workspace`: *Single-File Review
+    // Presentation*).
+    test("focus lost with the file being left moves to the new file's heading, and stays put elsewhere", async () => {
+        const files = ["a.ts", "b.ts", "c.ts"].map(path => changedFile(path))
+        const detail = detailWith([], files)
+        const progress = progressFor(files.map((file) => ({ ...viewedHunk(file.newPath!), state: "unviewed" as const, hunks: [false] })))
+        const transport = installFakeTransport((command) => {
+            if (command !== "set_file_viewed") { throw Error(command) }
+            return null
+        })
+        const mounted = await mountFiles(detail, progress)
+        const current = () => byClass(mounted.container, "diff-file")
+            .filter(section => !section.hidden).map(section => section.getAttribute("data-file-key"))
+        const heading = (key: string) => allElements(sectionOf(mounted.container, key))
+            .find(element => element.hasAttribute("data-file-heading"))!
+        const box = (path: string) => allElements(mounted.container)
+            .find(element => element.getAttribute("aria-label") === `Viewed: ${path}`)!
+        const control = (label: string) => byClass(mounted.container, "pr-file-navigation")[0].findAll("button")
+            .find(button => button.getAttribute("aria-label") === label)!
+        try {
+            expect(heading("a.ts").localName).toBe("h2")
+            expect(heading("a.ts").getAttribute("tabindex")).toBe("-1")
+            expect(heading("a.ts").textContent).toBe("a.ts")
+
+            // The Viewed box just ticked leaves with its file: focus goes to
+            // the heading of the file the view moved on to.
+            box("a.ts").focus()
+            await act(async () => {
+                ;(reactProps(box("a.ts")).onChange as (event: unknown) => void)({ currentTarget: { checked: true } })
+            })
+            expect(current()).toEqual(["b.ts"])
+            expect(dom.document.activeElement).toBe(heading("b.ts"))
+
+            // Next in the toolbar keeps the focus it has.
+            const next = control("Next unreviewed")
+            next.focus()
+            await press(next)
+            expect(current()).toEqual(["c.ts"])
+            expect(dom.document.activeElement).toBe(next)
+
+            // With nothing focused, as after a `j`, the heading takes it.
+            const focused = () => dom.document.activeElement
+            dom.document.activeElement = null
+            await press(control("Previous unreviewed"))
+            expect(current()).toEqual(["b.ts"])
+            expect(focused()).toBe(heading("b.ts"))
+
+            // A row of the tree keeps its focus while the reader walks it.
+            const row = byClass(mounted.container, "diff-nav-row--file")[2]
+            row.focus()
+            await press(row)
+            expect(current()).toEqual(["c.ts"])
+            expect(focused()).toBe(row)
+        } finally { await mounted.unmount(); transport.uninstall(); dom.document.activeElement = null }
+    })
+
+    // *Keys stay out of text*: a checkbox or radio takes no text, so the
+    // keys act while the Viewed box has focus, and stay silent in a field.
+    test("the review keys act from the Viewed box and stay silent in the search field", async () => {
+        const files = ["a.ts", "b.ts", "c.ts"].map(path => changedFile(path))
+        const detail = detailWith([], files)
+        const progress = progressFor(files.map((file) => ({ ...viewedHunk(file.newPath!), state: "unviewed" as const, hunks: [false] })))
+        const marks: string[] = []
+        const transport = installFakeTransport((command, args) => {
+            if (command !== "set_file_viewed") { throw Error(command) }
+            marks.push(String((args as { path?: string }).path))
+            return null
+        })
+        const document = dom.document as unknown as Record<string, unknown>
+        const prototype = FakeElement.prototype as unknown as Record<string, unknown>
+        document.querySelector = () => null
+        // React sets an input's `type` as a property, which a browser reflects
+        // to the attribute and the fake does not.
+        const typeOf = (element: FakeElement) =>
+            element.getAttribute("type") ?? (element as unknown as { type?: string }).type ?? null
+        // `closest` over the selector grammar the view's handler uses: a
+        // class, an attribute, or a tag with `:not([type=…])` exclusions.
+        const matches = (element: FakeElement, selector: string) => selector.split(",").some((part) => {
+            const one = part.trim()
+            if (one.startsWith(".")) { return classesOf(element).includes(one.slice(1)) }
+            if (one.startsWith("[")) { return element.hasAttribute(one.slice(1, -1)) }
+            const [tag, ...nots] = one.split(":not(")
+            return element.localName === tag && nots.every((not) =>
+                typeOf(element) !== /\[type=(\w+)\]/.exec(not)![1])
+        })
+        const closest = (start: FakeElement, selector: string): FakeElement | null => {
+            if (start.nodeType === 1 && matches(start, selector)) { return start }
+            const parent = start.parentNode as FakeElement | null
+            return parent ? closest(parent, selector) : null
+        }
+        prototype.closest = function (this: FakeElement, selector: string) { return closest(this, selector) }
+        const mounted = await mountFiles(detail, progress)
+        mounted.container.setAttribute("class", "pull-request-view")
+        const current = () => byClass(mounted.container, "diff-file")
+            .filter(section => !section.hidden).map(section => section.getAttribute("data-file-key"))
+        const key = async (name: string, target: FakeElement) => act(async () => {
+            dom.document.dispatch("keydown", {
+                key: name, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false,
+                target, defaultPrevented: false, preventDefault() {},
+            })
+        })
+        try {
+            const box = allElements(mounted.container)
+                .find(element => element.getAttribute("aria-label") === "Viewed: a.ts")!
+            expect(typeOf(box)).toBe("checkbox")
+            await key("j", box)
+            expect(current()).toEqual(["b.ts"])
+            await key("v", allElements(mounted.container)
+                .find(element => element.getAttribute("aria-label") === "Viewed: b.ts")!)
+            expect(marks).toEqual(["b.ts"])
+
+            const search = allElements(mounted.container)
+                .find(element => element.localName === "input" && typeOf(element) === "search")!
+            const before = current()
+            await key("j", search)
+            await key("v", search)
+            expect(current()).toEqual(before)
+            expect(marks).toEqual(["b.ts"])
+        } finally {
+            await mounted.unmount()
+            transport.uninstall()
+            delete document.querySelector
+            delete prototype.closest
+            dom.document.activeElement = null
+        }
+    })
+
+    // *Going back a thread*, *The key sheet* (`pr-review-workspace`:
+    // *Single-Key Review*).
+    test("p goes to the previous thread, ? and the Keys control open the key sheet, and Escape returns focus", async () => {
+        const detail = detailWith([])
+        const calls: string[] = []
+        const transport = installFakeTransport((command) => { throw Error(command) })
+        const document = dom.document as unknown as Record<string, unknown>
+        const prototype = FakeElement.prototype as unknown as Record<string, unknown>
+        // What the view's key handler asks of the page, which the fake lacks.
+        document.querySelector = (selector: string) => selector === "dialog[open]"
+            ? dom.document.body.findAll("dialog").find((dialog) => dialog.open) ?? null : null
+        prototype.closest = () => null
+        const mounted = await mountFiles(detail, null, null, () => {}, {
+            onNextThread: () => calls.push("next"),
+            onPreviousThread: () => calls.push("previous"),
+        })
+        const key = async (name: string, shiftKey = false) => act(async () => {
+            dom.document.dispatch("keydown", {
+                key: name, altKey: false, ctrlKey: false, metaKey: false, shiftKey,
+                target: null, defaultPrevented: false, preventDefault() {},
+            })
+        })
+        const sheet = () => dom.document.body.findAll("dialog").find((dialog) => classesOf(dialog).includes("pr-keys-sheet"))
+        try {
+            await key("p")
+            await key("n")
+            await key("P", true)
+            expect(calls).toEqual(["previous", "next"])
+
+            await key("?", true)
+            const dialog = sheet()!
+            expect(dialog.open).toBe(true)
+            expect(dialog.getAttribute("aria-labelledby")).toBe("pr-keys-sheet-title")
+            const text = dialog.textContent
+            for (const listed of ["Next unreviewed file", "Previous unreviewed file", "Next unresolved thread",
+                "Previous unresolved thread", "Show these keys", "Comment on the line", "Up arrow", "Home"]) {
+                expect(text).toContain(listed)
+            }
+            // Its own Close takes focus; the view's keys are silent meanwhile.
+            expect(dom.document.activeElement?.textContent).toBe("Close")
+            await key("p")
+            expect(calls).toEqual(["previous", "next"])
+            await act(async () => {
+                ;(reactProps(dialog).onKeyDown as (event: unknown) => void)({
+                    key: "Escape", preventDefault() {}, stopPropagation() {},
+                })
+            })
+            expect(sheet()).toBeUndefined()
+
+            // The toolbar's Keys control opens it too, and focus returns there.
+            const keys = byClass(mounted.container, "pr-keys-control")[0]
+            expect(keys.getAttribute("title")).toBe("Keyboard shortcuts (?)")
+            keys.focus()
+            await press(keys)
+            expect(sheet()!.open).toBe(true)
+            await act(async () => {
+                ;(reactProps(sheet()!).onKeyDown as (event: unknown) => void)({
+                    key: "Escape", preventDefault() {}, stopPropagation() {},
+                })
+            })
+            expect(sheet()).toBeUndefined()
+            expect(dom.document.activeElement).toBe(keys)
+        } finally {
+            await mounted.unmount()
+            transport.uninstall()
+            delete document.querySelector
+            delete prototype.closest
+            dom.document.activeElement = null
+        }
+    })
+
+    // `pr-review-workspace`: *Every count agrees*, *Unknown progress shows
+    // the total*.
+    test("every count agrees in the tab, the header and the toolbar, and unknown progress shows the total", async () => {
+        const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "bun.lock", "gen.ts"].map(path => changedFile(path))
+        const detail = { ...detailWith([], files), unlistedFiles: 37 }
+        const states = ["viewed", "unviewed", "unviewed", "unviewed", "unviewed", "skipped", "skipped"] as const
+        let progress: ReviewProgress | null = {
+            ...progressFor(files.map((file, index) => ({
+                ...viewedHunk(file.newPath!), state: states[index], hunks: [states[index] === "viewed"],
+            }))),
+            viewed: 1, skipped: 2,
+        }
+        const transport = installFakeTransport(command => {
+            if (command === "get_pull_request_detail") { return { kind: "detail", detail } }
+            if (command === "get_review_progress") { return progress }
+            return null
+        })
+        const mount = async () => {
+            const container = dom.document.createElement("div")
+            const root = createRoot(container as unknown as Element)
+            await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
+                views={[]} links={null} pane={PANE} />))
+            await settle()
+            const tab = container.findAll("button").find(button => button.getAttribute("id") === "pr-tab-files")!
+            await press(tab)
+            return { container, root, tab }
+        }
+        let view = await mount()
+        try {
+            expect(view.tab.textContent).toBe("Files1/5")
+            expect(view.tab.getAttribute("aria-label"))
+                .toBe("Files; 44 changed files; 37 files not listed; 1 of 5 files viewed; 2 skipped")
+            expect(view.tab.getAttribute("title")).toContain("44 changed files")
+            expect(byClass(view.container, "pull-request-view-progress")[0].textContent)
+                .toBe("1 of 5 files viewed · 2 skipped")
+            expect(byClass(view.container, "pr-files-left")[0].textContent).toBe("4 left4 files left to view")
+            await act(async () => view.root.unmount())
+
+            progress = null
+            view = await mount()
+            expect(view.tab.textContent).toBe("Files44")
+            expect(view.tab.getAttribute("aria-label")).toContain("Review progress unavailable")
+            expect(byClass(view.container, "pull-request-view-progress")).toHaveLength(0)
+            expect(byClass(view.container, "pr-files-left")[0].textContent).toBe("")
+        } finally {
+            await act(async () => view.root.unmount())
+            transport.uninstall()
+        }
     })
 
     test("a hunk's mark that completes the file being read moves on once its progress lands", async () => {

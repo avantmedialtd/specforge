@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { WindowAt } from "../.storybook/WindowAt"
 import {
+    agreeingProgress,
     awkwardDetail,
     bareApprovalDetail,
     BITBUCKET_PULL_REQUEST,
@@ -65,6 +66,43 @@ export const Files: Story = { ...FILES }
 export const ReviewProgress: Story = {
     ...FILES,
     parameters: inState({ detail: awkwardDetail, ...mixedProgress }),
+}
+
+/// Seven files listed, two skipped, one viewed, 37 not listed: the Files
+/// tab reads 1/5, the header 1 of 5 files viewed · 2 skipped, the toolbar
+/// 4 left, and the Finish review sheet the same (`pr-review-workspace`:
+/// *Every count agrees*).
+export const EveryCountAgrees: Story = {
+    ...FILES,
+    parameters: inState({ detail: awkwardDetail, ...agreeingProgress, draft: reviewDraft }),
+}
+
+/// Scrolled until only the tab bar is pinned: the number and title sit
+/// between the tabs and Finish review, which stays in reach at its trailing
+/// edge (*Pinned Tab Bar*, *Finish review stays in reach*).
+const PINNED: Pick<Story, "play"> = {
+    play: async ({ canvas, canvasElement, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("tab", { name: /Discussion/ }))
+        await canvas.findByRole("button", { name: /Finish review/ })
+        let port = canvasElement.querySelector<HTMLElement>(".pull-request-view")
+        while (port && !/auto|scroll/.test(getComputedStyle(port).overflowY)) { port = port.parentElement }
+        if (port) { port.scrollTop = port.scrollHeight }
+    },
+}
+
+export const PinnedTabBar: Story = {
+    ...PINNED,
+    parameters: inState({ detail: awkwardDetail, ...agreeingProgress, draft: reviewDraft }),
+}
+
+/// The keys `?` lists, opened from the Files toolbar's Keys control
+/// (*Single-Key Review*, *The key sheet*).
+export const KeySheet: Story = {
+    parameters: inState({ detail: awkwardDetail, ...agreeingProgress }),
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
+        await userEvent.click(await canvas.findByRole("button", { name: "Keys" }))
+    },
 }
 
 // ---------------------------------------------------------- reviewing ----
@@ -300,6 +338,14 @@ export const PhoneFiles: Story = {
     ...PHONE,
     ...FILES,
     parameters: inState({ draft: reviewDraft }),
+}
+
+/// A phone's bar, pinned: the tabs and Finish review fill it, and the title
+/// gives way first.
+export const PhonePinnedTabBar: Story = {
+    ...PHONE,
+    ...PINNED,
+    parameters: inState({ detail: awkwardDetail, ...agreeingProgress, draft: reviewDraft }),
 }
 
 /// Merging asks first.

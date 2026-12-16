@@ -3,7 +3,7 @@ import type {
     ReviewProgress, ReviewThread,
 } from "./types"
 import { fileKey, type NavigatorReviewBadge } from "./diffFiles"
-import { progressWords, referenceKey, splitThreads } from "./pullRequestView"
+import { fileCounts, progressWords, referenceKey, splitThreads } from "./pullRequestView"
 
 export const WORKSPACE_TABS = ["overview", "discussion", "files"] as const
 export type WorkspaceTab = (typeof WORKSPACE_TABS)[number]
@@ -128,8 +128,12 @@ export const REVIEW_LABELS: Record<FileReviewState, string> = {
     partlyViewed: "Partly viewed", skipped: "Skipped", unviewed: "Unreviewed",
 }
 
-/** Tab progress uses the displayed detail's local review state. The total
- * count still includes skipped and unlisted files; neither implies viewed. */
+/// The Files tab (`pr-review-workspace`: *PR Working Views and Resumption*):
+/// its total of changed files, the unlisted included, shown only while it
+/// shows no figures; the figures, the files viewed of the files to view, or
+/// the completion mark, while the displayed detail's progress is known and
+/// there is a file to view; and the accessible name and tooltip, which keep
+/// the total, the unlisted and the exact counts whatever shows.
 export function fileTabStatus(
     detail: Pick<PullRequestDetail, "files" | "unlistedFiles" | "headCommit" | "baseCommit"> | null,
     progress: ReviewProgress | null,
@@ -137,24 +141,24 @@ export function fileTabStatus(
     if (!detail) {
         return null
     }
-    const count = detail.files.length + detail.unlistedFiles
+    const counts = fileCounts(detail, progress)
+    const count = counts.total
     const context = [`${count} changed ${count === 1 ? "file" : "files"}`]
-    if (detail.unlistedFiles > 0) {
-        context.push(`${detail.unlistedFiles} ${detail.unlistedFiles === 1 ? "file" : "files"} not listed`)
+    if (counts.unlisted > 0) {
+        context.push(`${counts.unlisted} ${counts.unlisted === 1 ? "file" : "files"} not listed`)
     }
-    if (!progress || progress.headCommit !== detail.headCommit ||
-        progress.baseCommit !== detail.baseCommit || progress.total !== detail.files.length) {
+    const review = counts.review
+    if (!review) {
         return { count, label: [...context, "Review progress unavailable"].join("; "), review: null }
     }
-    const words = progressWords(progress)
-    const total = progress.total - progress.skipped
+    const words = progressWords(counts)
     return {
         count,
         label: [...context, words?.viewed, words?.skipped, words?.changed, words?.since].filter(Boolean).join("; "),
-        review: total > 0 ? {
-            completed: progress.viewed,
-            total,
-            complete: progress.viewed === total && detail.unlistedFiles === 0,
+        review: review.toView > 0 ? {
+            completed: review.viewed,
+            total: review.toView,
+            complete: review.left === 0 && counts.unlisted === 0,
         } : null,
     }
 }
@@ -263,19 +267,66 @@ export function checkSummary(checks: readonly PullRequestCheck[]): string {
     ].filter(Boolean).join(" · ")
 }
 
-/// The Files view's single-key shortcuts: `j` and `k` step to the next and
-/// previous unreviewed file, `v` marks the current file viewed (moving on) or
-/// unmarks it, and `n` goes to the next unresolved thread. None applies with a
-/// modifier held, or while the reader types in a field.
-export type ReviewShortcut = "nextFile" | "previousFile" | "toggleViewed" | "nextThread"
+/// Whether a change of the selected file moves focus to the new file's
+/// heading (`pr-review-workspace`: *Single-File Review Presentation*, *Focus
+/// follows the selection*): only when focus would otherwise be lost, being
+/// on no element or inside `leaving`, the section the change hides. Focus
+/// anywhere else, in the tree, the toolbar or a dialog, stays put.
+export function focusFollowsSelection(
+    active: Element | null,
+    body: Element | null,
+    leaving: Pick<Element, "contains"> | null,
+): boolean {
+    if (active === null || active === body) { return true }
+    return leaving?.contains(active) === true
+}
+
+/// The Files view's single-key shortcuts (`pr-review-workspace`: *Single-Key
+/// Review*): `j` and `k` step to the next and previous unreviewed file, `v`
+/// marks the current file viewed (moving on) or unmarks it, `n` and `p` go to
+/// the next and previous unresolved thread, and `?` opens the key sheet. None
+/// applies with a modifier held, save the Shift that types `?`, or while the
+/// reader types in a field.
+export type ReviewShortcut =
+    | "nextFile" | "previousFile" | "toggleViewed" | "nextThread" | "previousThread" | "keys"
 export function reviewShortcut(
     event: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
     typing: boolean,
 ): ReviewShortcut | null {
-    if (typing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return null }
+    if (typing || event.altKey || event.ctrlKey || event.metaKey) { return null }
+    if (event.key === "?") { return "keys" }
+    if (event.shiftKey) { return null }
     if (event.key === "j") { return "nextFile" }
     if (event.key === "k") { return "previousFile" }
     if (event.key === "v") { return "toggleViewed" }
     if (event.key === "n") { return "nextThread" }
+    if (event.key === "p") { return "previousThread" }
     return null
+}
+
+/// What the key sheet lists, in the order it lists them: the view's single
+/// keys, then the keys of a diff's line actions (`diff-view`: *Line Actions
+/// Are One Tab Stop per File*).
+export interface ReviewKey {
+    keys: readonly string[]
+    /// How each key is named to assistive technology, in the same order.
+    names: readonly string[]
+    does: string
+}
+export const REVIEW_KEYS: { readonly files: readonly ReviewKey[]; readonly lines: readonly ReviewKey[] } = {
+    files: [
+        { keys: ["j"], names: ["J"], does: "Next unreviewed file" },
+        { keys: ["k"], names: ["K"], does: "Previous unreviewed file" },
+        { keys: ["v"], names: ["V"], does: "Mark the file viewed and move on, or unmark it" },
+        { keys: ["n"], names: ["N"], does: "Next unresolved thread" },
+        { keys: ["p"], names: ["P"], does: "Previous unresolved thread" },
+        { keys: ["?"], names: ["Question mark"], does: "Show these keys" },
+    ],
+    lines: [
+        { keys: ["Tab"], names: ["Tab"], does: "Into a file's lines, one stop per file, and on past them" },
+        { keys: ["↑", "↓"], names: ["Up arrow", "Down arrow"], does: "Previous or next line" },
+        { keys: ["Home", "End"], names: ["Home", "End"], does: "First or last line of the file" },
+        { keys: ["←", "→"], names: ["Left arrow", "Right arrow"], does: "The other side of the row, side by side" },
+        { keys: ["Enter"], names: ["Enter"], does: "Comment on the line" },
+    ],
 }

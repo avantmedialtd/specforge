@@ -549,14 +549,67 @@ export function popOutAddress(
     return detail ? { kind: "pullRequest", ...detail.reference } : null
 }
 
+/// Every count of a pull request's files, from which each surface words its
+/// own (`pr-review-workspace`: *PR Working Views and Resumption*): the files
+/// the detail lists, the ones it says it does not, and, while the progress
+/// read is for this detail, the review's counts. One denominator serves every
+/// count of files to view, the listed files not skipped, and one verb, viewed:
+///
+///     toView = listed - skipped,   left = toView - viewed
+///
+/// The service's counts come from the keys, the inclusions and the skip
+/// patterns alone (`pull-request-viewer`: *Review Progress*), so a skipped
+/// file is left out of the files to view, never counted viewed.
+export interface FileCounts {
+    listed: number
+    unlisted: number
+    /// Every changed file, the unlisted included.
+    total: number
+    /// Null while progress is unknown: none read, or a read for other
+    /// commits or for another number of listed files.
+    review: ReviewCounts | null
+}
+
+export interface ReviewCounts {
+    toView: number
+    viewed: number
+    skipped: number
+    left: number
+    changedSinceViewed: number
+    /// The head commit at the last mark, which dates the changed count.
+    lastMarkedHead: string | null
+}
+
+export function fileCounts(
+    detail: Pick<PullRequestDetail, "files" | "unlistedFiles" | "headCommit" | "baseCommit">,
+    progress: ReviewProgress | null,
+): FileCounts {
+    const listed = detail.files.length
+    const counts = { listed, unlisted: detail.unlistedFiles, total: listed + detail.unlistedFiles }
+    if (!progress || progress.headCommit !== detail.headCommit ||
+        progress.baseCommit !== detail.baseCommit || progress.total !== listed) {
+        return { ...counts, review: null }
+    }
+    const toView = listed - progress.skipped
+    return {
+        ...counts,
+        review: {
+            toView,
+            viewed: progress.viewed,
+            skipped: progress.skipped,
+            left: Math.max(0, toView - progress.viewed),
+            changedSinceViewed: progress.changedSinceViewed,
+            lastMarkedHead: progress.lastMarkedHead,
+        },
+    }
+}
+
 /// The header's review progress: `4 of 7 files viewed`, counting only the
-/// files not skipped, then `3 skipped` while any file is, then, when any file
+/// files to view (`No files to view` when every listed file is skipped),
+/// then `3 skipped` while any file is, then, when any file
 /// changed since it was viewed, `1 changed since viewed`, dated by the head
-/// commit at the last mark (`since you last marked, at abc1234`). The counts
-/// are the service's, from the keys, the inclusions and the skip patterns
-/// alone (`pull-request-viewer`: *Review Progress*): of `m = total − skipped`
-/// files, so a skipped file is left out of the files counted, never counted
-/// viewed. `null` when there are no files.
+/// commit at the last mark (`since you last marked, at abc1234`). `null`
+/// while progress is unknown, or when no file is listed.
 export interface ProgressWords {
     viewed: string
     skipped: string | null
@@ -564,21 +617,75 @@ export interface ProgressWords {
     since: string | null
 }
 
-export function progressWords(progress: ReviewProgress | null): ProgressWords | null {
-    if (!progress || progress.total === 0) { return null }
-    const counted = progress.total - progress.skipped
-    const viewed = `${progress.viewed} of ${counted} ${counted === 1 ? "file" : "files"} viewed`
-    const skipped = progress.skipped > 0 ? `${progress.skipped} skipped` : null
-    if (progress.changedSinceViewed === 0) { return { viewed, skipped, changed: null, since: null } }
+export function progressWords(counts: FileCounts | null): ProgressWords | null {
+    const review = counts?.review
+    if (!counts || !review || counts.listed === 0) { return null }
+    const viewed = review.toView === 0
+        ? "No files to view"
+        : `${review.viewed} of ${review.toView} ${review.toView === 1 ? "file" : "files"} viewed`
+    const skipped = review.skipped > 0 ? `${review.skipped} skipped` : null
+    if (review.changedSinceViewed === 0) { return { viewed, skipped, changed: null, since: null } }
     return {
         viewed,
         skipped,
-        changed: `${progress.changedSinceViewed} changed since viewed`,
+        changed: `${review.changedSinceViewed} changed since viewed`,
         since:
-            progress.lastMarkedHead === null
+            review.lastMarkedHead === null
                 ? null
-                : `since you last marked, at ${progress.lastMarkedHead.slice(0, 7)}`,
+                : `since you last marked, at ${review.lastMarkedHead.slice(0, 7)}`,
     }
+}
+
+/// The Files toolbar's count of files left to view: `4 left`, or `All
+/// viewed` once none is, with the name assistive technology reads; while
+/// some changed files are not listed it stays `0 left`, read as every
+/// listed file viewed, since the unlisted ones were never seen. `null`
+/// while progress is unknown or there is no file to view (*Bidirectional
+/// Unreviewed File Controls*).
+export function filesLeftWords(counts: FileCounts | null): { text: string; label: string } | null {
+    const review = counts?.review
+    if (!counts || !review || review.toView === 0) { return null }
+    if (review.left === 0) {
+        return counts.unlisted > 0
+            ? { text: "0 left", label: "All listed files viewed" }
+            : { text: "All viewed", label: "All files viewed" }
+    }
+    return {
+        text: `${review.left} left`,
+        label: `${review.left} ${review.left === 1 ? "file" : "files"} left to view`,
+    }
+}
+
+/// The Finish review sheet's progress line: `1 of 5 files viewed · 4 left ·
+/// 2 skipped` (*Persistent Finish-Review Sheet*), the files left said only
+/// while there are files to view and the skipped only while any is.
+export function sheetProgressText(counts: FileCounts | null): string {
+    if (counts?.total === 0) { return "This pull request changes no files." }
+    const words = progressWords(counts)
+    if (!words) { return "Review progress unavailable." }
+    const left = (counts?.review?.toView ?? 0) > 0 ? `${counts?.review?.left} left` : null
+    return [words.viewed, left, words.skipped].filter(Boolean).join(" · ")
+}
+
+/// The unresolved thread `n` (direction 1) or `p` (direction -1) goes to
+/// from the thread last reached: the next or previous one in `order`, the
+/// order *Discussion Index and Contextual Jumps* gives, wrapping once and
+/// never the thread last reached. From none, `n` starts at the first and `p`
+/// at the last. `null` when no other unresolved thread remains.
+export function unresolvedThreadStep(
+    order: readonly Pick<ReviewThread, "id" | "resolved">[],
+    last: string | null,
+    direction: 1 | -1 = 1,
+): string | null {
+    const count = order.length
+    const index = last === null ? -1 : order.findIndex((thread) => thread.id === last)
+    let start = index
+    if (index < 0) { start = direction === 1 ? -1 : 0 }
+    for (let step = 1; step <= count; step++) {
+        const candidate = order[(((start + direction * step) % count) + count) % count]
+        if (candidate.id !== last && !candidate.resolved) { return candidate.id }
+    }
+    return null
 }
 
 /// The linked change the header names (`pull-request-viewer`: *Linked Change in

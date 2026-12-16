@@ -14,8 +14,10 @@ import {
     checkLink,
     checkStateLabel,
     deferralText,
+    fileCounts,
     fileFailureText,
     fileHunkStates,
+    filesLeftWords,
     fileSlotSignature,
     fileViewedIn,
     endRowFor,
@@ -41,17 +43,20 @@ import {
     resolutionNotice,
     reviewNewlySubmitted,
     reviewStateLabel,
+    sheetProgressText,
     shownRow,
     skipMark,
     splitThreads,
     threadPlace,
     unlistedFilesText,
+    unresolvedThreadStep,
     viewedMark,
     type FileSlotInputs,
     type PullRequestNotice,
     type ViewRead,
     type ViewedMark,
 } from "./pullRequestView"
+import { fileTabStatus } from "./pullRequestWorkspace"
 import { sameSignature } from "./slotCache"
 import { shareStructure } from "./structuralShare"
 import type {
@@ -579,18 +584,21 @@ describe("progressWords", () => {
             ...overrides,
         }
     }
+    /// The words for a detail listing as many files as the progress counts.
+    function words(overrides: Partial<ReviewProgress>) {
+        const read = progress(overrides)
+        return progressWords(fileCounts(listing(read.total), read))
+    }
 
     // `pull-request-viewer`: *The header counts progress*.
     test("ten files with four viewed and one changed", () => {
         expect(
-            progressWords(
-                progress({
-                    viewed: 4,
-                    changedSinceViewed: 1,
-                    total: 10,
-                    lastMarkedHead: "abc1234def567890",
-                }),
-            ),
+            words({
+                viewed: 4,
+                changedSinceViewed: 1,
+                total: 10,
+                lastMarkedHead: "abc1234def567890",
+            }),
         ).toEqual({
             viewed: "4 of 10 files viewed",
             skipped: null,
@@ -600,7 +608,7 @@ describe("progressWords", () => {
     })
 
     test("nothing changed since viewed says only the viewed count", () => {
-        expect(progressWords(progress({ viewed: 1, total: 1, lastMarkedHead: "abc1234" }))).toEqual({
+        expect(words({ viewed: 1, total: 1, lastMarkedHead: "abc1234" })).toEqual({
             viewed: "1 of 1 file viewed",
             skipped: null,
             changed: null,
@@ -611,15 +619,13 @@ describe("progressWords", () => {
     // *Skipped files are counted apart*: m is the total less the skipped,
     // which are never counted viewed.
     test("ten files with three skipped and four viewed read 4 of 7 and 3 skipped", () => {
-        expect(progressWords(progress({ viewed: 4, skipped: 3, total: 10 }))).toEqual({
+        expect(words({ viewed: 4, skipped: 3, total: 10 })).toEqual({
             viewed: "4 of 7 files viewed",
             skipped: "3 skipped",
             changed: null,
             since: null,
         })
-        const changed = progressWords(
-            progress({ viewed: 4, skipped: 1, changedSinceViewed: 2, total: 10 }),
-        )
+        const changed = words({ viewed: 4, skipped: 1, changedSinceViewed: 2, total: 10 })
         expect(changed?.viewed).toBe("4 of 9 files viewed")
         expect(changed?.skipped).toBe("1 skipped")
         expect(changed?.changed).toBe("2 changed since viewed")
@@ -628,25 +634,151 @@ describe("progressWords", () => {
     // *Reviewing a skipped file*: the files counted grow by one and the
     // skipped fall by one.
     test("including a skipped file counts it and skips one fewer", () => {
-        expect(progressWords(progress({ viewed: 4, skipped: 2, total: 10 }))?.viewed).toBe(
-            "4 of 8 files viewed",
-        )
-        expect(progressWords(progress({ viewed: 4, skipped: 2, total: 10 }))?.skipped).toBe(
-            "2 skipped",
-        )
+        expect(words({ viewed: 4, skipped: 2, total: 10 })?.viewed).toBe("4 of 8 files viewed")
+        expect(words({ viewed: 4, skipped: 2, total: 10 })?.skipped).toBe("2 skipped")
         // One file left to count, and every file skipped.
-        expect(progressWords(progress({ skipped: 1, total: 2 }))?.viewed).toBe("0 of 1 file viewed")
-        expect(progressWords(progress({ skipped: 3, total: 3 }))).toEqual({
-            viewed: "0 of 0 files viewed",
+        expect(words({ skipped: 1, total: 2 })?.viewed).toBe("0 of 1 file viewed")
+        expect(words({ skipped: 3, total: 3 })).toEqual({
+            viewed: "No files to view",
             skipped: "3 skipped",
             changed: null,
             since: null,
         })
     })
 
-    test("no progress, or no files, says nothing", () => {
+    test("no progress, progress for another detail, or no files, says nothing", () => {
         expect(progressWords(null)).toBeNull()
-        expect(progressWords(progress({}))).toBeNull()
+        expect(progressWords(fileCounts(listing(2), null))).toBeNull()
+        expect(progressWords(fileCounts(listing(2), progress({ total: 2, headCommit: "old" })))).toBeNull()
+        expect(words({})).toBeNull()
+    })
+})
+
+/// A detail's file counts as `fileCounts` reads them: `listed` files, of
+/// commits `head` and `base`.
+function listing(listed: number, unlistedFiles = 0) {
+    return {
+        files: Array.from({ length: listed }, (_, index) => ({ newPath: `f${index}` }) as DiffFile),
+        unlistedFiles,
+        headCommit: "head",
+        baseCommit: "base",
+    }
+}
+
+describe("one count model", () => {
+    const read = (overrides: Partial<ReviewProgress>): ReviewProgress => ({
+        files: [], viewed: 0, changedSinceViewed: 0, skipped: 0, total: 7,
+        lastMarkedHead: null, headCommit: "head", baseCommit: "base", groups: [],
+        ...overrides,
+    })
+
+    // `pr-review-workspace`: *Every count agrees*.
+    test("every count agrees: seven listed, two skipped, one viewed, 37 not listed", () => {
+        const detail = listing(7, 37)
+        const progress = read({ viewed: 1, skipped: 2 })
+        const counts = fileCounts(detail, progress)
+        expect(counts).toEqual({
+            listed: 7, unlisted: 37, total: 44,
+            review: { toView: 5, viewed: 1, skipped: 2, left: 4, changedSinceViewed: 0, lastMarkedHead: null },
+        })
+        const tab = fileTabStatus(detail, progress)!
+        expect(tab.review).toEqual({ completed: 1, total: 5, complete: false })
+        expect(tab.label).toContain("44 changed files")
+        expect(tab.label).toContain("37 files not listed")
+        const header = progressWords(counts)!
+        expect([header.viewed, header.skipped].join(" · ")).toBe("1 of 5 files viewed · 2 skipped")
+        expect(filesLeftWords(counts)).toEqual({ text: "4 left", label: "4 files left to view" })
+        expect(sheetProgressText(counts)).toBe("1 of 5 files viewed · 4 left · 2 skipped")
+    })
+
+    // *Unknown progress shows the total*.
+    test("unknown progress keeps the total and words no count to view", () => {
+        for (const progress of [
+            null,
+            read({ headCommit: "old" }),
+            read({ baseCommit: "old" }),
+            read({ total: 6 }),
+        ]) {
+            const counts = fileCounts(listing(7, 37), progress)
+            expect(counts).toEqual({ listed: 7, unlisted: 37, total: 44, review: null })
+            expect(filesLeftWords(counts)).toBeNull()
+            expect(sheetProgressText(counts)).toBe("Review progress unavailable.")
+            expect(fileTabStatus(listing(7, 37), progress)).toMatchObject({ count: 44, review: null })
+        }
+        expect(filesLeftWords(null)).toBeNull()
+        expect(sheetProgressText(null)).toBe("Review progress unavailable.")
+    })
+
+    test("files left say one in the singular, and none once every file is viewed", () => {
+        expect(filesLeftWords(fileCounts(listing(7), read({ viewed: 4, skipped: 2 }))))
+            .toEqual({ text: "1 left", label: "1 file left to view" })
+        const done = fileCounts(listing(7), read({ viewed: 5, skipped: 2 }))
+        expect(filesLeftWords(done)).toEqual({ text: "All viewed", label: "All files viewed" })
+        expect(sheetProgressText(done)).toBe("5 of 5 files viewed · 0 left · 2 skipped")
+        // Files not listed were never seen: every listed one viewed is not all.
+        const listedDone = fileCounts(listing(7, 37), read({ viewed: 5, skipped: 2 }))
+        expect(filesLeftWords(listedDone)).toEqual({ text: "0 left", label: "All listed files viewed" })
+    })
+
+    test("a review with nothing to view says no count of files left", () => {
+        const skipped = fileCounts(listing(3), read({ total: 3, skipped: 3 }))
+        expect(skipped.review?.toView).toBe(0)
+        expect(filesLeftWords(skipped)).toBeNull()
+        // Every count site words it alike: the header, the sheet and the tab.
+        const header = progressWords(skipped)!
+        expect([header.viewed, header.skipped].join(" · ")).toBe("No files to view · 3 skipped")
+        expect(sheetProgressText(skipped)).toBe("No files to view · 3 skipped")
+        expect(fileTabStatus(listing(3), read({ total: 3, skipped: 3 }))?.label)
+            .toContain("No files to view; 3 skipped")
+        const empty = fileCounts(listing(0), read({ total: 0 }))
+        expect(filesLeftWords(empty)).toBeNull()
+        expect(sheetProgressText(empty)).toBe("This pull request changes no files.")
+        // No progress read yet changes nothing about there being no files.
+        expect(sheetProgressText(fileCounts(listing(0), null))).toBe("This pull request changes no files.")
+        // Every changed file unlisted is not "no files".
+        expect(sheetProgressText(fileCounts(listing(0, 4), read({ total: 0 }))))
+            .toBe("Review progress unavailable.")
+        // Nothing skipped: the sheet leaves the skipped count out.
+        expect(sheetProgressText(fileCounts(listing(2), read({ total: 2, viewed: 1 }))))
+            .toBe("1 of 2 files viewed · 1 left")
+    })
+})
+
+describe("unresolvedThreadStep", () => {
+    const order = [
+        { id: "a", resolved: false },
+        { id: "b", resolved: true },
+        { id: "c", resolved: false },
+        { id: "d", resolved: false },
+    ]
+
+    test("n goes forward and p back, skipping resolved threads and wrapping once", () => {
+        expect(unresolvedThreadStep(order, null)).toBe("a")
+        expect(unresolvedThreadStep(order, "a")).toBe("c")
+        expect(unresolvedThreadStep(order, "d")).toBe("a")
+        expect(unresolvedThreadStep(order, "c", -1)).toBe("a")
+        expect(unresolvedThreadStep(order, "a", -1)).toBe("d")
+        // From none, p starts at the last.
+        expect(unresolvedThreadStep(order, null, -1)).toBe("d")
+        // From a thread no longer listed, as from none.
+        expect(unresolvedThreadStep(order, "gone", -1)).toBe("d")
+        expect(unresolvedThreadStep(order, "gone")).toBe("a")
+        // From a resolved thread, the neighbours either way.
+        expect(unresolvedThreadStep(order, "b")).toBe("c")
+        expect(unresolvedThreadStep(order, "b", -1)).toBe("a")
+    })
+
+    // *Going back a thread*.
+    test("two unresolved threads: p from the second goes to the first, then wraps to the second", () => {
+        const two = [{ id: "first", resolved: false }, { id: "second", resolved: false }]
+        expect(unresolvedThreadStep(two, "second", -1)).toBe("first")
+        expect(unresolvedThreadStep(two, "first", -1)).toBe("second")
+    })
+
+    test("no other unresolved thread goes nowhere", () => {
+        expect(unresolvedThreadStep([], null)).toBeNull()
+        expect(unresolvedThreadStep([{ id: "a", resolved: false }], "a", -1)).toBeNull()
+        expect(unresolvedThreadStep([{ id: "a", resolved: true }], null)).toBeNull()
     })
 })
 
