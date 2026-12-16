@@ -76,6 +76,20 @@ export const Commit: Story = {
     },
 }
 
+/// A commit's file with its context expanded (`diff-view`: *Hidden Context
+/// Can Be Expanded*): the lines above `src/sync/client.ts`'s first hunk and
+/// below its last, its new version read once from the commit.
+export const CommitWithExpandedContext: Story = {
+    ...Tasks,
+    play: async (context) => {
+        await Commit.play!(context)
+        const { canvas, userEvent } = context
+        const control = (name: RegExp) => canvas.findByRole("button", { name })
+        await userEvent.click(await control(/^Show 11 hidden lines: src\/sync\/client\.ts, before hunk 1$/))
+        await userEvent.click(await control(/^Show 20 lines below: src\/sync\/client\.ts, after hunk 2$/))
+    },
+}
+
 /// Both providers on with no credential: the tree says so where the pull
 /// requests would be.
 export const ProvidersSignedOut: Story = {

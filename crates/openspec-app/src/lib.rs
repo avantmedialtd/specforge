@@ -63,10 +63,10 @@ pub use github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState
 pub use proxy::ProxyConfigView;
 pub use pull_request_content_images::{ContentImageFailure, PullRequestContentImageOutcome};
 pub use pull_request_detail::{
-    ConversationEntry, DiffSide, FileReadFailure, ImageSide, ImageVersions, PullRequestCheck,
-    PullRequestCheckState, PullRequestComment, PullRequestDetail, PullRequestDetailOutcome,
-    PullRequestFileOutcome, PullRequestImageOutcome, PullRequestKey, PullRequestReference,
-    ReviewState, ReviewThread,
+    ConversationEntry, DiffSide, FileLines, FileReadFailure, FileTextOutcome, ImageSide,
+    ImageVersions, PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestDetail,
+    PullRequestDetailOutcome, PullRequestFileOutcome, PullRequestFileTextOutcome,
+    PullRequestImageOutcome, PullRequestKey, PullRequestReference, ReviewState, ReviewThread,
 };
 pub use pull_request_links::{
     LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,

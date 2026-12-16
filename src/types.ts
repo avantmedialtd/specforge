@@ -1243,7 +1243,9 @@ export interface PullRequestDetail {
  *  a detail; `deferred` names when a read becomes possible. */
 /// Why a file read could not complete (`FileReadFailure` in
 /// `pull_request_detail.rs`). The view words each (`fileFailureText`).
-/// `redirected` comes only from a BitBucket image read.
+/// `redirected` comes only from a BitBucket image read or file text read, and
+/// a file text read also answers `refused` for a deleted file or a version
+/// that is not text or is past 8 MiB.
 export type FileReadFailure =
     | "deferred"
     | "unauthenticated"
@@ -1284,6 +1286,23 @@ export interface ImageVersions {
 /// again; or `failed` with its reason, `untilUnix` set only when `deferred`.
 export type PullRequestImageOutcome =
     | { kind: "images"; old: ImageSide; new: ImageSide }
+    | { kind: "changed" }
+    | { kind: "failed"; reason: FileReadFailure; untilUnix: number | null }
+
+/// What `get_commit_file_text` answers (`FileTextOutcome` in
+/// `pull_request_detail.rs`): a changed file's new version as lines, split
+/// on `\n` alone, or a refusal for a deleted file or a version that is not
+/// text or is past 8 MiB.
+export type FileTextOutcome =
+    | { kind: "text"; lines: string[] }
+    | { kind: "refused" }
+
+/// What `get_pull_request_file_text` answers (`PullRequestFileTextOutcome`):
+/// the new version's lines; `changed`, after which the view reads the pull
+/// request again; or `failed` with its reason, `untilUnix` set only when
+/// `deferred`.
+export type PullRequestFileTextOutcome =
+    | { kind: "text"; lines: string[] }
     | { kind: "changed" }
     | { kind: "failed"; reason: FileReadFailure; untilUnix: number | null }
 

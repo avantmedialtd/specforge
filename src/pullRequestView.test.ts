@@ -17,6 +17,8 @@ import {
     deferralText,
     fileCounts,
     fileFailureText,
+    textFailureText,
+    fromFork,
     fileHunkStates,
     filesLeftWords,
     fileSlotSignature,
@@ -57,6 +59,7 @@ import {
     type ViewRead,
     type ViewedMark,
 } from "./pullRequestView"
+import { TextRefusal } from "./diffContext"
 import { fileTabStatus } from "./pullRequestWorkspace"
 import { sameSignature } from "./slotCache"
 import { shareStructure } from "./structuralShare"
@@ -1407,6 +1410,53 @@ describe("fileFailureText", () => {
         expect(fileFailureText("bitbucket", "redirected", null, clock)).toBe(
             "BitBucket sent this file from somewhere SpecForge does not follow.",
         )
+    })
+})
+
+describe("textFailureText", () => {
+    const clock = (unix: number) => `at ${unix}`
+
+    test("a refusal is the version's own and final; every other reason is a load's", () => {
+        for (const fork of [false, true]) {
+            expect(textFailureText("github", "refused", null, fork, clock)).toEqual(
+                new TextRefusal("Can't expand: the new version is deleted, larger than 8 MiB, or not text."),
+            )
+        }
+        for (const reason of ["deferred", "unauthenticated", "unavailable", "transient", "redirected"] as const) {
+            for (const provider of ["github", "bitbucket"] as const) {
+                expect(textFailureText(provider, reason, 1_700, false, clock)).toBe(
+                    fileFailureText(provider, reason, 1_700, clock),
+                )
+            }
+        }
+        expect(textFailureText("github", "deferred", 1_700, false)).toBe(fileFailureText("github", "deferred", 1_700))
+    })
+
+    test("BitBucket's unavailable file in a fork's pull request is said as such, and final", () => {
+        expect(textFailureText("bitbucket", "unavailable", null, true, clock)).toEqual(
+            new TextRefusal("Can't expand: this file's text isn't available from BitBucket for a pull request from a fork."),
+        )
+        // GitHub serves a fork's commits from the destination repository.
+        expect(textFailureText("github", "unavailable", null, true, clock)).toBe(
+            fileFailureText("github", "unavailable", null, clock),
+        )
+        for (const reason of ["deferred", "unauthenticated", "transient", "redirected"] as const) {
+            expect(textFailureText("bitbucket", reason, 1_700, true, clock)).toBe(
+                fileFailureText("bitbucket", reason, 1_700, clock),
+            )
+        }
+    })
+})
+
+describe("fromFork", () => {
+    const between = (repoFullName: string, sourceRepoFullName: string) =>
+        fromFork(row({ repoFullName, sourceRepoFullName }))
+
+    test("a source repository other than the destination, or none, is a fork", () => {
+        expect(between("acme/api", "acme/api")).toBe(false)
+        expect(between("acme/api", "Acme/API")).toBe(false)
+        expect(between("acme/api", "someone/api")).toBe(true)
+        expect(between("acme/api", "")).toBe(true)
     })
 })
 

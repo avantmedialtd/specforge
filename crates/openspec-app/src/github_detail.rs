@@ -38,7 +38,7 @@ use crate::github::{
     rate_limited_reply, GithubLimits, GithubRequest, RateHeaders, RateLimit, Reply, API_URL,
     DETAIL_MAX_FILES_PAGES, USER_AGENT,
 };
-use crate::pull_request_cache::{FileFetch, ImageFetch};
+use crate::pull_request_cache::{FileFetch, ImageFetch, TextFetch};
 use crate::pull_request_detail::{
     hunk_digests, ConversationEntry, DetailReviewer, DiffSide, FetchPaths, Fetched, PatchDigest,
     PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestReference,
@@ -372,6 +372,34 @@ pub(crate) fn read_images_with(
         limits,
         now,
     )
+}
+
+/// One file text read of a changed file of `pull_request`
+/// (`pull-request-viewer`: *Pull-Request File Text Reads*; `github-pull-requests`:
+/// *GitHub Privacy and Safety*), spelt as its matched row spells it, over an
+/// injected transport: exactly one contents GET of the file's new path at the
+/// cached head commit through `get_raw`, as raw bytes, sent and classified as
+/// a file read's are, and no compare. A file whose paths are not
+/// `FetchPaths::addressable` is unavailable before anything is sent. `clear`
+/// is asked before the request and ends the read when it may not be sent.
+/// Returns the version's bytes, up to one past the per-file ceiling.
+pub(crate) fn read_text_with(
+    pull_request: &PullRequestReference,
+    fetch: &TextFetch,
+    mut get_raw: impl FnMut(&str) -> Option<RawReply>,
+    clear: impl Fn() -> Result<(), ReadEnd>,
+    limits: &GithubLimits,
+    now: impl Fn() -> u64,
+) -> Result<Vec<u8>, ReadEnd> {
+    if !fetch.paths.addressable() {
+        return Err(ReadEnd::Unavailable);
+    }
+    clear()?;
+    let PullRequestReference {
+        owner, repo: name, ..
+    } = pull_request;
+    let url = contents_url(owner, name, &fetch.new_path, &fetch.head);
+    contents_verdict(get_raw(&url), limits, now())
 }
 
 /// What a read of a file's two versions asks for, all from the cached
@@ -1694,6 +1722,110 @@ mod tests {
                 |_| {
                     *sent.borrow_mut() += 1;
                     None
+                },
+                || Ok(()),
+                &limits,
+                || NOW,
+            );
+            assert_eq!(read, Err(ReadEnd::Unavailable), "{old:?} {new:?}");
+        }
+        assert_eq!(sent.take(), 0);
+    }
+
+    fn text_fetch(old: Option<&str>, new: &str) -> TextFetch {
+        TextFetch {
+            path: new.to_string(),
+            paths: crate::pull_request_detail::FetchPaths {
+                old: old.map(str::to_string),
+                new: Some(new.to_string()),
+            },
+            new_path: new.to_string(),
+            head: "head2".to_string(),
+            base: "base1".to_string(),
+            credential_fingerprint: crate::credential_store::test_fingerprint("fixture"),
+        }
+    }
+
+    /// `github-pull-requests`: *A file text read sends one contents GET*: of
+    /// the new path at the cached head commit, and no compare.
+    #[test]
+    fn a_text_read_sends_one_contents_get_of_the_new_path_at_the_head() {
+        let limits = GithubLimits::new();
+        let sent = RefCell::new(Vec::new());
+        let cleared = RefCell::new(0);
+        let read = read_text_with(
+            &pr("acme", "api", 42),
+            &text_fetch(Some("src/old.ts"), "src/api.ts"),
+            |url| {
+                sent.borrow_mut().push(url.to_string());
+                raw(200, b"a\nb\n")
+            },
+            || {
+                *cleared.borrow_mut() += 1;
+                Ok(())
+            },
+            &limits,
+            || NOW,
+        );
+        assert_eq!(read, Ok(b"a\nb\n".to_vec()));
+        assert_eq!(
+            sent.take(),
+            ["https://api.github.com/repos/acme/api/contents/src/api.ts?ref=head2"]
+        );
+        assert_eq!(cleared.take(), 1);
+    }
+
+    /// A text read is classified as a file read's version is, and ends
+    /// unsent when it may not be sent.
+    #[test]
+    fn a_text_read_ends_as_its_reply_or_its_clearance_says() {
+        let limits = GithubLimits::new();
+        let fetch = text_fetch(None, "src/api.ts");
+        let read = |reply: Option<RawReply>| {
+            read_text_with(
+                &pr("acme", "api", 42),
+                &fetch,
+                |_| reply.clone(),
+                || Ok(()),
+                &limits,
+                || NOW,
+            )
+        };
+        assert_eq!(read(raw(404, b"")), Err(ReadEnd::Unavailable));
+        assert_eq!(read(raw(302, b"")), Err(ReadEnd::Unavailable));
+        assert_eq!(read(raw(401, b"")), Err(ReadEnd::Unauthenticated));
+        assert_eq!(read(None), Err(ReadEnd::Transient));
+        assert!(matches!(read(raw(429, b"")), Err(ReadEnd::Deferred { .. })));
+
+        let sent = RefCell::new(0);
+        let held = read_text_with(
+            &pr("acme", "api", 42),
+            &fetch,
+            |_| {
+                *sent.borrow_mut() += 1;
+                raw(200, b"")
+            },
+            || Err(ReadEnd::Abandoned),
+            &limits,
+            || NOW,
+        );
+        assert_eq!(held, Err(ReadEnd::Abandoned));
+        assert_eq!(sent.take(), 0);
+    }
+
+    /// `github-pull-requests`: *A path that would leave its commit is not
+    /// read*, for a text read: a dot segment on either path sends nothing.
+    #[test]
+    fn a_text_read_of_a_path_with_a_dot_segment_sends_nothing() {
+        let limits = GithubLimits::new();
+        let sent = RefCell::new(0);
+        for (old, new) in [(Some("../../user"), "src/a.ts"), (None, "src/./../../user")] {
+            let read = read_text_with(
+                &pr("acme", "api", 42),
+                &text_fetch(old, new),
+                |_| {
+                    *sent.borrow_mut() += 1;
+                    raw(200, b"")
                 },
                 || Ok(()),
                 &limits,

@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 
 use openspec_core::{
     build_backfill, change_lifecycle_checked, commit_activity_with_authors, commit_base,
-    commit_file_blobs, commit_file_diff, commit_file_list, commit_log, commit_log_authored_checked,
-    commit_patch, compute_dashboard, compute_garden, compute_progress, day_axis,
-    detect_candidate_identities, eager_by_lines, event_is_me, first_identity, git_common_dir,
-    group_archived_rows, group_workspace_file_rows, identity_probe_paths, is_me, is_object_id,
-    layout_commit_graph, list_archived_summaries, local_today, mark_divergent_rows, markdown_files,
-    parse_artifact_status, parse_proposal_title, register_unlocked, sort_plots,
+    commit_file_blobs, commit_file_diff, commit_file_list, commit_file_text, commit_log,
+    commit_log_authored_checked, commit_patch, compute_dashboard, compute_garden, compute_progress,
+    day_axis, detect_candidate_identities, eager_by_lines, event_is_me, first_identity,
+    git_common_dir, group_archived_rows, group_workspace_file_rows, identity_probe_paths, is_me,
+    is_object_id, layout_commit_graph, list_archived_summaries, local_today, mark_divergent_rows,
+    markdown_files, parse_artifact_status, parse_proposal_title, register_unlocked, sort_plots,
     task_completion_history, today_str, walk_markdown_files, worktree_list, ActivityLog,
     ArchiveScope, ArchivedChangeRow, ArchivedChangeSummary, ArtifactStatus, Author, CacheEvent,
     ChangeData, ChangeLifecycle, CommitActivityCache, CommitGraph, CommitReadError, DashboardData,
@@ -38,19 +38,20 @@ use crate::events::{
 };
 use crate::github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};
 use crate::proxy::ProxyConfigView;
-use crate::pull_request_cache::{FileAnswer, FileChanged, PullRequestDetails};
+use crate::pull_request_cache::{FileAnswer, FileChanged, PullRequestDetails, TextAnswer};
 use crate::pull_request_content_images::{
     read_content_image, ContentImageFailure, ContentImageIo, ContentImageLimits,
     LiveContentImageIo, PullRequestContentImageOutcome,
 };
 use crate::pull_request_detail::{
-    listed_row, openable_link, CachedFile, ImageSide, ImageVersions, PullRequestDetail,
-    PullRequestDetailOutcome, PullRequestFileOutcome, PullRequestImageOutcome,
-    PullRequestReference, ReadEnd,
+    listed_row, openable_link, CachedFile, FileLines, FileTextOutcome, ImageSide, ImageVersions,
+    PullRequestDetail, PullRequestDetailOutcome, PullRequestFileOutcome,
+    PullRequestFileTextOutcome, PullRequestImageOutcome, PullRequestReference, ReadEnd,
 };
 use crate::pull_request_read::{
     file_failure, image_failure, now_unix, provider_enabled, read_pull_request,
-    read_pull_request_file, read_pull_request_image, DetailIo, LiveIo, ReadContext,
+    read_pull_request_file, read_pull_request_image, read_pull_request_text, text_failure,
+    text_refused, DetailIo, LiveIo, ReadContext,
 };
 use crate::quota::{ClaudeQuotaState, QuotaHandle};
 use crate::review_action_store::{new_record_id, reference_key, ReviewActionStore};
@@ -5088,6 +5089,70 @@ impl AppService {
             .unwrap_or_else(|_| image_failure(ReadEnd::Transient, true))
     }
 
+    /// A changed file's new version as lines, for context expansion — the
+    /// service half of `get_pull_request_file_text` (`pull-request-viewer`:
+    /// *Pull-Request File Text Reads*). `head` and `base` are the commits the
+    /// view rendered.
+    ///
+    /// Refused while the provider is disabled, and `Changed` with nothing
+    /// cached, against another commit, or for a path not among the detail's
+    /// files. Lines a text read of this detail already kept come from the
+    /// cache with no request, and a deleted file is refused with none.
+    /// Otherwise one request on the blocking pool, only while the pull
+    /// request is in its provider's current snapshot and spelt as its row
+    /// spells it, which re-checks the enabled flag and the credential
+    /// generation before it is sent.
+    pub async fn pull_request_file_text(
+        &self,
+        reference: &PullRequestReference,
+        path: &str,
+        head: &str,
+        base: &str,
+    ) -> PullRequestFileTextOutcome {
+        self.pull_request_file_text_with(reference, path, head, base, Arc::new(LiveIo))
+            .await
+    }
+
+    /// [`Self::pull_request_file_text`] over `io`: the clock, the
+    /// credential's sources and the transport, which tests script.
+    pub(crate) async fn pull_request_file_text_with(
+        &self,
+        reference: &PullRequestReference,
+        path: &str,
+        head: &str,
+        base: &str,
+        io: Arc<dyn DetailIo>,
+    ) -> PullRequestFileTextOutcome {
+        let provider = reference.provider;
+        if !provider_enabled(&self.settings, provider) {
+            return text_failure(ReadEnd::Abandoned, false);
+        }
+        let fetch = match self
+            .pull_request_details
+            .text(&reference.key(), path, head, base)
+        {
+            Err(FileChanged) => return PullRequestFileTextOutcome::Changed,
+            Ok(TextAnswer::Ready(text)) => {
+                return PullRequestFileTextOutcome::Text {
+                    lines: FileLines::new(text),
+                }
+            }
+            Ok(TextAnswer::Deleted) => return text_refused(),
+            Ok(TextAnswer::Fetch(fetch)) => fetch,
+        };
+        // A text read goes only to a pull request its snapshot lists now, as
+        // its row spells it.
+        let listed = listed_row(reference, &self.bitbucket.get(), &self.github.get())
+            .and_then(|row| PullRequestReference::of_row(provider, &row));
+        let Some(listed) = listed else {
+            return text_failure(ReadEnd::Unavailable, true);
+        };
+        let context = self.read_context();
+        tokio::task::spawn_blocking(move || read_pull_request_text(&context, &listed, fetch, &*io))
+            .await
+            .unwrap_or_else(|_| text_failure(ReadEnd::Transient, true))
+    }
+
     /// A credentialless read authorised only by current published content.
     pub async fn pull_request_content_image(
         &self,
@@ -6438,6 +6503,31 @@ impl AppService {
         .map_err(|e| e.to_string())
     }
 
+    /// A changed file's new version in a commit as lines, for context
+    /// expansion in commit detail (`commit-graph`: *Commit File Text
+    /// Reads*), or a refusal for a deleted file or a version that is not text
+    /// or is past 8 MiB. `path` and `old_path` are as [`Self::commit_diff`]
+    /// takes them. Read from local git in at most four processes, whatever
+    /// the file's size.
+    pub async fn commit_file_text(
+        &self,
+        repo_id: PathBuf,
+        sha: String,
+        path: String,
+        old_path: Option<String>,
+    ) -> Result<FileTextOutcome, String> {
+        if !is_object_id(&sha) {
+            return Err("invalid commit reference".to_string());
+        }
+        let repo = self.ensure_registered_repo(&repo_id)?;
+        tokio::task::spawn_blocking(move || {
+            commit_file_text(&repo, &sha, &path, old_path.as_deref()).map(FileTextOutcome::of)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+    }
+
     /// The commit garden: one stylized plant per top-level entry, grown from
     /// today's commits. Unconditional — no setting gates it. Returned in the
     /// order the section renders, per [`sort_plots`].
@@ -7508,6 +7598,11 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(e, "invalid commit reference", "commit_file_image({bad:?})");
+            let e = svc
+                .commit_file_text(repo.clone(), bad.to_string(), "f.rs".to_string(), None)
+                .await
+                .unwrap_err();
+            assert_eq!(e, "invalid commit reference", "commit_file_text({bad:?})");
         }
     }
 
@@ -7955,7 +8050,18 @@ mod tests {
             invocation_log::enable();
             let mark = invocation_log::mark();
             assert_eq!(
-                svc.commit_file_image(outsider_repo, OBJ.to_string(), "f.png".to_string(), None)
+                svc.commit_file_image(
+                    outsider_repo.clone(),
+                    OBJ.to_string(),
+                    "f.png".to_string(),
+                    None
+                )
+                .await
+                .unwrap_err(),
+                "unregistered repository"
+            );
+            assert_eq!(
+                svc.commit_file_text(outsider_repo, OBJ.to_string(), "f.rs".to_string(), None)
                     .await
                     .unwrap_err(),
                 "unregistered repository"
@@ -8032,6 +8138,34 @@ mod tests {
                     reason: openspec_core::ImageRefusal::NotImage
                 },
             })
+        );
+    }
+
+    /// `commit-graph`: *Expanding a commit's file*, *A binary file is
+    /// refused*: the new version's lines from local git, or a refusal.
+    #[tokio::test]
+    async fn a_commit_text_read_answers_lines_or_a_refusal() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let roots = tempfile::tempdir().unwrap();
+        let root = init_openspec_repo(&roots.path().join("app"));
+        register(&svc, &root);
+        std::fs::write(root.join("a.rs"), "one\n").unwrap();
+        std::fs::write(root.join("b.bin"), b"a\0b").unwrap();
+        git(&["add", "-A"], &root);
+        git(&["commit", "-m", "add"], &root);
+        let (repo, ids) = repo_and_commits(&svc, 1);
+        assert_eq!(
+            svc.commit_file_text(repo.clone(), ids[0].clone(), "a.rs".to_string(), None)
+                .await,
+            Ok(FileTextOutcome::Text {
+                lines: vec!["one".to_string()]
+            })
+        );
+        assert_eq!(
+            svc.commit_file_text(repo, ids[0].clone(), "b.bin".to_string(), None)
+                .await,
+            Ok(FileTextOutcome::Refused)
         );
     }
 
@@ -11842,6 +11976,15 @@ mod tests {
                 .await;
 
             assert!(read.is_err(), "{read:?}");
+            let text = svc
+                .commit_file_text(
+                    sole_repo_id(&svc),
+                    OBJ.to_string(),
+                    "icon.rs".to_string(),
+                    None,
+                )
+                .await;
+            assert!(text.is_err(), "{text:?}");
         }
 
         /// A flat workspace has no repository to link a pull request to: the
@@ -12003,6 +12146,11 @@ mod tests {
                         .await,
                     "image",
                 );
+                cancelled(
+                    svc.commit_file_text(repo_id.clone(), sha(), "a.rs".to_string(), None)
+                        .await,
+                    "text",
+                );
                 cancelled(svc.commit_garden().await, "garden");
                 cancelled(svc.dashboard().await, "dashboard");
                 assert_eq!(
@@ -12024,10 +12172,10 @@ mod tests {
             assert!(!svc.settings.pr_content_loading().unwrap().auto_show_images);
         }
 
-        /// A file read and an image read whose blocking work the runtime
-        /// cancelled are transient failures: a later load asks again.
+        /// A file read, an image read and a text read whose blocking work the
+        /// runtime cancelled are transient failures: a later load asks again.
         #[tokio::test]
-        async fn a_cancelled_file_or_image_read_is_a_transient_failure() {
+        async fn a_cancelled_file_image_or_text_read_is_a_transient_failure() {
             let (_cfg, svc, io, acme) = serving_a_patchless_page().await;
             let sent = io.requests().len();
             assert_eq!(
@@ -12044,6 +12192,14 @@ mod tests {
             assert_eq!(
                 on_a_stopped_runtime(see(&svc, &acme, "icons/app.png", &io)),
                 image_failed(FileReadFailure::Transient)
+            );
+            assert_eq!(io.requests().len(), sent);
+
+            let (_cfg, svc, io, acme) = serving_text(Github).await;
+            let sent = io.requests().len();
+            assert_eq!(
+                on_a_stopped_runtime(read_text(&svc, &acme, "web/app.ts", &io)),
+                text_failed(FileReadFailure::Transient)
             );
             assert_eq!(io.requests().len(), sent);
         }
@@ -13517,6 +13673,263 @@ mod tests {
             image_failed(FileReadFailure::Refused)
         );
         assert_eq!(io.requests().len(), sent);
+    }
+
+    // ------------------------------------------------------- file text reads
+
+    async fn read_text(
+        svc: &AppService,
+        reference: &PullRequestReference,
+        path: &str,
+        io: &Arc<FakeIo>,
+    ) -> PullRequestFileTextOutcome {
+        svc.pull_request_file_text_with(reference, path, fake::HEAD, fake::BASE, io.clone())
+            .await
+    }
+
+    /// A text answer of the version `text`, as served: the wire splits it
+    /// into its lines (see `wire_shape.rs`).
+    fn text_of(text: &str) -> PullRequestFileTextOutcome {
+        PullRequestFileTextOutcome::Text {
+            lines: FileLines::new(Arc::from(text)),
+        }
+    }
+
+    fn text_failed(reason: FileReadFailure) -> PullRequestFileTextOutcome {
+        PullRequestFileTextOutcome::Failed {
+            reason,
+            until_unix: None,
+        }
+    }
+
+    /// A service listing `provider`'s `acme/api#42`, whose files include
+    /// `web/app.ts`, modified, with a CRLF line at the head, read once so its
+    /// detail is cached.
+    async fn serving_text(
+        provider: PullRequestProvider,
+    ) -> (
+        tempfile::TempDir,
+        AppService,
+        Arc<FakeIo>,
+        PullRequestReference,
+    ) {
+        let (cfg, svc, io) = serving(
+            provider,
+            vec![listed_pull_request(provider, "acme/api", 42)],
+        );
+        io.push(|pushed| {
+            fake::image(
+                pushed,
+                "web/app.ts",
+                "modified",
+                Some(b"old\n"),
+                Some(b"one\r\ntwo\n"),
+            );
+            fake::image(
+                pushed,
+                "web/bin.ts",
+                "modified",
+                Some(b"a\n"),
+                Some(b"a\0b\n"),
+            );
+        });
+        let acme = pull_request(provider, "acme", "api", 42);
+        detail(ask(&svc, &acme, false, false, &io).await);
+        (cfg, svc, io, acme)
+    }
+
+    /// `pull-request-viewer`: *One read serves every expansion of a file*;
+    /// `github-pull-requests`: *A file text read sends one contents GET*;
+    /// `bitbucket-pull-requests`: *A file text read sends one src GET*: one
+    /// request of the new path at the head commit, no compare or merge base,
+    /// and nothing for the second ask.
+    #[tokio::test]
+    async fn a_text_read_sends_one_request_and_then_none() {
+        for (provider, request) in [
+            (
+                Github,
+                format!(
+                    "GET https://api.github.com/repos/acme/api/contents/web/app.ts?ref={}",
+                    fake::HEAD
+                ),
+            ),
+            (
+                Bitbucket,
+                format!(
+                    "GET https://api.bitbucket.org/2.0/repositories/acme/api/src/{}/web/app.ts",
+                    fake::HEAD
+                ),
+            ),
+        ] {
+            let (_cfg, svc, io, acme) = serving_text(provider).await;
+            let sent = io.requests().len();
+            let lines = text_of("one\r\ntwo\n");
+            assert_eq!(read_text(&svc, &acme, "web/app.ts", &io).await, lines);
+            assert_eq!(io.requests()[sent..], [request], "{provider:?}");
+            assert_eq!(read_text(&svc, &acme, "web/app.ts", &io).await, lines);
+            assert_eq!(io.requests().len(), sent + 1, "{provider:?}");
+        }
+    }
+
+    /// `commit-graph`: *A binary file is refused*, as a pull request reads
+    /// one: refused, and kept nowhere, so a later ask reads again.
+    #[tokio::test]
+    async fn a_version_that_is_not_text_is_refused_and_not_kept() {
+        let (_cfg, svc, io, acme) = serving_text(Github).await;
+        let sent = io.requests().len();
+        for _ in 0..2 {
+            assert_eq!(
+                read_text(&svc, &acme, "web/bin.ts", &io).await,
+                text_failed(FileReadFailure::Refused)
+            );
+        }
+        assert_eq!(io.requests().len(), sent + 2);
+    }
+
+    /// `pull-request-viewer`: *A deleted file has no context to read*.
+    #[tokio::test]
+    async fn a_deleted_files_text_is_refused_without_a_request() {
+        let (cfg, svc, io) = serving(Github, vec![listed_pull_request(Github, "acme/api", 42)]);
+        io.push(|pushed| fake::patchless(pushed, "gone.ts", "removed", Some(b"a\n"), None));
+        let acme = pull_request(Github, "acme", "api", 42);
+        detail(ask(&svc, &acme, false, false, &io).await);
+        let sent = io.requests().len();
+        assert_eq!(
+            read_text(&svc, &acme, "gone.ts", &io).await,
+            text_failed(FileReadFailure::Refused)
+        );
+        assert_eq!(io.requests().len(), sent);
+        drop(cfg);
+    }
+
+    /// `pull-request-viewer`: *A push since the view's read*: another head,
+    /// or a path the detail does not list, answers changed with no request.
+    #[tokio::test]
+    async fn a_text_read_after_a_push_answers_changed() {
+        let (_cfg, svc, io, acme) = serving_text(Bitbucket).await;
+        let sent = io.requests().len();
+        let pushed = svc
+            .pull_request_file_text_with(
+                &acme,
+                "web/app.ts",
+                "5555555555555555555555555555555555555555",
+                fake::BASE,
+                io.clone(),
+            )
+            .await;
+        assert_eq!(pushed, PullRequestFileTextOutcome::Changed);
+        assert_eq!(
+            read_text(&svc, &acme, "web/none.ts", &io).await,
+            PullRequestFileTextOutcome::Changed
+        );
+        assert_eq!(io.requests().len(), sent);
+    }
+
+    /// The public text read is the scripted one over the live transport, and
+    /// refuses exactly as it does before that transport is ever asked: after
+    /// a push the view has not read, and with the provider disabled.
+    #[tokio::test]
+    async fn the_public_text_read_refuses_before_any_request() {
+        let (_cfg, svc, _io, acme) = serving_text(Github).await;
+        assert_eq!(
+            svc.pull_request_file_text(
+                &acme,
+                "web/app.ts",
+                "5555555555555555555555555555555555555555",
+                fake::BASE
+            )
+            .await,
+            PullRequestFileTextOutcome::Changed
+        );
+        svc.settings.set_github_enabled(false).unwrap();
+        assert_eq!(
+            svc.pull_request_file_text(&acme, "web/app.ts", fake::HEAD, fake::BASE)
+                .await,
+            text_failed(FileReadFailure::Refused)
+        );
+    }
+
+    /// `pull-request-viewer`: *Pull-Request File Text Reads*: refused while
+    /// the provider is disabled and unavailable for a pull request the
+    /// snapshot no longer lists, sending nothing either way.
+    #[tokio::test]
+    async fn a_disabled_or_unlisted_provider_reads_no_text() {
+        let (_cfg, svc, io, acme) = serving_text(Bitbucket).await;
+        let sent = io.requests().len();
+        list(&svc, Bitbucket, Vec::new());
+        assert_eq!(
+            read_text(&svc, &acme, "web/app.ts", &io).await,
+            text_failed(FileReadFailure::Unavailable)
+        );
+        svc.settings.set_bitbucket_enabled(false).unwrap();
+        assert_eq!(
+            read_text(&svc, &acme, "web/app.ts", &io).await,
+            text_failed(FileReadFailure::Refused)
+        );
+        assert_eq!(io.requests().len(), sent);
+    }
+
+    /// `pull-request-viewer`: *Credential changes*, for a text read: a
+    /// credential saved while its request is out keeps nothing and answers
+    /// transient.
+    #[tokio::test]
+    async fn a_credential_saved_mid_text_read_keeps_nothing() {
+        let (_cfg, svc, io, acme) = serving_text(Github).await;
+        let saver = svc.clone();
+        let sent = io.requests().len();
+        io.before_request(move |number| {
+            if number == sent + 1 {
+                saver.set_github_token("ghp_another".to_string()).unwrap();
+            }
+        });
+        assert_eq!(
+            read_text(&svc, &acme, "web/app.ts", &io).await,
+            text_failed(FileReadFailure::Transient)
+        );
+        assert_eq!(
+            read_text(&svc, &acme, "web/app.ts", &io).await,
+            PullRequestFileTextOutcome::Changed,
+            "the save dropped the cached detail"
+        );
+    }
+
+    /// A text read counts against the budget and is classified as an image
+    /// read's version: deferred without a request once the budget is spent,
+    /// and on BitBucket a redirect is redirected.
+    #[tokio::test]
+    async fn a_text_read_is_budgeted_and_classified_as_an_image_read() {
+        for provider in [Github, Bitbucket] {
+            let (_cfg, svc, io, acme) = serving_text(provider).await;
+            match provider {
+                Github => spend_budget(&svc.github_limits),
+                Bitbucket => spend_budget(&svc.bitbucket_limits),
+            }
+            let sent = io.requests().len();
+            let outcome = read_text(&svc, &acme, "web/app.ts", &io).await;
+            assert!(
+                matches!(
+                    outcome,
+                    PullRequestFileTextOutcome::Failed {
+                        reason: FileReadFailure::Deferred,
+                        until_unix: Some(_),
+                    }
+                ),
+                "{provider:?}: {outcome:?}"
+            );
+            assert_eq!(io.requests().len(), sent, "{provider:?}");
+        }
+        let (_cfg, svc, io, acme) = serving_text(Bitbucket).await;
+        io.push(|pushed| pushed.contents_status = 302);
+        assert_eq!(
+            read_text(&svc, &acme, "web/app.ts", &io).await,
+            text_failed(FileReadFailure::Redirected)
+        );
+        let (_cfg, svc, io, acme) = serving_text(Github).await;
+        io.withhold_credentials();
+        assert_eq!(
+            read_text(&svc, &acme, "web/app.ts", &io).await,
+            text_failed(FileReadFailure::Unauthenticated)
+        );
     }
 
     // ------------------------------------------------- the provider setters

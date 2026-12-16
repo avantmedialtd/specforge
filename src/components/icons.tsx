@@ -86,6 +86,47 @@ export function ChevronDown(props: IconProps) {
     )
 }
 
+/// Arrow up from a line (Lucide `arrow-up-from-line`): show the hidden lines
+/// above a hunk.
+export function ExpandUp(props: IconProps) {
+    return (
+        <Svg {...props}>
+            <path d="m18 9-6-6-6 6" />
+            <path d="M12 3v14" />
+            <path d="M5 21h14" />
+        </Svg>
+    )
+}
+
+/// Arrow down from a line (Lucide `arrow-down-from-line`): show the hidden
+/// lines below a hunk.
+export function ExpandDown(props: IconProps) {
+    return (
+        <Svg {...props}>
+            <path d="M19 3H5" />
+            <path d="M12 21V7" />
+            <path d="m6 15 6 6 6-6" />
+        </Svg>
+    )
+}
+
+/// Two arrows parting at a dashed line (Lucide `unfold-vertical`): show every
+/// hidden line of a gap.
+export function ExpandAll(props: IconProps) {
+    return (
+        <Svg {...props}>
+            <path d="M12 22v-6" />
+            <path d="M12 8V2" />
+            <path d="M4 12H2" />
+            <path d="M10 12H8" />
+            <path d="M16 12h-2" />
+            <path d="M22 12h-2" />
+            <path d="m15 19-3 3-3-3" />
+            <path d="m15 5-3-3-3 3" />
+        </Svg>
+    )
+}
+
 /// Gear (Lucide `settings`). Paired with a text label in the sidebar
 /// footer so the 8-tooth silhouette has room to read at 18px+.
 export function Settings(props: IconProps) {

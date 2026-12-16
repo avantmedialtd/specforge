@@ -13,8 +13,8 @@
 //! - `worktree list --porcelain` — enumerate every worktree of a repo
 
 use crate::diff::{
-    parse_diff, ByteBudget, DiffContent, DiffFile, FileStatus, REQUESTED_FILE_BYTES_LIMIT,
-    STREAMED_READ_BYTES_LIMIT,
+    parse_diff, text_lines, ByteBudget, DiffContent, DiffFile, FileStatus,
+    REQUESTED_FILE_BYTES_LIMIT, STREAMED_READ_BYTES_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1549,6 +1549,55 @@ pub fn commit_file_blobs(
     path: &str,
     old_path: Option<&str>,
 ) -> Result<FileBlobs, CommitReadError> {
+    let [old_id, new_id] = commit_blob_ids(common_dir, sha, path, old_path)?;
+    let mut sides = read_blob_sides(common_dir, [old_id, new_id])?.into_iter();
+    let mut side = || sides.next().unwrap_or(BlobSide::Absent);
+    let old = side();
+    let new = side();
+    Ok(FileBlobs { old, new })
+}
+
+/// One changed file's new version in a commit as text, for context expansion
+/// in commit detail (`commit-graph`: *Commit File Text Reads*): its lines as
+/// [`text_lines`] splits them, or `None` when it is refused — the file was
+/// deleted, or its new version passes [`REQUESTED_FILE_BYTES_LIMIT`], holds a
+/// NUL byte or is not valid UTF-8. `path` and `old_path` are as
+/// [`commit_file_blobs`] takes them.
+///
+/// It reads on [`commit_file_blobs`]' recipe, the new side alone, in at most
+/// four `git` processes whatever the file's size: [`commit_base`], one
+/// `diff-tree -z --raw` limited to the file's literal pathspecs, one
+/// `cat-file --batch-check` for the new version's size, and one `cat-file
+/// --batch` for its bytes. Neither `cat-file` runs for a deleted file, and
+/// the second not for a version past the ceiling.
+pub fn commit_file_text(
+    common_dir: &RepoId,
+    sha: &str,
+    path: &str,
+    old_path: Option<&str>,
+) -> Result<Option<Vec<String>>, CommitReadError> {
+    let [_, new_id] = commit_blob_ids(common_dir, sha, path, old_path)?;
+    // A deleted file has no new version, so nothing more is read.
+    if new_id.is_none() {
+        return Ok(None);
+    }
+    let sides = read_blob_sides(common_dir, [new_id])?;
+    Ok(match sides.as_slice() {
+        [BlobSide::Bytes(bytes)] => text_lines(bytes),
+        _ => None,
+    })
+}
+
+/// The old and new object ids of the file a commit changed at `path`, the
+/// first two steps of [`commit_file_blobs`]' recipe: [`commit_base`] for the
+/// parents, then one `diff-tree -z --raw --no-abbrev` limited to the file's
+/// literal pathspecs.
+fn commit_blob_ids(
+    common_dir: &RepoId,
+    sha: &str,
+    path: &str,
+    old_path: Option<&str>,
+) -> Result<[Option<String>; 2], CommitReadError> {
     if !is_object_id(sha) {
         return Err(CommitReadError::InvalidReference);
     }
@@ -1571,12 +1620,18 @@ pub fn commit_file_blobs(
     if !output.status.success() {
         return Err(CommitReadError::CommandFailed);
     }
-    let [old_id, new_id] = parse_blob_ids(&output.stdout, path)?;
-    let present: Vec<&str> = [&old_id, &new_id]
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
+    parse_blob_ids(&output.stdout, path)
+}
+
+/// The versions named by `ids`, in order, the last two steps of
+/// [`commit_file_blobs`]' recipe: one `cat-file --batch-check` for the sizes
+/// of the sides present, then one `cat-file --batch` for the bytes of those
+/// within the ceiling, not run when none is. A side with no id is absent.
+fn read_blob_sides<const N: usize>(
+    common_dir: &RepoId,
+    ids: [Option<String>; N],
+) -> Result<Vec<BlobSide>, CommitReadError> {
+    let present: Vec<&str> = ids.iter().flatten().map(String::as_str).collect();
     let checked = cat_file(common_dir, "--batch-check", &present)?;
     let sizes = parse_blob_sizes(&checked, &present).ok_or(CommitReadError::CommandFailed)?;
     let within: Vec<&str> = present
@@ -1595,7 +1650,7 @@ pub fn commit_file_blobs(
     // those within the ceiling.
     let mut sizes = sizes.into_iter();
     let mut contents = contents.into_iter();
-    let mut side = |id: Option<String>| {
+    let side = |id: &Option<String>| {
         if id.is_none() {
             return BlobSide::Absent;
         }
@@ -1604,9 +1659,7 @@ pub fn commit_file_blobs(
             _ => BlobSide::Bytes(contents.next().unwrap_or_default()),
         }
     };
-    let old = side(old_id);
-    let new = side(new_id);
-    Ok(FileBlobs { old, new })
+    Ok(ids.iter().map(side).collect())
 }
 
 /// The old and new object ids of the file whose key path, its new path or
@@ -4251,6 +4304,132 @@ index 0000000..2222222
         );
         assert_eq!(
             commit_file_blobs(&common, &sha, "a.png", Some("")),
+            Err(CommitReadError::NoSuchFile)
+        );
+        assert_eq!(reads_since(mark, &common), Vec::<Vec<String>>::new());
+    }
+
+    fn text_of(text: &[&str]) -> Result<Option<Vec<String>>, CommitReadError> {
+        Ok(Some(text.iter().map(|line| line.to_string()).collect()))
+    }
+
+    /// `commit-graph`: *Commit File Text Reads*, *Expanding a commit's file*.
+    #[test]
+    fn a_text_read_takes_the_new_version_by_object_id() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_unborn_repo(tmp.path());
+        let first = commit_bytes(&root, "src/a.rs", b"one\ntwo\n", "root");
+        let common = git_common_dir(&root).unwrap();
+        assert_eq!(
+            commit_file_text(&common, &first, "src/a.rs", None),
+            text_of(&["one", "two"])
+        );
+
+        // A modified file: four processes, and none of them names a path but
+        // the diff-tree's literal pathspecs; only the new version is read.
+        let second = commit_bytes(&root, "src/a.rs", b"one\r\n2\r\nthree", "modify");
+        invocation_log::enable();
+        let mark = invocation_log::mark();
+        assert_eq!(
+            commit_file_text(&common, &second, "src/a.rs", None),
+            text_of(&["one\r", "2\r", "three"])
+        );
+        let reads = reads_since(mark, &common);
+        assert_eq!(reads.len(), 4, "{reads:?}");
+        assert_eq!(reads[0][..2], ["rev-list", "--parents"]);
+        assert_eq!(reads[1][0], "diff-tree");
+        assert!(
+            reads[1].ends_with(&["--".to_string(), ":(literal)src/a.rs".to_string()]),
+            "{reads:?}"
+        );
+        assert_eq!(reads[2], ["cat-file", "--batch-check"]);
+        assert_eq!(reads[3], ["cat-file", "--batch"]);
+
+        // A renamed file reads its new path's version.
+        fs::create_dir_all(root.join("lib")).unwrap();
+        git(&["mv", "src/a.rs", "lib/b.rs"], &root);
+        let third = commit_bytes(&root, "lib/b.rs", b"one\r\n2\r\nthree\n", "rename");
+        assert_eq!(
+            commit_file_text(&common, &third, "lib/b.rs", Some("src/a.rs")),
+            text_of(&["one\r", "2\r", "three"])
+        );
+
+        // A path the commit did not change.
+        assert_eq!(
+            commit_file_text(&common, &third, "src/other.rs", None),
+            Err(CommitReadError::NoSuchFile)
+        );
+    }
+
+    /// `pull-request-viewer`: *A deleted file has no context to read*, as
+    /// commit detail reads one: refused once the ids are known, with no
+    /// `cat-file` run.
+    #[test]
+    fn a_deleted_files_text_is_refused_unread() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        commit_bytes(&root, "gone.txt", b"a\n", "add");
+        fs::remove_file(root.join("gone.txt")).unwrap();
+        git(&["add", "-A"], &root);
+        git(&["commit", "-m", "delete"], &root);
+        let sha = rev_parse(&root, "HEAD");
+        let common = git_common_dir(&root).unwrap();
+
+        invocation_log::enable();
+        let mark = invocation_log::mark();
+        assert_eq!(commit_file_text(&common, &sha, "gone.txt", None), Ok(None));
+        let reads = reads_since(mark, &common);
+        assert_eq!(reads.len(), 2, "{reads:?}");
+    }
+
+    /// `commit-graph`: *A binary file is refused*; past the ceiling, read by
+    /// its size alone.
+    #[test]
+    fn a_text_read_refuses_a_version_that_is_not_text_or_too_large() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        let nul = commit_bytes(&root, "a.bin", b"a\0b\n", "nul");
+        let latin = commit_bytes(&root, "b.txt", b"caf\xe9\n", "latin-1");
+        let limit = REQUESTED_FILE_BYTES_LIMIT;
+        let at = commit_bytes(&root, "huge.txt", &vec![b'x'; limit], "at the ceiling");
+        let past = commit_bytes(&root, "huge.txt", &vec![b'y'; limit + 1], "past it");
+        let common = git_common_dir(&root).unwrap();
+
+        assert_eq!(commit_file_text(&common, &nul, "a.bin", None), Ok(None));
+        assert_eq!(commit_file_text(&common, &latin, "b.txt", None), Ok(None));
+        let read = commit_file_text(&common, &at, "huge.txt", None).unwrap();
+        assert_eq!(read.map(|lines| lines[0].len()), Some(limit));
+
+        invocation_log::enable();
+        let mark = invocation_log::mark();
+        assert_eq!(commit_file_text(&common, &past, "huge.txt", None), Ok(None));
+        let reads = reads_since(mark, &common);
+        assert_eq!(reads.len(), 3, "{reads:?}");
+        assert_eq!(reads[2], ["cat-file", "--batch-check"]);
+    }
+
+    #[test]
+    fn a_text_read_refuses_a_malformed_reference_before_git_runs() {
+        let tmp = TempDir::new().unwrap();
+        let root = init_repo(tmp.path());
+        let sha = commit_bytes(&root, "a.txt", b"a\n", "add a");
+        let common = git_common_dir(&root).unwrap();
+
+        invocation_log::enable();
+        let mark = invocation_log::mark();
+        for reference in ["HEAD", "--output=x", ":/msg", ""] {
+            assert_eq!(
+                commit_file_text(&common, reference, "a.txt", None),
+                Err(CommitReadError::InvalidReference),
+                "{reference:?}"
+            );
+        }
+        assert_eq!(
+            commit_file_text(&common, &sha, "", None),
+            Err(CommitReadError::NoSuchFile)
+        );
+        assert_eq!(
+            commit_file_text(&common, &sha, "a.txt", Some("")),
             Err(CommitReadError::NoSuchFile)
         );
         assert_eq!(reads_since(mark, &common), Vec::<Vec<String>>::new());

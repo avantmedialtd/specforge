@@ -45,6 +45,9 @@ use crate::review_actions::CommitBasis;
 
 /// The most details the cache holds.
 pub const CAPACITY: usize = 32;
+/// The most file text, in bytes, the cache keeps across every detail for
+/// context expansion: four files at the 8 MiB per-file ceiling.
+pub const KEPT_TEXT_BYTES_LIMIT: usize = 4 * REQUESTED_FILE_BYTES_LIMIT;
 /// A cached detail younger than this is answered with no request while its
 /// row is unchanged.
 pub const FRESH_SECS: u64 = 60;
@@ -145,6 +148,33 @@ pub(crate) struct ImageFetch {
     pub(crate) base: String,
     pub(crate) merge_base: Option<String>,
     pub(crate) credential_fingerprint: CredentialFingerprint,
+}
+
+/// What a file text read of a changed file needs, all from the cached detail
+/// (`pull-request-viewer`: *Pull-Request File Text Reads*): the path the view
+/// keys it by, its paths, the new one read at the head commit, and the
+/// commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TextFetch {
+    pub(crate) path: String,
+    /// Its old path when it has one, which must be as addressable as the
+    /// new one, and its new path, which the read requests.
+    pub(crate) paths: FetchPaths,
+    pub(crate) new_path: String,
+    pub(crate) head: String,
+    pub(crate) base: String,
+    pub(crate) credential_fingerprint: CredentialFingerprint,
+}
+
+/// A file of the cached detail, as `get_pull_request_file_text` asks for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TextAnswer {
+    /// The text a text read of this detail already read: no request.
+    Ready(Arc<str>),
+    /// A deleted file, which has no new version to read.
+    Deleted,
+    /// Not read yet: a text read fetches it.
+    Fetch(TextFetch),
 }
 
 /// Why the cache has no file to give: nothing cached, a commit that differs
@@ -257,6 +287,35 @@ impl Cache {
         }
         let entry = self.touch_at(key, head, base)?;
         (entry.credential_fingerprint == credential_fingerprint).then_some(entry)
+    }
+
+    /// The bytes of file text every entry keeps.
+    fn kept_text_bytes(&self) -> usize {
+        self.entries
+            .iter()
+            .flat_map(|(_, entry)| &entry.files)
+            .filter_map(|file| file.text.as_ref())
+            .map(|text| text.len())
+            .sum()
+    }
+
+    /// Drops kept file texts, the least recently used pull requests' first
+    /// and each one's in file order, until `bytes` more fit within
+    /// [`KEPT_TEXT_BYTES_LIMIT`]. A dropped text is read again when asked.
+    fn make_room_for_text(&mut self, bytes: usize) {
+        let mut over = (self.kept_text_bytes() + bytes).saturating_sub(KEPT_TEXT_BYTES_LIMIT);
+        for file in self
+            .entries
+            .iter_mut()
+            .flat_map(|(_, entry)| &mut entry.files)
+        {
+            if over == 0 {
+                break;
+            }
+            if let Some(text) = file.text.take() {
+                over = over.saturating_sub(text.len());
+            }
+        }
     }
 
     /// Advances `provider`'s credential generation and drops its entries.
@@ -694,6 +753,91 @@ impl PullRequestDetails {
             return false;
         };
         entry.merge_base = Some(merge_base.to_string());
+        true
+    }
+
+    /// What a file text read of the file at `path` needs, from the cached
+    /// detail of `key` (`pull-request-viewer`: *Pull-Request File Text
+    /// Reads*), or the lines one has already kept. `head` and `base` are the
+    /// commits the view rendered. [`FileChanged`] exactly when [`Self::file`]
+    /// answers it: nothing cached, either commit differs from the cached
+    /// detail's, or no file has that path.
+    pub(crate) fn text(
+        &self,
+        key: &PullRequestKey,
+        path: &str,
+        head: &str,
+        base: &str,
+    ) -> Result<TextAnswer, FileChanged> {
+        let mut cache = self.lock();
+        let entry = cache.touch_at(key, head, base).ok_or(FileChanged)?;
+        let (file, cached) = entry
+            .detail
+            .files
+            .iter()
+            .zip(&entry.files)
+            .find(|(file, _)| file_path(file) == Some(path))
+            .ok_or(FileChanged)?;
+        if let Some(text) = &cached.text {
+            return Ok(TextAnswer::Ready(text.clone()));
+        }
+        let Some(new_path) = file.new_path.clone() else {
+            return Ok(TextAnswer::Deleted);
+        };
+        Ok(TextAnswer::Fetch(TextFetch {
+            path: path.to_string(),
+            paths: FetchPaths {
+                old: file.old_path.clone(),
+                new: Some(new_path.clone()),
+            },
+            new_path,
+            head: head.to_string(),
+            base: base.to_string(),
+            credential_fingerprint: entry.credential_fingerprint,
+        }))
+    }
+
+    /// Keeps the text a file text read read for the file `fetch` names, on
+    /// the terms [`Self::keep_fetched`] keeps a file read's: unless the
+    /// provider is no longer enabled, its credential generation has moved on
+    /// since the read started, or the cached detail is no longer the one the
+    /// read was asked of. A re-read reporting other commits drops it with the
+    /// rest of the entry, and the texts every entry keeps stay within
+    /// [`KEPT_TEXT_BYTES_LIMIT`], older ones dropped first to make room.
+    /// Returns whether it was kept.
+    pub(crate) fn keep_text(
+        &self,
+        key: &PullRequestKey,
+        fetch: &TextFetch,
+        text: Arc<str>,
+        generation: u64,
+        enabled: impl Fn() -> bool,
+    ) -> bool {
+        let mut cache = self.lock();
+        let Some(entry) = cache.keepable(
+            key,
+            &fetch.head,
+            &fetch.base,
+            generation,
+            fetch.credential_fingerprint,
+            enabled,
+        ) else {
+            return false;
+        };
+        let Some(index) = entry
+            .detail
+            .files
+            .iter()
+            .position(|file| file_path(file) == Some(fetch.path.as_str()))
+        else {
+            return false;
+        };
+        // Kept again, it replaces what it kept before.
+        entry.files[index].text = None;
+        cache.make_room_for_text(text.len());
+        // `keepable` made the entry the most recently used: the last.
+        let last = cache.entries.len() - 1;
+        cache.entries[last].1.files[index].text = Some(text);
         true
     }
 
@@ -1538,6 +1682,12 @@ mod tests {
     /// a renamed image.
     fn with_images() -> (PullRequestDetails, PullRequestKey) {
         let pr = github(42);
+        (holding([images_detail(&pr)]), pr)
+    }
+
+    /// A detail of `pr` changing four image files: modified, added, deleted
+    /// and renamed.
+    fn images_detail(pr: &PullRequestKey) -> ReadDetail {
         let image = |old: Option<&str>, new: Option<&str>, status| DiffFile {
             old_path: old.map(str::to_string),
             new_path: new.map(str::to_string),
@@ -1555,15 +1705,14 @@ mod tests {
                 FileStatus::Renamed { similarity: None },
             ),
         ];
-        let details = holding([ReadDetail {
+        ReadDetail {
             files: vec![CachedFile::default(); files.len()],
             detail: PullRequestDetail {
                 files,
-                ..detail(&pr, NOW)
+                ..detail(pr, NOW)
             },
-            ..read(&pr, NOW)
-        }]);
-        (details, pr)
+            ..read(pr, NOW)
+        }
     }
 
     fn paths(old: Option<&str>, new: Option<&str>) -> FetchPaths {
@@ -1656,6 +1805,213 @@ mod tests {
         assert!(!details.keep_merge_base(&github(7), &fetch, "merge", 0, || true));
         let again = details.image_fetch(&pr, "app.png", "head", "base").unwrap();
         assert_eq!(again.merge_base, None, "nothing was kept");
+    }
+
+    // ------------------------------------------------------- file text reads
+
+    fn text_fetch(details: &PullRequestDetails, pr: &PullRequestKey, path: &str) -> TextFetch {
+        match details.text(pr, path, "head", "base") {
+            Ok(TextAnswer::Fetch(fetch)) => fetch,
+            other => panic!("expected a fetch for {path}, found {other:?}"),
+        }
+    }
+
+    fn lines(text: &[&str]) -> Arc<str> {
+        Arc::from(text.join("\n"))
+    }
+
+    /// `pull-request-viewer`: *Pull-Request File Text Reads*: the new path
+    /// and the head commit from the cached detail, the old path beside it for
+    /// the dot-segment check, and a deleted file answered as such.
+    #[test]
+    fn a_text_read_takes_its_paths_and_commits_from_the_cached_detail() {
+        let (details, pr) = with_images();
+        let fetch = text_fetch(&details, &pr, "moved.png");
+        assert_eq!(
+            fetch,
+            TextFetch {
+                path: "moved.png".to_string(),
+                paths: paths(Some("old.png"), Some("moved.png")),
+                new_path: "moved.png".to_string(),
+                head: "head".to_string(),
+                base: "base".to_string(),
+                credential_fingerprint: fixture_fingerprint(),
+            }
+        );
+        assert_eq!(
+            text_fetch(&details, &pr, "new.png").paths,
+            paths(None, Some("new.png"))
+        );
+        assert_eq!(
+            details.text(&pr, "gone.png", "head", "base"),
+            Ok(TextAnswer::Deleted)
+        );
+    }
+
+    /// `pull-request-viewer`: *A push since the view's read*: exactly when a
+    /// file's load would.
+    #[test]
+    fn a_text_read_answers_changed_when_a_file_load_would() {
+        let (details, pr) = with_images();
+        for (pr, path, head, base) in [
+            (&github(7), "app.png", "head", "base"),
+            (&pr, "app.png", "pushed", "base"),
+            (&pr, "app.png", "head", "rebased"),
+            (&pr, "other.png", "head", "base"),
+            (&pr, "old.png", "head", "base"),
+        ] {
+            assert_eq!(
+                details.text(pr, path, head, base),
+                Err(FileChanged),
+                "{path} at {head}/{base}"
+            );
+        }
+    }
+
+    /// `pull-request-viewer`: *One read serves every expansion of a file*:
+    /// kept lines answer later asks, a reusing read keeps them, and a read
+    /// reporting other commits drops them.
+    #[test]
+    fn kept_text_serves_later_asks_until_the_commits_change() {
+        let (details, pr) = with_images();
+        let fetch = text_fetch(&details, &pr, "app.png");
+        assert!(details.keep_text(&pr, &fetch, lines(&["a", "b"]), 0, || true));
+        assert_eq!(
+            details.text(&pr, "app.png", "head", "base"),
+            Ok(TextAnswer::Ready(lines(&["a", "b"])))
+        );
+        // Only that file's.
+        text_fetch(&details, &pr, "new.png");
+
+        let reused = details
+            .reusable(&pr, 0, fixture_fingerprint(), "head", "base", None)
+            .unwrap();
+        assert!(details.store(reusing(&pr, reused), || true));
+        assert_eq!(
+            details.text(&pr, "app.png", "head", "base"),
+            Ok(TextAnswer::Ready(lines(&["a", "b"])))
+        );
+
+        let entry = details.lock().get(&pr).unwrap().clone();
+        assert!(details.store(
+            ReadDetail {
+                detail: PullRequestDetail {
+                    head_commit: "pushed".to_string(),
+                    ..entry.detail.clone()
+                },
+                files: vec![CachedFile::default(); entry.files.len()],
+                ..read(&pr, NOW + 70)
+            },
+            || true
+        ));
+        assert!(matches!(
+            details.text(&pr, "app.png", "pushed", "base"),
+            Ok(TextAnswer::Fetch(_))
+        ));
+    }
+
+    /// The bytes of text the cached detail of `pr` keeps for its file at
+    /// `index`, read without touching the entry.
+    fn kept(details: &PullRequestDetails, pr: &PullRequestKey, index: usize) -> Option<usize> {
+        let cache = details.lock();
+        let entry = cache.get(pr).unwrap();
+        entry.files[index].text.as_ref().map(|text| text.len())
+    }
+
+    /// The texts every detail keeps stay within the ceiling: a text that
+    /// would pass it drops the least recently used details' texts first, only
+    /// as many as it needs, and a file kept again replaces its own.
+    #[test]
+    fn kept_text_stays_within_its_ceiling_older_texts_first() {
+        let (older, newer) = (github(1), github(2));
+        let details = holding([images_detail(&older), images_detail(&newer)]);
+        // 32 MiB: four texts at the per-file ceiling.
+        assert_eq!(KEPT_TEXT_BYTES_LIMIT, 33_554_432);
+        let half = KEPT_TEXT_BYTES_LIMIT / 2;
+        let text = |bytes: usize| -> Arc<str> { Arc::from("x".repeat(bytes)) };
+        let fetch = |pr: &PullRequestKey, path: &str| {
+            let fetch = text_fetch(&details, pr, path);
+            // Asking touched it: the newer detail stays the most recent.
+            details.lock().touch(&newer);
+            fetch
+        };
+        // The older detail's text is in its second file, so making room
+        // walks past a file that keeps none.
+        let (older_new, newer_app, newer_new) = (
+            fetch(&older, "new.png"),
+            fetch(&newer, "app.png"),
+            fetch(&newer, "new.png"),
+        );
+
+        assert!(details.keep_text(&older, &older_new, text(half), 0, || true));
+        details.lock().touch(&newer);
+        assert!(details.keep_text(&newer, &newer_app, text(half), 0, || true));
+        assert_eq!(
+            kept(&details, &older, 1),
+            Some(half),
+            "exactly the ceiling fits"
+        );
+        assert_eq!(kept(&details, &newer, 0), Some(half));
+
+        assert!(details.keep_text(&newer, &newer_new, text(1), 0, || true));
+        assert_eq!(
+            kept(&details, &older, 1),
+            None,
+            "the older detail's text went"
+        );
+        assert_eq!(
+            kept(&details, &newer, 0),
+            Some(half),
+            "and no more than needed"
+        );
+        assert_eq!(kept(&details, &newer, 1), Some(1));
+
+        assert!(details.keep_text(&newer, &newer_app, text(half), 0, || true));
+        assert_eq!(kept(&details, &newer, 0), Some(half));
+        assert_eq!(
+            kept(&details, &newer, 1),
+            Some(1),
+            "its own text made the room"
+        );
+        assert_eq!(details.lock().kept_text_bytes(), half + 1);
+    }
+
+    /// *Credential changes*, for a text read: its lines are kept only while
+    /// the provider is enabled under the generation and credential it
+    /// started with, only into the detail it was asked of, each commit on
+    /// its own, and only for a file that detail lists.
+    #[test]
+    fn a_text_read_is_kept_only_under_its_generation_and_commits() {
+        let (details, pr) = with_images();
+        let fetch = text_fetch(&details, &pr, "app.png");
+        let keep = |pr: &PullRequestKey, fetch: &TextFetch, generation, enabled: bool| {
+            details.keep_text(pr, fetch, lines(&["x"]), generation, || enabled)
+        };
+        assert!(!keep(&pr, &fetch, 0, false));
+        assert!(!keep(&pr, &fetch, 1, true));
+        for other in [
+            TextFetch {
+                base: "rebased".to_string(),
+                ..fetch.clone()
+            },
+            TextFetch {
+                head: "pushed".to_string(),
+                ..fetch.clone()
+            },
+            TextFetch {
+                credential_fingerprint: crate::credential_store::test_fingerprint("other"),
+                ..fetch.clone()
+            },
+            TextFetch {
+                path: "other.png".to_string(),
+                ..fetch.clone()
+            },
+        ] {
+            assert!(!keep(&pr, &other, 0, true), "{other:?}");
+        }
+        assert!(!keep(&github(7), &fetch, 0, true));
+        text_fetch(&details, &pr, "app.png");
+        assert!(keep(&pr, &fetch, 0, true));
     }
 
     // ------------------------------------------------------------ freshness

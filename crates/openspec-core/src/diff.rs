@@ -933,6 +933,40 @@ impl VersionsDiff {
     }
 }
 
+/// A version as text: `None` when it holds a NUL byte or is not UTF-8.
+fn as_text(bytes: &[u8]) -> Option<&str> {
+    (!bytes.contains(&0))
+        .then(|| std::str::from_utf8(bytes).ok())
+        .flatten()
+}
+
+/// One version of a file as the text context expansion shows (`diff-view`:
+/// *Hidden Context Can Be Expanded*), or `None` when it is refused: past
+/// [`REQUESTED_FILE_BYTES_LIMIT`], holding a NUL byte, or not valid UTF-8.
+pub fn version_text(bytes: &[u8]) -> Option<&str> {
+    if bytes.len() > REQUESTED_FILE_BYTES_LIMIT {
+        return None;
+    }
+    as_text(bytes)
+}
+
+/// A version's text as its lines, split on `\n` alone, so a CRLF file's lines
+/// keep their `\r`, as its hunks' lines do. A final newline ends the last
+/// line rather than starting an empty one, so an empty text has no lines and
+/// `"a\n"` has one.
+pub fn lines_of(text: &str) -> impl Iterator<Item = &str> {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    (!text.is_empty())
+        .then(|| body.split('\n'))
+        .into_iter()
+        .flatten()
+}
+
+/// [`version_text`] as [`lines_of`] splits it.
+pub fn text_lines(bytes: &[u8]) -> Option<Vec<String>> {
+    Some(lines_of(version_text(bytes)?).map(str::to_string).collect())
+}
+
 /// [`diff_versions`], keeping the patch text it wrote and each hunk's body in
 /// it, so a hunk of a file the service diffed itself is keyed as one a
 /// provider sent is: by its body's bytes (`pull-request-viewer`: *Review
@@ -942,13 +976,7 @@ pub fn diff_versions_with_bodies(old: Option<&[u8]>, new: Option<&[u8]>) -> Vers
     if old.len() > REQUESTED_FILE_BYTES_LIMIT || new.len() > REQUESTED_FILE_BYTES_LIMIT {
         return VersionsDiff::without_hunks(DiffContent::TooLarge);
     }
-    /// A version as text: `None` when it holds a NUL byte or is not UTF-8.
-    fn text(bytes: &[u8]) -> Option<&str> {
-        (!bytes.contains(&0))
-            .then(|| std::str::from_utf8(bytes).ok())
-            .flatten()
-    }
-    let (Some(old), Some(new)) = (text(old), text(new)) else {
+    let (Some(old), Some(new)) = (as_text(old), as_text(new)) else {
         return VersionsDiff::without_hunks(DiffContent::Binary);
     };
     let diff = TextDiff::configure()

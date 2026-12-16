@@ -20,7 +20,8 @@ import {
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup"
 import { Switch } from "./settings/Switch"
 import {
-    Check, ChevronDown, ChevronRight, Circle, CommentIcon, HelpCircle, Maximize, Minus, PartialCircle, RotateCcw,
+    Check, ChevronDown, ChevronRight, Circle, CommentIcon, ExpandAll, ExpandDown, ExpandUp, HelpCircle, Maximize,
+    Minus, PartialCircle, RotateCcw,
 } from "./icons"
 import { AlignedImage, ImageSurface, imageSurfaceStyle } from "./ImageSurface"
 import { comparisonSize, type ImageSize } from "../imageDiffPixels"
@@ -118,6 +119,23 @@ import {
     type DecodedVersions,
     type ImageMode,
 } from "../diffImage"
+import {
+    NO_EXPANSION,
+    TEXT_MISMATCH,
+    TextRefusal,
+    expandControls,
+    expandGap,
+    expandLabel,
+    expandText,
+    hiddenLines,
+    isRevealed,
+    revealedLineLabel,
+    shownHunks,
+    textMatches,
+    type ExpandEdge,
+    type Expansion,
+    type ShownHunk,
+} from "../diffContext"
 import { escapeLine, escapeText, hunksWarn, sourceOffsetIn, type Segment } from "../hiddenChars"
 import { reuseMap } from "../slotCache"
 import { useDiffHorizontalScroll } from "../hooks/useDiffHorizontalScroll"
@@ -159,6 +177,11 @@ export interface DiffViewProps {
     /// never its content. A host that passes none sees image files as any
     /// other files.
     readImage?: (file: DiffFile) => Promise<ImageVersions>
+    /// Reads one file's new version as its lines, for expanding the hidden
+    /// context around its hunks (`diff-view`: *Hidden Context Can Be
+    /// Expanded*), once per file and `files` array; rejects with the words to
+    /// show beside the control. A host that passes none offers no expansion.
+    readText?: (file: DiffFile) => Promise<readonly string[]>
     /// When the image reader reads: as each image file's section nears the
     /// view, or when the reader asks. On request when not given.
     imageReads?: ImageReads
@@ -297,6 +320,26 @@ type ImageRead =
     | { status: "failed"; message: string }
     | { status: "read"; versions: DecodedVersions }
 
+/// A file's expanded context, by its key: its new version once read, what
+/// each gap revealed, the gap whose read is running, the gap whose read
+/// failed, with the words to show beside its control, and whether the source
+/// refused the text, or it did not match, which no later step changes.
+interface FileExpansion {
+    text: readonly string[] | null
+    gaps: Expansion
+    reading: number | null
+    failure: { gap: number; message: string } | null
+    refused: boolean
+}
+
+const NO_FILE_EXPANSION: FileExpansion = {
+    text: null,
+    gaps: NO_EXPANSION,
+    reading: null,
+    failure: null,
+    refused: false,
+}
+const NO_EXPANSIONS: ReadonlyMap<string, FileExpansion> = new Map()
 const NO_LOADS: ReadonlyMap<string, FileLoad> = new Map()
 const NO_KEYS: ReadonlySet<string> = new Set()
 const NO_SHOWN: ShownHunks = new Map()
@@ -342,6 +385,7 @@ export function DiffView({
     loadFile,
     fileSlots,
     readImage,
+    readText,
     imageReads = "onRequest",
     automaticReads,
     automaticReady = true,
@@ -385,6 +429,10 @@ export function DiffView({
     const images = imageState.files === files ? imageState.byKey : NO_IMAGES
     const [modeState, setModeState] = useState(() => ({ files, byKey: NO_MODES }))
     const modes = modeState.files === files ? modeState.byKey : NO_MODES
+    // Expanded context belongs to the `files` array it was expanded in, as
+    // loaded content does: a new model shows its hunks as they come.
+    const [expandState, setExpandState] = useState(() => ({ files, byKey: NO_EXPANSIONS }))
+    const expansions = expandState.files === files ? expandState.byKey : NO_EXPANSIONS
     // Under host selection, the files whose sections have been built: each
     // the first time it is selected or revealed, then kept, hidden when not
     // selected, so its loads, folds and editors survive (`diff-view`:
@@ -433,6 +481,10 @@ export function DiffView({
     loadFileRef.current = loadFile
     const readImageRef = useRef(readImage)
     readImageRef.current = readImage
+    const readTextRef = useRef(readText)
+    readTextRef.current = readText
+    const expansionsRef = useRef(expansions)
+    expansionsRef.current = expansions
     const onUndrawableRef = useRef(onImageUndrawable)
     onUndrawableRef.current = onImageUndrawable
     const zoomImageRef = useRef(zoomImage)
@@ -602,6 +654,67 @@ export function DiffView({
         running.set(`diff:${key}`, promise)
         return promise
     }, [])
+
+    // ---- Expanded context -----------------------------------------------
+
+    /// One step at gap `gap` of a file's hunks. The first reads the file's
+    /// text through the host and steps once it lands; later steps read
+    /// nothing. A text that is not the version the hunks show, or a failed
+    /// read, leaves the hunks as they were and says why beside the control;
+    /// a refused or mismatched text ends the file's expansion, so it is never
+    /// read again. A read that lands after the host passed new files is
+    /// dropped, as a load is.
+    const expandContext = useCallback(
+        (file: DiffFile, hunks: readonly Hunk[], gap: number, edge: ExpandEdge) => {
+            const key = fileKey(file)
+            const requestedFor = filesRef.current
+            const update = (change: (previous: FileExpansion) => FileExpansion) => {
+                if (!mounted.current) { return }
+                setExpandState((previous) => {
+                    if (filesRef.current !== requestedFor) { return previous }
+                    const byKey = new Map(previous.files === requestedFor ? previous.byKey : [])
+                    byKey.set(key, change(byKey.get(key) ?? NO_FILE_EXPANSION))
+                    return { files: requestedFor, byKey }
+                })
+            }
+            const current = expansionsRef.current.get(key)
+            if (current?.refused) { return }
+            const text = current?.text
+            if (text) {
+                update((previous) => ({
+                    ...previous,
+                    gaps: expandGap(hunks, gap, text.length, previous.gaps, edge),
+                    failure: null,
+                }))
+                return
+            }
+            const reader = readTextRef.current
+            if (!reader) { return }
+            let running = flights.current.get(requestedFor)
+            if (!running) { flights.current.set(requestedFor, running = new Map()) }
+            if (running.has(`text:${key}`)) { return }
+            update((previous) => ({ ...previous, reading: gap, failure: null }))
+            const promise = Promise.resolve().then(() => reader(file)).then(
+                (lines) => update((previous) =>
+                    textMatches(hunks, lines)
+                        ? {
+                            ...previous,
+                            text: lines,
+                            reading: null,
+                            gaps: expandGap(hunks, gap, lines.length, previous.gaps, edge),
+                        }
+                        : { ...previous, reading: null, refused: true, failure: { gap, message: TEXT_MISMATCH } }),
+                (error: unknown) => update((previous) => ({
+                    ...previous,
+                    reading: null,
+                    refused: error instanceof TextRefusal,
+                    failure: { gap, message: String(error) },
+                })),
+            ).finally(() => running.delete(`text:${key}`))
+            running.set(`text:${key}`, promise)
+        },
+        [],
+    )
 
     // ---- Image reads ----------------------------------------------------
 
@@ -929,14 +1042,24 @@ export function DiffView({
 
     // ---- What the files show now ----------------------------------------
 
+    // The hunks as shown, revealed context included, which is what a copy
+    // reads lines from (`diff-view`: *Hidden Context Can Be Expanded*).
     const hunksByKey = useMemo(() => {
         const byKey = new Map<string, readonly Hunk[]>()
         for (const file of files) {
             const content = contentOf(file, loads)
-            if (content.kind === "hunks") { byKey.set(fileKey(file), content.hunks) }
+            if (content.kind !== "hunks") { continue }
+            const key = fileKey(file)
+            const expansion = expansions.get(key)
+            byKey.set(
+                key,
+                expansion?.text
+                    ? shownHunks(content.hunks, expansion.text, expansion.gaps).map((shown) => shown.hunk)
+                    : content.hunks,
+            )
         }
         return byKey
-    }, [files, loads])
+    }, [files, loads, expansions])
 
     const notShownLabel = useMemo(
         () =>
@@ -1128,6 +1251,8 @@ export function DiffView({
                                     range={allSlots.get(key)?.range}
                                     shown={shown.get(key)}
                                     onShow={show}
+                                    expansion={readText ? (expansions.get(key) ?? NO_FILE_EXPANSION) : undefined}
+                                    onExpand={expandContext}
                                     imageReads={readImage ? imageReads : undefined}
                                     manualImageRequest={automaticReads !== undefined}
                                     imageRead={images.get(key)}
@@ -2198,6 +2323,9 @@ interface FileSectionProps {
     /// The folded hunks of this file the reader showed.
     shown: ReadonlySet<number> | undefined
     onShow: (key: string, index: number, shown: boolean) => void
+    /// This file's expanded context; undefined when the host reads no text.
+    expansion: FileExpansion | undefined
+    onExpand: (file: DiffFile, hunks: readonly Hunk[], gap: number, edge: ExpandEdge) => void
     /// When the host reads image files; undefined when it reads none.
     imageReads: ImageReads | undefined
     /// A PR keeps immediate access even while automatic work is waiting.
@@ -2230,6 +2358,26 @@ interface HunkFolds {
     folded: (index: number) => boolean
     /// Shows hunk `index`, or hides it again.
     onShow: (index: number, shown: boolean) => void
+    /// The file's context expansion, when its host reads text.
+    expand: HunkExpansion | undefined
+}
+
+/// What both layouts draw for a file's expanded context (`diff-view`:
+/// *Hidden Context Can Be Expanded*): every hunk as shown, and each gap's
+/// controls, gap `k` above hunk `k` and gap `hunks.length` below the last.
+interface HunkExpansion {
+    /// Every hunk as shown; null while nothing is revealed.
+    shown: readonly ShownHunk[] | null
+    controls: (gap: number) => readonly ExpandEdge[]
+    hidden: (gap: number) => number | null
+    /// The gap whose read is running. While one runs, every control of the
+    /// file is disabled.
+    reading: number | null
+    failure: { gap: number; message: string } | null
+    onExpand: (gap: number, edge: ExpandEdge) => void
+    hunkCount: number
+    /// The file's path, plain, for the controls' names.
+    path: string
 }
 
 /// One file (`diff-view`: *File Sections*): a sticky header that is the
@@ -2258,6 +2406,8 @@ const FileSection = memo(function FileSection({
     range,
     shown,
     onShow,
+    expansion,
+    onExpand,
     imageReads,
     manualImageRequest,
     imageRead,
@@ -2270,22 +2420,52 @@ const FileSection = memo(function FileSection({
     onImageZoom,
 }: FileSectionProps) {
     const key = fileKey(file)
+    // The gap one of whose controls held the focus when it was pressed, until
+    // its step lands.
+    const expandFocusRef = useRef<number | null>(null)
     const hunks = content.kind === "hunks" ? content.hunks : null
     // An image file shows its versions in place of its state row or its
     // pointer's hunks, when its host reads images (*Image Comparison*).
     const imageFile = imageReads !== undefined && isImageFile({ ...file, content })
+    const folded = (index: number) => slots?.folded.has(index) === true && shown?.has(index) !== true
+    // The hunks as shown once context is revealed; the model's own until then.
+    const shownList = hunks !== null && expansion?.text
+        ? shownHunks(hunks, expansion.text, expansion.gaps)
+        : null
+    const total = expansion?.text?.length ?? null
+    const gaps = expansion?.gaps ?? NO_EXPANSION
     const folds: HunkFolds = {
         slots,
         line: lineSlot,
         action: lineAction,
         range,
         hostFolds: (index) => slots?.folded.has(index) === true,
-        folded: (index) => slots?.folded.has(index) === true && shown?.has(index) !== true,
+        folded,
         onShow: (index, isShown) => onShow(key, index, isShown),
+        expand: expansion === undefined || hunks === null || hunks.length === 0 ? undefined : {
+            shown: shownList,
+            controls: (gap) => expansion.refused ? [] : expandControls(hunks, gap, total, gaps, folded),
+            hidden: (gap) => hiddenLines(hunks, gap, total, gaps),
+            reading: expansion.reading,
+            failure: expansion.failure,
+            onExpand: (gap, edge) => {
+                // Whether one of this gap's controls held the focus (see
+                // `expandFocusRef`).
+                expandFocusRef.current =
+                    document.activeElement?.getAttribute("data-expand-gap") === String(gap) ? gap : null
+                onExpand(file, hunks, gap, edge)
+            },
+            hunkCount: hunks.length,
+            path: plainEscaped(key),
+        },
     }
     const modes = shownModes(file)
     const state = contentStateLabel(content)
-    const style = { "--diff-num-ch": lineNumberDigits(hunks ?? []) } as CSSProperties
+    const shownModel = useMemo(
+        () => shownList === null ? hunks : shownList.map((entry) => entry.hunk),
+        [shownList, hunks],
+    )
+    const style = { "--diff-num-ch": lineNumberDigits(shownModel ?? []) } as CSSProperties
     // The toggle is named by the file's path, so a long commit's toggles are
     // told apart, and its state is `aria-expanded`'s.
     const pathId = useId()
@@ -2295,13 +2475,39 @@ const FileSection = memo(function FileSection({
     // to this file's toggle rather than falling to the page.
     const refocusRef = useRef(false)
     const loading = load?.status === "loading"
-    const horizontal = useDiffHorizontalScroll(layout, content, collapsed, slots, shown, wrap)
+    // Measured again as revealed lines arrive, which can widen the code.
+    const measured = useMemo<DiffContent>(
+        () => shownList === null ? content : { kind: "hunks", hunks: shownList.map((entry) => entry.hunk) },
+        [shownList, content],
+    )
+    const horizontal = useDiffHorizontalScroll(layout, measured, collapsed, slots, shown, wrap)
     const lineActions = useLineActionStop(horizontal.sectionRef, lineAction !== undefined, layout === "split")
     useLayoutEffect(() => {
         if (load?.status !== "loaded" || !refocusRef.current) { return }
         refocusRef.current = false
         toggleRef.current?.focus()
     }, [load?.status])
+    // Once the step lands, the gap's control that was pressed may have gone
+    // with the focus it held: a gap down to `EXPAND_STEP` lines offers one
+    // control in place of two, and a gap fully shown offers none, its
+    // heading row then bare or not drawn. The focus then moves to the gap's
+    // remaining control, else to the heading of the hunk the gap touches,
+    // else to this file's toggle, rather than falling to the page; focus the
+    // reader moved elsewhere meanwhile stays where it is.
+    const sectionRef = horizontal.sectionRef
+    useLayoutEffect(() => {
+        const gap = expandFocusRef.current
+        const section = sectionRef.current
+        if (gap === null || section === null || (expansion?.reading ?? null) !== null) { return }
+        expandFocusRef.current = null
+        const active = document.activeElement
+        if (active !== null && active !== document.body && active.isConnected) { return }
+        const lastHunk = Math.max(0, (hunks?.length ?? 1) - 1)
+        const target = section.querySelector<HTMLElement>(`[data-expand-gap="${gap}"]`)
+            ?? section.querySelector<HTMLElement>(`[data-hunk-heading="${Math.min(gap, lastHunk)}"]`)
+            ?? toggleRef.current
+        target?.focus({ preventScroll: true })
+    }, [expansion, hunks, sectionRef])
     const renderBody = () => {
         if (imageFile && imageReads !== undefined) {
             return (
@@ -3030,82 +3236,143 @@ function UnifiedHunks({
     language: string | null
     folds: HunkFolds
 }) {
-    const only = oneColumnSide(hunks)
+    const shownList = folds.expand?.shown ?? null
+    const only = oneColumnSide(shownList === null ? hunks : shownList.map((entry) => entry.hunk))
     const gutterSide = only ?? "new"
+    const below = expandEndRow(folds.expand, hunks.length)
     return (
         <div className="diff-unified" data-single-side={only ?? undefined}>
             <div className="diff-unified-lines">
                 {hunks.map((hunk, h) => {
                     const folded = folds.folded(h)
-                    const heading = (
+                    const parts = headingParts(hunk, h, folds, folded)
+                    const heading = parts !== null && (
                         <div
-                            className={folded ? "diff-hunk diff-hunk--folded" : "diff-hunk"}
-                            data-copy-line=""
+                            className={headingClass("diff-hunk", folded, parts.bare)}
+                            data-copy-line={parts.bare ? undefined : ""}
+                            data-copy={parts.bare ? "skip" : undefined}
                             data-hunk-heading={h}
                             data-hunk-folded={folded ? "" : undefined}
+                            // Where the focus goes when an expand control
+                            // it held leaves.
+                            tabIndex={folds.expand === undefined ? undefined : -1}
                         >
-                            {hunkHeadingRow(hunk, h, folds, folded)}
+                            {parts.row}
                         </div>
                     )
                     if (folded) { return <Fragment key={h}>{heading}</Fragment> }
-                    const tokens = emphasisedTokens(hunk, language)
+                    const entry = shownList?.[h]
+                    const shownHunk = entry?.hunk ?? hunk
+                    const tokens = emphasisedTokens(shownHunk, language)
                     const end = folds.slots?.end(h, hunk)
+                    // The hunk's own lines end here; lines revealed below it
+                    // follow the host's end row.
+                    const ownEnd = (entry?.before ?? 0) + hunk.lines.length
+                    const row = (line: Line, i: number) => {
+                        if (entry !== undefined && isRevealed(entry, i)) {
+                            return unifiedRevealedRow(line, h, i, tokens.new[i], only)
+                        }
+                        const identity = lineIdentity(line)
+                        const action = unifiedLineAction(folds.action, identity)
+                        // Only a host with line actions reads lines
+                        // off the diff, so commit detail names none.
+                        const place = folds.action === undefined ? undefined : unifiedLinePlace(identity)
+                        return (
+                            <Fragment key={i}>
+                                <div
+                                    className={`diff-row diff-line--${line.kind}`}
+                                    data-old-line={identity.old ?? undefined}
+                                    data-new-line={identity.new ?? undefined}
+                                    data-in-range={inRange(folds.range, identity) ? "" : undefined}
+                                >
+                                    {only === null && (
+                                        <span className="diff-num" data-copy="skip" data-line-number={place}>
+                                            {lineNumber("old", identity.old, line.kind)}
+                                        </span>
+                                    )}
+                                    <span
+                                        className={
+                                            action === null
+                                                ? "diff-num"
+                                                : "diff-num diff-num--action"
+                                        }
+                                        data-copy="skip"
+                                        data-line-number={place}
+                                    >
+                                        {lineNumber(gutterSide, identity[gutterSide], line.kind)}
+                                        {action}
+                                    </span>
+                                    <span
+                                        className="diff-code"
+                                        data-hunk-index={h}
+                                        data-line-index={i}
+                                        data-copy-line=""
+                                    >
+                                        {codeLine(line, tokens[unifiedSide(line.kind)][i])}
+                                    </span>
+                                </div>
+                                {populatedLineSlots(folds.line, identity).map(lineSlotBox)}
+                            </Fragment>
+                        )
+                    }
                     return (
                         <Fragment key={h}>
                             {heading}
-                            {hunk.lines.map((line, i) => {
-                                const identity = lineIdentity(line)
-                                const action = unifiedLineAction(folds.action, identity)
-                                // Only a host with line actions reads lines
-                                // off the diff, so commit detail names none.
-                                const place = folds.action === undefined ? undefined : unifiedLinePlace(identity)
-                                return (
-                                    <Fragment key={i}>
-                                        <div
-                                            className={`diff-row diff-line--${line.kind}`}
-                                            data-old-line={identity.old ?? undefined}
-                                            data-new-line={identity.new ?? undefined}
-                                            data-in-range={inRange(folds.range, identity) ? "" : undefined}
-                                        >
-                                            {only === null && (
-                                                <span className="diff-num" data-copy="skip" data-line-number={place}>
-                                                    {lineNumber("old", identity.old, line.kind)}
-                                                </span>
-                                            )}
-                                            <span
-                                                className={
-                                                    action === null
-                                                        ? "diff-num"
-                                                        : "diff-num diff-num--action"
-                                                }
-                                                data-copy="skip"
-                                                data-line-number={place}
-                                            >
-                                                {lineNumber(gutterSide, identity[gutterSide], line.kind)}
-                                                {action}
-                                            </span>
-                                            <span
-                                                className="diff-code"
-                                                data-hunk-index={h}
-                                                data-line-index={i}
-                                                data-copy-line=""
-                                            >
-                                                {codeLine(line, tokens[unifiedSide(line.kind)][i])}
-                                            </span>
-                                        </div>
-                                        {populatedLineSlots(folds.line, identity).map(lineSlotBox)}
-                                    </Fragment>
-                                )
-                            })}
+                            {shownHunk.lines.slice(0, ownEnd).map(row)}
                             {hasContent(end) && (
                                 <div className="diff-hunk-end" data-hunk-end={h} data-copy="skip">
                                     {end}
                                 </div>
                             )}
+                            {shownHunk.lines.slice(ownEnd).map((line, j) => row(line, ownEnd + j))}
                         </Fragment>
                     )
                 })}
+                {below !== null && (
+                    <div className="diff-hunk diff-expand-end" data-expand-end="" data-copy="skip">
+                        {below}
+                    </div>
+                )}
             </div>
+        </div>
+    )
+}
+
+/// A unified row of revealed context: both numbers, the new side's tokens,
+/// and no line action, slot or range (`diff-view`: *Hidden Context Can Be
+/// Expanded*). Its code cell names its place in the hunk as shown, which is
+/// what a copy reads.
+function unifiedRevealedRow(
+    line: Line,
+    hunkIndex: number,
+    lineIndex: number,
+    tokens: TokenLine | null,
+    only: Side | null,
+): ReactNode {
+    return (
+        <div
+            key={lineIndex}
+            className="diff-row diff-line--context"
+            data-expanded=""
+            data-old-line={line.oldNo ?? undefined}
+            data-new-line={line.newNo ?? undefined}
+        >
+            {only === null && (
+                <span className="diff-num" data-copy="skip">
+                    {lineNumber("old", line.oldNo, line.kind, true)}
+                </span>
+            )}
+            <span className="diff-num" data-copy="skip">
+                {lineNumber(only ?? "new", only === "old" ? line.oldNo : line.newNo, line.kind, true)}
+            </span>
+            <span
+                className="diff-code"
+                data-hunk-index={hunkIndex}
+                data-line-index={lineIndex}
+                data-copy-line=""
+            >
+                {codeLine(line, tokens)}
+            </span>
         </div>
     )
 }
@@ -3135,8 +3402,10 @@ function SplitHunks({
     language: string | null
     folds: HunkFolds
 }) {
-    const only = oneColumnSide(hunks)
+    const shownList = folds.expand?.shown ?? null
+    const only = oneColumnSide(shownList === null ? hunks : shownList.map((entry) => entry.hunk))
     const sides: readonly Side[] = only === null ? ["old", "new"] : [only]
+    const below = expandEndRow(folds.expand, hunks.length)
     return (
         <table className={only === null ? "diff-split" : "diff-split diff-split--one"}>
             <colgroup>
@@ -3161,33 +3430,44 @@ function SplitHunks({
             <tbody>
                 {hunks.map((hunk, h) => {
                     const folded = folds.folded(h)
-                    const heading = (
+                    const parts = headingParts(hunk, h, folds, folded)
+                    const heading = parts !== null && (
                         <tr
-                            className={
-                                folded ? "diff-hunk-row diff-hunk-row--folded" : "diff-hunk-row"
-                            }
+                            className={headingClass("diff-hunk-row", folded, parts.bare)}
                             data-hunk-heading={h}
                             data-hunk-folded={folded ? "" : undefined}
+                            // Where the focus goes when an expand control
+                            // it held leaves.
+                            tabIndex={folds.expand === undefined ? undefined : -1}
                         >
                             <td
-                                className={folded ? "diff-hunk diff-hunk--folded" : "diff-hunk"}
+                                className={headingClass("diff-hunk", folded, parts.bare)}
                                 colSpan={sides.length * 2}
-                                data-copy-line=""
+                                data-copy-line={parts.bare ? undefined : ""}
+                                data-copy={parts.bare ? "skip" : undefined}
                             >
-                                {hunkHeadingRow(hunk, h, folds, folded)}
+                                {parts.row}
                             </td>
                         </tr>
                     )
                     if (folded) { return <Fragment key={h}>{heading}</Fragment> }
-                    const tokens = emphasisedTokens(hunk, language)
+                    const entry = shownList?.[h]
+                    const shownHunk = entry?.hunk ?? hunk
+                    const tokens = emphasisedTokens(shownHunk, language)
                     const end = folds.slots?.end(h, hunk)
+                    // Rows of lines revealed below the hunk follow the host's
+                    // end row; revealed rows are context, one line each.
+                    const ownEnd = (entry?.before ?? 0) + hunk.lines.length
+                    const rows = only === null ? splitRows(shownHunk) : []
+                    const firstBelow = rows.findIndex((row) => (row.new ?? row.old ?? 0) >= ownEnd)
+                    const split = firstBelow === -1 ? rows.length : firstBelow
+                    const pairedRow = (row: SplitRow, r: number) =>
+                        splitRow(shownHunk, h, row, tokens, r, folds, entry)
                     return (
                         <Fragment key={h}>
                             {heading}
                             {only === null
-                                ? splitRows(hunk).map((row, r) =>
-                                      splitRow(hunk, h, row, tokens, r, folds),
-                                  )
+                                ? rows.slice(0, split).map(pairedRow)
                                 : hunk.lines.map((line, i) => {
                                       const identity = lineIdentity(line)
                                       const slot = oneLineSlot(only, identity[only], folds.line)
@@ -3236,9 +3516,17 @@ function SplitHunks({
                                     </td>
                                 </tr>
                             )}
+                            {rows.slice(split).map((row, r) => pairedRow(row, split + r))}
                         </Fragment>
                     )
                 })}
+                {below !== null && (
+                    <tr className="diff-hunk-row diff-expand-end-row" data-expand-end="">
+                        <td className="diff-hunk diff-expand-end" colSpan={sides.length * 2} data-copy="skip">
+                            {below}
+                        </td>
+                    </tr>
+                )}
             </tbody>
         </table>
     )
@@ -3254,9 +3542,28 @@ function splitRow(
     tokens: HunkTokens,
     key: number,
     folds: HunkFolds,
+    shown: ShownHunk | undefined,
 ): ReactNode {
     const { line, action } = folds
     const identity = splitRowIdentity(hunk, row)
+    // A row of revealed context: one line on both halves, drawn from the new
+    // side's tokens, with no line action, slot or range.
+    const index = row.new ?? row.old
+    if (shown !== undefined && index !== null && isRevealed(shown, index)) {
+        const revealedLine = hunk.lines[index]
+        return (
+            <tr
+                key={key}
+                className="diff-split-row"
+                data-expanded=""
+                data-old-line={identity.old ?? undefined}
+                data-new-line={identity.new ?? undefined}
+            >
+                {sideCells("old", revealedLine, hunkIndex, index, tokens.new[index], null, false, false, true)}
+                {sideCells("new", revealedLine, hunkIndex, index, tokens.new[index], null, false, false, true)}
+            </tr>
+        )
+    }
     const half = (side: Side) => {
         const index = row[side]
         if (index === null) {
@@ -3348,6 +3655,7 @@ function sideCells(
     action: ReactNode | null = null,
     highlighted = false,
     named = false,
+    revealed = false,
 ): ReactNode {
     const cell = `diff-line--${line.kind} diff-cell--${side}`
     const number = side === "old" ? line.oldNo : line.newNo
@@ -3359,7 +3667,7 @@ function sideCells(
                 data-line-number={!named || number === null ? undefined : `${side}:${number}`}
                 data-in-range={highlighted ? "" : undefined}
             >
-                {lineNumber(side, side === "old" ? line.oldNo : line.newNo, line.kind)}
+                {lineNumber(side, side === "old" ? line.oldNo : line.newNo, line.kind, revealed)}
                 {action}
             </td>
             <td
@@ -3391,33 +3699,161 @@ function sideCells(
 /// in the gutter, the heading, and while the host folds the hunk, the control
 /// that shows its lines or hides them again (`diff-view`: *Folded Hunks*).
 /// Only the heading is copied.
-function hunkHeadingRow(hunk: Hunk, index: number, folds: HunkFolds, folded: boolean): ReactNode {
+///
+/// In a file whose context expands (*Hidden Context Can Be Expanded*), the
+/// gutter is the row's lead, pinned to the sideways scroller's left edge, and
+/// holds the controls that expand the context above the hunk after the
+/// host's extra, so they are in view however long the heading or far the
+/// lines scroll; a failed read's words follow it, where the code starts.
+/// Once the gap above an unfolded hunk is fully shown, the hunk reads as one
+/// with the hunk above: its row is `bare`, keeping only what the host puts
+/// there, and is not drawn at all when the host puts nothing. While the hunk
+/// above is folded, nothing above shows the lines it joins, so it keeps its
+/// heading.
+function headingParts(
+    hunk: Hunk,
+    index: number,
+    folds: HunkFolds,
+    folded: boolean,
+): { row: ReactNode; bare: boolean } | null {
     const extra = folds.slots?.heading(index, hunk)
     const control = folds.hostFolds(index) ? hunkFoldControl(hunk, !folded) : null
-    return (
+    const bare = !folded && !folds.folded(index - 1) && folds.expand?.shown?.[index]?.joined === true
+    if (bare && !hasContent(extra) && control === null) { return null }
+    const foldButton = control && (
         <>
-            {hasContent(extra) && (
-                <span className="diff-hunk-gutter" data-copy="skip">
-                    {extra}
-                </span>
-            )}
-            {hunkHeading(hunk)}
-            {control && (
-                <>
-                    {" "}
-                    <button
-                        type="button"
-                        className="diff-hunk-action diff-hunk-fold"
-                        aria-expanded={!folded}
-                        aria-label={control.label}
-                        data-copy="skip"
-                        onClick={() => folds.onShow(index, folded)}
-                    >
-                        {control.text}
-                    </button>
-                </>
-            )}
+            {" "}
+            <button
+                type="button"
+                className="diff-hunk-action diff-hunk-fold"
+                aria-expanded={!folded}
+                aria-label={control.label}
+                data-copy="skip"
+                onClick={() => folds.onShow(index, folded)}
+            >
+                {control.text}
+            </button>
         </>
+    )
+    if (folds.expand === undefined) {
+        return {
+            bare,
+            row: (
+                <>
+                    {hasContent(extra) && (
+                        <span className="diff-hunk-gutter" data-copy="skip">
+                            {extra}
+                        </span>
+                    )}
+                    {!bare && hunkHeading(hunk)}
+                    {foldButton}
+                </>
+            ),
+        }
+    }
+    return {
+        bare,
+        row: (
+            <div className="diff-hunk-line">
+                {expandLead(
+                    hasContent(extra) && (
+                        <span className="diff-hunk-gutter" data-copy="skip">
+                            {extra}
+                        </span>
+                    ),
+                    bare ? null : gapControls(folds.expand, index),
+                )}
+                {!bare && gapFailure(folds.expand, index)}
+                {!bare && <span className="diff-hunk-text">{hunkHeading(hunk)}</span>}
+                {foldButton}
+            </div>
+        ),
+    }
+}
+
+/// The row a file's controls below its last hunk sit in, as a heading row's
+/// lead and failure (see [`headingParts`]); null when it offers nothing.
+function expandEndRow(expand: HunkExpansion | undefined, gap: number): ReactNode | null {
+    if (!expand) { return null }
+    const controls = gapControls(expand, gap)
+    const failure = gapFailure(expand, gap)
+    if (controls === null && failure === null) { return null }
+    return (
+        <div className="diff-hunk-line">
+            {expandLead(null, controls)}
+            {failure}
+        </div>
+    )
+}
+
+/// A heading row's lead: the host's extra, then the gap's controls.
+function expandLead(extra: ReactNode, controls: ReactNode): ReactNode {
+    return (
+        <span className="diff-hunk-lead" data-copy="skip">
+            {extra}
+            {controls}
+        </span>
+    )
+}
+
+/// A heading row's classes: folded, or bare once its hunk joined the one
+/// above it.
+function headingClass(base: string, folded: boolean, bare: boolean): string {
+    if (folded) { return `${base} ${base}--folded` }
+    return bare ? `${base} ${base}--joined` : base
+}
+
+const EXPAND_ICONS = { up: ExpandUp, down: ExpandDown, all: ExpandAll } as const
+
+/// The controls that expand gap `gap`, each an icon named by the lines it
+/// reveals; null when the gap offers none. While a read of the file's text
+/// runs, every control of the file is disabled, and the gap's own say they
+/// are reading.
+function gapControls(expand: HunkExpansion, gap: number): ReactNode | null {
+    const edges = expand.controls(gap)
+    if (edges.length === 0) { return null }
+    const busy = expand.reading !== null
+    const reading = expand.reading === gap
+    const hidden = expand.hidden(gap)
+    return (
+        <span className="diff-expand">
+            {edges.map((edge) => {
+                const Icon = EXPAND_ICONS[edge]
+                const words = reading ? "Reading…" : expandText(edge, hidden)
+                return (
+                    // `aria-disabled` rather than `disabled`, which would
+                    // drop a keyboard reader's focus.
+                    <button
+                        key={edge}
+                        type="button"
+                        className="diff-hunk-action diff-expand-action"
+                        data-expand={edge}
+                        data-expand-gap={gap}
+                        aria-disabled={busy || undefined}
+                        aria-busy={reading || undefined}
+                        aria-label={expandLabel(edge, hidden, gap, expand.hunkCount, expand.path)}
+                        title={words}
+                        onClick={() => {
+                            if (!busy) { expand.onExpand(gap, edge) }
+                        }}
+                    >
+                        <Icon width={12} height={12} />
+                        <span className="sr-only">{words}</span>
+                    </button>
+                )
+            })}
+        </span>
+    )
+}
+
+/// The words of a failed read of the file's text beside gap `gap`'s
+/// controls; null when no read failed there.
+function gapFailure(expand: HunkExpansion, gap: number): ReactNode | null {
+    if (expand.failure?.gap !== gap) { return null }
+    return (
+        <span className="diff-load-error diff-expand-failure" role="alert" data-copy="skip">
+            {expand.failure.message}
+        </span>
     )
 }
 
@@ -3440,13 +3876,16 @@ function hunkHeading(hunk: Hunk): ReactNode {
 }
 
 /// A line number, its visible digits hidden from assistive technology and
-/// its side, number and kind named for it instead.
-function lineNumber(side: Side, number: number | null, kind: LineKind): ReactNode {
+/// its side, number and kind named for it instead; a revealed line is named
+/// as expanded context.
+function lineNumber(side: Side, number: number | null, kind: LineKind, revealed = false): ReactNode {
     if (number === null) { return null }
     return (
         <>
             <span aria-hidden="true">{number}</span>
-            <span className="sr-only">{lineNumberLabel(side, number, kind)}</span>
+            <span className="sr-only">
+                {revealed ? revealedLineLabel(side, number) : lineNumberLabel(side, number, kind)}
+            </span>
         </>
     )
 }

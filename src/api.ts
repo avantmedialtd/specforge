@@ -27,6 +27,7 @@ import type {
     DraftItemInput,
     DraftVisibility,
     FileScope,
+    FileTextOutcome,
     GithubConfigView,
     GithubPullRequestsState,
     GraphChangedPayload,
@@ -41,6 +42,7 @@ import type {
     PullRequestContentImageOutcome,
     PullRequestDetailOutcome,
     PullRequestFileOutcome,
+    PullRequestFileTextOutcome,
     PullRequestImageOutcome,
     PullRequestAction,
     PullRequestLinks,
@@ -207,6 +209,7 @@ export function apiDiagnostic(command: string, part: "args" | "result" | "error"
     if (command === "get_pull_request_content_image") { return "<private content image>" }
     if (part !== "args" && [
         "get_pull_request_detail", "get_pull_request_file", "get_pull_request_file_image",
+        "get_pull_request_file_text",
     ].includes(command)) { return "<private PR content>" }
     if (part === "args") {
         if (command === "edit_review_draft") { return "<review draft>" }
@@ -493,6 +496,17 @@ export async function getCommitFileImage(
     return invokeLogged<ImageVersions>("get_commit_file_image", { repoId, sha, path, oldPath })
 }
 
+/// A changed file's new version in a commit as lines, read when the reader
+/// first expands its context (`commit-graph`: *Commit File Text Reads*).
+export async function getCommitFileText(
+    repoId: string,
+    sha: string,
+    path: string,
+    oldPath?: string,
+): Promise<FileTextOutcome> {
+    return invokeLogged<FileTextOutcome>("get_commit_file_text", { repoId, sha, path, oldPath })
+}
+
 export async function getLaunchOnLogin(): Promise<boolean> {
     return invokeLogged<boolean>("get_launch_on_login")
 }
@@ -675,6 +689,23 @@ export async function getPullRequestFileImage(
     base: string,
 ): Promise<PullRequestImageOutcome> {
     return invokeLogged<PullRequestImageOutcome>("get_pull_request_file_image", {
+        reference,
+        path,
+        head,
+        base,
+    })
+}
+
+/// A changed file's new version in a pull request as lines, read when the
+/// reader first expands its context (`pull-request-viewer`: *Pull-Request
+/// File Text Reads*). `head` and `base` are the commits the view rendered.
+export async function getPullRequestFileText(
+    reference: PullRequestReference,
+    path: string,
+    head: string,
+    base: string,
+): Promise<PullRequestFileTextOutcome> {
+    return invokeLogged<PullRequestFileTextOutcome>("get_pull_request_file_text", {
         reference,
         path,
         head,

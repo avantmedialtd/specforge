@@ -17,11 +17,12 @@ use openspec_app::review_actions::{
 };
 use openspec_app::{
     AppService, Appearance, ArtifactRead, BitbucketConfigView, BitbucketPullRequestsState,
-    ChatGptQuotaState, ClaudeQuotaState, DocumentWidth, FileFilter, GithubConfigView,
-    GithubPullRequestsState, IdentityInfo, ImageVersions, LinkResolution, PrContentLoading,
-    PrContentPreference, PullRequestContentImageOutcome, PullRequestDetailOutcome,
-    PullRequestFileOutcome, PullRequestImageOutcome, PullRequestLinks, PullRequestReference,
-    ReviewProgress, ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
+    ChatGptQuotaState, ClaudeQuotaState, DocumentWidth, FileFilter, FileTextOutcome,
+    GithubConfigView, GithubPullRequestsState, IdentityInfo, ImageVersions, LinkResolution,
+    PrContentLoading, PrContentPreference, PullRequestContentImageOutcome,
+    PullRequestDetailOutcome, PullRequestFileOutcome, PullRequestFileTextOutcome,
+    PullRequestImageOutcome, PullRequestLinks, PullRequestReference, ReviewProgress,
+    ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
 };
 use openspec_app::{FileGroupsOutcome, ReviewFileGroup, ReviewFileGroups};
 use openspec_core::{
@@ -459,6 +460,20 @@ pub async fn get_commit_file_image(
     svc.commit_file_image(repo_id, sha, path, old_path).await
 }
 
+/// A changed file's new version in a commit as lines, read when the reader
+/// first expands its context: its lines, or a refusal. A renamed file passes
+/// its `old_path` too.
+#[tauri::command]
+pub async fn get_commit_file_text(
+    repo_id: PathBuf,
+    sha: String,
+    path: String,
+    old_path: Option<String>,
+    svc: State<'_, AppService>,
+) -> Result<FileTextOutcome, String> {
+    svc.commit_file_text(repo_id, sha, path, old_path).await
+}
+
 #[tauri::command]
 pub fn get_launch_on_login(app: tauri::AppHandle) -> Result<bool, String> {
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
@@ -844,6 +859,23 @@ pub async fn get_pull_request_file_image(
 ) -> Result<PullRequestImageOutcome, String> {
     Ok(svc
         .pull_request_file_image(&reference, &path, &head, &base)
+        .await)
+}
+
+/// A changed file's new version in a pull request as lines, read when the
+/// reader first expands its context. `head` and `base` are the commits the
+/// view rendered. Delegates to
+/// [`openspec_app::AppService::pull_request_file_text`].
+#[tauri::command]
+pub async fn get_pull_request_file_text(
+    reference: PullRequestReference,
+    path: String,
+    head: String,
+    base: String,
+    svc: State<'_, AppService>,
+) -> Result<PullRequestFileTextOutcome, String> {
+    Ok(svc
+        .pull_request_file_text(&reference, &path, &head, &base)
         .await)
 }
 

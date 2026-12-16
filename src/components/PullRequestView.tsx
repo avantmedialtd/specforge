@@ -14,6 +14,7 @@ import {
     getPullRequestDetail,
     getPullRequestFile,
     getPullRequestFileImage,
+    getPullRequestFileText,
     getReviewProgress,
     isWeb,
     openImageWindow,
@@ -43,6 +44,8 @@ import {
     filesLeftWords,
     fileSlotSignature,
     fileViewedIn,
+    textFailureText,
+    fromFork,
     endRowFor,
     hostFileLink,
     hunkMarkKey,
@@ -1448,6 +1451,38 @@ export function PullRequestFiles({
         [reference, head, base, refused, linkToHost],
     )
 
+    // A file's new version, read for expanding the context around its hunks
+    // the first time the reader asks, with the commits the view rendered
+    // (*Pull-Request File Text Reads*). Answered as a file's load is:
+    // `changed` reads the pull request again, and a failure says why beside
+    // the control.
+    const fork = fromFork(detail.row)
+    const readText = useCallback(
+        (file: DiffFile) =>
+            getPullRequestFileText(reference, fileKey(file), head, base).then(
+                (outcome): readonly string[] => {
+                    switch (outcome.kind) {
+                        case "text":
+                            return outcome.lines
+                        case "changed":
+                            refused()
+                            throw FILE_CHANGED_TEXT
+                        case "failed":
+                            throw textFailureText(
+                                reference.provider,
+                                outcome.reason,
+                                outcome.untilUnix,
+                                fork,
+                            )
+                    }
+                },
+                (err: unknown) => {
+                    throw errorText(err)
+                },
+            ),
+        [reference, head, base, refused, fork],
+    )
+
     // Zoom opens the file's versions in a window of their own, which reads
     // them again as an image read of this detail's commits.
     const zoomImage = useCallback(
@@ -1815,6 +1850,7 @@ export function PullRequestFiles({
                     loadFile={loadFile}
                     fileSlots={fileSlots}
                     readImage={readImage}
+                    readText={readText}
                     imageReads={loading?.preferences?.autoShowImages ? "nearView" : "onRequest"}
                     automaticReads={loading?.controller}
                     automaticReady={currentProgress !== null}
