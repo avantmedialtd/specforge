@@ -8,9 +8,11 @@ Defines the pull-request review workspace across main and detached presentations
 
 ### Requirement: PR Working Views and Resumption
 
-The PR workspace SHALL provide exactly three tabs in order: Overview, Discussion and Files, in both main and detached presentations. Overview SHALL contain the description, reviews and checks, with no discussion link or count in its panel. Discussion SHALL contain general conversation followed by the review thread index. Files SHALL retain the shared diff with inline review threads. The Discussion tab SHALL show the number of unresolved review threads, counting each thread once regardless of replies or active filters. General comments and resolved threads SHALL contribute nothing. Its accessible name SHALL identify a positive count as unresolved threads; at zero the tab SHALL read only “Discussion”. Files SHALL show the total changed-file count including explicitly unlisted files. The Overview tab SHALL carry no count. Within Discussion, the conversation heading SHALL show the number of general conversation entries and the thread-index heading SHALL show the number of thread roots, not replies, with the unresolved count labelled separately; a zero count SHALL be omitted rather than shown.
+The PR workspace SHALL provide exactly three tabs in order: Overview, Discussion and Files, in both main and detached presentations. Overview SHALL contain the description, reviews and checks, with no discussion link or count in its panel. Discussion SHALL contain general conversation followed by the review thread index. Files SHALL retain the shared diff with inline review threads. The Discussion tab SHALL show the number of unresolved review threads, counting each thread once regardless of replies or active filters. General comments and resolved threads SHALL contribute nothing. Its accessible name SHALL identify a positive count as unresolved threads; at zero the tab SHALL read only “Discussion”. While it shows no progress figures, Files SHALL show the total changed-file count including explicitly unlisted files. The Overview tab SHALL carry no count. Within Discussion, the conversation heading SHALL show the number of general conversation entries and the thread-index heading SHALL show the number of thread roots, not replies, with the unresolved count labelled separately; a zero count SHALL be omitted rather than shown.
 
-Beside its total count, the Files tab SHALL show local viewed-file progress as the viewed and eligible counts in figures, as in "4/7", replaced by the Tasks tab's completion mark once the review is complete. Its denominator SHALL exclude skipped files. The accessible tab name and tooltip SHALL give exact viewed/eligible counts, skipped and changed-since-viewed counts when present, and explicitly unlisted files. Unavailable progress, progress for different commits or a different listed-file count, an empty review and an all-skipped review SHALL NOT show the figures or a completion mark. A completion mark SHALL require at least one eligible file, every eligible file viewed and no explicitly unlisted files. This presentation SHALL consume the existing progress read and add no requests.
+In place of its total count, the Files tab SHALL show local viewed-file progress as the viewed and eligible counts in figures, as in "4/7", replaced by the Tasks tab's completion mark once the review is complete. Its denominator SHALL exclude skipped files. Every count of files to view in the workspace (the tab's figures, the header's progress, the Files toolbar's count of files left and the Finish review sheet's progress) SHALL use that one denominator, the listed files not skipped, and SHALL call a file in it viewed, never reviewed:
+
+$$\text{to view} = \text{listed} - \text{skipped}, \qquad \text{left} = \text{to view} - \text{viewed}$$ The accessible tab name and tooltip SHALL give exact viewed/eligible counts, skipped and changed-since-viewed counts when present, and explicitly unlisted files. Unavailable progress, progress for different commits or a different listed-file count, an empty review and an all-skipped review SHALL NOT show the figures or a completion mark. A completion mark SHALL require at least one eligible file, every eligible file viewed and no explicitly unlisted files. This presentation SHALL consume the existing progress read and add no requests.
 
 First visit SHALL open Overview. Tab choice SHALL persist per canonical PR identity and viewer surface in a bounded record of 50 recent PRs, with memory fallback if storage is unavailable. A record saved while Discussion was a tab of its own SHALL reopen at Discussion and SHALL keep its saved file location. Switching tabs SHALL preserve mounted diff loading, folding, editor and per-tab reading state. Reopening SHALL restore the selected tab and file location when available, falling back to the file header or Files start when the saved anchor cannot be used. Changed head/base commits SHALL invalidate saved line-level positions. Tabs SHALL NOT create application history entries or additional provider reads. Explicit jumps SHALL override tab resumption. Window-local tab/filter/scroll changes SHALL NOT move another window.
 
@@ -34,7 +36,7 @@ On a pane at least 1080 pixels wide, Overview SHALL place reviews and checks in 
 
 #### Scenario: Files tab shows review progress
 - **WHEN** a PR has ten listed files, three skipped files and four viewed files
-- **THEN** Files retains its total count of ten and shows "4/7"
+- **THEN** Files shows "4/7" in place of its total count of ten
 - **AND** the tab's accessible name and tooltip state the exact counts, without counting skipped files as viewed
 
 #### Scenario: Files tab completion stays honest
@@ -75,6 +77,15 @@ On a pane at least 1080 pixels wide, Overview SHALL place reviews and checks in 
 - **WHEN** a review is requested from two people and one of them has approved since
 - **THEN** Reviews lists the approver as approved
 - **AND** names the other as awaited
+
+#### Scenario: Every count agrees
+- **WHEN** a PR lists seven files, two of them skipped and one viewed, and 37 more files are not listed
+- **THEN** the Files tab shows "1/5", the header "1 of 5 files viewed · 2 skipped", the toolbar "4 left" and the Finish review sheet "1 of 5 files viewed · 4 left · 2 skipped"
+- **AND** the tab's accessible name and tooltip still give the total of 44 changed files and the 37 not listed
+
+#### Scenario: Unknown progress shows the total
+- **WHEN** review progress is unavailable for a PR with 44 changed files
+- **THEN** the Files tab shows 44 and no figures, and the toolbar shows no count of files left
 
 ### Requirement: Review-Aware File Navigation
 
@@ -173,7 +184,7 @@ The compact presentation SHALL apply in main and detached PR views, in desktop a
 
 ### Requirement: Persistent Finish-Review Sheet
 
-PR presentations, native and in the browser skin, SHALL expose a Finish review control while reading any working view, labelled with the pending draft-item count. It SHALL open a sheet with pending comments/replies, local viewed/remaining/skipped progress, summary, explicit decision, existing action status and Submit. Loading or unavailable action state SHALL remain inspectable through the sheet. The browser SHALL render the control and the sheet and SHALL read draft/action state through the web transport's review-action commands. Where its server refuses those commands, the sheet SHALL say that the review state could not be read, with the server's reason, and SHALL offer no draft control.
+PR presentations, native and in the browser skin, SHALL expose a Finish review control while reading any working view, labelled with the pending draft-item count. It SHALL sit at the trailing edge of the tab bar, which pins (see *Pinned Tab Bar*), so it stays in reach at any scroll depth, and nowhere else in the header. It SHALL open a sheet with pending comments/replies, local progress worded as "1 of 5 files viewed · 4 left · 2 skipped" (see *PR Working Views and Resumption*), summary, explicit decision, existing action status and Submit. Loading or unavailable action state SHALL remain inspectable through the sheet. The browser SHALL render the control and the sheet and SHALL read draft/action state through the web transport's review-action commands. Where its server refuses those commands, the sheet SHALL say that the review state could not be read, with the server's reason, and SHALL offer no draft control.
 
 The sheet SHALL share the existing draft editor with inline controls. Opening or closing SHALL NOT create, discard or submit a draft; closing SHALL invoke the existing save path, retain unsaved editor state and leave save failures discoverable from the persistent control. Draft-item navigation SHALL reveal the corresponding Files anchor; unplaced items SHALL lead to existing placement controls without inventing a location. Remaining files SHALL be informational and SHALL NOT add a submission eligibility restriction. Submission SHALL retain the *A Submission Freezes One Exact Draft Revision* requirement in the `pull-request-actions` capability. In the browser skin the sheet SHALL show that requirement's confirmation in place of Submit, as an alert-dialog region holding the confirmation's text, a Submit review action and a Cancel action, with focus placed on Cancel and the draft form locked until the reviewer answers. The byte limit SHALL remain enforced, with its indicator shown at 90% of the limit or on validation failure.
 
@@ -200,6 +211,10 @@ The sheet SHALL share the existing draft editor with inline controls. Opening or
 - **WHEN** the PR is opened in the browser skin of a server bound to a non-loopback address
 - **THEN** the sheet says the review state could not be read, with the server's reason, and offers no draft control
 - **AND** the working views remain readable
+
+#### Scenario: Finish review stays in reach
+- **WHEN** the reviewer has scrolled a long diff until only the tab bar is pinned
+- **THEN** Finish review, with its pending count, is visible at the bar's trailing edge
 
 ### Requirement: Actionable PR Status
 
@@ -265,6 +280,8 @@ PR Files SHALL show one selected file at a time in both presentations and hosts.
 
 **Marking advances.** When the reader marks the selected file viewed in this view, through its Viewed control, its review-state icon in the tree or the shortcut of *Single-Key Review*, the view SHALL at once select the next unreviewed file, the one the toolbar's Next would select (see *Bidirectional Unreviewed File Controls*). With no such file the selection SHALL stay. A hunk's mark that completes the selected file (see *Completing a file* in the `pull-request-viewer` capability) SHALL move on the same way once the progress read that follows shows the file viewed, provided the file is still the selected one. Unmarking a file, marking a file other than the selected one, a mark arriving from another window or tab, an inclusion or exclusion, and filtering SHALL NOT change selection. Moving on SHALL add no read and no write beyond the mark.
 
+**Focus follows the selection.** When the selection changes while keyboard focus is inside the section being hidden, or on no element, focus SHALL move to the newly selected file's heading, named by its path, without scrolling the view further than the selection does. Focus elsewhere (in the tree, the toolbar or a dialog) SHALL stay where it is.
+
 #### Scenario: Selecting another file
 - **WHEN** the reviewer selects a file in the tree
 - **THEN** only that file's section is visible and exposed to keyboard and assistive-technology navigation
@@ -299,9 +316,18 @@ PR Files SHALL show one selected file at a time in both presentations and hosts.
 - **THEN** once the progress read after the mark shows the file viewed, the next unreviewed file is selected
 - **AND** a hunk mark that leaves the file partly viewed changes no selection
 
+#### Scenario: Ticking Viewed keeps the keyboard in place
+- **WHEN** a keyboard reviewer checks the selected file's Viewed box and the next unreviewed file is selected
+- **THEN** focus moves to the new file's heading
+- **AND** the next Tab reaches the new file's first control rather than the top of the window
+
+#### Scenario: Walking the tree keeps focus in the tree
+- **WHEN** the reviewer activates file rows in the tree with the keyboard
+- **THEN** the selection changes and focus stays on the tree's row
+
 ### Requirement: Bidirectional Unreviewed File Controls
 
-Files SHALL offer visible Previous and Next controls, outside the narrow navigator disclosure, plus the selected file's position. Both directions SHALL traverse matching unreviewed included files in the order the navigator lists them: model order, with the files of each review file group after the ungrouped files, in the groups' order, whenever the navigator shows sections (see *File Tree Sections*). Traversal SHALL wrap once and exclude the current file, viewed files and skipped files. The selected file's position SHALL be its place in that order. Unknown progress or no other eligible target SHALL disable the controls with an accessible explanation. Selection SHALL add no provider read or review write.
+Files SHALL offer visible Previous and Next controls, outside the narrow navigator disclosure, plus the number of files left to view: "4 left", or "All viewed" when none is, named "4 files left to view" for assistive technology and shown only while review progress is known. Both directions SHALL traverse matching unreviewed included files in the order the navigator lists them: model order, with the files of each review file group after the ungrouped files, in the groups' order, whenever the navigator shows sections (see *File Tree Sections*). Traversal SHALL wrap once and exclude the current file, viewed files and skipped files. Unknown progress or no other eligible target SHALL disable the controls with an accessible explanation. Selection SHALL add no provider read or review write.
 
 #### Scenario: Skipping completed files in either direction
 - **WHEN** files in order are unviewed A, viewed B, skipped C and partly viewed D
@@ -320,7 +346,7 @@ Files SHALL offer visible Previous and Next controls, outside the narrow navigat
 
 #### Scenario: Narrow views retain directional controls
 - **WHEN** the navigator is hidden behind its narrow-view disclosure
-- **THEN** Previous, Next and the selected file's position remain visible without opening that disclosure
+- **THEN** Previous, Next and the number of files left to view remain visible without opening that disclosure
 - **AND** the controls retain programmatic names, keyboard focus treatment and coarse-pointer targets
 
 #### Scenario: Grouped files are stepped to last
@@ -329,11 +355,11 @@ Files SHALL offer visible Previous and Next controls, outside the narrow navigat
 
 ### Requirement: Pinned Tab Bar
 
-Scrolling a pull request SHALL keep only the tab bar pinned at the top of the pane: the title row, the description row and the status strip SHALL scroll away with the page and return when it is scrolled back to its top. The header's height SHALL NOT change as it pins, so pinning SHALL never move the content being read. While pinned, the bar SHALL show the pull request's number and title at its trailing edge, truncated to one line and hidden from assistive technology, which already has the heading; the tabs SHALL NOT move when it appears. Sticky file headings, the pinned navigator, section jumps and resumption SHALL measure from the pinned bar, and on macOS the bar SHALL keep the titlebar clearance with nothing showing through above it.
+Scrolling a pull request SHALL keep only the tab bar pinned at the top of the pane: the title row, the description row and the status strip SHALL scroll away with the page and return when it is scrolled back to its top. The header's height SHALL NOT change as it pins, so pinning SHALL never move the content being read. The bar SHALL end with the Finish review control wherever the review is offered (see *Persistent Finish-Review Sheet*). While pinned, the bar SHALL show the pull request's number and title between the tabs and that control, truncated to one line and hidden from assistive technology, which already has the heading; the title SHALL give way first when the bar is narrow, and neither the tabs nor the control SHALL move when it appears. Sticky file headings, the pinned navigator, section jumps and resumption SHALL measure from the pinned bar, and on macOS the bar SHALL keep the titlebar clearance with nothing showing through above it.
 
 #### Scenario: Reading a long diff
 - **WHEN** the reviewer scrolls down in Files
-- **THEN** the title, description and status rows scroll away and the tab bar stays at the top with the number and title at its trailing edge
+- **THEN** the title, description and status rows scroll away and the tab bar stays at the top with the number and title before Finish review
 - **AND** the file heading pins directly below the bar, and no content jumps as the bar pins
 
 #### Scenario: Returning to the top
@@ -342,7 +368,7 @@ Scrolling a pull request SHALL keep only the tab bar pinned at the top of the pa
 
 ### Requirement: Single-Key Review
 
-While Files is shown, `j` and `k` SHALL step to the next and previous unreviewed file exactly as the toolbar's Next and Previous do; `v` SHALL mark the selected file viewed and then select the next unreviewed file when there is one, or unmark a viewed file and stay; and `n` SHALL go to the next unresolved thread. The shortcuts SHALL apply only without modifier keys, never while the reader types in a field or a dialog is open, and only for a key pressed within the pull-request view or with nothing focused. With review progress unknown, `v` SHALL do nothing. The toolbar controls and the Viewed control SHALL name their keys in their tooltips. The shortcuts SHALL add no provider read and no write beyond the mark `v` makes.
+While Files is shown, `j` and `k` SHALL step to the next and previous unreviewed file exactly as the toolbar's Next and Previous do; `v` SHALL mark the selected file viewed and then select the next unreviewed file when there is one, or unmark a viewed file and stay; `n` SHALL go to the next unresolved thread and `p` to the previous one, wrapping once in the order *Discussion Index and Contextual Jumps* gives; and `?` SHALL open a dialog listing every key of the view, the diff's line keys included (see the *Line Actions Are One Tab Stop per File* requirement in the `diff-view` capability), which Escape closes, returning focus to where it was. The shortcuts SHALL apply only without modifier keys, except the Shift that types `?`, never while the reader types in a field or a dialog is open, and only for a key pressed within the pull-request view or with nothing focused. With review progress unknown, `v` SHALL do nothing. The toolbar controls and the Viewed control SHALL name their keys in their tooltips. The shortcuts SHALL add no provider read and no write beyond the mark `v` makes.
 
 #### Scenario: Marking and moving on
 - **WHEN** the reviewer presses `v` on an unreviewed file while another unreviewed file remains
@@ -352,6 +378,16 @@ While Files is shown, `j` and `k` SHALL step to the next and previous unreviewed
 #### Scenario: Typing is never a shortcut
 - **WHEN** the reviewer types `j` in the file search or a comment editor, or holds a modifier
 - **THEN** the selection does not change and no file is marked
+
+#### Scenario: Going back a thread
+- **WHEN** the reviewer presses `p` while two unresolved threads exist and the second was last reached
+- **THEN** the view goes to the first
+- **AND** pressing `p` again wraps to the second
+
+#### Scenario: The key sheet
+- **WHEN** the reviewer presses `?` in Files
+- **THEN** a dialog lists `j`, `k`, `v`, `n`, `p`, `?` and the diff's line keys with what each does
+- **AND** Escape closes it and focus returns to where it was
 
 ### Requirement: Resizable File Navigator
 
