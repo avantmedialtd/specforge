@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { act } from "react"
 import { loadedMath, resetMathEngineForTest } from "../mathEngine"
-import { installFakeDom, type FakeDocument } from "../testing/fakeDom"
+import { installFakeDom, type FakeDocument, type FakeElement } from "../testing/fakeDom"
 import { FakeEventSource, installFakeTransport, settle } from "../testing/fakeTransport"
 import { MarkdownView } from "./MarkdownView"
 import { PullRequestLoadingProvider } from "./PullRequestLoadingContext"
@@ -57,6 +57,44 @@ describe("MarkdownView maths", () => {
             console.warn = warn
         }
     })
+})
+
+/// The props React keeps on a mounted element, for calling its handlers.
+function reactProps(element: FakeElement): Record<string, unknown> {
+    const holder = element as unknown as Record<string, unknown>
+    for (const key of Reflect.ownKeys(element)) {
+        if (typeof key === "string" && key.startsWith("__reactProps$")) {
+            return holder[key] as Record<string, unknown>
+        }
+    }
+    throw new Error("the element carries no React props")
+}
+
+// The toast is fixed to the window, so it renders into `body`: a query
+// container around the document (the diff view, the pull-request Files
+// panel) would otherwise be its containing block.
+test("a link that cannot be followed says so in a toast rendered into body, not inside the document", async () => {
+    const container = dom.document.createElement("div")
+    dom.document.body.appendChild(container)
+    const root = createRoot(container as unknown as Element)
+    try {
+        await act(async () =>
+            root.render(<MarkdownView content={"# Title\n\n[gone](#nowhere)"} root="/ws" basePath="a.md" />),
+        )
+        const link = container.findAll("a").find((anchor) => anchor.textContent === "gone")!
+        await act(async () => {
+            ;(reactProps(link).onClick as (event: unknown) => void)({ preventDefault() {} })
+        })
+        const toasts = dom.document.body.findAll("div")
+            .filter((element) => element.getAttribute("class") === "markdown-link-failure")
+        expect(toasts).toHaveLength(1)
+        expect(toasts[0]!.textContent).toBe("Couldn’t open that link")
+        expect(container.findAll("div").some((element) =>
+            element.getAttribute("class") === "markdown-link-failure")).toBe(false)
+    } finally {
+        await act(async () => root.unmount())
+        dom.document.body.removeChild(container)
+    }
 })
 
 test("PR preference notices retain Markdown blocks and a focused unsent editor", async () => {

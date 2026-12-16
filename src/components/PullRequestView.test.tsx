@@ -364,6 +364,43 @@ describe("a listed pull request, before its first read answers", () => {
         }
     })
 
+    // *Compact Header Controls*: *The provider control shows its mark*. The
+    // mark is the provider's, filled in the control's text colour and hidden
+    // from assistive technology, which hears the control's name.
+    test("the provider control shows its provider's mark, never the pop-out's", () => {
+        const bitbucketAddress: PullRequestAddress = { ...ADDRESS, provider: "bitbucket" }
+        const bitbucketUrl = "https://bitbucket.org/acme/api/pull-requests/42"
+        const cases = [
+            { name: "GitHub", path: "M12 .297c-6.63", html: render(listed(), { pane: PANE }) },
+            {
+                name: "BitBucket",
+                path: "M.778 1.213a.768.768",
+                html: renderToStaticMarkup(
+                    <PullRequestAtAddress
+                        address={bitbucketAddress}
+                        resolution={{ status: "listed", row: row({ url: bitbucketUrl }), address: bitbucketAddress }}
+                        views={[]}
+                        links={null}
+                        pane={PANE}
+                    />,
+                ),
+            },
+        ]
+        for (const { name, path, html } of cases) {
+            const start = html.indexOf(`aria-label="Open on ${name}" title="Open on ${name}">`)
+            expect(start).toBeGreaterThan(-1)
+            const control = html.slice(start, html.indexOf("</a>", start))
+            expect(control).toContain(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">',
+            )
+            expect(control).toContain(`<path d="${path}`)
+            expect(control).not.toContain("<title>")
+            // The pop-out control beside it draws something else.
+            const popOut = html.slice(html.indexOf('aria-label="Open in its own window"'))
+            expect(popOut.slice(0, popOut.indexOf("</button>"))).not.toContain(`<path d="${path}`)
+        }
+    })
+
     // *The header posts nothing by itself*: the browser skin's header offers
     // the review sheet's control, as the desktop's does, and every review
     // control lives in that sheet, which is closed. The control ends the tab
@@ -1066,6 +1103,54 @@ describe("review threads render where their line is", () => {
             await press(byClass(mounted.container, "diff-nav-row--file")[4])
             expect(current()).toEqual(["c.ts"])
             expect(calls).toEqual([])
+        } finally { await mounted.unmount(); transport.uninstall() }
+    })
+
+    // *Narrow Panes Keep the Diff in View*: the stylesheet shows one copy of
+    // the stepping controls, the toolbar's or the bar's, by the pane's width.
+    // The bar's copy keeps the names, tooltips and order, comes after the diff
+    // in reading order, and carries the selected file's Viewed control.
+    test("the Files bar repeats the stepping controls after the diff, with the selected file's Viewed control", async () => {
+        const files = ["a.ts", "b.ts", "c.ts"].map(path => changedFile(path))
+        const detail = detailWith([], files)
+        const progress = {
+            ...progressFor(files.map((file) => ({ ...viewedHunk(file.newPath!), state: "unviewed" as const, hunks: [false] }))),
+            viewed: 0,
+        }
+        const marks: unknown[] = []
+        const transport = installFakeTransport((command, args) => {
+            if (command !== "set_file_viewed") { throw Error(command) }
+            marks.push([args.path, args.viewed])
+            return null
+        })
+        const mounted = await mountFiles(detail, progress)
+        const current = () => byClass(mounted.container, "diff-file")
+            .filter(section => !section.hidden).map(section => section.getAttribute("data-file-key"))
+        try {
+            const section = byClass(mounted.container, "pull-request-view-files")[0]
+            const bar = byClass(section, "pr-files-bar")[0]
+            const kids = section.children as unknown as FakeElement[]
+            expect(kids.indexOf(bar)).toBeGreaterThan(kids.indexOf(byClass(section, "diff-view")[0]))
+            const named = (button: FakeElement) =>
+                [button.getAttribute("aria-label"), button.getAttribute("title"), button.textContent]
+            const toolbarButtons = byClass(byClass(mounted.container, "diff-toolbar")[0], "pr-file-navigation")[0].findAll("button")
+            const barButtons = byClass(bar, "pr-file-navigation")[0].findAll("button")
+            expect(barButtons.map(named)).toEqual(toolbarButtons.map(named))
+            expect(byClass(bar, "pr-files-left")[0].textContent).toBe("3 left3 files left to view")
+            const box = () => bar.findAll("input")[0]
+            expect(box().getAttribute("aria-label")).toBe("Viewed: a.ts")
+            expect(box().parentElement!.getAttribute("title"))
+                .toBe("Marks the file viewed and moves to the next unreviewed file (V)")
+            await press(barButtons.find(button => button.getAttribute("aria-label") === "Next unreviewed")!)
+            expect(current()).toEqual(["b.ts"])
+            expect(box().getAttribute("aria-label")).toBe("Viewed: b.ts")
+            // Marking from the bar is the one mark: it moves on, as the box in
+            // the file's header does.
+            await act(async () => {
+                ;(reactProps(box()).onChange as (event: unknown) => void)({ currentTarget: { checked: true } })
+            })
+            expect(marks).toEqual([["b.ts", true]])
+            expect(current()).toEqual(["c.ts"])
         } finally { await mounted.unmount(); transport.uninstall() }
     })
 

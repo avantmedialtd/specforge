@@ -70,6 +70,7 @@ import {
     foldedHunk,
     hunkFoldControl,
     hunkRange,
+    layoutControlShown,
     layoutInEffect,
     lineIdentity,
     lineNumberDigits,
@@ -91,6 +92,7 @@ import {
     NAVIGATOR_WIDTH,
     splitRowIdentity,
     splitRows,
+    splitWidthCh,
     storeLayout,
     storeWrap,
     topmostVisible,
@@ -410,6 +412,12 @@ export function DiffView({
     // which happens before the first paint, so no row ever paints in one
     // layout and then flips to the other (*No flash of the wrong layout*).
     const [inEffect, setInEffect] = useState<DiffLayout | null>(null)
+    // Whether the layout control shows: hidden under a coarse pointer while
+    // side by side could not apply, decided with the layout as the widths are
+    // measured, and hidden there until they are (`layoutControlShown`). The
+    // ref holds the last decision, which the next one's hysteresis reads.
+    const [layoutShown, setLayoutShown] = useState(() => !coarsePointer())
+    const layoutShownRef = useRef(layoutShown)
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(NO_KEYS)
     const [revealPath, setRevealPath] = useState<string | null>(null)
     const [navigatorOpen, setNavigatorOpen] = useState(false)
@@ -538,11 +546,9 @@ export function DiffView({
         const chPx = chProbe.offsetWidth / 100
         // The navigator's width is the stylesheet's, read off a probe, never
         // off the navigator itself, which may already be folded.
-        const folds = navigatorFoldsForSplit(
-            chosenRef.current,
-            widthInCh(body.clientWidth, chPx),
-            widthInCh(navigatorProbe.offsetWidth, chPx),
-        )
+        const viewCh = widthInCh(body.clientWidth, chPx)
+        const navigatorCh = widthInCh(navigatorProbe.offsetWidth, chPx)
+        const folds = navigatorFoldsForSplit(chosenRef.current, viewCh, navigatorCh)
         // An attribute the stylesheet folds on, set here rather than through
         // a render so the sections column below is read in its folded width.
         root.toggleAttribute("data-navigator-folded", folds)
@@ -553,6 +559,14 @@ export function DiffView({
         )
         decidedRef.current = next
         setInEffect(next)
+        // Judged on the width side by side would get, whichever layout is
+        // chosen, against whether the control showed until now.
+        layoutShownRef.current = layoutControlShown(
+            coarsePointer(),
+            splitWidthCh(viewCh, navigatorCh),
+            layoutShownRef.current,
+        )
+        setLayoutShown(layoutShownRef.current)
     }, [])
 
     useLayoutEffect(() => {
@@ -1175,18 +1189,18 @@ export function DiffView({
                     Files and filters
                 </button>}
                 {selection?.controls}
-                <ChoiceGroup
+                {layoutShown && <ChoiceGroup
                     options={LAYOUT_OPTIONS}
                     value={chosen}
                     onChange={choose}
                     label="Diff layout"
                     describedBy={fallback ? fallbackId : undefined}
-                />
+                />}
                 <span className="diff-wrap-control">
                     <Switch id={wrapId} checked={wrap} onChange={chooseWrap} />
                     <label htmlFor={wrapId}>Wrap lines</label>
                 </span>
-                {fallback && (
+                {fallback && layoutShown && (
                     <span id={fallbackId} className="diff-toolbar-note">
                         {NARROW_FALLBACK_TEXT}
                     </span>
@@ -1770,6 +1784,13 @@ interface NavigatorProps {
     collapsed: ReadonlySet<string>
     loads: ReadonlyMap<string, FileLoad>
     folds: string
+}
+
+/// Whether the primary pointer is coarse: a touch device, where the reader
+/// cannot widen the view by dragging, so the layout control hides while side
+/// by side cannot apply. Read with each measure; false without a window.
+function coarsePointer(): boolean {
+    return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true
 }
 
 /// The changed files as a tree by directory (`diff-view`: *File Navigator*):

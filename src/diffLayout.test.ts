@@ -14,6 +14,8 @@ import {
     SPLIT_ENTER_CH,
     SPLIT_LEAVE_CH,
     fallbackHolds,
+    layoutControlShown,
+    splitWidthCh,
     foldedHunk,
     hunkFirstLine,
     hunkFoldControl,
@@ -402,6 +404,62 @@ describe("the width decisions", () => {
         // 960px is 120 ch at 8px per ch; zoomed in, ch measures 10.67px.
         expect(layoutInEffect("split", widthInCh(960, 8), "unified")).toBe("split")
         expect(layoutInEffect("split", widthInCh(960, 960 / 90), "split")).toBe("unified")
+    })
+})
+
+describe("layoutControlShown", () => {
+    // A navigator of 280px plus a 16px gap, at 8px per ch.
+    const NAV = 37
+    test("under a fine pointer the control always shows, the fallback's reason with it", () => {
+        for (const width of [40, 95, 100, 104, 200, Number.NaN]) {
+            for (const shown of [false, true]) {
+                expect(layoutControlShown(false, width, shown)).toBe(true)
+            }
+        }
+    })
+
+    test("side by side's width is the view's less the navigator beside it, or the whole view where it folds", () => {
+        expect(splitWidthCh(200, NAV)).toBe(200 - NAV)
+        expect(splitWidthCh(SPLIT_ENTER_CH + NAV, NAV)).toBe(SPLIT_ENTER_CH)
+        // The navigator would leave side by side too little: it folds away.
+        expect(splitWidthCh(125, NAV)).toBe(125)
+        expect(splitWidthCh(80, NAV)).toBe(80)
+        expect(splitWidthCh(Number.NaN, NAV)).toBeNaN()
+    })
+
+    // *A phone shows no layout choice*: whatever is chosen, and the stored
+    // choice untouched.
+    test("under a coarse pointer it hides while side by side could not apply, and shows once it could", () => {
+        const store = fakeStore("split")
+        expect(layoutControlShown(true, splitWidthCh(40, NAV), false)).toBe(false)
+        expect(layoutControlShown(true, splitWidthCh(Number.NaN, NAV), false)).toBe(false)
+        expect(layoutControlShown(true, SPLIT_ENTER_CH - 1, false)).toBe(false)
+        expect(layoutControlShown(true, SPLIT_ENTER_CH, false)).toBe(true)
+        expect(store.data.get(DIFF_LAYOUT_STORAGE_KEY)).toBe("split")
+    })
+
+    // An iPad Pro in portrait: with Unified chosen the navigator sits beside
+    // the sections, leaving them under 104 ch, yet side by side would fold
+    // it and fit.
+    test("under a coarse pointer it shows at 125 ch with Unified chosen and the navigator beside", () => {
+        const viewCh = 125
+        expect(navigatorFoldsForSplit("unified", viewCh, NAV)).toBe(false)
+        expect(layoutInEffect("unified", viewCh - NAV, "unified")).toBe("unified")
+        expect(layoutControlShown(true, splitWidthCh(viewCh, NAV), false)).toBe(true)
+    })
+
+    test("tapping Unified from side by side at the boundary keeps the control", () => {
+        // Side by side in effect at 100 ch, the control showing: picking
+        // Unified brings the navigator back beside the sections, and the
+        // width side by side would get is unchanged.
+        const viewCh = 100
+        expect(layoutInEffect("split", splitWidthCh(viewCh, NAV), "split")).toBe("split")
+        expect(layoutControlShown(true, splitWidthCh(viewCh, NAV), true)).toBe(true)
+        // It holds down to 96 ch, and goes below.
+        expect(layoutControlShown(true, SPLIT_LEAVE_CH, true)).toBe(true)
+        expect(layoutControlShown(true, SPLIT_LEAVE_CH - 1, true)).toBe(false)
+        // Not yet shown, it needs the entry threshold.
+        expect(layoutControlShown(true, 100, false)).toBe(false)
     })
 })
 

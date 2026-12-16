@@ -1064,6 +1064,60 @@ describe("the detail's state, reviewers and omitted entries", () => {
         }
     })
 
+    // `pr-review-workspace`: *The status says how old it is*.
+    test("the checks status says how long ago the detail was read, and a minute on says it again", async () => {
+        const realNow = Date.now
+        const realSet = globalThis.setInterval
+        const realClear = globalThis.clearInterval
+        let clock = 2_000_000_000_000
+        const minuteTimers = new Map<number, () => void>()
+        let nextId = 1_000_000
+        Date.now = () => clock
+        globalThis.setInterval = ((callback: () => void, delay: number, ...rest: unknown[]) => {
+            if (delay !== 60_000) { return realSet(callback, delay, ...rest) }
+            nextId += 1
+            minuteTimers.set(nextId, callback)
+            return nextId
+        }) as unknown as typeof setInterval
+        globalThis.clearInterval = ((id: number) => {
+            if (!minuteTimers.delete(id)) { realClear(id) }
+        }) as unknown as typeof clearInterval
+        const readAt = clock / 1000 - 4 * 60
+        const desktop = installDesktop({
+            ...nativeAnswers(actionState()),
+            get_pull_request_detail: () => ({ kind: "detail", detail: detail({ readAtUnix: readAt }) }),
+        })
+        const view = await mountView({ pane: PANE, desktop })
+        try {
+            const caption = () => byClass(view.container, "pr-status-caption")[0]!
+            expect(caption().textContent).toBe("read 4 min ago")
+            expect(caption().parentElement!.getAttribute("title"))
+                .toBe(`Last read ${new Date(readAt * 1000).toLocaleString()}`)
+            expect(minuteTimers.size).toBe(1)
+            clock += 60_000
+            await act(async () => { for (const tick of minuteTimers.values()) { tick() } })
+            expect(caption().textContent).toBe("read 5 min ago")
+            // A hidden window's timer may be held back: the window showing
+            // again says it at once, and hiding says nothing.
+            const page = globalThis.document as unknown as FakeDocument
+            clock += 3 * 60_000
+            page.visibilityState = "hidden"
+            await act(async () => page.dispatch("visibilitychange", {}))
+            expect(caption().textContent).toBe("read 5 min ago")
+            page.visibilityState = "visible"
+            await act(async () => page.dispatch("visibilitychange", {}))
+            expect(caption().textContent).toBe("read 8 min ago")
+        } finally {
+            await view.unmount()
+            desktop.uninstall()
+            Date.now = realNow
+            globalThis.setInterval = realSet
+            globalThis.clearInterval = realClear
+        }
+        // Unmounting stopped the timer.
+        expect(minuteTimers.size).toBe(0)
+    })
+
     test("an open pull request carries no state chip", async () => {
         const desktop = installDesktop(nativeAnswers(actionState()))
         const view = await mountView({ pane: PANE, desktop })

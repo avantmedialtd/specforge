@@ -62,6 +62,7 @@ import {
     progressWords,
     providerPage,
     PROVIDER_NAMES,
+    readAge,
     readFor,
     referenceKey,
     resolutionNotice,
@@ -71,6 +72,8 @@ import {
     awaitedTeamsText,
     omittedText,
     SETTINGS_INTEGRATIONS,
+    scrollerEdges,
+    shownCounterpart,
     shownRow,
     skipMark,
     splitThreads,
@@ -157,7 +160,7 @@ import {
     type LineSlot,
 } from "./DiffView"
 import { IdentityTrailing } from "./DocumentView"
-import { CommentIcon, CompletionMark, ExternalLink, Refresh } from "./icons"
+import { BitbucketMark, CommentIcon, CompletionMark, GitHubMark, Refresh } from "./icons"
 import { copyElement } from "../clipboard"
 import { EmptyState } from "./EmptyState"
 import { prettifyError } from "./errors"
@@ -369,6 +372,7 @@ export function PullRequestView({
     const rootRef = useRef<HTMLDivElement>(null)
     const headerRef = useRef<HTMLDivElement>(null)
     const barRef = useRef<HTMLDivElement>(null)
+    const lineRef = useRef<HTMLDivElement>(null)
     const workspace = usePullRequestWorkspace(reference, pane ? "main" : "detached", rootRef, detail)
     // Read with the view rather than in Files, which mounts on its first
     // visit: by then the default has landed, so Files starts on it.
@@ -438,6 +442,30 @@ export function PullRequestView({
         if (header) { observer?.observe(header) }
         return () => {
             port?.removeEventListener("scroll", stick)
+            observer?.disconnect()
+        }
+    }, [hasHeader])
+
+    // The folded header line fades at whichever end has more past it, under
+    // any pointer (`scrollerEdges`). On a wide pane the line has no box, so
+    // neither end is marked.
+    useLayoutEffect(() => {
+        const line = lineRef.current
+        if (!line) { return }
+        const mark = () => {
+            const edges = scrollerEdges(line.scrollLeft, line.scrollWidth, line.clientWidth)
+            for (const [name, on] of [["data-more-start", edges.start], ["data-more-end", edges.end]] as const) {
+                if (on) { line.setAttribute(name, "") } else { line.removeAttribute(name) }
+            }
+        }
+        mark()
+        line.addEventListener("scroll", mark, { passive: true })
+        // The line's own box, and its two rows, whose widths follow their
+        // content (a new read age, the progress line) as well as the pane.
+        const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(mark) : null
+        for (const element of [line, ...Array.from(line.children)]) { observer?.observe(element) }
+        return () => {
+            line.removeEventListener("scroll", mark)
             observer?.disconnect()
         }
     }, [hasHeader])
@@ -525,6 +553,11 @@ export function PullRequestView({
                 child of the center pane's `.detail-pane`, and the pop-out
                 control is revealed on its hover as the reader control is. */}
             <div className="detail-identity pull-request-view-header" ref={headerRef}>
+                {/* The title row and the meta and status rows. On a narrow pane
+                    the title keeps its controls at its trailing edge while
+                    they fit, and gives them the end of the folded line when
+                    they do not; on a wide pane this draws nothing. */}
+                <div className="pr-header-rows">
                 <div className="detail-identity-inner pull-request-view-identity">
                     <h1 className="pull-request-view-title">
                         <span className="pull-request-view-number">#{reference.number}</span>{" "}
@@ -556,6 +589,10 @@ export function PullRequestView({
                         )}
                     </IdentityTrailing>
                 </div>
+                {/* The meta row and the status strip: two rows on a wide pane,
+                    one line that scrolls sideways within itself below 640px of
+                    pane width (*Narrow Panes Keep the Diff in View*). */}
+                <div className="pr-header-line" ref={lineRef}>
                 <div className="detail-identity-inner pull-request-view-meta">
                     <span className="pull-request-view-repo">
                         {headed.repoFullName || `${reference.owner}/${reference.repo}`}
@@ -587,7 +624,7 @@ export function PullRequestView({
                             aria-hidden="true" />
                         <span className="pr-status-label">Checks</span>
                         <span>{checksText()}</span>
-                        {detail && <span className="pr-status-caption">last read</span>}
+                        {detail && <ReadAge readAtUnix={detail.readAtUnix} />}
                     </button>
                     <button type="button" className="pr-status-item" onClick={() => goSection("pr-reviews")}>
                         <span className="pr-status-label">Reviews</span>
@@ -615,6 +652,8 @@ export function PullRequestView({
                             )}
                         </span>
                     )}
+                </div>
+                </div>
                 </div>
                 <div className="pr-workspace-bar" ref={barRef}>
                 <div className="pr-workspace-tabs" role="tablist" aria-label="Pull request views">
@@ -777,7 +816,7 @@ export function PullRequestView({
                     </PullRequestLoadingScope>
                     <PullRequestLoadingScope visible={workspace.tab === "files"}>
                     <div id="pr-panel-files" role="tabpanel" aria-labelledby="pr-tab-files"
-                        hidden={workspace.tab !== "files"}>
+                        hidden={workspace.tab !== "files"} className="pr-files-panel">
                     {workspace.filesMounted && <PullRequestFiles
                         detail={detail}
                         reference={reference}
@@ -997,6 +1036,27 @@ function errorText(err: unknown): string {
 
 // ---- Header pieces -----------------------------------------------------------
 
+/// How long ago the detail on screen was read, ending the checks status
+/// (`pr-review-workspace`: *Actionable PR Status*); the exact time is the
+/// status's tooltip. Said again every minute while shown, by a timer (an
+/// animation frame stalls in a hidden window), and as the window shows again.
+function ReadAge({ readAtUnix }: { readAtUnix: number }) {
+    const [now, setNow] = useState(nowUnix)
+    useEffect(() => {
+        const tick = () => setNow(nowUnix())
+        const timer = setInterval(tick, 60_000)
+        // A hidden window's timers may be held back: say it again the moment
+        // the window shows.
+        const shown = () => { if (document.visibilityState === "visible") { tick() } }
+        document.addEventListener("visibilitychange", shown)
+        return () => {
+            clearInterval(timer)
+            document.removeEventListener("visibilitychange", shown)
+        }
+    }, [])
+    return <span className="pr-status-caption">{readAge(readAtUnix, now)}</span>
+}
+
 /// "Open on GitHub" or "Open on BitBucket": the pull request's own page,
 /// outside SpecForge. On the desktop through `openPullRequest` while it is
 /// listed, and through `openPullRequestLink` with its cached detail's URL once
@@ -1023,16 +1083,25 @@ function ProviderControl({
                 aria-label={label}
                 title={label}
             >
-                <ExternalLink width={14} height={14} />
+                <ProviderMark provider={provider} />
             </a>
         )
     }
     return (
         <button type="button" className="pull-request-view-action pull-request-view-action--icon"
             aria-label={label} title={label} onClick={() => openPage(page, reference)}>
-            <ExternalLink width={14} height={14} />
+            <ProviderMark provider={provider} />
         </button>
     )
+}
+
+/// The provider's mark, in the control's text colour, so the provider control
+/// never reads as the pop-out control beside it (*Compact Header Controls*).
+/// Decorative: the control's name says where it leads.
+function ProviderMark({ provider }: { provider: PullRequestProvider }) {
+    return provider === "github"
+        ? <GitHubMark width={14} height={14} />
+        : <BitbucketMark width={14} height={14} />
 }
 
 /// Opens the pull request's own page on the desktop: through
@@ -1535,6 +1604,7 @@ export function PullRequestFiles({
     const selectedListed = selected !== null && detail.files.some((file) => fileKey(file) === selected)
     if (selected !== null && !selectedListed) { setSelected(null) }
     const fileNavigationHintId = useId()
+    const fileBarHintId = useId()
     const currentProgress = progress?.headCommit === head && progress.baseCommit === base &&
         progress.total === detail.files.length ? progress : null
     // A mark the reader makes here that leaves the file being read viewed
@@ -1621,14 +1691,16 @@ export function PullRequestFiles({
     } else if (nextFile === null) {
         navigationHint = "No other matching unreviewed files."
     }
-    const selection = {
-        path: selectedPath,
-        onSelect: chooseFile,
-        controls: <nav className="pr-file-navigation" aria-label="Review file navigation" data-copy="skip">
+    // Previous, the files left and Next: in the diff toolbar on a wide pane,
+    // and in the bar pinned to the pane's bottom below 640px of pane width,
+    // which the stylesheet decides; the copy not in use draws nothing and is
+    // neither read nor focused (*Narrow Panes Keep the Diff in View*).
+    const fileNavigation = (hintId: string, className: string) => (
+        <nav className={className} aria-label="Review file navigation" data-copy="skip">
             <button type="button" className="pull-request-view-action"
                 aria-label="Previous unreviewed" disabled={previousFile === null}
                 title={navigationHint ?? "Previous unreviewed file, skipping viewed and skipped files (K)"}
-                aria-describedby={navigationHint ? fileNavigationHintId : undefined}
+                aria-describedby={navigationHint ? hintId : undefined}
                 onClick={() => { if (previousFile !== null) { chooseFile(previousFile) } }}>
                 ← Previous
             </button>
@@ -1640,12 +1712,17 @@ export function PullRequestFiles({
             <button type="button" className="pull-request-view-action"
                 aria-label="Next unreviewed" disabled={nextFile === null}
                 title={navigationHint ?? "Next unreviewed file, skipping viewed and skipped files (J)"}
-                aria-describedby={navigationHint ? fileNavigationHintId : undefined}
+                aria-describedby={navigationHint ? hintId : undefined}
                 onClick={() => { if (nextFile !== null) { chooseFile(nextFile) } }}>
                 Next →
             </button>
-            {navigationHint && <span id={fileNavigationHintId} className="sr-only">{navigationHint}</span>}
-        </nav>,
+            {navigationHint && <span id={hintId} className="sr-only">{navigationHint}</span>}
+        </nav>
+    )
+    const selection = {
+        path: selectedPath,
+        onSelect: chooseFile,
+        controls: fileNavigation(fileNavigationHintId, "pr-file-navigation"),
         trailing: <>
             {actions}
             <button type="button" className="pull-request-view-action pr-keys-control" aria-haspopup="dialog"
@@ -1825,6 +1902,44 @@ export function PullRequestFiles({
 
     const unlisted = unlistedFilesText(detail.unlistedFiles, reference.provider)
     const total = detail.files.length + detail.unlistedFiles
+    const selectedFile = detail.files.find((file) => fileKey(file) === selectedPath) ?? null
+    const hasBar = selectedFile !== null
+    // The stepping controls and the Viewed box are drawn twice, of which the
+    // pane's width shows one (*Narrow Panes Keep the Diff in View*). As the
+    // width crosses over, focus on the copy being hidden moves to the copy
+    // being shown, which the browser would otherwise drop to the page. And
+    // the bar's height is published, for the room a focused control keeps
+    // above it.
+    useEffect(() => {
+        const root = filesRoot.current
+        if (!root || typeof ResizeObserver === "undefined") { return }
+        const bar = root.querySelector<HTMLElement>(":scope > .pr-files-bar")
+        let last: HTMLElement | null = null
+        const onFocus = (event: FocusEvent) => {
+            const target = event.target as HTMLElement | null
+            last = target?.matches?.(STANDING_COPIES) ? target : null
+        }
+        root.addEventListener("focusin", onFocus)
+        const observer = new ResizeObserver(() => {
+            root.style.setProperty("--pr-files-bar-height", `${bar?.offsetHeight ?? 0}px`)
+            const lost = last
+            if (!lost || lost.getClientRects().length > 0) { return }
+            const active = document.activeElement
+            if (active !== null && active !== lost && active !== document.body) { return }
+            shownCounterpart(
+                lost.getAttribute("aria-label"),
+                Array.from(root.querySelectorAll<HTMLElement>(STANDING_COPIES)),
+                (element) => element.getAttribute("aria-label"),
+                (element) => element.getClientRects().length > 0,
+            )?.focus()
+        })
+        observer.observe(root)
+        if (bar) { observer.observe(bar) }
+        return () => {
+            root.removeEventListener("focusin", onFocus)
+            observer.disconnect()
+        }
+    }, [hasBar])
 
     return (
         <section className="pull-request-view-files" ref={filesRoot}>
@@ -1870,10 +1985,30 @@ export function PullRequestFiles({
                 </section>
             )}
             <DetachedDrafts anchors={draftAnchors} reference={reference} />
+            {/* Below 640px of pane width, file stepping and the selected
+                file's Viewed control, pinned to the pane's bottom in thumb
+                reach and after the diff in reading order; on a wide pane it
+                draws nothing (*Narrow Panes Keep the Diff in View*). */}
+            {selectedFile && (
+                <div className="pr-files-bar">
+                    {fileNavigation(fileBarHintId, "pr-file-navigation pr-files-bar-navigation")}
+                    <ViewedBox
+                        path={selectedPath}
+                        mark={viewedMark(inputs.byPath.get(selectedPath), fileHunkStates(inputs, selectedPath))}
+                        pending={pending.get(selectedPath)}
+                        onChange={(viewed) => markFile(selectedFile, viewed)}
+                    />
+                </div>
+            )}
             {keysOpen && <ReviewKeysSheet onClose={() => setKeysOpen(false)} />}
         </section>
     )
 }
+
+/// The controls Files draws twice, in the diff toolbar and in the bottom bar,
+/// one copy shown by the pane's width: the stepping buttons and the Viewed
+/// boxes (*Narrow Panes Keep the Diff in View*).
+const STANDING_COPIES = ".pr-file-navigation button, .pull-request-view-viewed input"
 
 /// What a file's slots do, read at the time they do it.
 interface SlotHandlers {
@@ -2622,15 +2757,6 @@ function ViewedToggle({
     onInclude: (included: boolean) => void
 }) {
     const settled = pending === undefined
-    // A native checkbox's mixed state is a property, never an attribute, so
-    // it is set on the element; activating a mixed box marks the file.
-    const mixed = settled && mark.box === "mixed"
-    const boxRef = useCallback(
-        (input: HTMLInputElement | null) => {
-            if (input) { input.indeterminate = mixed }
-        },
-        [mixed],
-    )
     return (
         <span className="pull-request-view-mark" data-copy="skip">
             {settled && mark.note && (
@@ -2655,25 +2781,57 @@ function ViewedToggle({
                     onInclude={onInclude}
                 />
             )}
-            <label className="pull-request-view-viewed" title="Marks the file viewed and moves to the next unreviewed file (V)">
-                <input
-                    ref={boxRef}
-                    type="checkbox"
-                    checked={pending ?? mark.box === "checked"}
-                    aria-label={`Viewed: ${path}`}
-                    aria-busy={!settled || undefined}
-                    onChange={(event) => {
-                        if (settled) { onChange(event.currentTarget.checked) }
-                    }}
-                />{" "}
-                Viewed
-            </label>
+            <ViewedBox path={path} mark={mark} pending={pending} onChange={onChange} />
             {error && (
                 <span className="diff-load-error" role="alert">
                     {error}
                 </span>
             )}
         </span>
+    )
+}
+
+/// A file's Viewed control: in its sticky header, and below 640px of pane
+/// width in the Files bar for the selected file instead (*Narrow Panes Keep
+/// the Diff in View*). A native checkbox, mixed while some of the file's
+/// hunks are viewed; while a mark is in flight it shows the state asked for
+/// and takes no other.
+function ViewedBox({
+    path,
+    mark,
+    pending,
+    onChange,
+}: {
+    path: string
+    mark: ViewedMark
+    /// The state a mark in flight asks for.
+    pending: boolean | undefined
+    onChange: (viewed: boolean) => void
+}) {
+    const settled = pending === undefined
+    // A native checkbox's mixed state is a property, never an attribute, so
+    // it is set on the element; activating a mixed box marks the file.
+    const mixed = settled && mark.box === "mixed"
+    const boxRef = useCallback(
+        (input: HTMLInputElement | null) => {
+            if (input) { input.indeterminate = mixed }
+        },
+        [mixed],
+    )
+    return (
+        <label className="pull-request-view-viewed" title="Marks the file viewed and moves to the next unreviewed file (V)">
+            <input
+                ref={boxRef}
+                type="checkbox"
+                checked={pending ?? mark.box === "checked"}
+                aria-label={`Viewed: ${path}`}
+                aria-busy={!settled || undefined}
+                onChange={(event) => {
+                    if (settled) { onChange(event.currentTarget.checked) }
+                }}
+            />{" "}
+            Viewed
+        </label>
     )
 }
 

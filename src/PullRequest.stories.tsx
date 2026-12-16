@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
+import { MINIMAL_VIEWPORTS } from "storybook/viewport"
 import { WindowAt } from "../.storybook/WindowAt"
 import {
     agreeingProgress,
@@ -33,10 +34,23 @@ import { HOUR, NOW, PULL_REQUEST, pullRequestDetail, worldCommands } from "../.s
 const GITHUB = { kind: "pullRequest", ...PULL_REQUEST } as const
 const BITBUCKET = { kind: "pullRequest", ...BITBUCKET_PULL_REQUEST } as const
 
+/// The toolbar's viewports, with the two widths the narrow layout is held to:
+/// a 390 × 844 phone, and a 1024-pixel desktop window, where it is unchanged
+/// (*Narrow Panes Keep the Diff in View*).
+const VIEWPORTS = {
+    ...MINIMAL_VIEWPORTS,
+    phone: { name: "Phone 390 × 844", styles: { width: "390px", height: "844px" }, type: "mobile" },
+    desktop1024: { name: "Desktop 1024 × 768", styles: { width: "1024px", height: "768px" }, type: "desktop" },
+} as const
+
 const meta = {
     title: "Application/Pull request",
     component: WindowAt,
-    parameters: { layout: "fullscreen", commands: worldCommands(pullRequestCommands()) },
+    parameters: {
+        layout: "fullscreen",
+        commands: worldCommands(pullRequestCommands()),
+        viewport: { options: VIEWPORTS },
+    },
     args: { at: GITHUB },
 } satisfies Meta<typeof WindowAt>
 
@@ -65,6 +79,21 @@ const FILES = onTab(/Files/)
 export const Overview: Story = {}
 export const Discussion: Story = { ...DISCUSSION }
 export const Files: Story = { ...FILES }
+
+/// Files in a 1024-pixel window: the meta and status rows, and Previous,
+/// Next and the files left in the diff toolbar, as they were before the
+/// narrow layout; no bottom bar.
+export const DesktopFiles: Story = {
+    ...FILES,
+    globals: { viewport: { value: "desktop1024", isRotated: false } },
+}
+
+/// The checks status says how long ago the detail was read, "read 4 min
+/// ago", kept current each minute; its tooltip gives the exact time
+/// (*Actionable PR Status*).
+export const ReadFourMinutesAgo: Story = {
+    parameters: inState({ detail: { ...pullRequestDetail, readAtUnix: NOW - 4 * 60 } }),
+}
 
 /// Every state a file's review can be in — viewed, partly viewed, changed
 /// since, skipped by a pattern — with the repository's file groups.
@@ -454,11 +483,14 @@ export const ImageFile: Story = {
     },
 }
 
-/// The window at a phone's width, as it is once both side panes are put away
-/// — which a phone's reader does first, and the application remembers. The
-/// story sets what it remembers before the window mounts, and clears it after.
+/// The window on a 390 × 844 phone, as it is once both side panes are put
+/// away — which a phone's reader does first, and the application remembers.
+/// The story sets what it remembers before the window mounts, and clears it
+/// after. Below 640 pixels the header's meta and status are one line that
+/// scrolls sideways, and in Files the stepping controls and Viewed sit in a
+/// bar at the bottom (*Narrow Panes Keep the Diff in View*).
 const PHONE: Pick<Story, "globals" | "beforeEach"> = {
-    globals: { viewport: { value: "mobile2", isRotated: false } },
+    globals: { viewport: { value: "phone", isRotated: false } },
     beforeEach: () => {
         const keys = ["specforge.sidebarHidden", "specforge.railHidden"]
         for (const key of keys) { localStorage.setItem(key, "true") }

@@ -325,6 +325,31 @@ export function fallbackHolds(chosen: DiffLayout, inEffect: DiffLayout): boolean
     return chosen === "split" && inEffect === "unified"
 }
 
+/// The width side by side would get, in `ch` of the code font, whichever
+/// layout is chosen: the view's width `viewCh` less the navigator beside it
+/// (`navigatorCh`, its width and gap), or the whole view where side by side
+/// would fold the navigator above the sections (`navigatorFoldsForSplit`).
+export function splitWidthCh(viewCh: number, navigatorCh: number): number {
+    return navigatorFoldsForSplit("split", viewCh, navigatorCh) ? viewCh : viewCh - navigatorCh
+}
+
+/// Whether the layout control shows. Under a fine pointer it always does, and
+/// while the fallback holds it says why it shows unified, since widening the
+/// view is a drag away. Under a coarse primary pointer, where the reader
+/// cannot widen the view, it shows only while side by side could apply,
+/// judged on `splitCh` (`splitWidthCh`), the width side by side would get,
+/// whichever layout is chosen: from 104 ch, and once shown down to 96 ch,
+/// with `shown` whether it showed until then, so a scrollbar, or the
+/// navigator returning beside the sections when the reader picks Unified,
+/// never takes the control from under the finger (`diff-view`: *Narrow Views
+/// Fall Back to Unified*, *The Layout Choice Is Per Surface*). The stored
+/// choice is never touched.
+///
+/// shown' ⇔ ¬coarse ∨ w ≥ 104 ∨ (shown ∧ w ≥ 96)
+export function layoutControlShown(coarse: boolean, splitCh: number, shown: boolean): boolean {
+    return !coarse || splitCh >= SPLIT_ENTER_CH || (shown && splitCh >= SPLIT_LEAVE_CH)
+}
+
 /// Whether the navigator folds above the sections for side by side's sake:
 /// while side by side is chosen, wherever keeping the navigator beside them
 /// would leave the sections under the entry threshold, so widening the view
