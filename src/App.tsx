@@ -1339,6 +1339,11 @@ function App({ history }: { history?: History } = {}) {
                     onOpenShip={handleOpenShip}
                     shipState={(entry) => shipRowState(entry, views, workspaces)}
                     disabledCount={disabledRowCount(workspaces)}
+                    pullRequestFlags={pullRequestFlags}
+                    bitbucket={bitbucketSnapshot}
+                    github={githubSnapshot}
+                    onOpenPullRequest={openPullRequest}
+                    onOpenSettings={openIntegrationSettings}
                 />
             )
         }

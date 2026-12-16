@@ -587,6 +587,14 @@ export const offlineSyncRow = summary(212, "Queue mutations made offline", "nort
     comments: 9,
 })
 
+const webhookRetriesRow = summary(88, "Retry failed webhooks with backoff", "northwind/beacon", "webhook-retries", {
+    author: "sam-okoro",
+    checks: "failing",
+    review: { approvals: 0, changesRequested: 1, pending: 1 },
+    unresolvedThreads: 3,
+    updatedAtUnix: NOW - 26 * HOUR,
+})
+
 export const githubPullRequests: GithubPullRequestsState = {
     status: "ok",
     stale: false,
@@ -599,15 +607,22 @@ export const githubPullRequests: GithubPullRequestsState = {
             review: null,
             updatedAtUnix: NOW - 5 * HOUR,
         }),
+        // Back from review with changes requested, its checks failing too: the
+        // Dashboard's "Waiting on you" lists it once, under Changes requested.
+        summary(219, "Drop the legacy sync endpoint", "northwind/atlas", "drop-legacy-sync", {
+            checks: "failing",
+            review: { approvals: 0, changesRequested: 1, pending: 0 },
+            unresolvedThreads: 2,
+            updatedAtUnix: NOW - 7 * HOUR,
+        }),
+        // Failing checks alone: listed under Failing checks.
+        summary(221, "Batch queue flushes on reconnect", "northwind/atlas", "batch-flush", {
+            checks: "failing",
+            updatedAtUnix: NOW - 30 * HOUR,
+        }),
     ],
     reviewRequested: [
-        summary(88, "Retry failed webhooks with backoff", "northwind/beacon", "webhook-retries", {
-            author: "sam-okoro",
-            checks: "failing",
-            review: { approvals: 0, changesRequested: 1, pending: 1 },
-            unresolvedThreads: 3,
-            updatedAtUnix: NOW - 26 * HOUR,
-        }),
+        webhookRetriesRow,
         summary(90, "Give up on a webhook after a day", "northwind/beacon", "webhook-give-up", {
             author: "priya-raman",
             conflicting: true,
@@ -628,11 +643,12 @@ const onboardingRow = summary(41, "Rewrite the onboarding week", "northwind/hand
 })
 
 /// The tree's update baselines (`specforge.prSeen.v1`, kept by
-/// `usePullRequestUpdates`) as the reader last saw two pull requests: #212
-/// two commits and three comments ago, and BitBucket's #41 before a push,
-/// which its listing cannot count. Their rows read Updated, named "2 new
-/// commits · 3 new comments" and "New commits" (`spec-browser`:
-/// *Pull-Request Update Badges*).
+/// `usePullRequestUpdates`) as the reader last saw three pull requests: #212
+/// two commits and three comments ago, BitBucket's #41 before a push, which
+/// its listing cannot count, and #88 while its checks still passed. Their
+/// rows read Updated, named "2 new commits · 3 new comments", "New commits"
+/// and "Build updated" (`spec-browser`: *Pull-Request Update Badges*); #88's
+/// badge shows on the Dashboard's "Waiting on you" card too.
 export const seenBeforeAPush: [string, string] = [
     "specforge.prSeen.v1",
     JSON.stringify([
@@ -641,6 +657,7 @@ export const seenBeforeAPush: [string, string] = [
             updateSignals({ ...offlineSyncRow, headCommit: "1b2a3c4d".padEnd(40, "e"), commits: 3, comments: 6 }),
         ],
         [updateKey("bitbucket", onboardingRow), updateSignals({ ...onboardingRow, headCommit: "5eed5eed5eed" })],
+        [updateKey("github", webhookRetriesRow), updateSignals({ ...webhookRetriesRow, checks: "passing" })],
     ]),
 ]
 
@@ -650,6 +667,13 @@ export const bitbucketPullRequests: BitbucketPullRequestsState = {
     fetchedAtUnix: NOW - 4 * 60,
     pullRequests: [
         onboardingRow,
+        summary(46, "Publish the 2027 holiday calendar", "northwind/handbook", "holidays-2027", {
+            url: "https://bitbucket.org/northwind/handbook/pull-requests/46",
+            author: null,
+            checks: null,
+            review: { approvals: 1, changesRequested: 1, pending: 0 },
+            updatedAtUnix: NOW - 2 * DAY,
+        }),
     ],
     reviewRequested: [
         summary(44, "Tighten the expense policy wording", "northwind/handbook", "expense-wording", {
@@ -692,10 +716,13 @@ export const pullRequestLinks: PullRequestLinks = {
     repositories: [
         { url: offlineSyncRow.url, repoIds: [ATLAS_REPO] },
         { url: "https://github.com/northwind/atlas/pull/215", repoIds: [ATLAS_REPO] },
+        { url: "https://github.com/northwind/atlas/pull/219", repoIds: [ATLAS_REPO] },
+        { url: "https://github.com/northwind/atlas/pull/221", repoIds: [ATLAS_REPO] },
         { url: "https://github.com/northwind/beacon/pull/88", repoIds: [BEACON_REPO] },
         { url: "https://github.com/northwind/beacon/pull/90", repoIds: [BEACON_REPO] },
         { url: "https://bitbucket.org/northwind/handbook/pull-requests/41", repoIds: [] },
         { url: "https://bitbucket.org/northwind/handbook/pull-requests/44", repoIds: [] },
+        { url: "https://bitbucket.org/northwind/handbook/pull-requests/46", repoIds: [] },
     ],
 }
 
