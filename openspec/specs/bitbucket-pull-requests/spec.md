@@ -355,6 +355,8 @@ A changed-file image read, which loads the two versions of one image file, SHALL
 
 A file text read, which loads one changed file's new version for context expansion, SHALL send exactly one `GET` beneath `https://api.bitbucket.org/2.0/repositories/{workspace}/{repo}/src/`, at the cached detail's head commit, for the new path of a file among the cached detail's files, its workspace and repository taken from the listed row. A changed-file image read or file text read SHALL follow no link taken from a payload, and SHALL NOT follow a redirect. A changed-file image read or file text read of a file whose old or new path has a `.` or `..` segment SHALL be unavailable, and SHALL send nothing, since the API host would resolve the segment to another of its paths.
 
+A commits read SHALL send exactly one `GET`: the `links.commits` URL the cached detail's payload named, only when it passed the checks this requirement sets for payload links and its path is the listed pull request's own `…/pullrequests/{id}/commits`, with `pagelen=50` in place of any page length it names, following no `next` link and no redirect (see the *Pull-Request Commit Reads* requirement in the `pull-request-viewer` capability).
+
 A review operation SHALL send only the pull-request and comments reads needed for current authorisation, immediate pre/post-write commit checks and reconciliation, content `POST`s beneath the listed pull request's comments collection for general comments, inline comments, single-line or ranged, and replies, and, only when current capabilities permit one, the pull request's `approve` or `request-changes` `POST`. Workspace, repository and pull-request id SHALL come from the current snapshot; commits, inline path/side/line and start line, and reply target SHALL come from the currently authorised detail and frozen draft. One comment-reconciliation pass SHALL read at most ten pages of 100 comments and at most 10 MiB for any one response body; reaching either bound SHALL pause as uncertain rather than prove a marker absent. It SHALL send no merge, decline, close, branch, repository-content, task, thread-resolution, thread-reopening or unrelated-comment mutation.
 
 The token SHALL NOT be written to logs, journals, events or diagnostic output and SHALL NOT be sent through an ambient proxy configuration unless the user has turned the proxy setting on (see the *A Proxy Is Honoured Only on Request* requirement in the `outbound-https-trust` capability). No authenticated operation above SHALL follow a redirect. All BitBucket integration activity SHALL occur only while the feature is enabled: a detail read, file text read and changed-file image read SHALL re-check the enabled flag and credential generation before every request, and a review operation SHALL additionally re-check its current listed row, trusted ids, freshly resolved credential fingerprint and stable actor against its operation stamp as the action capability requires. Each SHALL send nothing more once its applicable check fails.
@@ -448,6 +450,10 @@ Embedded description/comment images SHALL be a separate, credentialless content 
 #### Scenario: A file text read sends one src GET
 - **WHEN** the reader expands context in `web/app.ts` of a listed BitBucket pull request for the first time
 - **THEN** exactly one GET of `src/{head}/web/app.ts` is sent, and no merge base is read
+
+#### Scenario: A commits read follows only a checked payload link
+- **WHEN** a pull request's payload names a `links.commits` on a host other than `api.bitbucket.org`
+- **THEN** the commits read is unavailable and sends nothing
 
 ### Requirement: The Terminal Frontend Does Not Render the Panel
 
