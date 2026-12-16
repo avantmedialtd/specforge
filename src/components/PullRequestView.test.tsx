@@ -2280,7 +2280,7 @@ describe("review threads render where their line is", () => {
         } finally { await mounted.unmount() }
     })
 
-    // `pull-request-viewer`: *A generated file is skipped*: a generated file
+    // `pull-request-viewer`: *A generated file is counted and collapsed*: a generated file
     // is labelled, marked in its row, starts collapsed once and stays a file
     // to view, counted and reached by Next.
     test("a generated file is labelled and starts collapsed once, and stays a file to view", async () => {

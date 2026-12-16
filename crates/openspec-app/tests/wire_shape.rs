@@ -1756,7 +1756,7 @@ fn pull_request_detail_absent_values_cross_as_null() {
 /// states known for three and not for the others, a skipped file and an
 /// included one each naming the pattern that matches it, an unviewed file
 /// the base's `.gitattributes` marks generated, counted and never skipped
-/// (*Generated Files Are Skipped*), and the last mark's head and the
+/// (*Generated Files Are Collapsed*), and the last mark's head and the
 /// detail's commits present.
 ///
 /// The stored shape of an inclusion, the `included` key of an entry in

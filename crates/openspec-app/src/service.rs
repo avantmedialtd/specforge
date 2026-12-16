@@ -5401,7 +5401,7 @@ impl AppService {
     ///
     /// The first answer at a detail's commits also starts the attributes
     /// read of the base commit's root `.gitattributes`, never the head's nor
-    /// the diff's (`pull-request-viewer`: *Generated Files Are Skipped*). The answer does
+    /// the diff's (`pull-request-viewer`: *Generated Files Are Collapsed*). The answer does
     /// not wait for it: once it learns a file that could mark one generated,
     /// it raises `review-progress-changed`, and the view reads again.
     pub fn review_progress(
@@ -5499,7 +5499,7 @@ impl AppService {
     }
 
     /// Starts the attributes read of `reference`'s base commit
-    /// (`pull-request-viewer`: *Generated Files Are Skipped*), at most one
+    /// (`pull-request-viewer`: *Generated Files Are Collapsed*), at most one
     /// per pull request, base and credential at a time, whatever the head,
     /// and answers its task. Nothing
     /// starts, and nothing is sent, for a pull request its provider's
@@ -14248,7 +14248,7 @@ mod tests {
         (file.state, file.generated)
     }
 
-    /// `pull-request-viewer`: *A generated file is skipped* and *The
+    /// `pull-request-viewer`: *A generated file is counted and collapsed* and *The
     /// attributes are read once*; `github-pull-requests` and
     /// `bitbucket-pull-requests`, for an attributes read: the first progress
     /// ask sends one GET of the root `.gitattributes` at the base, answers
@@ -14333,7 +14333,7 @@ mod tests {
         }
     }
 
-    /// `pull-request-viewer`: *Generated Files Are Skipped*: a failed read —
+    /// `pull-request-viewer`: *Generated Files Are Collapsed*: a failed read —
     /// a server error, a BitBucket redirect never followed, a version that is
     /// not text — leaves nothing generated and sends nothing more until the
     /// next detail read. Each detail read, a re-read of the same commits
@@ -14452,7 +14452,7 @@ mod tests {
         }
     }
 
-    /// `pull-request-viewer`: *Generated Files Are Skipped*, on both
+    /// `pull-request-viewer`: *Generated Files Are Collapsed*, on both
     /// providers: a pull request that modifies or deletes `.gitattributes`
     /// still follows the base's, whatever its own version says.
     #[tokio::test]
@@ -14522,7 +14522,7 @@ mod tests {
         );
     }
 
-    /// `pull-request-viewer`: *A generated file is skipped*: a generated
+    /// `pull-request-viewer`: *A generated file is counted and collapsed*: a generated
     /// file is marked as any file is, counts among the files viewed, and a
     /// mark or an unmark includes nothing, since nothing skips it.
     #[tokio::test]
