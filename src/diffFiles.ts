@@ -16,6 +16,9 @@ export interface NavigatorReviewBadge {
     label: string
     /// The review file group the file belongs to, if any.
     group?: string | null
+    /// The base branch's `.gitattributes` marks the file generated: its row
+    /// carries a quiet marker, and `label` says so.
+    generated?: boolean
 }
 
 /// Complete text for a compact PR row's accessible name and tooltip. Labels

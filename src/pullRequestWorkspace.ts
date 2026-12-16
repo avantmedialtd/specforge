@@ -3,7 +3,7 @@ import type {
     ReviewProgress, ReviewThread,
 } from "./types"
 import { fileKey, type NavigatorReviewBadge } from "./diffFiles"
-import { fileCounts, GENERATED_REASON, progressWords, referenceKey, splitThreads } from "./pullRequestView"
+import { fileCounts, GENERATED_LABEL, progressWords, referenceKey, splitThreads } from "./pullRequestView"
 
 /// Every tab the workspace has, in order. Change shows only while the pull
 /// request touches an OpenSpec change (`workspaceTabs`); a record may save
@@ -248,12 +248,10 @@ export function reviewFileList(
         return [file.path, state]
     }))
     const groups = new Map(progress?.files.map((file) => [file.path, file.group]))
-    // Files skipped for the generated attribute alone say so in their row's
-    // name and tooltip, as their header does (`pull-request-viewer`:
-    // *Generated Files Are Skipped*).
-    const generated = new Set(progress?.files
-        .filter((file) => file.matched === null && file.reason === "generated")
-        .map((file) => file.path))
+    // Generated files carry a quiet marker in their row and say so in its
+    // name and tooltip, as their header does, whatever their state
+    // (`pull-request-viewer`: *Generated Files Are Skipped*).
+    const generated = new Set(progress?.files.filter((file) => file.generated).map((file) => file.path))
     const byFile = splitThreads(threads, files).byFile
     const candidates = new Set<string>()
     const remaining = new Set<string>()
@@ -262,12 +260,17 @@ export function reviewFileList(
         const key = fileKey(file)
         const state = states.get(key)
         const count = byFile.get(key)?.length ?? 0
-        let label = state ? REVIEW_LABELS[state] : "Review progress unknown"
-        if (state === "skipped" && generated.has(key)) { label = `${label} · ${GENERATED_REASON}` }
+        const isGenerated = generated.has(key)
+        const label = [
+            state ? REVIEW_LABELS[state] : "Review progress unknown",
+            isGenerated ? GENERATED_LABEL : null,
+            count ? `${count} discussion${count === 1 ? "" : "s"}` : null,
+        ].filter((part) => part !== null).join(" · ")
         badges.set(key, {
             reviewState: state ?? null,
             discussionCount: count,
-            label: `${label}${count ? ` · ${count} discussion${count === 1 ? "" : "s"}` : ""}`,
+            label,
+            ...(isGenerated ? { generated: true } : {}),
             // Named only on a file that has one, for the navigator's sections.
             ...(groups.get(key) ? { group: groups.get(key) } : {}),
         })

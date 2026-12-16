@@ -1,9 +1,11 @@
-//! Which files a pull request's head commit marks generated
+//! Which files a pull request's base commit marks generated
 //! (`pull-request-viewer`: *Generated Files Are Skipped*): the
 //! `linguist-generated` attribute of the root `.gitattributes`, read as git
 //! reads an attributes file and matched as git matches its patterns. Pure.
 //!
-//! Only the root file and only `linguist-generated` are honoured. A line
+//! Only the root file and only `linguist-generated` are honoured. The root
+//! `.gitattributes` itself is never generated ([`is_attributes_file`]): no
+//! rule can mark the file that holds the rules. A line
 //! that is not about the attribute is dropped at parse, and so is every line
 //! git itself ignores: a comment, a blank line, a macro definition
 //! (`[attr]…`), a negative pattern (`!…`), a line naming an attribute whose
@@ -31,8 +33,15 @@ use std::collections::BTreeSet;
 
 use openspec_core::diff::REQUESTED_FILE_BYTES_LIMIT;
 
-/// The one path an attributes read requests, at the head commit.
+/// The one path an attributes read requests, at the base commit.
 pub(crate) const ATTRIBUTES_PATH: &str = ".gitattributes";
+
+/// Whether `path` is the root `.gitattributes`, in any case, as a
+/// case-insensitive file system would take it: a file whose old or new path
+/// it is is never generated.
+pub(crate) fn is_attributes_file(path: &str) -> bool {
+    path.eq_ignore_ascii_case(ATTRIBUTES_PATH)
+}
 
 /// The one attribute honoured.
 const ATTRIBUTE: &str = "linguist-generated";
@@ -1160,6 +1169,23 @@ mod tests {
         assert!(none.is_empty());
         assert!(none.generated(["a.png"]).is_empty());
         assert!(GitAttributes::default().generated(["a"]).is_empty());
+    }
+
+    /// `pull-request-viewer`: *.gitattributes is never generated*: the root
+    /// file is known in any case, and a nested one or a look-alike is not it.
+    #[test]
+    fn the_root_attributes_file_is_known_in_any_case() {
+        for path in [".gitattributes", ".GitAttributes", ".GITATTRIBUTES"] {
+            assert!(is_attributes_file(path), "{path}");
+        }
+        for path in [
+            "docs/.gitattributes",
+            ".gitattributes.bak",
+            "gitattributes",
+            "",
+        ] {
+            assert!(!is_attributes_file(path), "{path}");
+        }
     }
 
     /// Adversarial patterns finish fast: stars that would make a

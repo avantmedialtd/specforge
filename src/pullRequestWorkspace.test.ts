@@ -29,7 +29,7 @@ const progress: ReviewProgress = {
     viewed: 1, skipped: 1, total: 4, changedSinceViewed: 1,
     files: files.map((file, i) => ({
         path: file.newPath!, state: (["viewed", "changedSinceViewed", "unviewed", "skipped"] as const)[i],
-        keyedByHead: false, hunks: null, matched: null, reason: null, included: false, group: null,
+        keyedByHead: false, hunks: null, matched: null, reason: null, generated: false, included: false, group: null,
     })),
 }
 const thread: ReviewThread = {
@@ -242,21 +242,31 @@ describe("review-aware file candidates", () => {
         ])
         expect([...list.remaining]).toEqual(["src/0.ts", "src/2.ts", "src/3.ts"])
     })
-    // *Generated Files Are Skipped*: the row's name and tooltip say why, as
-    // the header does; a pattern is the header's to name.
-    test("a file skipped as generated says so in its badge", () => {
-        const reasons = [
-            ["skipped", null, "generated"], ["skipped", "*.lock", "pattern"], ["unviewed", null, "generated"],
+    // *Generated Files Are Skipped*: a generated file carries the marker and
+    // says so in its row's name and tooltip, whatever its state, and stays a
+    // file to review: a candidate, and remaining while unreviewed.
+    test("a generated file says so in its badge and stays a file to review", () => {
+        const rows = [
+            ["unviewed", null, true], ["viewed", null, true], ["skipped", "*.lock", true], ["unviewed", null, false],
         ] as const
-        const candidates = reasons.map((_, index) => file(`dist/${index}.js`))
+        const candidates = rows.map((_, index) => file(`dist/${index}.js`))
         const snapshot: ReviewProgress = {
             ...progress,
-            files: reasons.map(([state, matched, reason], index) => ({
-                ...progress.files[0]!, path: candidates[index].newPath!, state, matched, reason,
+            files: rows.map(([state, matched, generated], index) => ({
+                ...progress.files[0]!, path: candidates[index].newPath!, state, matched,
+                reason: matched === null ? null : "pattern" as const, generated,
             })),
         }
-        expect([...reviewFileList(candidates, snapshot, [], "", "all").badges.values()].map((badge) => badge.label))
-            .toEqual(["Skipped · Generated (.gitattributes)", "Skipped", "Unreviewed"])
+        const list = reviewFileList(candidates, snapshot, [thread], "", "all")
+        expect([...list.badges.values()].map((badge) => [badge.label, badge.generated ?? false])).toEqual([
+            ["Unreviewed · Generated (.gitattributes)", true],
+            ["Viewed · Generated (.gitattributes)", true],
+            ["Skipped · Generated (.gitattributes)", true],
+            ["Unreviewed", false],
+        ])
+        expect([...list.remaining]).toEqual(["dist/0.js", "dist/3.js"])
+        const unreviewed = reviewFileList(candidates, snapshot, [], "", "unreviewed")
+        expect([...unreviewed.candidates]).toEqual(["dist/0.js", "dist/3.js"])
     })
     test("a badge names its file's group, and only where it has one", () => {
         const grouped = {

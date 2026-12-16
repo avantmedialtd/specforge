@@ -703,12 +703,12 @@ fn listed_commit(value: &Value) -> Option<PullRequestCommit> {
 /// One attributes read of `pull_request` (`pull-request-viewer`: *Generated
 /// Files Are Skipped*; `bitbucket-pull-requests`: *Privacy and Safety*),
 /// spelt as its matched row spells it, over an injected transport: exactly
-/// one `src` GET of the fixed root path `.gitattributes` at the cached head
-/// commit, built from the row and the cached detail, read and classified as
-/// a file text read's is, so a redirect is redirected and never followed,
-/// save that a 404 is the answer that the head has no such file:
-/// `Ok(None)`. A head that is not [`is_payload_commit`] is unavailable
-/// before anything is sent. `clear` is asked before the request and ends the
+/// one `src` GET of the fixed root path `.gitattributes` at the cached base
+/// commit, never the head the author controls, built from the row and the
+/// cached detail, read and classified as a file text read's is, so a
+/// redirect is redirected and never followed, save that a 404 is the answer
+/// that the base has no such file: `Ok(None)`. A base that is not
+/// [`is_payload_commit`] is unavailable before anything is sent. `clear` is asked before the request and ends the
 /// read when it may not be sent. Returns the file's bytes, up to one past
 /// the per-file ceiling.
 pub(crate) fn read_attributes_with(
@@ -719,12 +719,12 @@ pub(crate) fn read_attributes_with(
     limits: &BitbucketLimits,
     now: impl Fn() -> u64,
 ) -> Result<Option<Vec<u8>>, ReadEnd> {
-    if !is_payload_commit(&fetch.head) {
+    if !is_payload_commit(&fetch.base) {
         return Err(ReadEnd::Unavailable);
     }
     clear()?;
     let reply = get(
-        &src_url(pull_request, &fetch.head, ATTRIBUTES_PATH),
+        &src_url(pull_request, &fetch.base, ATTRIBUTES_PATH),
         Body::Raw,
     );
     if reply.as_ref().is_ok_and(|reply| reply.status == 404) {
@@ -3160,19 +3160,19 @@ mod tests {
         assert_eq!(sent.take(), 0);
     }
 
-    fn attributes_fetch(head: &str) -> AttributesFetch {
+    fn attributes_fetch(base: &str) -> AttributesFetch {
         AttributesFetch {
-            head: head.to_string(),
-            base: "0123456789ab".to_string(),
+            head: "fedcba987654".to_string(),
+            base: base.to_string(),
             credential_fingerprint: crate::credential_store::test_fingerprint("fixture"),
         }
     }
 
     /// `bitbucket-pull-requests`: *Privacy and Safety*, for an attributes
     /// read: one `src` GET of the fixed root `.gitattributes` at the cached
-    /// head commit, read raw, cleared first.
+    /// base commit, never the head, read raw, cleared first.
     #[test]
-    fn an_attributes_read_sends_one_src_get_of_the_root_file_at_the_head() {
+    fn an_attributes_read_sends_one_src_get_of_the_root_file_at_the_base() {
         let limits = BitbucketLimits::new();
         let sent = RefCell::new(Vec::new());
         let cleared = RefCell::new(0);
@@ -3205,7 +3205,7 @@ mod tests {
     /// `pull-request-viewer`: *No .gitattributes*: a 404 is no file, never a
     /// failure; a redirect is redirected and never followed; the rest is
     /// classified as a text read's; and a read that may not send, or whose
-    /// head could add a path segment, sends nothing.
+    /// base is not a commit and so could add a path segment, sends nothing.
     #[test]
     fn an_attributes_read_answers_none_on_a_404_and_classifies_the_rest() {
         let limits = BitbucketLimits::new();
@@ -3226,14 +3226,15 @@ mod tests {
         assert_eq!(read(Err(timed_out())), Err(ReadEnd::Transient));
 
         let sent = RefCell::new(0);
-        for (head, clear) in [
+        for (base, clear) in [
             ("abc123def456", Err(ReadEnd::Abandoned)),
             ("../../pullrequests/7", Ok(())),
             ("abc123def456/..", Ok(())),
+            ("main", Ok(())),
         ] {
             let held = read_attributes_with(
                 &acme(),
-                &attributes_fetch(head),
+                &attributes_fetch(base),
                 |_: &str, _: Body| {
                     *sent.borrow_mut() += 1;
                     ok("")
@@ -3242,7 +3243,7 @@ mod tests {
                 &limits,
                 || NOW,
             );
-            assert!(held.is_err(), "{head}");
+            assert!(held.is_err(), "{base}");
         }
         assert_eq!(sent.take(), 0);
     }

@@ -788,6 +788,7 @@ function viewedHunk(path: string): FileReviewProgress {
         hunks: [true],
         matched: null,
         reason: null,
+        generated: false,
         included: false, group: null,
     }
 }
@@ -2257,6 +2258,56 @@ describe("review threads render where their line is", () => {
         })
     })
 
+    // `pull-request-viewer`: *A pull request cannot skip its own files*.
+    test("Files notes a pull request that changes .gitattributes, above its file list, and no other", async () => {
+        const note = (mounted: { container: FakeElement }) =>
+            byClass(mounted.container, "pr-gitattributes-note")[0] ?? null
+        const changing = detailWith([], [
+            changedFile(".gitattributes", { oldPath: null, status: { kind: "added" } }),
+            changedFile("src/a.ts"),
+        ])
+        const mounted = await mountFiles(changing)
+        try {
+            expect(note(mounted)?.textContent)
+                .toBe("This pull request changes .gitattributes; generated files follow the base branch's")
+            const files = byClass(mounted.container, "pull-request-view-files")[0]
+            const children = files.children as FakeElement[]
+            const at = (className: string) =>
+                children.findIndex((child) => (child.getAttribute("class") ?? "").split(" ").includes(className))
+            expect(at("pr-gitattributes-note")).toBeLessThan(at("diff-view"))
+            await mounted.rerender(detailWith([], [changedFile("src/a.ts"), changedFile("docs/.gitattributes")]), null)
+            expect(note(mounted)).toBeNull()
+        } finally { await mounted.unmount() }
+    })
+
+    // `pull-request-viewer`: *A generated file is skipped*: a generated file
+    // is labelled, marked in its row, starts collapsed once and stays a file
+    // to view, counted and reached by Next.
+    test("a generated file is labelled and starts collapsed once, and stays a file to view", async () => {
+        const files = [changedFile("dist/app.js"), changedFile("src/a.ts")]
+        const generated = (path: string) => ({ ...viewedHunk(path), state: "unviewed" as const, hunks: [false], generated: true })
+        const plain = (path: string) => ({ ...viewedHunk(path), state: "unviewed" as const, hunks: [false] })
+        const progress = progressFor([generated("dist/app.js"), plain("src/a.ts")])
+        const mounted = await mountFiles(detailWith([], files), progress, null, () => {}, { initialPath: "dist/app.js" })
+        const toggle = () => byClass(sectionOf(mounted.container, "dist/app.js"), "diff-file-toggle")[0]
+        try {
+            const section = sectionOf(mounted.container, "dist/app.js")
+            expect(byClass(section, "pull-request-view-generated")[0]?.textContent).toBe("Generated (.gitattributes)")
+            expect(byClass(section, "pull-request-view-skip")).toHaveLength(0)
+            expect(toggle().getAttribute("aria-expanded")).toBe("false")
+            const rows = byClass(mounted.container, "diff-nav-row--file")
+            expect(rows.map((row) => byClass(row, "pr-file-generated").length)).toEqual([1, 0])
+            expect(rows[0].getAttribute("title")).toContain("Unreviewed · Generated (.gitattributes)")
+            expect(byClass(mounted.container, "diff-nav-group")).toHaveLength(0)
+            expect(mounted.container.textContent).toContain("2 left")
+            await press(toggle())
+            expect(toggle().getAttribute("aria-expanded")).toBe("true")
+            // A later read, a push included, leaves the reader's expansion.
+            await mounted.rerender(detailWith([], files), { ...progressFor([generated("dist/app.js"), plain("src/a.ts")]), headCommit: "head2" })
+            expect(toggle().getAttribute("aria-expanded")).toBe("true")
+        } finally { await mounted.unmount() }
+    })
+
     // `pull-request-viewer`: *GitHub Viewed Marks Can Be Imported*.
     describe("viewed marks brought over from GitHub", () => {
         // GitHub reports four of five files viewed, and one it does not list;
@@ -2501,7 +2552,7 @@ describe("review threads render where their line is", () => {
         const progress: ReviewProgress = {
             files: detail.files.map((file) => ({
                 path: file.newPath ?? file.oldPath ?? "", state: "unviewed",
-                keyedByHead: false, hunks: [false], matched: null, reason: null, included: false, group: null,
+                keyedByHead: false, hunks: [false], matched: null, reason: null, generated: false, included: false, group: null,
             })),
             viewed: 0, changedSinceViewed: 0, skipped: 0, total: detail.files.length,
             lastMarkedHead: null, headCommit: detail.headCommit, baseCommit: detail.baseCommit,

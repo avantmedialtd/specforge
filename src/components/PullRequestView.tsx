@@ -43,6 +43,9 @@ import {
     fileFailureText,
     fileHunkStates,
     changedSinceViewedWords,
+    changesGitattributes,
+    GENERATED_LABEL,
+    GITATTRIBUTES_NOTE,
     importableViewed,
     importViewedWords,
     filesLeftWords,
@@ -56,6 +59,7 @@ import {
     hunkMarkLabel,
     imageReadLinksToHost,
     linkedChange,
+    newlyGenerated,
     newlySkipped,
     NO_READ,
     noticeOffersRefresh,
@@ -2019,17 +2023,20 @@ export function PullRequestFiles({
     // Each file a progress read shows skipped that the read before it did not
     // collapses, once, before it paints (`review-skip-patterns` design D10):
     // on opening, after the patterns change, and after a Skip, here or in
-    // another view. Compared by path with the last read the files section
-    // had, whichever detail each was for, so a file a push leaves skipped
-    // keeps whatever the reader made of its section; and a failed read, which
-    // leaves no progress, is no read to compare with. Nothing ever expands a
-    // section here: the reader's own toggle does.
+    // another view. So does each file it first flags generated, which starts
+    // collapsed but stays a file to review (`pull-request-viewer`:
+    // *Generated Files Are Skipped*). Compared by path with the last read
+    // the files section had, whichever detail each was for, so a file a push
+    // leaves skipped or generated keeps whatever the reader made of its
+    // section; and a failed read, which leaves no progress, is no read to
+    // compare with. Nothing ever expands a section here: the reader's own
+    // toggle does.
     const lastProgressRef = useRef<ReviewProgress | null>(null)
     useLayoutEffect(() => {
         if (progress === null) { return }
         const previous = lastProgressRef.current
         lastProgressRef.current = progress
-        const paths = new Set(newlySkipped(previous, progress))
+        const paths = new Set([...newlySkipped(previous, progress), ...newlyGenerated(previous, progress)])
         if (paths.size === 0) { return }
         for (const file of detail.files) {
             if (paths.has(fileKey(file))) { diffRef.current?.collapse(file) }
@@ -2108,6 +2115,7 @@ export function PullRequestFiles({
     )
 
     const unlisted = unlistedFilesText(detail.unlistedFiles, reference.provider)
+    const attributesChanged = changesGitattributes(detail)
     const total = detail.files.length + detail.unlistedFiles
     const selectedFile = detail.files.find((file) => fileKey(file) === selectedPath) ?? null
     const hasBar = selectedFile !== null
@@ -2153,6 +2161,9 @@ export function PullRequestFiles({
             {/* The Files tab already names the section and its count. */}
             <h2 className="sr-only">Files changed {total}</h2>
             {unlisted && <p className="pull-request-view-note">{unlisted}</p>}
+            {attributesChanged && <p className="pull-request-view-note pr-gitattributes-note">
+                {GITATTRIBUTES_NOTE}
+            </p>}
             {notice}
             {changedWords && <p className="pull-request-view-note pr-changed-notice">
                 <span id={changedNoticeId}>{changedWords.text}</span>{" "}
@@ -2305,6 +2316,7 @@ function buildFileSlots(
         <ViewedToggle
             path={key}
             mark={viewedMark(fileProgress, states)}
+            generated={fileProgress?.generated ?? false}
             skip={skipMark(fileProgress)}
             pending={inputs.pending.get(key)}
             including={inputs.includePending.get(key)}
@@ -2980,14 +2992,14 @@ function HunkToggle({
 /// A file's viewed mark, in its sticky header: the box, checked when the file
 /// is viewed and mixed while some of its hunks are; and beside it how many
 /// hunks are viewed, or that the file changed since viewed with how many to
-/// review, and why when the reason is not its patch. For a file a skip
-/// pattern matches, the pattern (or, for a generated file no pattern
-/// matches, "Generated (.gitattributes)"), with Review to include a skipped
-/// file or Skip to exclude an included one. Left out of a copy, as the header's own
-/// controls are.
+/// review, and why when the reason is not its patch. For a generated file,
+/// "Generated (.gitattributes)". For a file a skip pattern matches, the
+/// pattern, with Review to include a skipped file or Skip to exclude an
+/// included one. Left out of a copy, as the header's own controls are.
 function ViewedToggle({
     path,
     mark,
+    generated,
     skip,
     pending,
     including,
@@ -2997,6 +3009,8 @@ function ViewedToggle({
 }: {
     path: string
     mark: ViewedMark
+    /// The base branch's `.gitattributes` marks the file generated.
+    generated: boolean
     skip: SkipMark | null
     /// The state a mark in flight asks for.
     pending: boolean | undefined
@@ -3023,6 +3037,7 @@ function ViewedToggle({
             {settled && mark.reason && (
                 <span className="pull-request-view-changed-reason">{mark.reason}</span>
             )}
+            {generated && <span className="pull-request-view-generated">{GENERATED_LABEL}</span>}
             {skip && (
                 <SkipControl
                     path={path}
@@ -3085,10 +3100,8 @@ function ViewedBox({
     )
 }
 
-/// What a file's header says of the skip pattern that matches it, or of the
-/// generated attribute ("skipped · Generated (.gitattributes)" when no
-/// pattern does), and the control that goes with it: "skipped · matches
-/// `<pattern>`" and Review,
+/// What a file's header says of the skip pattern that matches it, and the
+/// control that goes with it: "skipped · matches `<pattern>`" and Review,
 /// which includes the file in the review without expanding its section, or
 /// "matches `<pattern>`" and Skip, which excludes it again
 /// (`pull-request-viewer`: *Changed Files in the Pull-Request View*). The
@@ -3109,18 +3122,12 @@ function SkipControl({
     const label = skip.control === "review" ? "Review" : "Skip"
     return (
         <>
-            {"pattern" in skip ? (
-                <span className="pull-request-view-skip">
-                    {skip.words}{" "}
-                    <code className="pull-request-view-skip-pattern">
-                        <EscapedText text={skip.pattern} />
-                    </code>
-                </span>
-            ) : (
-                <span className="pull-request-view-skip">
-                    {skip.words === null ? skip.reason : `${skip.words} ${skip.reason}`}
-                </span>
-            )}
+            <span className="pull-request-view-skip">
+                {skip.words}{" "}
+                <code className="pull-request-view-skip-pattern">
+                    <EscapedText text={skip.pattern} />
+                </code>
+            </span>
             <button
                 type="button"
                 className="diff-hunk-action pull-request-view-include"

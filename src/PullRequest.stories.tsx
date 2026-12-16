@@ -18,6 +18,7 @@ import {
     DECISION_UNAVAILABLE,
     generatedFilesDetail,
     generatedProgress,
+    gitattributesAddedDetail,
     mergedDetail,
     mixedProgress,
     omittedDetail,
@@ -164,18 +165,32 @@ export const ReviewProgress: Story = {
     parameters: inState({ detail: awkwardDetail, ...mixedProgress }),
 }
 
-/// Two bundles the build wrote into `dist/`, which the head commit's root
-/// `.gitattributes` marks `linguist-generated`: both sit in the closed
-/// Skipped section, and the one no skip pattern matches says "skipped ·
-/// Generated (.gitattributes)" beside Review in its header, as its row's
-/// tooltip does (`pull-request-viewer`: *Generated Files Are Skipped*).
+/// Two bundles the build wrote into `dist/`, which the base commit's root
+/// `.gitattributes` marks `linguist-generated`: each stays in the tree with
+/// a quiet "generated" marker and counts among the files to view, and the
+/// selected one says "Generated (.gitattributes)" in its header and starts
+/// collapsed (`pull-request-viewer`: *Generated Files Are Skipped*).
 export const GeneratedFiles: Story = {
     parameters: inState({ detail: generatedFilesDetail, ...generatedProgress }),
     play: async (context) => {
         await FILES.play!(context)
         const { canvas, userEvent } = context
-        await userEvent.click(await canvas.findByRole("treeitem", { name: /^Skipped, 2 files/ }))
         await userEvent.click(await canvas.findByRole("treeitem", { name: /^dist\/sync\.js;/ }))
+    },
+}
+
+/// A pull request that adds `.gitattributes` marking `src/**` generated:
+/// the base branch's attributes decide, and it has none, so nothing under
+/// `src/` is skipped and the file list has no Skipped section. Files says
+/// so above the list: "This pull request changes .gitattributes; generated
+/// files follow the base branch's" (`pull-request-viewer`: *A pull request
+/// cannot skip its own files*).
+export const GitattributesChanged: Story = {
+    parameters: inState({ detail: gitattributesAddedDetail }),
+    play: async (context) => {
+        await FILES.play!(context)
+        const { canvas, userEvent } = context
+        await userEvent.click(await canvas.findByRole("treeitem", { name: /^\.gitattributes;/ }))
     },
 }
 

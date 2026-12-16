@@ -869,6 +869,7 @@ export function progressOf(file: DiffFile, state: FileReviewProgress["state"]): 
         hunks: null,
         matched: null,
         reason: null,
+        generated: false,
         included: true,
         group: null,
     }

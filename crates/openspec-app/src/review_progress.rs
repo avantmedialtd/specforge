@@ -24,10 +24,12 @@
 //! every write keeps that so by one rule ([`MarkWrite::apply`]). A file with
 //! nothing stored that a skip pattern matches is skipped unless its path is
 //! included: worked out on every read, never stored, so no push brings it
-//! back (`review-skip-patterns` design D1). A file the head commit's root
-//! `.gitattributes` marks `linguist-generated` is skipped on the same terms
-//! when no pattern matches it (`pull-request-viewer`: *Generated Files Are
-//! Skipped*), which the service matches once per detail. An entry
+//! back (`review-skip-patterns` design D1). A file the base commit's root
+//! `.gitattributes` marks `linguist-generated` is flagged `generated`, which
+//! the view collapses, but it is never skipped and always counted: whoever
+//! controls `.gitattributes` must not decide what goes unreviewed
+//! (`pull-request-viewer`: *Generated Files Are Skipped*). The service
+//! matches it once per detail. An entry
 //! untouched for [`PRUNE_AFTER_SECS`] whose provider is
 //! enabled and no longer lists its pull request is pruned, but only while
 //! that provider's list is complete, and once every enabled provider's list
@@ -85,16 +87,14 @@ pub enum FileReviewState {
     Unviewed,
 }
 
-/// What would skip a file while nothing stored holds it
-/// (`pull-request-viewer`: *Generated Files Are Skipped*).
+/// What would skip a file while nothing stored holds it: only ever a skip
+/// pattern, never the `linguist-generated` attribute (`pull-request-viewer`:
+/// *Generated Files Are Skipped*).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SkipReason {
     /// A skip pattern matches it: the one `matched` names.
     Pattern,
-    /// No skip pattern matches it, and the head commit's root
-    /// `.gitattributes` marks it `linguist-generated`.
-    Generated,
 }
 
 /// One file of a pull request's review progress.
@@ -116,9 +116,13 @@ pub struct FileReviewProgress {
     /// whether or not the file is skipped; `None` when none does.
     pub matched: Option<String>,
     /// What would skip the file, whether or not it is skipped: a pattern
-    /// when `matched` names one, else `generated` when the head commit's
-    /// root `.gitattributes` marks it so; `None` when neither does.
+    /// when `matched` names one; `None` when none does.
     pub reason: Option<SkipReason>,
+    /// The base commit's root `.gitattributes` marks the file
+    /// `linguist-generated`: the view labels it and starts it collapsed, but
+    /// it stays a file to review, whatever its state (`pull-request-viewer`:
+    /// *Generated Files Are Skipped*).
+    pub generated: bool,
     /// The reader included the file's path in the review.
     pub included: bool,
     /// The name of the first review file group with a pattern that matches
@@ -361,9 +365,11 @@ pub(crate) fn include_write(
 /// - else partly viewed when one of its known hunks is viewed, or, while its
 ///   hunks are not known, some hunk keys are stored for it;
 /// - else skipped when a skip pattern matches it, by its new path or a moved
-///   file's old one, or `generated` holds its path, and its path is not
-///   included;
+///   file's old one, and its path is not included;
 /// - else unviewed.
+///
+/// A file whose path `generated` holds is flagged so, whatever its state:
+/// the attribute never skips a file.
 ///
 /// So the reader's marks always come first, and a skipped file has nothing
 /// stored that a push could make stale.
@@ -389,11 +395,7 @@ pub(crate) fn progress_grouped(
             let stored_hunks = entry.and_then(|entry| entry.hunks.get(path));
             let included = entry.is_some_and(|entry| entry.included.contains(path));
             let matched = rule.first_match(&match_paths(file)).map(str::to_string);
-            let reason = match &matched {
-                Some(_) => Some(SkipReason::Pattern),
-                None if generated.contains(path) => Some(SkipReason::Generated),
-                None => None,
-            };
+            let reason = matched.as_ref().map(|_| SkipReason::Pattern);
             let whole = stored_file == Some(&key);
             let hunks: Option<Vec<bool>> = hunk_keys(cached).map(|keys| {
                 keys.iter()
@@ -418,6 +420,7 @@ pub(crate) fn progress_grouped(
                 hunks,
                 matched,
                 reason,
+                generated: generated.contains(path),
                 included,
                 group: groups.first_match(&match_paths(file)).map(str::to_string),
             })
@@ -480,20 +483,6 @@ pub(crate) enum ReviewWrite {
 }
 
 impl ReviewWrite {
-    /// The write, including the file as well when `generated` says the head
-    /// commit's root `.gitattributes` marks it generated: a mark or an
-    /// unmark of a generated file takes it into the review, as one of a file
-    /// a skip pattern matches does.
-    pub(crate) fn including_generated(self, generated: bool) -> Self {
-        match self {
-            Self::Marks { write, include } => Self::Marks {
-                write,
-                include: include || generated,
-            },
-            include @ Self::Include(_) => include,
-        }
-    }
-
     /// Whether the write may create the entry: a mark, or an inclusion. An
     /// unmark and an exclusion never do.
     fn creates(&self) -> bool {
@@ -2971,12 +2960,11 @@ mod tests {
     }
 
     /// `pull-request-viewer`: *A generated file is skipped*: with nothing
-    /// stored it is skipped, its reason `generated` and no pattern, counted
-    /// apart; included, it is unviewed and keeps its reason. A file a
-    /// pattern also matches names the pattern instead, and a file neither
-    /// marks has no reason.
+    /// stored it is unviewed, flagged generated and counted among the files
+    /// to view, never skipped. A file a pattern also matches is skipped for
+    /// the pattern and still flagged; a file neither marks is neither.
     #[test]
-    fn a_generated_file_is_skipped_unless_included_and_a_pattern_is_named_first() {
+    fn a_generated_file_is_flagged_and_counted_never_skipped() {
         let read = detail(
             HEAD,
             &[
@@ -2988,56 +2976,50 @@ mod tests {
         let cached = [patched(b"a"), patched(b"b"), patched(b"c")];
         let rule = skipping(&["*.test.js"]);
         let generated = ["dist/app.js", "dist/app.test.js"];
-        fn reasons(
+        fn flags(
             progress: &ReviewProgress,
-        ) -> Vec<(FileReviewState, Option<&str>, Option<SkipReason>)> {
+        ) -> Vec<(FileReviewState, Option<&str>, Option<SkipReason>, bool)> {
             progress
                 .files
                 .iter()
-                .map(|file| (file.state, file.matched.as_deref(), file.reason))
+                .map(|file| {
+                    (
+                        file.state,
+                        file.matched.as_deref(),
+                        file.reason,
+                        file.generated,
+                    )
+                })
                 .collect()
         }
         let counted = with_generated(&read, &cached, None, &rule, &generated);
         assert_eq!(
-            reasons(&counted),
+            flags(&counted),
             [
-                (FileReviewState::Skipped, None, Some(SkipReason::Generated)),
+                (FileReviewState::Unviewed, None, None, true),
                 (
                     FileReviewState::Skipped,
                     Some("*.test.js"),
-                    Some(SkipReason::Pattern)
+                    Some(SkipReason::Pattern),
+                    true
                 ),
-                (FileReviewState::Unviewed, None, None),
+                (FileReviewState::Unviewed, None, None, false),
             ]
         );
-        assert_eq!((counted.viewed, counted.skipped, counted.total), (0, 2, 3));
-
-        let mut including = entry([]);
-        including.included.insert("dist/app.js".to_string());
-        let included = with_generated(&read, &cached, Some(&including), &rule, &generated);
-        assert_eq!(
-            (
-                included.files[0].state,
-                included.files[0].reason,
-                included.files[0].included
-            ),
-            (FileReviewState::Unviewed, Some(SkipReason::Generated), true)
-        );
-        assert_eq!(included.skipped, 1);
+        assert_eq!((counted.viewed, counted.skipped, counted.total), (0, 1, 3));
 
         // Without the attribute, the same file is an ordinary one.
         let plain = with_generated(&read, &cached, None, &rule, &[]);
         assert_eq!(
-            (plain.files[0].state, plain.files[0].reason),
-            (FileReviewState::Unviewed, None)
+            (plain.files[0].state, plain.files[0].generated),
+            (FileReviewState::Unviewed, false)
         );
     }
 
-    /// The reader's marks outrank the attribute as they outrank a pattern: a
-    /// generated file marked viewed is viewed, and changed since viewed
-    /// after a push changes it, never skipped.
+    /// A generated file's marks count as any file's: marked viewed it is
+    /// viewed and counted viewed, and a push makes it changed since viewed.
     #[test]
-    fn a_mark_outranks_the_generated_attribute() {
+    fn a_generated_file_is_marked_as_any_file() {
         let read = detail(HEAD, &[file("a.rs")]);
         let cached = [patched(b"now")];
         let rule = skipping(&[]);
@@ -3049,39 +3031,17 @@ mod tests {
             &rule,
             &["a.rs"],
         );
-        assert_eq!(viewed.files[0].state, FileReviewState::Viewed);
-        assert_eq!(viewed.files[0].reason, Some(SkipReason::Generated));
+        assert_eq!(
+            (
+                viewed.files[0].state,
+                viewed.files[0].generated,
+                viewed.viewed
+            ),
+            (FileReviewState::Viewed, true, 1)
+        );
         let stale = marked(Some(patch_key("before")), &[]);
         let changed = with_generated(&read, &cached, Some(&stale), &rule, &["a.rs"]);
         assert_eq!(changed.files[0].state, FileReviewState::ChangedSinceViewed);
         assert_eq!(changed.skipped, 0);
-    }
-
-    /// A mark or an unmark of a generated file includes it, as one of a file
-    /// a pattern matches does; an inclusion write is left as it is.
-    #[test]
-    fn a_mark_of_a_generated_file_includes_it() {
-        let write = |include| ReviewWrite::Marks {
-            write: MarkWrite::UnmarkFile,
-            include,
-        };
-        for (include, generated, expected) in [
-            (false, false, false),
-            (false, true, true),
-            (true, false, true),
-            (true, true, true),
-        ] {
-            assert_eq!(
-                write(include).including_generated(generated),
-                write(expected),
-                "{include} {generated}"
-            );
-        }
-        for included in [false, true] {
-            assert_eq!(
-                ReviewWrite::Include(included).including_generated(true),
-                ReviewWrite::Include(included)
-            );
-        }
     }
 }

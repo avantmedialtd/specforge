@@ -1029,6 +1029,24 @@ export function unlistedFilesText(count: number, provider: PullRequestProvider):
     return `${count} more changed ${files} listed here. Open the pull request on ${PROVIDER_NAMES[provider]} to see every file.`
 }
 
+/// The root attributes file, whose changes in a pull request never decide
+/// what its review skips: generated files follow the base branch's.
+const GITATTRIBUTES_PATH = ".gitattributes"
+
+/// The note Files shows while a pull request changes `.gitattributes`
+/// (`pull-request-viewer`: *Generated Files Are Skipped*).
+export const GITATTRIBUTES_NOTE =
+    "This pull request changes .gitattributes; generated files follow the base branch's"
+
+/// Whether the pull request changes the root `.gitattributes`: a listed file
+/// whose old or new path is it, in any case, added, modified, renamed or
+/// deleted. Its
+/// own version is never read, so Files says the base's rules still apply.
+export function changesGitattributes(detail: Pick<PullRequestDetail, "files">): boolean {
+    return detail.files.some((file) =>
+        [file.oldPath, file.newPath].some((path) => path?.toLowerCase() === GITATTRIBUTES_PATH))
+}
+
 /// Each file's review progress, by its key path (`newPath ?? oldPath`), which
 /// is how the service names it.
 export function progressByPath(
@@ -1108,50 +1126,48 @@ export function viewedMark(
     }
 }
 
-/// How the view words the reason of a file skipped because the head
-/// commit's root `.gitattributes` marks it `linguist-generated`, wherever a
-/// skip pattern's reason shows (`pull-request-viewer`: *Generated Files Are
-/// Skipped*).
-export const GENERATED_REASON = "Generated (.gitattributes)"
+/// How the view labels a file the base commit's root `.gitattributes` marks
+/// `linguist-generated`, in its header (`pull-request-viewer`: *Generated
+/// Files Are Skipped*). The file is never skipped: it starts collapsed and
+/// stays a file to review.
+export const GENERATED_LABEL = "Generated (.gitattributes)"
 
-/// What a file's header says of what would skip it, and the control beside
-/// it (`pull-request-viewer`: *Changed Files in the Pull-Request View*,
-/// *Generated Files Are Skipped*):
+/// What a file's header says of the skip pattern that matches it, and the
+/// control beside it (`pull-request-viewer`: *Changed Files in the
+/// Pull-Request View*):
 ///
-/// - a skipped file says `skipped · matches <pattern>`, or
-///   `skipped · Generated (.gitattributes)` when no pattern matches it and
-///   it is generated, and offers **Review**, which includes it in the review;
-/// - a file whose path is included says `matches <pattern>`, or
-///   `Generated (.gitattributes)`, beside whatever its state gives, and
-///   offers **Skip**, which excludes it again.
+/// - a skipped file says `skipped · matches <pattern>` and offers **Review**,
+///   which includes it in the review;
+/// - a file whose path is included says `matches <pattern>` beside whatever
+///   its state gives, and offers **Skip**, which excludes it again.
 ///
-/// A pattern is named before the attribute. `null` for a file neither
-/// marks, and for one that its own older marks keep out of the skipped state
-/// without an inclusion, which neither control would change.
-export type SkipMark =
-    | {
-        words: "skipped · matches" | "matches"
-        pattern: string
-        control: "review" | "skip"
-    }
-    | {
-        words: "skipped ·" | null
-        reason: typeof GENERATED_REASON
-        control: "review" | "skip"
-    }
+/// `null` for a file no pattern matches, and for one that its own older marks
+/// keep out of the skipped state without an inclusion, which neither control
+/// would change.
+export interface SkipMark {
+    words: "skipped · matches" | "matches"
+    pattern: string
+    control: "review" | "skip"
+}
 
 export function skipMark(file: FileReviewProgress | undefined): SkipMark | null {
-    if (!file) { return null }
-    const skipped = file.state === "skipped"
-    if (!skipped && !file.included) { return null }
-    const control = skipped ? "review" : "skip"
-    if (file.matched !== null) {
-        return { words: skipped ? "skipped · matches" : "matches", pattern: file.matched, control }
+    if (!file || file.matched === null) { return null }
+    if (file.state === "skipped") {
+        return { words: "skipped · matches", pattern: file.matched, control: "review" }
     }
-    if (file.reason === "generated") {
-        return { words: skipped ? "skipped ·" : null, reason: GENERATED_REASON, control }
-    }
-    return null
+    return file.included ? { words: "matches", pattern: file.matched, control: "skip" } : null
+}
+
+/// The paths of the files `next` flags generated that `previous`, the
+/// view's previous progress read of this pull request, did not: the files
+/// the view asks the diff view to collapse, once, as it does a newly skipped
+/// file (`pull-request-viewer`: *Generated Files Are Skipped*). Compared by
+/// path, whatever detail either read was for, so a later read, a push
+/// included, never collapses a generated file the reader expanded. With no
+/// previous read, every generated file is new.
+export function newlyGenerated(previous: ReviewProgress | null, next: ReviewProgress): string[] {
+    const before = new Set((previous?.files ?? []).filter((file) => file.generated).map((file) => file.path))
+    return next.files.filter((file) => file.generated && !before.has(file.path)).map((file) => file.path)
 }
 
 /// The paths of the files `next` shows skipped that `previous`, the view's

@@ -1754,9 +1754,10 @@ fn pull_request_detail_absent_values_cross_as_null() {
 /// What `get_review_progress` serves (`pull-request-viewer`: *Review
 /// Progress*): a file in each state, one of them keyed by the head, hunk
 /// states known for three and not for the others, a skipped file and an
-/// included one each naming the pattern that matches it, a skipped file the
-/// head's `.gitattributes` marks generated (*Generated Files Are Skipped*),
-/// and the last mark's head and the detail's commits present.
+/// included one each naming the pattern that matches it, an unviewed file
+/// the base's `.gitattributes` marks generated, counted and never skipped
+/// (*Generated Files Are Skipped*), and the last mark's head and the
+/// detail's commits present.
 ///
 /// The stored shape of an inclusion, the `included` key of an entry in
 /// `review-progress.json`, never crosses the IPC boundary and its type is
@@ -1770,6 +1771,7 @@ fn review_progress() -> ReviewProgress {
         hunks,
         matched: None,
         reason: None,
+        generated: false,
         included: false,
         group: None,
     };
@@ -1807,13 +1809,13 @@ fn review_progress() -> ReviewProgress {
                 ..file("api_test.go", FileReviewState::Unviewed, false, None)
             },
             FileReviewProgress {
-                reason: Some(SkipReason::Generated),
-                ..file("dist/app.js", FileReviewState::Skipped, false, None)
+                generated: true,
+                ..file("dist/app.js", FileReviewState::Unviewed, false, None)
             },
         ],
         viewed: 1,
         changed_since_viewed: 1,
-        skipped: 2,
+        skipped: 1,
         total: 7,
         last_marked_head: Some("a".repeat(40)),
         head_commit: "b".repeat(40),
@@ -1851,6 +1853,7 @@ fn review_progress_keys_match_the_declared_mirror() {
     assert_eq!(
         keys(&wire["files"][1]),
         [
+            "generated",
             "group",
             "hunks",
             "included",
@@ -1861,12 +1864,14 @@ fn review_progress_keys_match_the_declared_mirror() {
             "state"
         ]
     );
-    // `reason` crosses as `pattern` beside the pattern `matched` names, as
-    // `generated` with `matched` null, or as `null` with its key present.
+    // `reason` crosses as `pattern` beside the pattern `matched` names, or
+    // as `null` with its key present; `generated` crosses as a boolean, a
+    // generated file's reason `null`.
     assert_eq!(wire["files"][4]["reason"], "pattern");
-    assert_eq!(wire["files"][6]["reason"], "generated");
-    assert_eq!(wire["files"][6].get("matched"), Some(&Value::Null));
     assert_eq!(wire["files"][1].get("reason"), Some(&Value::Null));
+    assert_eq!(wire["files"][6]["generated"], true);
+    assert_eq!(wire["files"][6].get("reason"), Some(&Value::Null));
+    assert_eq!(wire["files"][1]["generated"], false);
     // `matched` crosses as the pattern, or as `null` with its key present,
     // and `included` as a boolean.
     assert_eq!(wire["files"][4]["matched"], "**/tests/**");
@@ -1899,7 +1904,7 @@ fn review_progress_keys_match_the_declared_mirror() {
         (
             &Value::from(1),
             &Value::from(1),
-            &Value::from(2),
+            &Value::from(1),
             &Value::from(7)
         )
     );
@@ -1911,11 +1916,10 @@ fn review_progress_keys_match_the_declared_mirror() {
     assert_eq!(unmarked.get("lastMarkedHead"), Some(&Value::Null));
 }
 
-/// `SkipReason` — `src/types.ts`: `"pattern" | "generated"`.
+/// `SkipReason` — `src/types.ts`: `"pattern"`.
 #[test]
 fn skip_reason_matches_the_declared_union() {
     assert_wire_value("Pattern", SkipReason::Pattern, "pattern");
-    assert_wire_value("Generated", SkipReason::Generated, "generated");
 }
 
 /// `FileReviewState` — `src/types.ts`: `"viewed" | "changedSinceViewed" |
