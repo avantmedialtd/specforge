@@ -1,6 +1,7 @@
 // Diff fixtures, shared by the diff surface's own stories and by every
 // whole-screen story that shows a commit or a pull request.
 
+import { endReached } from "../../src/diffContext"
 import type { DiffFile, Hunk, Line } from "../../src/types"
 
 /// Numbers a hunk's lines from its starts, as the backend does, so a fixture
@@ -164,7 +165,8 @@ export const syncClient: DiffFile = file("src/sync/client.ts", 9, 4, {
             "+        await this.transport.post(mutation)",
             "     }",
         ]),
-        hunk(41, 46, "export class SyncClient {", [
+        // The first hunk adds six lines net, so old 40 faces new 46.
+        hunk(40, 46, "export class SyncClient {", [
             " ",
             "-    // TODO: replay after reconnect",
             "-    async flush(): Promise<void> {}",
@@ -218,6 +220,28 @@ export const syncDocs: DiffFile = file("docs/sync.md", 4, 1, {
 })
 
 export const syncFiles: DiffFile[] = [syncQueue, syncClient, syncTest, syncDocs]
+
+/// A file's new version as its lines, for expanding the context around its
+/// hunks in a story (`diff-view`: *Hidden Context Can Be Expanded*): the
+/// hunks' own new lines where they stand, and plain unchanged lines around
+/// them, `extra` of them past the last hunk unless the hunks show the end.
+export function versionText(file: DiffFile, extra = 24): string[] {
+    const hunks = file.content.kind === "hunks" ? file.content.hunks : []
+    const shown = new Map<number, string>()
+    let last = 0
+    for (const { lines } of hunks) {
+        for (const line of lines) {
+            if (line.kind === "removed" || line.newNo === null) { continue }
+            shown.set(line.newNo, line.text)
+            last = Math.max(last, line.newNo)
+        }
+    }
+    const markdown = (file.newPath ?? "").endsWith(".md")
+    const total = endReached(hunks) ? last : last + extra
+    return Array.from({ length: total }, (_, index) =>
+        shown.get(index + 1) ?? (markdown ? `Unchanged text, line ${index + 1}.` : `    // unchanged, line ${index + 1}`),
+    )
+}
 
 // --------------------------------------------------- reading aids ----
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { getCommitDetail, getCommitDiff, getCommitFileImage, openImageWindow } from "../api"
+import { getCommitDetail, getCommitDiff, getCommitFileImage, getCommitFileText, openImageWindow } from "../api"
+import { TEXT_REFUSED_TEXT, TextRefusal } from "../diffContext"
 import { fileKey } from "../diffFiles"
 import { imageWindowAddress, imageWindowTitle, type ImageWindowSource } from "../imageWindow"
 import type { CommitRenderTarget, DiffFile } from "../types"
@@ -79,6 +80,28 @@ export function CommitDetailView({ target }: CommitDetailViewProps) {
                 commit.id,
                 fileKey(file),
                 file.status.kind === "renamed" ? (file.oldPath ?? undefined) : undefined,
+            ),
+        [repoId, commit.id],
+    )
+
+    // A file's new version, read from the commit by the same paths the first
+    // time the reader expands its context (`commit-graph`: *Commit File Text
+    // Reads*). A refusal, or a failed read, is said beside the control.
+    const readText = useCallback(
+        (file: DiffFile) =>
+            getCommitFileText(
+                repoId,
+                commit.id,
+                fileKey(file),
+                file.status.kind === "renamed" ? (file.oldPath ?? undefined) : undefined,
+            ).then(
+                (outcome): readonly string[] => {
+                    if (outcome.kind === "text") { return outcome.lines }
+                    throw new TextRefusal(TEXT_REFUSED_TEXT)
+                },
+                (err: unknown) => {
+                    throw String(err)
+                },
             ),
         [repoId, commit.id],
     )
@@ -170,6 +193,7 @@ export function CommitDetailView({ target }: CommitDetailViewProps) {
                     sideNames={sideNames}
                     loadFile={loadFile}
                     readImage={readImage}
+                    readText={readText}
                     imageReads="nearView"
                     zoomImage={zoomImage}
                 />

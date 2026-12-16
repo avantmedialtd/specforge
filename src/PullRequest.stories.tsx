@@ -373,6 +373,23 @@ export const WrappedLinesSideBySide: Story = {
     parameters: inState({ detail: readingAidsDetail }),
 }
 
+/// Context expanded around `src/sync/client.ts`'s hunks (`diff-view`:
+/// *Hidden Context Can Be Expanded*): the 11 lines above the first hunk, then
+/// the 21 between the two, which join them. The first step reads the file's
+/// new version once; the others read nothing. Revealed lines take no comment
+/// action.
+export const ExpandedContextInFiles: Story = {
+    ...stored({}),
+    play: async (context) => {
+        await showing(/client\.ts/).play!(context)
+        const { canvas, userEvent } = context
+        const control = (name: RegExp) => canvas.findByRole("button", { name })
+        await userEvent.click(await control(/^Show 11 hidden lines: src\/sync\/client\.ts, before hunk 1$/))
+        await userEvent.click(await control(/^Show 20 lines below: src\/sync\/client\.ts, between hunks 1 and 2$/))
+        await userEvent.click(await control(/^Show 1 hidden line: src\/sync\/client\.ts, between hunks 1 and 2$/))
+    },
+}
+
 /// A busy pull request: Discussion says how many comments and threads
 /// the read left out, with the way to GitHub.
 export const OmittedEntries: Story = { ...DISCUSSION, parameters: inState({ detail: omittedDetail }) }

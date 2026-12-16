@@ -6,6 +6,7 @@ import { DIFF_LAYOUT_STORAGE_KEY, DIFF_WRAP_STORAGE_KEY } from "../diffLayout"
 import { createSlotCache, lineSlotLookup } from "../slotCache"
 import type { DiffFile, Hunk, Line, ImageVersions } from "../types"
 import { PrContentLoading } from "../prContentLoading"
+import { TextRefusal } from "../diffContext"
 import { DiffView, type DiffNavigation, type DiffViewHandle, type FileSlots } from "./DiffView"
 
 // `diff-view`: *Provider-Neutral Diff Line Slots* and *Diff View Hosts*. The
@@ -264,6 +265,7 @@ interface MountOptions {
     handle?: ReturnType<typeof createRef<DiffViewHandle>>
     loadFile?: (file: DiffFile) => Promise<DiffFile>
     readImage?: () => Promise<ImageVersions>
+    readText?: (file: DiffFile) => Promise<readonly string[]>
     imageReads?: "nearView" | "onRequest"
     automaticReads?: PrContentLoading
     zoomImage?: (file: DiffFile) => void
@@ -305,6 +307,7 @@ async function mount(
                 loadFile={options.loadFile ?? ((candidate) => Promise.resolve(candidate))}
                 fileSlots={slots}
                 readImage={options.readImage}
+                readText={options.readText}
                 imageReads={options.imageReads}
                 automaticReads={options.automaticReads}
                 zoomImage={options.zoomImage}
@@ -2541,6 +2544,507 @@ describe("a host slot update re-renders only its file", () => {
             expect(slotTexts(sectionOf(mounted.container, "src/a.ts"))).toEqual(["src/a.ts note"])
         } finally {
             await mounted.unmount()
+        }
+    })
+})
+
+// `diff-view`: *Hidden Context Can Be Expanded*.
+describe("hidden context can be expanded", () => {
+    /// A file of 80 lines, line n reading `line n`.
+    const text = Array.from({ length: 80 }, (_, index) => `line ${index + 1}`)
+
+    /// A hunk changing new line `at`: a context line above, one removed and
+    /// one added line, and a context line below, numbered the same on both
+    /// sides.
+    function changeAt(at: number): Hunk {
+        return {
+            oldStart: at - 1,
+            oldLines: 3,
+            newStart: at - 1,
+            newLines: 3,
+            section: null,
+            lines: [
+                line("context", at - 1, at - 1, text[at - 2]),
+                line("removed", at, null, "was"),
+                line("added", null, at, text[at - 1]),
+                line("context", at + 1, at + 1, text[at]),
+            ],
+        }
+    }
+
+    /// Hunks at new 40-42 and 55-57: 39 lines above, 12 between and 23 below.
+    function expandable(): DiffFile {
+        return file({ content: { kind: "hunks", hunks: [changeAt(41), changeAt(56)] } })
+    }
+
+    function controls(root: FakeElement): FakeElement[] {
+        return byClass(root, "diff-expand-action")
+    }
+
+    function control(root: FakeElement, label: string): FakeElement {
+        const found = controls(root).find((button) => button.textContent === label)
+        if (found === undefined) {
+            throw new Error(`no control ${label} in ${controls(root).map((button) => button.textContent).join(", ")}`)
+        }
+        return found
+    }
+
+    function revealedRows(root: FakeElement): FakeElement[] {
+        return allElements(root).filter((element) => element.hasAttribute("data-expanded"))
+    }
+
+    function newNumbers(root: FakeElement): number[] {
+        return revealedRows(root).map((row) => Number(row.getAttribute("data-new-line")))
+    }
+
+    function range(from: number, to: number): number[] {
+        return Array.from({ length: to - from + 1 }, (_, index) => from + index)
+    }
+
+    test("a host that reads no text renders as before", async () => {
+        const view = await mount([expandable()], undefined)
+        try {
+            expect(controls(view.container)).toEqual([])
+            expect(byClass(view.container, "diff-expand")).toEqual([])
+            expect(allElements(view.container).some((element) => element.hasAttribute("data-expand-end"))).toBe(false)
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    for (const chosen of ["unified", "split"] as const) {
+        test(`the first step reads the text once and later steps read nothing (${chosen})`, async () => {
+            layout = chosen
+            const reads: string[] = []
+            const view = await mount([expandable()], undefined, {
+                readText: (candidate) => {
+                    reads.push(fileKey(candidate))
+                    return Promise.resolve(text)
+                },
+            })
+            try {
+                // Above the first hunk, between the two, and below the last,
+                // whose length is unknown until the text is read.
+                expect(controls(view.container).map((button) => button.textContent)).toEqual([
+                    "Show 20 lines above",
+                    "Show 12 hidden lines",
+                    "Show more lines below",
+                ])
+                expect(control(view.container, "Show 20 lines above").getAttribute("aria-label"))
+                    .toBe("Show 20 lines above: src/api.ts, before hunk 1")
+                expect(reads).toEqual([])
+
+                await press(control(view.container, "Show 20 lines above"))
+                expect(reads).toEqual(["src/api.ts"])
+                expect(newNumbers(view.container)).toEqual(range(20, 39))
+                // The control remains while lines above 20 are hidden.
+                expect(control(view.container, "Show 19 hidden lines")).toBeDefined()
+
+                // The text is read now, so the gap below is counted.
+                await press(control(view.container, "Show 20 lines below"))
+                await press(control(view.container, "Show 3 hidden lines"))
+                expect(reads).toEqual(["src/api.ts"])
+                expect(newNumbers(view.container)).toEqual([...range(20, 39), ...range(58, 80)])
+                expect(controls(view.container).map((button) => button.textContent)).toEqual([
+                    "Show 19 hidden lines",
+                    "Show 12 hidden lines",
+                ])
+            } finally {
+                await view.unmount()
+            }
+        })
+
+        test(`revealed lines are context with both numbers and the new side's text (${chosen})`, async () => {
+            layout = chosen
+            const view = await mount([expandable()], undefined, { readText: () => Promise.resolve(text) })
+            try {
+                await press(control(view.container, "Show 20 lines above"))
+                const first = revealedRows(view.container)[0]
+                expect(first.getAttribute("data-old-line")).toBe("20")
+                expect(first.getAttribute("data-new-line")).toBe("20")
+                const cells = byClass(first, "diff-code")
+                expect(cells.length).toBe(chosen === "split" ? 2 : 1)
+                for (const cell of cells) {
+                    expect(classesOf(cell).includes("diff-line--context") || classesOf(first).includes("diff-line--context")).toBe(true)
+                    expect(byClass(cell, "diff-text")[0].textContent).toBe("line 20")
+                    // Its place in the hunk as shown, which a copy reads.
+                    expect(cell.getAttribute("data-hunk-index")).toBe("0")
+                    expect(cell.getAttribute("data-line-index")).toBe("0")
+                }
+                const labels = byClass(first, "sr-only").map((label) => label.textContent)
+                expect(labels).toEqual(["old line 20, expanded context", "new line 20, expanded context"])
+                // The hunk's own lines follow, as before.
+                expect(byClass(view.container, "diff-code").some((cell) => cell.textContent.includes("was"))).toBe(true)
+            } finally {
+                await view.unmount()
+            }
+        })
+
+        test(`revealed lines take no line slot, action or range (${chosen})`, async () => {
+            layout = chosen
+            const slots = (): FileSlots => ({
+                line: () => "a thread",
+                lineAction: () => <button type="button">Comment</button>,
+                range: { side: "new", startLine: 1, line: 80 },
+            })
+            const view = await mount([expandable()], slots, { readText: () => Promise.resolve(text) })
+            try {
+                const slotCount = byClass(view.container, "diff-line-slot").length
+                const actionCount = allElements(view.container).filter((element) => element.hasAttribute("data-line-action")).length
+                await press(control(view.container, "Show 20 lines above"))
+                expect(revealedRows(view.container)).toHaveLength(20)
+                expect(byClass(view.container, "diff-line-slot").length).toBe(slotCount)
+                expect(allElements(view.container).filter((element) => element.hasAttribute("data-line-action")).length)
+                    .toBe(actionCount)
+                for (const row of revealedRows(view.container)) {
+                    for (const element of [row, ...allElements(row)]) {
+                        expect(element.hasAttribute("data-line-number")).toBe(false)
+                        expect(element.hasAttribute("data-in-range")).toBe(false)
+                        expect(element.hasAttribute("data-line-action")).toBe(false)
+                    }
+                }
+            } finally {
+                await view.unmount()
+            }
+        })
+
+        test(`a small gap closes and the two hunks read as one (${chosen})`, async () => {
+            layout = chosen
+            const view = await mount([expandable()], undefined, { readText: () => Promise.resolve(text) })
+            try {
+                expect(allElements(view.container).filter((element) => element.getAttribute("data-hunk-heading") === "1"))
+                    .not.toEqual([])
+                await press(control(view.container, "Show 12 hidden lines"))
+                expect(newNumbers(view.container)).toEqual(range(43, 54))
+                // With nothing of the host's in it, the second heading goes.
+                expect(allElements(view.container).filter((element) => element.getAttribute("data-hunk-heading") === "1"))
+                    .toEqual([])
+            } finally {
+                await view.unmount()
+            }
+        })
+    }
+
+    test("a joined hunk keeps the host's heading content, without its range", async () => {
+        const slots = (): FileSlots => ({
+            hunks: {
+                folded: new Set(),
+                heading: (index) => `mark ${index}`,
+                end: () => null,
+            },
+        })
+        const view = await mount([expandable()], slots, { readText: () => Promise.resolve(text) })
+        try {
+            await press(control(view.container, "Show 12 hidden lines"))
+            const heading = allElements(view.container).find((element) => element.getAttribute("data-hunk-heading") === "1")!
+            expect(classesOf(heading)).toContain("diff-hunk--joined")
+            expect(heading.textContent).toBe("mark 1")
+            expect(heading.getAttribute("data-copy")).toBe("skip")
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("a folded hunk offers no step into it and hides what was revealed beside it", async () => {
+        const files = [expandable()]
+        const slotsFolding = (folded: ReadonlySet<number>) => (): FileSlots =>
+            ({ hunks: { folded, heading: () => null, end: () => null } })
+        const view = await mount(files, slotsFolding(new Set()), { readText: () => Promise.resolve(text) })
+        try {
+            await press(control(view.container, "Show 20 lines above"))
+            expect(revealedRows(view.container)).toHaveLength(20)
+            await view.rerender(files, slotsFolding(new Set([0])))
+            expect(revealedRows(view.container)).toEqual([])
+            // Nothing steps into the folded first hunk; the gap below it
+            // still shows the rest into the second.
+            expect(controls(view.container).map((button) => button.textContent)).toEqual([
+                "Show 12 hidden lines",
+                "Show 20 lines below",
+            ])
+            await view.rerender(files, slotsFolding(new Set()))
+            expect(newNumbers(view.container)).toEqual(range(20, 39))
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("a failed read leaves the hunks and says why beside the control", async () => {
+        let attempt = 0
+        const view = await mount([expandable()], undefined, {
+            readText: () => {
+                attempt += 1
+                return attempt === 1 ? Promise.reject("GitHub did not answer. Try again.") : Promise.resolve(text)
+            },
+        })
+        try {
+            await press(control(view.container, "Show 12 hidden lines"))
+            expect(revealedRows(view.container)).toEqual([])
+            const alerts = allElements(view.container).filter((element) => element.getAttribute("role") === "alert")
+            expect(alerts.map((alert) => alert.textContent)).toEqual(["GitHub did not answer. Try again."])
+            // Beside the control that was pressed, in the second hunk's heading.
+            expect(closestWithAttribute(alerts[0], "data-hunk-heading")?.getAttribute("data-hunk-heading")).toBe("1")
+            // Another try reads again, and clears the words.
+            await press(control(view.container, "Show 12 hidden lines"))
+            expect(attempt).toBe(2)
+            expect(newNumbers(view.container)).toEqual(range(43, 54))
+            expect(allElements(view.container).filter((element) => element.getAttribute("role") === "alert")).toEqual([])
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("a text that is not the version the hunks show is refused", async () => {
+        const other = text.map((entry, index) => (index === 40 ? "something else" : entry))
+        const view = await mount([expandable()], undefined, { readText: () => Promise.resolve(other) })
+        try {
+            await press(control(view.container, "Show 20 lines above"))
+            expect(revealedRows(view.container)).toEqual([])
+            const alerts = allElements(view.container).filter((element) => element.getAttribute("role") === "alert")
+            expect(alerts.map((alert) => alert.textContent)).toEqual(["This file's text does not match its diff."])
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("while the read runs the controls say so and read nothing more", async () => {
+        let finish: (lines: readonly string[]) => void = () => {}
+        let reads = 0
+        const view = await mount([expandable()], undefined, {
+            readText: () => {
+                reads += 1
+                return new Promise((resolve) => { finish = resolve })
+            },
+        })
+        try {
+            await press(control(view.container, "Show 20 lines above"))
+            const reading = controls(view.container).filter((button) => button.textContent === "Reading…")
+            expect(reading).toHaveLength(1)
+            expect(reading[0].getAttribute("aria-disabled")).toBe("true")
+            expect(reading[0].getAttribute("aria-busy")).toBe("true")
+            expect(reading[0].getAttribute("title")).toBe("Reading…")
+            // Every other control of the file is disabled meanwhile, and only
+            // the one reading is busy.
+            for (const other of controls(view.container).filter((button) => button !== reading[0])) {
+                expect(other.getAttribute("aria-disabled")).toBe("true")
+                expect(other.getAttribute("aria-busy")).toBeNull()
+            }
+            await press(reading[0])
+            await press(control(view.container, "Show 12 hidden lines"))
+            expect(reads).toBe(1)
+            await act(async () => finish(text))
+            expect(newNumbers(view.container)).toEqual(range(20, 39))
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("expansion is dropped with a new model", async () => {
+        const view = await mount([expandable()], undefined, { readText: () => Promise.resolve(text) })
+        try {
+            await press(control(view.container, "Show 20 lines above"))
+            expect(revealedRows(view.container)).toHaveLength(20)
+            await view.rerender([expandable()], undefined)
+            expect(revealedRows(view.container)).toEqual([])
+            expect(control(view.container, "Show 20 lines above")).toBeDefined()
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("a read that lands after a new model is dropped", async () => {
+        let finish: (lines: readonly string[]) => void = () => {}
+        const view = await mount([expandable()], undefined, {
+            readText: () => new Promise((resolve) => { finish = resolve }),
+        })
+        try {
+            await press(control(view.container, "Show 20 lines above"))
+            await view.rerender([expandable()], undefined)
+            await act(async () => finish(text))
+            expect(revealedRows(view.container)).toEqual([])
+            expect(control(view.container, "Show 20 lines above")).toBeDefined()
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    /// Hunks at new 9-11 and 37-39: 8 lines above, 25 between and 41 below.
+    function wideGap(): DiffFile {
+        return file({ content: { kind: "hunks", hunks: [changeAt(10), changeAt(38)] } })
+    }
+
+    function gapControl(root: FakeElement, gap: number, edge: string): FakeElement {
+        const found = controls(root).find((button) =>
+            button.getAttribute("data-expand-gap") === String(gap) && button.getAttribute("data-expand") === edge)
+        if (found === undefined) { throw new Error(`no ${edge} control at gap ${gap}`) }
+        return found
+    }
+
+    function headingRow(root: FakeElement, index: number): FakeElement | undefined {
+        return allElements(root).find((element) => element.getAttribute("data-hunk-heading") === String(index))
+    }
+
+    for (const chosen of ["unified", "split"] as const) {
+        test(`the keyboard walks a 25-line gap closed without losing the focus (${chosen})`, async () => {
+            layout = chosen
+            const view = await mount([wideGap()], undefined, { readText: () => Promise.resolve(text) })
+            try {
+                const down = gapControl(view.container, 1, "down")
+                down.focus()
+                await press(down)
+                expect(newNumbers(view.container)).toEqual(range(12, 31))
+                // The two steps gave way to one that shows the last 5, and
+                // the focus went to it rather than to the page.
+                expect(controls(view.container).filter((button) => button.getAttribute("data-expand-gap") === "1")
+                    .map((button) => button.getAttribute("data-expand"))).toEqual(["all"])
+                const all = gapControl(view.container, 1, "all")
+                expect(dom.document.activeElement).toBe(all)
+                expect(all.textContent).toBe("Show 5 hidden lines")
+
+                await press(all)
+                expect(newNumbers(view.container)).toEqual(range(12, 36))
+                // The gap is closed and the second heading gone with its
+                // controls: the focus is on the file's toggle.
+                expect(headingRow(view.container, 1)).toBeUndefined()
+                expect(classesOf(dom.document.activeElement!)).toContain("diff-file-toggle")
+            } finally {
+                await view.unmount()
+            }
+        })
+    }
+
+    test("a closed gap whose heading stays takes the focus to that heading", async () => {
+        const slots = (): FileSlots => ({
+            hunks: { folded: new Set(), heading: (index) => `mark ${index}`, end: () => null },
+        })
+        const view = await mount([expandable()], slots, { readText: () => Promise.resolve(text) })
+        try {
+            const all = gapControl(view.container, 1, "all")
+            all.focus()
+            await press(all)
+            const heading = headingRow(view.container, 1)!
+            expect(classesOf(heading)).toContain("diff-hunk--joined")
+            expect(dom.document.activeElement).toBe(heading)
+            expect(heading.getAttribute("tabindex")).toBe("-1")
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("a step pressed without the focus moves no focus", async () => {
+        const view = await mount([wideGap()], undefined, { readText: () => Promise.resolve(text) })
+        try {
+            const elsewhere = dom.document.createElement("button")
+            dom.document.body.appendChild(elsewhere)
+            elsewhere.focus()
+            await press(gapControl(view.container, 1, "down"))
+            await press(gapControl(view.container, 1, "all"))
+            expect(dom.document.activeElement).toBe(elsewhere)
+            dom.document.body.removeChild(elsewhere)
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("a joined heading keeps its range and controls while the hunk above is folded", async () => {
+        const files = [expandable()]
+        const slotsFolding = (folded: ReadonlySet<number>) => (): FileSlots =>
+            ({ hunks: { folded, heading: () => null, end: () => null } })
+        const view = await mount(files, slotsFolding(new Set()), { readText: () => Promise.resolve(text) })
+        try {
+            await press(control(view.container, "Show 12 hidden lines"))
+            expect(headingRow(view.container, 1)).toBeUndefined()
+            await view.rerender(files, slotsFolding(new Set([0])))
+            const heading = headingRow(view.container, 1)!
+            expect(classesOf(heading)).not.toContain("diff-hunk--joined")
+            expect(heading.getAttribute("data-copy")).toBeNull()
+            expect(heading.textContent).toContain("@@ -55,3 +55,3 @@")
+            // The lines it joined show under it, with nothing above them.
+            expect(newNumbers(view.container)).toEqual(range(43, 54))
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    for (const chosen of ["unified", "split"] as const) {
+        test(`the controls lead their row, before the heading (${chosen})`, async () => {
+            layout = chosen
+            const slots = (): FileSlots => ({
+                hunks: { folded: new Set(), heading: (index) => `mark ${index}`, end: () => null },
+            })
+            const view = await mount([expandable()], slots, { readText: () => Promise.resolve(text) })
+            try {
+                const lines = byClass(view.container, "diff-hunk-line")
+                // Two headings and the row below the last hunk.
+                expect(lines).toHaveLength(3)
+                for (const line of lines) {
+                    const lead = line.children[0]
+                    expect(classesOf(lead)).toEqual(["diff-hunk-lead"])
+                    expect(lead.getAttribute("data-copy")).toBe("skip")
+                    expect(byClass(lead, "diff-expand-action")).not.toEqual([])
+                }
+                // The host's extra first, then the controls, then the range.
+                const first = lines[0]
+                expect(byClass(first.children[0], "diff-hunk-gutter")[0].textContent).toBe("mark 0")
+                expect(classesOf(first.children[1])).toEqual(["diff-hunk-text"])
+                expect(first.children[1].textContent).toBe("@@ -40,3 +40,3 @@")
+                expect(closestWithAttribute(lines[2], "data-expand-end")).not.toBeNull()
+            } finally {
+                await view.unmount()
+            }
+        })
+    }
+
+    test("a refused text drops the file's controls and keeps its words", async () => {
+        let reads = 0
+        const view = await mount([expandable()], undefined, {
+            readText: () => {
+                reads += 1
+                return Promise.reject(new TextRefusal("Can't expand: the new version is deleted."))
+            },
+        })
+        try {
+            await press(control(view.container, "Show 12 hidden lines"))
+            expect(reads).toBe(1)
+            expect(controls(view.container)).toEqual([])
+            const alerts = allElements(view.container).filter((element) => element.getAttribute("role") === "alert")
+            expect(alerts.map((alert) => alert.textContent)).toEqual(["Can't expand: the new version is deleted."])
+            expect(closestWithAttribute(alerts[0], "data-hunk-heading")?.getAttribute("data-hunk-heading")).toBe("1")
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("a text that does not match drops the file's controls too", async () => {
+        const other = text.map((entry, index) => (index === 40 ? "something else" : entry))
+        let reads = 0
+        const view = await mount([expandable()], undefined, {
+            readText: () => {
+                reads += 1
+                return Promise.resolve(other)
+            },
+        })
+        try {
+            await press(control(view.container, "Show 20 lines above"))
+            expect(controls(view.container)).toEqual([])
+            expect(reads).toBe(1)
+        } finally {
+            await view.unmount()
+        }
+    })
+
+    test("a file whose last hunk shows the end offers nothing below", async () => {
+        const last = changeAt(56)
+        last.lines[3] = { ...last.lines[3], noNewline: true }
+        const view = await mount([file({ content: { kind: "hunks", hunks: [changeAt(41), last] } })], undefined, {
+            readText: () => Promise.resolve(text.slice(0, 57)),
+        })
+        try {
+            expect(controls(view.container).map((button) => button.textContent)).toEqual([
+                "Show 20 lines above",
+                "Show 12 hidden lines",
+            ])
+        } finally {
+            await view.unmount()
         }
     })
 })

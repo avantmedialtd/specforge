@@ -34,17 +34,18 @@ use crate::events::PullRequestProvider;
 use crate::github::{self, GithubLimits};
 use crate::github_detail;
 use crate::pull_request_cache::{
-    FileFetch, ImageFetch, PullRequestDetails, ReadDetail, RowSignature,
+    FileFetch, ImageFetch, PullRequestDetails, ReadDetail, RowSignature, TextFetch,
 };
 use crate::pull_request_detail::{
-    assemble, Assembled, Fetched, FileReadFailure, ImageSide, PullRequestDetailOutcome,
-    PullRequestFileOutcome, PullRequestImageOutcome, PullRequestReference, ReadEnd, ReadFiles,
-    ReadLinks, ReadParts, ReusedFiles, Versions,
+    assemble, Assembled, Fetched, FileLines, FileReadFailure, ImageSide, PullRequestDetailOutcome,
+    PullRequestFileOutcome, PullRequestFileTextOutcome, PullRequestImageOutcome,
+    PullRequestReference, ReadEnd, ReadFiles, ReadLinks, ReadParts, ReusedFiles, Versions,
 };
 use crate::pull_request_limits::{Admission, Deadlines, DetailPermit};
 use crate::pull_requests::PullRequestSummary;
 use crate::settings::SettingsStore;
 use crate::usage_http::TransportFailure;
+use openspec_core::diff::version_text;
 use openspec_core::DiffFile;
 
 /// Everything a detail read touches outside the service.
@@ -163,6 +164,13 @@ pub(crate) struct ReadContext {
 impl ReadContext {
     fn enabled(&self, provider: PullRequestProvider) -> bool {
         provider_enabled(&self.settings, provider)
+    }
+
+    /// Whether a read that began under `generation` may still send: its
+    /// provider is enabled and no credential change advanced the generation
+    /// since. Every read clears each request by it.
+    fn still_current(&self, provider: PullRequestProvider, generation: u64) -> bool {
+        self.enabled(provider) && self.details.generation(provider) == generation
     }
 }
 
@@ -315,8 +323,7 @@ pub(crate) fn read_pull_request(
     };
     let key = reference.key();
     let generation = context.details.generation(provider);
-    let current =
-        || context.enabled(provider) && context.details.generation(provider) == generation;
+    let current = || context.still_current(provider, generation);
     let read = match provider {
         PullRequestProvider::Github => {
             read_github(context, &reference, &current, (generation, manual), io)
@@ -385,8 +392,7 @@ pub(crate) fn read_pull_request_file(
 ) -> PullRequestFileOutcome {
     let provider = PullRequestProvider::Github;
     let generation = context.details.generation(provider);
-    let current =
-        || context.enabled(provider) && context.details.generation(provider) == generation;
+    let current = || context.still_current(provider, generation);
     let read = || -> Result<(Fetched, String), ReadEnd> {
         let credential = io
             .github_credential(&context.settings)
@@ -446,8 +452,7 @@ pub(crate) fn read_pull_request_image(
 ) -> PullRequestImageOutcome {
     let provider = pull_request.provider;
     let generation = context.details.generation(provider);
-    let current =
-        || context.enabled(provider) && context.details.generation(provider) == generation;
+    let current = || context.still_current(provider, generation);
     let enabled = || context.enabled(provider);
     let read = || -> Result<Versions, ReadEnd> {
         match provider {
@@ -510,6 +515,98 @@ pub(crate) fn read_pull_request_image(
         Err(end) => end,
     };
     image_failure(end, context.enabled(provider))
+}
+
+/// The blocking file text read of a changed file (`pull-request-viewer`:
+/// *Pull-Request File Text Reads*), of `pull_request` as its matched row
+/// spells it, by what the cache said it needs: one request, governed as an
+/// image read is — the credential resolved as the poller resolves it,
+/// admitted by the provider's limits, and the request cleared by the
+/// provider's flag, its credential generation and the permit. The version's
+/// lines are kept, and returned, only under the same check; a version that is
+/// not text, or is past the per-file ceiling, is refused and kept nowhere.
+pub(crate) fn read_pull_request_text(
+    context: &ReadContext,
+    pull_request: &PullRequestReference,
+    fetch: TextFetch,
+    io: &dyn DetailIo,
+) -> PullRequestFileTextOutcome {
+    let provider = pull_request.provider;
+    let generation = context.details.generation(provider);
+    let current = || context.still_current(provider, generation);
+    let enabled = || context.enabled(provider);
+    let read = || -> Result<Vec<u8>, ReadEnd> {
+        match provider {
+            PullRequestProvider::Github => {
+                let credential = io
+                    .github_credential(&context.settings)
+                    .ok_or(ReadEnd::Unauthenticated)?;
+                let limits = &context.github_limits;
+                let permit = admitted(limits.admit(enabled, || io.now()))?;
+                github_detail::read_text_with(
+                    pull_request,
+                    &fetch,
+                    |url| io.github_get_raw(credential.token(), url),
+                    || clear_to_send(&current, &permit, io.now()),
+                    limits,
+                    || io.now(),
+                )
+            }
+            PullRequestProvider::Bitbucket => {
+                let credential = io
+                    .bitbucket_credential(&context.settings)
+                    .ok_or(ReadEnd::Unauthenticated)?;
+                let limits = &context.bitbucket_limits;
+                let permit = admitted(limits.admit(enabled, || io.now()))?;
+                bitbucket_detail::read_text_with(
+                    pull_request,
+                    &fetch,
+                    |url, body| {
+                        io.bitbucket_get(credential.username(), credential.api_token(), url, body)
+                    },
+                    || clear_to_send(&current, &permit, io.now()),
+                    limits,
+                    || io.now(),
+                )
+            }
+        }
+    };
+    let end = match read().map(|bytes| version_text(&bytes).map(Arc::<str>::from)) {
+        Ok(None) => return text_refused(),
+        Ok(Some(text)) => {
+            let kept = context.details.keep_text(
+                &pull_request.key(),
+                &fetch,
+                text.clone(),
+                generation,
+                enabled,
+            );
+            if kept {
+                return PullRequestFileTextOutcome::Text {
+                    lines: FileLines::new(text),
+                };
+            }
+            ReadEnd::Abandoned
+        }
+        Err(end) => end,
+    };
+    text_failure(end, context.enabled(provider))
+}
+
+/// A file text read refused for what the file is: deleted, or its new
+/// version past the per-file ceiling, holding a NUL byte or not valid UTF-8.
+pub(crate) fn text_refused() -> PullRequestFileTextOutcome {
+    PullRequestFileTextOutcome::Failed {
+        reason: FileReadFailure::Refused,
+        until_unix: None,
+    }
+}
+
+/// How a file text read that ended without its lines is answered, as
+/// [`file_failure`] answers a file read.
+pub(crate) fn text_failure(end: ReadEnd, enabled: bool) -> PullRequestFileTextOutcome {
+    let (reason, until_unix) = failure(end, enabled);
+    PullRequestFileTextOutcome::Failed { reason, until_unix }
 }
 
 /// How an image read that ended without its versions is answered, as

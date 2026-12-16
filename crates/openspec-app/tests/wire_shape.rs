@@ -90,10 +90,11 @@ use openspec_app::events::{
 };
 use openspec_app::github::GithubPullRequestsState;
 use openspec_app::pull_request_detail::{
-    ConversationEntry, DetailReviewer, DiffSide, FileReadFailure, ImageSide, ImageVersions,
-    PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestDetail,
-    PullRequestDetailOutcome, PullRequestFileOutcome, PullRequestImageOutcome,
-    PullRequestReference, PullRequestState, ReviewState, ReviewThread,
+    ConversationEntry, DetailReviewer, DiffSide, FileLines, FileReadFailure, FileTextOutcome,
+    ImageSide, ImageVersions, PullRequestCheck, PullRequestCheckState, PullRequestComment,
+    PullRequestDetail, PullRequestDetailOutcome, PullRequestFileOutcome,
+    PullRequestFileTextOutcome, PullRequestImageOutcome, PullRequestReference, PullRequestState,
+    ReviewState, ReviewThread,
 };
 use openspec_app::pull_request_links::{
     LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,
@@ -1446,6 +1447,57 @@ fn image_payloads_match_the_declared_unions() {
     assert_eq!(
         values[3],
         serde_json::json!({ "kind": "failed", "reason": "redirected", "untilUnix": null })
+    );
+}
+
+/// Both text commands' answers by exact wire value (`pull-request-viewer`:
+/// *Pull-Request File Text Reads*; `commit-graph`: *Commit File Text Reads*):
+/// `src/types.ts` matches each on `kind`.
+#[test]
+fn file_text_payloads_match_the_declared_unions() {
+    let lines = vec!["one\r".to_string(), "two".to_string()];
+    let commit = [
+        FileTextOutcome::Text {
+            lines: lines.clone(),
+        },
+        FileTextOutcome::Refused,
+    ];
+    for outcome in &commit {
+        assert_camel_case("FileTextOutcome", outcome);
+    }
+    assert_eq!(
+        commit.map(|outcome| serde_json::to_value(outcome).unwrap()),
+        [
+            serde_json::json!({ "kind": "text", "lines": ["one\r", "two"] }),
+            serde_json::json!({ "kind": "refused" }),
+        ]
+    );
+
+    let outcomes = [
+        PullRequestFileTextOutcome::Text {
+            lines: FileLines::new(std::sync::Arc::from("one\r\ntwo\n")),
+        },
+        PullRequestFileTextOutcome::Changed,
+        PullRequestFileTextOutcome::Failed {
+            reason: FileReadFailure::Deferred,
+            until_unix: Some(1_700_000_600),
+        },
+        PullRequestFileTextOutcome::Failed {
+            reason: FileReadFailure::Refused,
+            until_unix: None,
+        },
+    ];
+    for outcome in &outcomes {
+        assert_camel_case("PullRequestFileTextOutcome", outcome);
+    }
+    assert_eq!(
+        outcomes.map(|outcome| serde_json::to_value(outcome).unwrap()),
+        [
+            serde_json::json!({ "kind": "text", "lines": ["one\r", "two"] }),
+            serde_json::json!({ "kind": "changed" }),
+            serde_json::json!({ "kind": "failed", "reason": "deferred", "untilUnix": 1_700_000_600 }),
+            serde_json::json!({ "kind": "failed", "reason": "refused", "untilUnix": null }),
+        ]
     );
 }
 

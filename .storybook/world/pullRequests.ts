@@ -20,6 +20,7 @@ import type {
     PullRequestDetail,
     PullRequestDetailOutcome,
     PullRequestFileOutcome,
+    PullRequestFileTextOutcome,
     PullRequestImageOutcome,
     PullRequestReference,
     ReviewActionState,
@@ -30,7 +31,7 @@ import type {
     ReviewProgress,
     ReviewThread,
 } from "../../src/types"
-import { hunk, readingAidFiles, syncClient, syncDocs, syncFiles, syncQueue, syncTest } from "./diff"
+import { hunk, readingAidFiles, syncClient, syncDocs, syncFiles, syncQueue, syncTest, versionText } from "./diff"
 import { ICON_HEIGHT, ICON_WIDTH, iconAfter, iconBefore } from "./images"
 import {
     BASE,
@@ -635,6 +636,14 @@ export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands
             const file = detail.files.find((candidate) => candidate.newPath === path) ?? detail.files[0]!
             // A withheld file loads as text; here, the client's.
             return { kind: "file", file: file.content.kind === "withheld" ? { ...file, content: syncClient.content } : file }
+        },
+        // A file's new version for expanding its context: what its hunks
+        // show, around plain unchanged lines; a deleted file has none.
+        get_pull_request_file_text: ({ path }): PullRequestFileTextOutcome => {
+            const file = detail.files.find((candidate) => candidate.newPath === path)
+            return file === undefined
+                ? { kind: "failed", reason: "refused", untilUnix: null }
+                : { kind: "text", lines: versionText(file) }
         },
         get_pull_request_file_image: (): PullRequestImageOutcome => ({
             kind: "images",

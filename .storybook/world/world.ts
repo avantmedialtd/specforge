@@ -38,6 +38,7 @@ import type {
     DocumentWidth,
     EdgeSegment,
     FileFilter,
+    FileTextOutcome,
     FileReviewProgress,
     GithubConfigView,
     GithubPullRequestsState,
@@ -49,6 +50,7 @@ import type {
     PullRequestDetail,
     PullRequestDetailOutcome,
     PullRequestFileOutcome,
+    PullRequestFileTextOutcome,
     PullRequestLinks,
     PullRequestReference,
     PullRequestSummary,
@@ -63,7 +65,7 @@ import type {
     WorkspaceGarden,
     WorkspaceView,
 } from "../../src/types"
-import { syncFiles } from "./diff"
+import { syncFiles, versionText } from "./diff"
 import * as documents from "./documents"
 
 // ---------------------------------------------------------------- time ----
@@ -942,6 +944,10 @@ export function worldCommands(overrides: StoryCommands = {}): StoryCommands {
         get_commit_graph: () => commitGraph,
         get_commit_detail: () => syncFiles,
         get_commit_diff: ({ path }) => syncFiles.find((file) => file.newPath === path) ?? syncFiles[0],
+        get_commit_file_text: ({ path }): FileTextOutcome => ({
+            kind: "text",
+            lines: versionText(syncFiles.find((file) => file.newPath === path) ?? syncFiles[0]!),
+        }),
         read_artifact: ({ artifactKind }) => artifact(artifactKind),
         archived_artifact_status: (): ArtifactStatus => ({
             proposal: true,
@@ -969,6 +975,10 @@ export function worldCommands(overrides: StoryCommands = {}): StoryCommands {
         get_pull_request_file: ({ path }): PullRequestFileOutcome => ({
             kind: "file",
             file: syncFiles.find((file) => file.newPath === path) ?? syncFiles[0]!,
+        }),
+        get_pull_request_file_text: ({ path }): PullRequestFileTextOutcome => ({
+            kind: "text",
+            lines: versionText(syncFiles.find((file) => file.newPath === path) ?? syncFiles[0]!),
         }),
         get_review_progress: reviewProgress,
         set_file_viewed: ({ path, viewed }) => {

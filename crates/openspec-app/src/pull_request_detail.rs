@@ -19,13 +19,14 @@
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use openspec_core::diff::REQUESTED_FILE_BYTES_LIMIT;
+use openspec_core::diff::{lines_of, REQUESTED_FILE_BYTES_LIMIT};
 use openspec_core::image;
 use openspec_core::{
     eager_alone, BlobSide, DiffContent, DiffFile, Hunk, ImageCheck, ImageRefusal, PatchSize,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 use crate::bitbucket::BitbucketPullRequestsState;
 use crate::events::PullRequestProvider;
@@ -428,12 +429,13 @@ pub enum FileReadFailure {
     /// The provider no longer has the file at these commits, or the pull
     /// request has left its list.
     Unavailable,
-    /// The provider is disabled.
+    /// The provider is disabled; for a file text read, also a deleted file
+    /// or a version that is not text or is past 8 MiB.
     Refused,
     /// A transport error or any other failure: a later load may succeed.
     Transient,
     /// The provider answered with a redirect, which is never followed. Only a
-    /// BitBucket image read gives it.
+    /// BitBucket image read or file text read gives it.
     Redirected,
 }
 
@@ -524,6 +526,75 @@ pub enum PullRequestImageOutcome {
     },
 }
 
+/// What `get_commit_file_text` answers (`commit-graph`: *Commit File Text
+/// Reads*): a changed file's new version as lines, or a refusal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum FileTextOutcome {
+    /// The version's lines, split on `\n` alone.
+    Text { lines: Vec<String> },
+    /// A deleted file, a version past 8 MiB, or one holding a NUL byte or
+    /// not valid UTF-8.
+    Refused,
+}
+
+impl FileTextOutcome {
+    /// A version's lines, or a refusal when there are none to show.
+    pub(crate) fn of(lines: Option<Vec<String>>) -> Self {
+        match lines {
+            Some(lines) => FileTextOutcome::Text { lines },
+            None => FileTextOutcome::Refused,
+        }
+    }
+}
+
+/// A version's text, shared with the cache that keeps it and sent as its
+/// lines (`openspec_core::diff::lines_of`): an answer clones a pointer, never
+/// the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileLines(Arc<str>);
+
+impl FileLines {
+    pub fn new(text: Arc<str>) -> Self {
+        Self(text)
+    }
+}
+
+impl Serialize for FileLines {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(lines_of(&self.0))
+    }
+}
+
+/// What `get_pull_request_file_text` answers (`pull-request-viewer`:
+/// *Pull-Request File Text Reads*): a changed file's new version as lines, or
+/// why there are none. Only `Changed` makes the view read the pull request
+/// again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PullRequestFileTextOutcome {
+    /// The version's lines, split on `\n` alone.
+    Text { lines: FileLines },
+    /// Nothing cached, a commit that differs from the cached detail's, or a
+    /// path that is none of its files: the view reads the pull request again.
+    Changed,
+    /// The text could not be read. `Refused` also names a deleted file and a
+    /// version past 8 MiB, holding a NUL byte or not valid UTF-8.
+    /// `until_unix` is set only for `Deferred`.
+    Failed {
+        reason: FileReadFailure,
+        until_unix: Option<u64>,
+    },
+}
+
 // ---- what a read builds ----
 
 /// The path a file goes by, as the view keys it: its new path, or its old one
@@ -548,8 +619,8 @@ pub(crate) enum ReadEnd {
     },
     Transient,
     /// The provider answered with a redirect, which is never followed. Only a
-    /// BitBucket image read ends so; every other read calls a redirect
-    /// unavailable.
+    /// BitBucket image read or file text read ends so; every other read calls
+    /// a redirect unavailable.
     Redirected,
 }
 
@@ -767,6 +838,10 @@ pub(crate) struct CachedFile {
     /// What a file read found, once one has: its hunks, or its too-large or
     /// binary state. A later load serves it, with no request.
     pub(crate) fetched: Option<DiffContent>,
+    /// The new version's lines, once a file text read has read them
+    /// (`pull-request-viewer`: *Pull-Request File Text Reads*). A later text
+    /// read serves them, with no request.
+    pub(crate) text: Option<Arc<str>>,
 }
 
 /// A file's size as the budgets measure it, or `None` when it has no hunks to
@@ -814,6 +889,7 @@ fn keep(read: ReadFile, eager: bool) -> (DiffFile, CachedFile) {
         blob_sha,
         fetch,
         fetched: None,
+        text: None,
     };
     (file, cached)
 }

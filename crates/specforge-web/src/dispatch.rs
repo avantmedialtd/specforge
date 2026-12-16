@@ -247,6 +247,14 @@ pub async fn dispatch(
                     .await?,
             )?
         }
+        // So does a file's text, read for context expansion.
+        "get_commit_file_text" => {
+            let a: CommitDiffArg = parse(args)?;
+            to_val(
+                svc.commit_file_text(PathBuf::from(a.repo_id), a.sha, a.path, a.old_path)
+                    .await?,
+            )?
+        }
 
         // ---- Identity ---------------------------------------------------
         // The candidates' git reads run on the blocking pool inside the
@@ -381,6 +389,15 @@ pub async fn dispatch(
             let a: PullRequestFileArg = parse(args)?;
             to_val(
                 svc.pull_request_file_image(&a.reference, &a.path, &a.head, &a.base)
+                    .await,
+            )?
+        }
+        // A read like the image read: no write, so it lives here, not among
+        // the review arms.
+        "get_pull_request_file_text" => {
+            let a: PullRequestFileArg = parse(args)?;
+            to_val(
+                svc.pull_request_file_text(&a.reference, &a.path, &a.head, &a.base)
                     .await,
             )?
         }
@@ -1367,6 +1384,19 @@ mod tests {
                 "get_commit_file_image",
                 json!({ "repoId": "/nope/.git", "sha": sha, "path": "icons/app.png" }),
             ),
+            (
+                "get_commit_file_text",
+                json!({
+                    "repoId": "/nope/.git",
+                    "sha": sha,
+                    "path": "src/new.ts",
+                    "oldPath": "src/old.ts",
+                }),
+            ),
+            (
+                "get_commit_file_text",
+                json!({ "repoId": "/nope/.git", "sha": sha, "path": "src/app.ts" }),
+            ),
         ] {
             let err = dispatch(&svc, &tx, command, args.clone())
                 .await
@@ -1604,6 +1634,39 @@ mod tests {
             .expect("an outcome, not an error");
         assert_eq!(changed, json!({ "kind": "changed" }));
         let refused = dispatch(&svc, &tx, "get_pull_request_file_image", ask("github"))
+            .await
+            .expect("an outcome, not an error");
+        assert_eq!(
+            refused,
+            json!({ "kind": "failed", "reason": "refused", "untilUnix": null })
+        );
+    }
+
+    /// `pull-request-viewer`: *Pull-Request File Text Reads*, in the browser
+    /// skin: `get_pull_request_file_text` takes its four arguments as
+    /// `src/api.ts` sends them, and answers as the desktop application would:
+    /// `changed` with nothing cached, and `failed` with `refused` while its
+    /// provider is disabled.
+    #[tokio::test]
+    async fn get_pull_request_file_text_is_served_on_the_web_transport() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let (tx, _rx) = broadcast::channel(8);
+        svc.set_github_enabled(true).unwrap();
+        let ask = |provider: &str| {
+            json!({
+                "reference": reference_json(provider),
+                "path": "src/app.ts",
+                "head": HEAD,
+                "base": BASE,
+            })
+        };
+
+        let changed = dispatch(&svc, &tx, "get_pull_request_file_text", ask("github"))
+            .await
+            .expect("an outcome, not an error");
+        assert_eq!(changed, json!({ "kind": "changed" }));
+        let refused = dispatch(&svc, &tx, "get_pull_request_file_text", ask("bitbucket"))
             .await
             .expect("an outcome, not an error");
         assert_eq!(

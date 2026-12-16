@@ -51,7 +51,7 @@ use crate::bitbucket::{
     DETAIL_MAX_PAGES, USER_AGENT,
 };
 use crate::github_detail::{is_commit, VERSION_READ_LIMIT};
-use crate::pull_request_cache::ImageFetch;
+use crate::pull_request_cache::{ImageFetch, TextFetch};
 use crate::pull_request_detail::{
     file_path, hunk_digests, ConversationEntry, DetailReviewer, DiffSide, PatchDigest,
     PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestReference,
@@ -473,6 +473,14 @@ pub(crate) fn merge_base_url(
     )
 }
 
+/// Whether `commit` names a commit as a BitBucket payload spells one: 7 to
+/// 40 hexadecimal digits, abbreviated or not. A cached detail's commit goes
+/// into a request's path only when it does, so a payload's odd `hash` can
+/// never add a path segment or a query.
+pub(crate) fn is_payload_commit(commit: &str) -> bool {
+    (7..=40).contains(&commit.len()) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// One version of a file: `path` at `commit`, each of the path's segments
 /// percent-encoded on its own, as a GitHub contents URL's are.
 pub(crate) fn src_url(pull_request: &PullRequestReference, commit: &str, path: &str) -> String {
@@ -493,8 +501,9 @@ pub(crate) fn src_url(pull_request: &PullRequestReference, commit: &str, path: &
 /// then a `src` GET of each version the file has, its old path at the merge
 /// base and its new path at the head. Every URL is built from the row and the
 /// cached detail, never from a payload, and a row whose paths are not
-/// `FetchPaths::addressable` is unavailable before anything is sent. `clear`
-/// is asked before every request and ends the read when it may not be sent.
+/// `FetchPaths::addressable`, or whose head or base is not
+/// [`is_payload_commit`], is unavailable before anything is sent. `clear` is
+/// asked before every request and ends the read when it may not be sent.
 /// Returns each version's bytes and the merge base they were read by.
 pub(crate) fn read_images_with(
     pull_request: &PullRequestReference,
@@ -504,7 +513,8 @@ pub(crate) fn read_images_with(
     limits: &BitbucketLimits,
     now: impl Fn() -> u64,
 ) -> Result<Versions, ReadEnd> {
-    if !fetch.paths.addressable() {
+    let commits = is_payload_commit(&fetch.head) && is_payload_commit(&fetch.base);
+    if !fetch.paths.addressable() || !commits {
         return Err(ReadEnd::Unavailable);
     }
     let mut fetch_one = |url: &str, body: Body| {
@@ -531,6 +541,33 @@ pub(crate) fn read_images_with(
         new,
         merge_base,
     })
+}
+
+/// One file text read of a changed file of `pull_request`
+/// (`pull-request-viewer`: *Pull-Request File Text Reads*;
+/// `bitbucket-pull-requests`: *Privacy and Safety*), spelt as its matched row
+/// spells it, over an injected transport: exactly one `src` GET of the file's
+/// new path at the cached head commit, built from the row and the cached
+/// detail, read and classified as an image read's version is, so a redirect
+/// is redirected and never followed, and no merge base. A file whose paths
+/// are not `FetchPaths::addressable`, or whose head is not
+/// [`is_payload_commit`], is unavailable before anything is sent.
+/// `clear` is asked before the request and ends the read when it may not be
+/// sent. Returns the version's bytes, up to one past the per-file ceiling.
+pub(crate) fn read_text_with(
+    pull_request: &PullRequestReference,
+    fetch: &TextFetch,
+    mut get: impl FnMut(&str, Body) -> Result<Reply, TransportFailure>,
+    clear: impl Fn() -> Result<(), ReadEnd>,
+    limits: &BitbucketLimits,
+    now: impl Fn() -> u64,
+) -> Result<Vec<u8>, ReadEnd> {
+    if !fetch.paths.addressable() || !is_payload_commit(&fetch.head) {
+        return Err(ReadEnd::Unavailable);
+    }
+    clear()?;
+    let url = src_url(pull_request, &fetch.head, &fetch.new_path);
+    image_verdict(get(&url, Body::Raw), limits, now())
 }
 
 // ---- replies ----
@@ -2834,6 +2871,174 @@ mod tests {
         for fetch in [
             walks("../../../../user", "img/a.png"),
             walks("img/a.png", "img/../../pullrequests/7"),
+        ] {
+            assert_eq!(
+                read_images_with(&acme(), &fetch, get, || Ok(()), &limits, || NOW),
+                Err(ReadEnd::Unavailable),
+                "{fetch:?}"
+            );
+        }
+        assert_eq!(sent.take(), 0);
+    }
+
+    fn text_fetch(old: Option<&str>, new: &str) -> TextFetch {
+        TextFetch {
+            path: new.to_string(),
+            paths: crate::pull_request_detail::FetchPaths {
+                old: old.map(str::to_string),
+                new: Some(new.to_string()),
+            },
+            new_path: new.to_string(),
+            head: "abc123def456".to_string(),
+            base: "0123456789ab".to_string(),
+            credential_fingerprint: crate::credential_store::test_fingerprint("fixture"),
+        }
+    }
+
+    /// `bitbucket-pull-requests`: *A file text read sends one src GET*: of
+    /// the new path at the cached head commit, read raw, and no merge base.
+    #[test]
+    fn a_text_read_sends_one_src_get_of_the_new_path_at_the_head() {
+        let limits = BitbucketLimits::new();
+        let sent = RefCell::new(Vec::new());
+        let cleared = RefCell::new(0);
+        let read = read_text_with(
+            &acme(),
+            &text_fetch(Some("web/old.ts"), "web/app.ts"),
+            |url: &str, body: Body| {
+                sent.borrow_mut().push((url.to_string(), body));
+                ok("a\nb\n")
+            },
+            || {
+                *cleared.borrow_mut() += 1;
+                Ok(())
+            },
+            &limits,
+            || NOW,
+        );
+        assert_eq!(read, Ok(b"a\nb\n".to_vec()));
+        assert_eq!(
+            sent.take(),
+            [(
+                "https://api.bitbucket.org/2.0/repositories/acme/api/src/abc123def456/web/app.ts"
+                    .to_string(),
+                Body::Raw
+            )]
+        );
+        assert_eq!(cleared.take(), 1);
+    }
+
+    /// A text read's reply is classified as an image read's is, a redirect
+    /// redirected and never followed, and a read that may not send sends
+    /// nothing.
+    #[test]
+    fn a_text_read_ends_as_its_reply_or_its_clearance_says() {
+        let limits = BitbucketLimits::new();
+        let fetch = text_fetch(None, "web/app.ts");
+        let read = |code: u16| {
+            read_text_with(
+                &acme(),
+                &fetch,
+                |_: &str, _: Body| status(code),
+                || Ok(()),
+                &limits,
+                || NOW,
+            )
+        };
+        assert_eq!(read(302), Err(ReadEnd::Redirected));
+        assert_eq!(read(404), Err(ReadEnd::Unavailable));
+        assert_eq!(read(401), Err(ReadEnd::Unauthenticated));
+        assert_eq!(read(500), Err(ReadEnd::Transient));
+
+        let sent = RefCell::new(0);
+        let held = read_text_with(
+            &acme(),
+            &fetch,
+            |_: &str, _: Body| {
+                *sent.borrow_mut() += 1;
+                ok("")
+            },
+            || Err(ReadEnd::Abandoned),
+            &limits,
+            || NOW,
+        );
+        assert_eq!(held, Err(ReadEnd::Abandoned));
+        assert_eq!(sent.take(), 0);
+    }
+
+    /// `bitbucket-pull-requests`: *A path that would leave its commit is not
+    /// read*, for a text read: a dot segment on either path sends nothing.
+    #[test]
+    fn a_text_read_of_a_path_with_a_dot_segment_sends_nothing() {
+        let limits = BitbucketLimits::new();
+        let sent = RefCell::new(0);
+        for (old, new) in [
+            (Some("../../../../user"), "web/app.ts"),
+            (None, "web/../../pullrequests/7"),
+        ] {
+            let read = read_text_with(
+                &acme(),
+                &text_fetch(old, new),
+                |_: &str, _: Body| {
+                    *sent.borrow_mut() += 1;
+                    ok("")
+                },
+                || Ok(()),
+                &limits,
+                || NOW,
+            );
+            assert_eq!(read, Err(ReadEnd::Unavailable), "{old:?} {new:?}");
+        }
+        assert_eq!(sent.take(), 0);
+    }
+
+    /// A commit goes into a URL only as 7 to 40 hexadecimal digits.
+    #[test]
+    fn only_a_payload_commit_goes_into_a_url() {
+        for commit in ["abc1234", "abc123def456", "ABCDEF0", MERGE] {
+            assert!(is_payload_commit(commit), "{commit}");
+        }
+        for commit in [
+            "",
+            "abc123",
+            &format!("{MERGE}0"),
+            "abc123g",
+            "abc1234/../x",
+            "abc1234?at=x",
+            "abc 1234",
+        ] {
+            assert!(!is_payload_commit(commit), "{commit}");
+        }
+    }
+
+    /// Neither read sends anything for a cached commit that is not a payload
+    /// commit: the text read's head, the image read's head or base.
+    #[test]
+    fn a_read_of_an_odd_commit_sends_nothing() {
+        let limits = BitbucketLimits::new();
+        let sent = RefCell::new(0);
+        let get = |_: &str, _: Body| {
+            *sent.borrow_mut() += 1;
+            ok(json!({ "hash": MERGE }).to_string())
+        };
+        let odd = "abc123def456/../../x".to_string();
+        let text = TextFetch {
+            head: odd.clone(),
+            ..text_fetch(None, "web/app.ts")
+        };
+        assert_eq!(
+            read_text_with(&acme(), &text, get, || Ok(()), &limits, || NOW),
+            Err(ReadEnd::Unavailable)
+        );
+        for fetch in [
+            ImageFetch {
+                head: odd.clone(),
+                ..image_fetch(None)
+            },
+            ImageFetch {
+                base: odd.clone(),
+                ..image_fetch(None)
+            },
         ] {
             assert_eq!(
                 read_images_with(&acme(), &fetch, get, || Ok(()), &limits, || NOW),

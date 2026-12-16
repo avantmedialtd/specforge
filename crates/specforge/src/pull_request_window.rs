@@ -329,7 +329,7 @@ mod tests {
 
     /// The application commands the pull-request window's root and view call,
     /// and no others: the provider flags and snapshots it resolves against, its
-    /// detail/file/image reads, local review-progress operations, its checked
+    /// detail/file/file-text/image reads, local review-progress operations, its checked
     /// link and zoom-window operations, its remembered-size setter, and the
     /// desktop review actions (`pull-request-actions`: *Application Commands
     /// Are Granted Per Window Kind*), the stored appearance it paints in
@@ -338,7 +338,7 @@ mod tests {
     /// (`pr-review-workspace`: *A Default File Filter*). It never calls the
     /// pop-out command — the window is already detached — nor any settings
     /// writer, provider-writer, document-read or reader-window command.
-    const PULL_REQUEST_COMMANDS: [&str; 32] = [
+    const PULL_REQUEST_COMMANDS: [&str; 33] = [
         "abandon_review_operation",
         "act_on_pull_request",
         "create_review_draft",
@@ -355,6 +355,7 @@ mod tests {
         "get_pull_request_detail",
         "get_pull_request_file",
         "get_pull_request_file_image",
+        "get_pull_request_file_text",
         "get_pull_request_links",
         "get_review_action_state",
         "get_review_progress",
@@ -465,11 +466,12 @@ mod tests {
 
         assert_eq!(
             handlers.len(),
-            105,
+            107,
             "the 81 handlers that predate the capability and outlived the pull-request panels, \
              its nine review-action handlers, the appearance pair plus three PR loading \
              commands, the file-groups pair, the default-file-filter pair, the proxy \
-             setting's pair, the two refresh-interval setters, and the draft visibility pair"
+             setting's pair, the two refresh-interval setters, the draft visibility pair, \
+             and the two file text reads"
         );
         for review_command in [
             "act_on_pull_request",
@@ -607,7 +609,7 @@ mod tests {
         }
         assert_eq!(
             commands.len(),
-            99,
+            101,
             "src/api.ts's command wrappers changed shape"
         );
         commands.into_iter().collect()

@@ -5797,6 +5797,77 @@ body[data-surface="image"] #root {
     padding-left: var(--diff-code-inset);
 }
 
+/* ---- Expanded context (`diff-view`: *Hidden Context Can Be Expanded*) --- */
+
+/* In a file whose context expands, a heading row, and the row below the
+   last hunk, is one line: a lead, then a failed read's words, the heading
+   and the fold control. The lead is the row's gutter, as wide as the columns
+   before the code, so the heading starts where the code does, as it does
+   without one; it holds the host's extra and then the controls, and pins to
+   the sideways scroller's left edge, as a unified line slot does, so the
+   controls stay in view however long the heading or far the lines scroll.
+   It inherits the row's ground, so a heading scrolled sideways passes under
+   it. Side by side, a row never scrolls sideways; its lead fills the old
+   number column, which `--diff-action-room` widens, and the space after it. */
+.diff-hunk:has(> .diff-hunk-line) {
+    padding-left: 0;
+}
+
+.diff-hunk-line {
+    display: flex;
+    align-items: center;
+    background: inherit;
+}
+
+.diff-hunk-lead {
+    position: sticky;
+    left: 0;
+    display: flex;
+    flex: none;
+    align-self: stretch;
+    align-items: center;
+    gap: var(--space-1);
+    box-sizing: border-box;
+    min-width: var(--diff-code-inset);
+    padding: 0 var(--space-2);
+    background: inherit;
+}
+
+.diff-split .diff-hunk-lead {
+    min-width: calc(var(--diff-num-ch, 3) * 1ch + 2 * var(--space-2) + var(--diff-action-room, 0px) + var(--space-3));
+}
+
+/* The host's extra joins the lead's flow rather than sitting over it. */
+.diff-hunk-lead > .diff-hunk-gutter {
+    position: static;
+}
+
+.diff-hunk-text {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.diff-expand-failure {
+    margin-right: var(--space-2);
+}
+
+.diff-hunk-line > .diff-hunk-fold {
+    margin-left: var(--space-2);
+}
+
+/* A joined hunk's row holds only what its host puts there: no ground of a
+   heading, and a hairline where the two hunks meet. */
+.diff-hunk--joined {
+    border-top: var(--border-width) dashed var(--border);
+    background: transparent;
+}
+
+/* Revealed lines are context, unchanged; only their numbers are quieter
+   than the hunks' own. */
+[data-expanded] .diff-num {
+    color: var(--text-faint);
+}
+
 /* ---- Line slots (`diff-view`: *Provider-Neutral Diff Line Slots*) -------- */
 
 /* A host's content for one line: a row of its own after the line, outside
@@ -5882,6 +5953,66 @@ body[data-surface="image"] #root {
 .diff-hunk-action:focus-visible {
     outline: none;
     box-shadow: var(--shadow-focus);
+}
+
+/* The expand controls (`diff-view`: *Hidden Context Can Be Expanded*),
+   after the rules they restyle: small icons in the gutter's muted ink, with
+   no border at rest, a ground on hover and the focus ring. While the file's
+   text is read every control is dimmed, and the one reading pulses. */
+.diff-expand {
+    display: flex;
+    gap: 2px;
+}
+
+.diff-expand-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px var(--space-1);
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-muted);
+    line-height: 1;
+}
+
+.diff-expand-action:hover {
+    background: var(--surface-3);
+    color: var(--text);
+}
+
+.diff-expand-action[aria-disabled="true"] {
+    color: var(--text-faint);
+    cursor: default;
+}
+
+.diff-expand-action[aria-disabled="true"]:hover {
+    background: transparent;
+    color: var(--text-faint);
+}
+
+.diff-expand-action[aria-busy="true"] {
+    color: var(--text-muted);
+    cursor: progress;
+}
+
+.diff-expand-action[aria-busy="true"] svg {
+    animation: diff-expand-reading 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes diff-expand-reading {
+    from {
+        opacity: 1;
+    }
+
+    to {
+        opacity: 0.3;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .diff-expand-action[aria-busy="true"] svg {
+        animation: none;
+    }
 }
 
 /* The right half starts at a hairline, whether a number or a filler opens

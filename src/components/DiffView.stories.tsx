@@ -7,7 +7,9 @@ import {
     modified,
     readingAidFiles,
     renamed,
+    syncClient,
     tooLarge,
+    versionText,
     wordEdits,
     withheld,
 } from "../../.storybook/world/diff"
@@ -82,6 +84,24 @@ export const WrappedLines: Story = {
 export const WrappedLinesSideBySide: Story = {
     ...stored({ "specforge.diffLayout": "split", "specforge.diffWrap": "on" }),
     args: { files: readingAidFiles.slice().reverse() },
+}
+
+/// A host that reads text gets controls that reveal the hidden context
+/// (`diff-view`: *Hidden Context Can Be Expanded*): above the first hunk,
+/// from either edge of the gap between two hunks, and below the last. The
+/// read takes a beat, so "Reading…" shows first; the lines above the first
+/// hunk are revealed.
+export const ExpandedContext: Story = {
+    args: {
+        files: [syncClient],
+        readText: (file: DiffFile) =>
+            new Promise<readonly string[]>((resolve) => {
+                setTimeout(() => resolve(versionText(file)), 400)
+            }),
+    },
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("button", { name: /^Show 11 hidden lines/ }))
+    },
 }
 
 /// The same long lines with Wrap lines off, as they render by default.

@@ -15,11 +15,11 @@
 //! `<`.
 
 use openspec_core::diff::{
-    diff_versions, diff_versions_with_bodies, eager_alone, eager_by_lines, eager_files, parse_diff,
-    parse_diff_with_spans, parse_hunks, parse_hunks_with_bodies, withhold_files, ByteBudget,
-    DiffContent, DiffFile, FileStatus, Hunk, Line, LineKind, PatchSize, SpannedFile,
-    EAGER_LINES_LIMIT, EAGER_PATCH_BYTES_LIMIT, FILE_LINES_LIMIT, FILE_PATCH_BYTES_LIMIT,
-    REQUESTED_FILE_BYTES_LIMIT, STREAMED_READ_BYTES_LIMIT,
+    diff_versions, diff_versions_with_bodies, eager_alone, eager_by_lines, eager_files, lines_of,
+    parse_diff, parse_diff_with_spans, parse_hunks, parse_hunks_with_bodies, text_lines,
+    version_text, withhold_files, ByteBudget, DiffContent, DiffFile, FileStatus, Hunk, Line,
+    LineKind, PatchSize, SpannedFile, EAGER_LINES_LIMIT, EAGER_PATCH_BYTES_LIMIT, FILE_LINES_LIMIT,
+    FILE_PATCH_BYTES_LIMIT, REQUESTED_FILE_BYTES_LIMIT, STREAMED_READ_BYTES_LIMIT,
 };
 
 // ------------------------------------------------------------------- helpers
@@ -2266,4 +2266,46 @@ fn a_similarity_score_that_is_not_utf8_is_no_score() {
     let files = parse_diff(patch);
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].status, FileStatus::Renamed { similarity: None });
+}
+
+// ------------------------------------------------------- text for expansion
+
+/// `diff-view`: *Hidden Context Can Be Expanded*; `commit-graph`: *Commit
+/// File Text Reads*. Lines split on `\n` alone, a final newline ending the
+/// last line, and a CRLF line keeping its `\r`.
+#[test]
+fn a_version_splits_into_its_lines() {
+    let lines = |text: &[u8]| text_lines(text).unwrap();
+    assert_eq!(lines(b""), Vec::<String>::new());
+    assert_eq!(lines(b"\n"), [""]);
+    assert_eq!(lines(b"a"), ["a"]);
+    assert_eq!(lines(b"a\n"), ["a"]);
+    assert_eq!(lines(b"a\n\nb"), ["a", "", "b"]);
+    assert_eq!(lines(b"a\r\nb\r\n"), ["a\r", "b\r"]);
+    assert_eq!(lines("caf\u{e9}\n".as_bytes()), ["caf\u{e9}"]);
+}
+
+/// `commit-graph`: *A binary file is refused*.
+#[test]
+fn a_version_that_is_not_text_or_too_large_is_refused() {
+    assert_eq!(text_lines(b"a\0b\n"), None);
+    assert_eq!(text_lines(b"\xff\xfe\n"), None);
+    let limit = REQUESTED_FILE_BYTES_LIMIT;
+    assert_eq!(
+        text_lines(&vec![b'x'; limit]).map(|lines| lines.len()),
+        Some(1)
+    );
+    assert_eq!(text_lines(&vec![b'x'; limit + 1]), None);
+}
+
+/// The two halves of [`text_lines`]: the text, refused or not, and its lines.
+#[test]
+fn a_version_is_text_first_and_lines_second() {
+    assert_eq!(version_text(b"a\r\nb"), Some("a\r\nb"));
+    assert_eq!(version_text(b"a\0"), None);
+    let limit = REQUESTED_FILE_BYTES_LIMIT;
+    assert_eq!(version_text(&vec![b'x'; limit]).map(str::len), Some(limit));
+    assert_eq!(version_text(&vec![b'x'; limit + 1]), None);
+    assert_eq!(lines_of("").count(), 0);
+    assert_eq!(lines_of("a\n\nb\n").collect::<Vec<_>>(), ["a", "", "b"]);
 }

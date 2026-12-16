@@ -11,6 +11,7 @@
 // gives: JSX is not exercised by `bun test` and a frontend-only diff skips the
 // mutation gate, so these tests are the only coverage the decisions get.
 
+import { TEXT_REFUSED_TEXT, TextRefusal } from "./diffContext"
 import { fileKey } from "./diffFiles"
 import { hunkFirstLine } from "./diffLayout"
 import { worktreeDestination, worktreeName, worktreesForPullRequest } from "./pullRequestLinks"
@@ -471,6 +472,39 @@ export function fileFailureText(
         case "redirected":
             return `${name} sent this file from somewhere SpecForge does not follow.`
     }
+}
+
+/// What the view says when BitBucket has no text for a file of a pull
+/// request from a fork: the read asks the destination repository for the
+/// source commit, which only the fork holds.
+export const BITBUCKET_FORK_TEXT =
+    "Can't expand: this file's text isn't available from BitBucket for a pull request from a fork."
+
+/// Whether a pull request comes from a fork: its source repository is not its
+/// destination, or the fork is gone (no source repository reported).
+export function fromFork(row: PullRequestSummary): boolean {
+    return row.sourceRepoFullName.toLowerCase() !== row.repoFullName.toLowerCase()
+}
+
+/// What an expand control says when a file's text read could not complete
+/// (`pull-request-viewer`: *Pull-Request File Text Reads*): a file load's
+/// words, except for two answers no later read changes, which are a
+/// `TextRefusal` so the view stops offering the file's controls: a refusal,
+/// the version's own, deleted, too large or not text, which the source
+/// refuses before anything is sent; and a BitBucket file unavailable in a
+/// pull request from a fork, said as such rather than as a file gone.
+export function textFailureText(
+    provider: PullRequestProvider,
+    reason: FileReadFailure,
+    untilUnix: number | null,
+    fork: boolean,
+    clock: (unixSeconds: number) => string = clockTime,
+): string | TextRefusal {
+    if (reason === "refused") { return new TextRefusal(TEXT_REFUSED_TEXT) }
+    if (reason === "unavailable" && fork && provider === "bitbucket") {
+        return new TextRefusal(BITBUCKET_FORK_TEXT)
+    }
+    return fileFailureText(provider, reason, untilUnix, clock)
 }
 
 /// Whether an image file's read leaves it linking to its diff on the host
