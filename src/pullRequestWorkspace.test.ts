@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
     reviewShortcut, REVIEW_KEYS, focusFollowsSelection, checkSummary, groupedChecks, nextCandidate, openingFile, orderedReviewThreads, progressFilter,
     fileTabStatus, readWorkspace, restoredOffset, reviewFileList, workspaceKey, workspaceScrollPort, writeWorkspace, WORKSPACE_TABS,
-    FILE_FILTERS, normalizeFileFilter, firstChangedSinceViewed,
+    FILE_FILTERS, normalizeFileFilter, firstChangedSinceViewed, workspaceTabs, shownTab, tabByKey, restingScroll,
 } from "./pullRequestWorkspace"
 
 test("a filter read off the wire is one this build offers, else All", () => {
@@ -91,7 +91,12 @@ describe("workspace presentation records", () => {
         expect(readWorkspace("old", storage)).toEqual({ tab: "discussion", place })
         expect(readWorkspace("bare", storage)).toEqual({ tab: "discussion", place: null })
         expect(readWorkspace("torn", storage)).toEqual({ tab: "overview", place: null })
-        expect(WORKSPACE_TABS).toEqual(["overview", "discussion", "files"])
+        expect(WORKSPACE_TABS).toEqual(["overview", "change", "discussion", "files"])
+    })
+    test("a saved Change tab is kept as saved", () => {
+        const storage = store()
+        writeWorkspace("change", { tab: "change", place: null }, storage)
+        expect(readWorkspace("change", storage).tab).toBe("change")
     })
     test("storage failure retains in-memory presentation", () => {
         const blocked = { getItem() { throw Error("blocked") }, setItem() { throw Error("blocked") } }
@@ -392,5 +397,80 @@ describe("focus follows the selection", () => {
     test("anywhere else, it stays", () => {
         expect(focusFollowsSelection(elsewhere, body, leaving)).toBe(false)
         expect(focusFollowsSelection(inside, body, null)).toBe(false)
+    })
+})
+
+describe("the Change tab", () => {
+    test("sits between Overview and Discussion only while a change is touched", () => {
+        expect(workspaceTabs(true)).toEqual(["overview", "change", "discussion", "files"])
+        expect(workspaceTabs(false)).toEqual(["overview", "discussion", "files"])
+    })
+    test("a chosen tab not offered shows Overview", () => {
+        expect(shownTab("change", workspaceTabs(false))).toBe("overview")
+        expect(shownTab("change", workspaceTabs(true))).toBe("change")
+        for (const tab of ["overview", "discussion", "files"] as const) {
+            expect(shownTab(tab, workspaceTabs(false))).toBe(tab)
+        }
+    })
+    test("the keys move in the order shown, wrapping", () => {
+        const four = workspaceTabs(true)
+        expect(tabByKey(four, "overview", "ArrowRight")).toBe("change")
+        expect(tabByKey(four, "change", "ArrowRight")).toBe("discussion")
+        expect(tabByKey(four, "files", "ArrowRight")).toBe("overview")
+        expect(tabByKey(four, "overview", "ArrowLeft")).toBe("files")
+        expect(tabByKey(four, "discussion", "ArrowLeft")).toBe("change")
+        expect(tabByKey(four, "discussion", "Home")).toBe("overview")
+        expect(tabByKey(four, "overview", "End")).toBe("files")
+        expect(tabByKey(four, "overview", "Enter")).toBeNull()
+        const three = workspaceTabs(false)
+        expect(tabByKey(three, "overview", "ArrowRight")).toBe("discussion")
+        expect(tabByKey(three, "discussion", "ArrowLeft")).toBe("overview")
+        // A tab not shown steps from Overview's place.
+        expect(tabByKey(three, "change", "ArrowRight")).toBe("discussion")
+    })
+})
+
+describe("a narrow tab strip's resting place", () => {
+    // Four tabs, 287 wide with 8px gaps, in a 214 view: Files starts at 221.
+    const tabs = [{ left: 0, width: 62 }, { left: 70, width: 52 }, { left: 130, width: 83 }, { left: 221, width: 66 }]
+    const files = (at: number) => Math.max(0, Math.min(at + 214, 287) - 221)
+    const previous = (at: number, index: number) => tabs[index - 1]!.left + tabs[index - 1]!.width - at
+
+    test("keeps the chosen tab whole", () => {
+        for (let index = 0; index < tabs.length; index++) {
+            const at = restingScroll(tabs, index, 214, 287)
+            expect(at).toBeLessThanOrEqual(tabs[index]!.left)
+            expect(at + 214).toBeGreaterThanOrEqual(tabs[index]!.left + tabs[index]!.width)
+        }
+    })
+
+    test("Overview rests at the start, its next tab whole", () => {
+        expect(restingScroll(tabs, 0, 214, 287)).toBe(0)
+    })
+
+    test("a middle tab leaves the tab before it peeking, and the rest toward the end", () => {
+        const at = restingScroll(tabs, 1, 214, 287)
+        expect(at).toBe(46)
+        expect(previous(at, 1)).toBe(16)
+        expect(files(at)).toBe(39)
+    })
+
+    test("the last tabs rest at the end", () => {
+        expect(restingScroll(tabs, 2, 214, 287)).toBe(73)
+        expect(restingScroll(tabs, 3, 214, 287)).toBe(73)
+        expect(files(73)).toBe(66)
+    })
+
+    test("the next tab peeks before the one before does", () => {
+        // Too narrow for both: an 80 view, chosen 70–122; the next starts at 130.
+        const at = restingScroll(tabs, 1, 80, 287)
+        expect(at + 80 - tabs[2]!.left).toBe(16)
+        expect(previous(at, 1)).toBeLessThan(16)
+    })
+
+    test("a strip that fits rests at 0, and a tab wider than the view shows its start", () => {
+        expect(restingScroll(tabs, 2, 300, 287)).toBe(0)
+        expect(restingScroll(tabs, 2, 60, 287)).toBe(130)
+        expect(restingScroll([], 0, 214, 287)).toBe(0)
     })
 })

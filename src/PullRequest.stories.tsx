@@ -9,6 +9,10 @@ import {
     bitbucketCommits,
     bitbucketDetail,
     changedSincePush,
+    changeAddedDetail,
+    changeTasksDetail,
+    changeTasksTexts,
+    changeUntrustedDetail,
     closedDetail,
     commentingDetail,
     DECISION_UNAVAILABLE,
@@ -27,6 +31,8 @@ import {
     submittedOperation,
     suggestionDetail,
     suggestionDraft,
+    twoChangesDetail,
+    twoChangesTexts,
 } from "../.storybook/world/pullRequests"
 import {
     HOUR,
@@ -82,6 +88,50 @@ function onTab(name: RegExp): Pick<Story, "play"> {
 }
 const DISCUSSION = onTab(/Discussion/)
 const FILES = onTab(/Files/)
+const CHANGE = onTab(/^Change/)
+
+// ------------------------------------------------------ OpenSpec change ----
+
+/// A pull request that adds an OpenSpec change: the Change tab, between
+/// Overview and Discussion, renders its proposal, tasks with their count and
+/// spec delta from the diff, sending nothing; the proposal's diagram shows
+/// as its source (`pr-review-workspace`: *The Change Tab*).
+export const ChangeAdded: Story = {
+    ...CHANGE,
+    parameters: inState({ detail: changeAddedDetail }),
+}
+
+/// A pull request that ticks tasks in a change's `tasks.md`: the tab reads
+/// the file's text at the head once, and counts its tasks.
+export const ChangeTasksModified: Story = {
+    ...CHANGE,
+    parameters: inState({ detail: changeTasksDetail, fileTexts: changeTasksTexts }),
+}
+
+/// A pull request touching two changes, one added and one archived: a
+/// selector picks the change shown.
+export const TwoChanges: Story = {
+    ...CHANGE,
+    parameters: inState({ detail: twoChangesDetail, fileTexts: twoChangesTexts }),
+}
+
+/// The archived change of the two, chosen in the selector: its moved
+/// artifacts are read.
+export const TwoChangesArchived: Story = {
+    parameters: inState({ detail: twoChangesDetail, fileTexts: twoChangesTexts }),
+    play: async (context) => {
+        await CHANGE.play!(context)
+        const { canvas, userEvent } = context
+        await userEvent.selectOptions(await canvas.findByRole("combobox", { name: /Change/ }), "retry-with-backoff")
+    },
+}
+
+/// An artifact holding raw HTML, an image and a diagram: the HTML is text,
+/// the image is not read, the diagram is its source.
+export const ChangeUntrustedArtifact: Story = {
+    ...CHANGE,
+    parameters: inState({ detail: changeUntrustedDetail }),
+}
 
 // ------------------------------------------------------------ reading ----
 
@@ -621,6 +671,13 @@ export const PhonePinnedTabBar: Story = {
     ...PHONE,
     ...PINNED,
     parameters: inState({ detail: awkwardDetail, ...agreeingProgress, draft: reviewDraft }),
+}
+
+/// A phone with the Change tab: four tabs and Finish review in the bar.
+export const PhoneChangeAdded: Story = {
+    ...PHONE,
+    ...CHANGE,
+    parameters: inState({ detail: changeAddedDetail, ...agreeingProgress, draft: reviewDraft }),
 }
 
 /// Merging asks first.

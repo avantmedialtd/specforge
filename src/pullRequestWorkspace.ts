@@ -5,14 +5,77 @@ import type {
 import { fileKey, type NavigatorReviewBadge } from "./diffFiles"
 import { fileCounts, progressWords, referenceKey, splitThreads } from "./pullRequestView"
 
-export const WORKSPACE_TABS = ["overview", "discussion", "files"] as const
+/// Every tab the workspace has, in order. Change shows only while the pull
+/// request touches an OpenSpec change (`workspaceTabs`); a record may save
+/// any of them.
+export const WORKSPACE_TABS = ["overview", "change", "discussion", "files"] as const
 export type WorkspaceTab = (typeof WORKSPACE_TABS)[number]
 export type WorkspaceSurface = "main" | "detached"
-export interface ReviewJump {
-    kind: "thread" | "draft"
-    id: string
-    path: string
+
+/// The tabs a pull request shows, in order: Change between Overview and
+/// Discussion only while it touches an OpenSpec change (`pr-review-workspace`:
+/// *The Change Tab*).
+export function workspaceTabs(touchesChange: boolean): readonly WorkspaceTab[] {
+    return WORKSPACE_TABS.filter((tab) => tab !== "change" || touchesChange)
 }
+
+/// The tab shown for the chosen one: itself while it is offered, else
+/// Overview, so a saved Change tab of a pull request that no longer touches
+/// a change reopens at Overview. The choice itself is kept.
+export function shownTab(chosen: WorkspaceTab, tabs: readonly WorkspaceTab[]): WorkspaceTab {
+    return tabs.includes(chosen) ? chosen : "overview"
+}
+
+/// The tab a key on a tab moves to, among the tabs shown: the arrows step
+/// and wrap, Home and End go to either end; `null` for any other key.
+export function tabByKey(tabs: readonly WorkspaceTab[], current: WorkspaceTab, key: string): WorkspaceTab | null {
+    const count = tabs.length
+    const index = Math.max(0, tabs.indexOf(current))
+    if (key === "ArrowRight") { return tabs[(index + 1) % count]! }
+    if (key === "ArrowLeft") { return tabs[(index + count - 1) % count]! }
+    if (key === "Home") { return tabs[0]! }
+    if (key === "End") { return tabs[count - 1]! }
+    return null
+}
+
+/// How much of a tab past either edge of a scrolled strip still shows, so
+/// the fade over it reads as more tabs rather than as nothing.
+export const TAB_PEEK = 16
+
+/// Where a strip of tabs too wide for its bar rests once a tab is chosen,
+/// in order of what matters: the chosen tab whole; the tab after it showing
+/// `peek` pixels; the tab before it showing `peek`; and, within those, as far
+/// toward the end as it goes, so the tabs past the chosen one, Files last,
+/// show rather than the ones before it. `tabs` are the tabs' starts and
+/// widths within the strip's content, in order; a tab wider than the view
+/// shows its start.
+export function restingScroll(
+    tabs: readonly { left: number; width: number }[],
+    chosen: number,
+    clientWidth: number,
+    scrollWidth: number,
+    peek: number = TAB_PEEK,
+): number {
+    const end = Math.max(0, scrollWidth - clientWidth)
+    const tab = tabs[chosen]
+    if (!tab) { return 0 }
+    const clamp = (value: number) => Math.max(0, Math.min(end, value))
+    // The chosen tab's start and its end bound where the strip may rest.
+    const latest = clamp(tab.left)
+    const earliest = clamp(Math.min(tab.left, tab.left + tab.width - clientWidth))
+    let at = latest
+    const before = tabs[chosen - 1]
+    if (before) { at = Math.min(at, before.left + before.width - peek) }
+    const after = tabs[chosen + 1]
+    if (after) { at = Math.max(at, after.left + peek - clientWidth) }
+    return Math.max(earliest, Math.min(latest, clamp(at)))
+}
+
+/// An explicit move into Files: to a review thread or a draft item, or to a
+/// file itself, which the Change tab's Diff control asks for.
+export type ReviewJump =
+    | { kind: "thread" | "draft"; id: string; path: string }
+    | { kind: "file"; path: string }
 export interface WorkspacePlace {
     path: string
     offset: number

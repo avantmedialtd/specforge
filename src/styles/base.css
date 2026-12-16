@@ -6407,6 +6407,22 @@ body[data-surface="image"] #root {
     overflow-x: auto;
 }
 
+/* Scrolled tabs fade at whichever end has more past them, as the folded
+   header line does. A mask reads only alpha: `black` is opaque, never a
+   colour drawn. */
+.pr-workspace-tabs[data-more-end] {
+    mask-image: linear-gradient(to right, black calc(100% - var(--space-6)), transparent);
+}
+
+.pr-workspace-tabs[data-more-start] {
+    mask-image: linear-gradient(to left, black calc(100% - var(--space-6)), transparent);
+}
+
+.pr-workspace-tabs[data-more-start][data-more-end] {
+    mask-image: linear-gradient(to right, transparent, black var(--space-6),
+        black calc(100% - var(--space-6)), transparent);
+}
+
 /* The title again, between the tabs and Finish review, only while the
    heading has scrolled away. It keeps its box either way, so neither the
    tabs nor the control move, and it is the first to give way. */
@@ -6459,6 +6475,7 @@ body[data-surface="image"] #root {
 }
 
 .pr-workspace-tabs button {
+    position: relative;
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -6478,10 +6495,24 @@ body[data-surface="image"] #root {
     border-bottom-color: var(--accent);
 }
 
-.pr-workspace-tabs button:focus-visible,
 .pr-thread-jump:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
+}
+
+/* A tab's focus ring sits inside it and stops short of its bottom edge, so
+   the selected tab's underline still shows beneath the ring. */
+.pr-workspace-tabs button:focus-visible {
+    outline: none;
+}
+
+.pr-workspace-tabs button:focus-visible::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 var(--space-1);
+    border: 2px solid var(--accent);
+    border-radius: var(--radius-sm);
+    pointer-events: none;
 }
 
 .pr-workspace-tab-count {
@@ -6525,13 +6556,31 @@ body[data-surface="image"] #root {
         display: none;
     }
 
+    /* Four tabs do not fit beside Finish review in any theme, so the strip
+       scrolls at readable spacing: 12px between labels (8px apart plus each
+       tab's 2px), a 4px gap before a count. The fade is short enough to leave
+       the part of a tab past the edge legible, and the strip rests with the
+       chosen tab's neighbours peeking past it (`restingScroll`). */
     .pr-workspace-tabs {
-        gap: var(--space-1);
+        gap: var(--space-2);
+    }
+
+    .pr-workspace-tabs[data-more-end] {
+        mask-image: linear-gradient(to right, black calc(100% - var(--space-2)), transparent);
+    }
+
+    .pr-workspace-tabs[data-more-start] {
+        mask-image: linear-gradient(to left, black calc(100% - var(--space-2)), transparent);
+    }
+
+    .pr-workspace-tabs[data-more-start][data-more-end] {
+        mask-image: linear-gradient(to right, transparent, black var(--space-2),
+            black calc(100% - var(--space-2)), transparent);
     }
 
     .pr-workspace-tabs button {
-        gap: 2px;
-        padding: var(--space-2) 3px;
+        gap: var(--space-1);
+        padding: var(--space-2) 2px;
         font-size: var(--text-xs);
     }
 
@@ -8018,6 +8067,76 @@ body[data-surface="image"] #root {
 
 .pull-request-view-note {
     margin-bottom: var(--space-3);
+}
+
+/* The Change tab (pr-review-workspace: The Change Tab): the pull request's
+   own OpenSpec change, one artifact after another, each headed by its path
+   within the change, its status, a tasks file's count and its Diff. */
+.pr-change-name {
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--text);
+}
+
+/* A long change name narrows the selector rather than the page. */
+.pr-change-selector,
+.pr-change-selector select {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.pr-change-artifact {
+    margin-top: var(--space-4);
+    border-top: var(--border-width) solid var(--border);
+}
+
+.pr-change-artifact-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) 0;
+}
+
+/* The path keeps its width, so a narrow pane wraps the status and Diff
+   below it; one longer than the row breaks anywhere. */
+.pr-change-artifact-name {
+    flex: none;
+    max-width: 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.pr-change-tasks {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+}
+
+/* Diff ends the heading row, wherever the row wraps. */
+.pr-change-artifact-head .pr-change-diff {
+    margin-left: auto;
+}
+
+.pr-change-failure {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
+@media (pointer: coarse) {
+    .pr-change .pull-request-view-action {
+        min-height: 44px;
+        padding-inline: var(--space-3);
+    }
 }
 
 /* A too-large file's way to its diff on the host, in its preamble. */
