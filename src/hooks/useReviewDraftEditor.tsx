@@ -137,10 +137,22 @@ export interface ReviewDraftEditor {
     placing: DraftPlacing | null
     beginPlacing: (placing: DraftPlacing) => void
     cancelPlacing: () => void
-    /// The one line whose new-comment editor is open, if any: a line's
-    /// gutter action opens it, and the line's slot renders it.
+    /// The one line whose new-comment editor is open, if any, with the
+    /// range it covers: a line's gutter action opens it (a drag across lines
+    /// opens it over them), the line's slot renders it, and the diff
+    /// highlights its lines.
     composing: DraftAnchor | null
+    /// Opens a new comment on `anchor`, empty, closing any other.
     beginComposing: (anchor: DraftAnchor) => void
+    /// Moves the open comment to `anchor` in the same file, keeping what has
+    /// been typed: a shift-click or the start-line choice changes its range,
+    /// and the comment sits on the range's last line. Does nothing while no
+    /// comment is open in that file.
+    rangeComposing: (anchor: DraftAnchor) => void
+    /// The open comment's text as typed, so it survives the comment moving to
+    /// another line's slot. The editor writes it on every keystroke without a
+    /// render; opening, adding or cancelling a comment empties it.
+    composingBody: { current: string }
     cancelComposing: () => void
     itemBusy: string | null
     itemError: DraftItemError | null
@@ -183,6 +195,8 @@ export type DraftItemsEditor = Pick<
     | "cancelPlacing"
     | "composing"
     | "beginComposing"
+    | "rangeComposing"
+    | "composingBody"
     | "cancelComposing"
     | "itemBusy"
     | "itemError"
@@ -211,6 +225,7 @@ export function useDraftItemsEditor(editor: ReviewDraftEditor): DraftItemsEditor
             beginPlacing: (placing: DraftPlacing) => latest.current.beginPlacing(placing),
             cancelPlacing: () => latest.current.cancelPlacing(),
             beginComposing: (anchor: DraftAnchor) => latest.current.beginComposing(anchor),
+            rangeComposing: (anchor: DraftAnchor) => latest.current.rangeComposing(anchor),
             cancelComposing: () => latest.current.cancelComposing(),
             addInline: (anchor: DraftAnchor, body: string) =>
                 latest.current.addInline(anchor, body),
@@ -233,6 +248,7 @@ export function useDraftItemsEditor(editor: ReviewDraftEditor): DraftItemsEditor
         atItemLimit,
         placing,
         composing,
+        composingBody,
         itemBusy,
         itemError,
     } = editor
@@ -245,6 +261,7 @@ export function useDraftItemsEditor(editor: ReviewDraftEditor): DraftItemsEditor
             atItemLimit,
             placing,
             composing,
+            composingBody,
             itemBusy,
             itemError,
             ...actions,
@@ -257,6 +274,7 @@ export function useDraftItemsEditor(editor: ReviewDraftEditor): DraftItemsEditor
             atItemLimit,
             placing,
             composing,
+            composingBody,
             itemBusy,
             itemError,
             actions,
@@ -283,6 +301,16 @@ export function ReviewDraftEditorProvider({
             <DraftItemsEditorContext.Provider value={items}>{children}</DraftItemsEditorContext.Provider>
         </ReviewDraftEditorContext.Provider>
     )
+}
+
+/// Whether two anchors name the same line, whatever their ranges.
+function sameLine(a: DraftAnchor, b: DraftAnchor): boolean {
+    return a.path === b.path && a.side === b.side && a.line === b.line
+}
+
+/// Whether two anchors name the same line and range.
+function sameAnchor(a: DraftAnchor, b: DraftAnchor): boolean {
+    return sameLine(a, b) && (a.startLine ?? null) === (b.startLine ?? null)
 }
 
 /// The body stored for a field: empty when it is empty after whitespace is
@@ -323,6 +351,7 @@ export function useReviewDraftEditor(
     const unmountedRef = useRef(false)
     const [placing, setPlacing] = useState<DraftPlacing | null>(null)
     const [composing, setComposing] = useState<DraftAnchor | null>(null)
+    const composingBody = useRef("")
     const [itemBusy, setItemBusy] = useState<string | null>(null)
     const [itemError, setItemError] = useState<DraftItemError | null>(null)
     const [actionBusy, setActionBusy] = useState<ReviewAction | null>(null)
@@ -732,7 +761,11 @@ export function useReviewDraftEditor(
                 line: anchor.line,
                 ...(anchor.startLine ? { startLine: anchor.startLine } : {}),
             },
-        ])
+        ]).then((added) => {
+            // Added, the open comment's text is the draft's now.
+            if (added) { composingBody.current = "" }
+            return added
+        })
     }
 
     const addReply = (thread: ReviewThread, body: string): Promise<boolean> => {
@@ -932,11 +965,30 @@ export function useReviewDraftEditor(
     }
 
     /// Opens one line's new-comment editor, closing any other: one editor is
-    /// open at a time, as one gutter action opened it.
+    /// open at a time, as one gutter action opened it. Opening the one already
+    /// open keeps it as it is, and opening it again over another range (a
+    /// drag ending on the line it is open on) only re-ranges it: the editor
+    /// stays mounted, so its text stays too. Any other line starts empty, in
+    /// an editor of its own, since it renders in that line's slot.
     const beginComposing = (anchor: DraftAnchor) => {
         if (!editable) { return }
         setItemError(null)
+        if (composing !== null && sameLine(composing, anchor)) {
+            if (!sameAnchor(composing, anchor)) { setComposing(anchor) }
+            return
+        }
+        composingBody.current = ""
         setComposing(anchor)
+    }
+
+    /// Re-ranges the open editor in its own file, keeping its text.
+    const rangeComposing = (anchor: DraftAnchor) => {
+        if (!editable) { return }
+        setComposing((current) =>
+            current === null || current.path !== anchor.path || sameAnchor(current, anchor)
+                ? current
+                : anchor,
+        )
     }
 
     const inlineReason =
@@ -980,7 +1032,12 @@ export function useReviewDraftEditor(
         cancelPlacing: () => setPlacing(null),
         composing,
         beginComposing,
-        cancelComposing: () => setComposing(null),
+        rangeComposing,
+        composingBody,
+        cancelComposing: () => {
+            composingBody.current = ""
+            setComposing(null)
+        },
         itemBusy,
         itemError,
         addInline,

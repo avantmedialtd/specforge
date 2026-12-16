@@ -221,6 +221,18 @@ export interface FileSlots {
     /// One gutter action per line, drawn on hover or focus (see
     /// [`LineAction`]). Outside the copied text like every slot.
     lineAction?: LineAction
+    /// One range of one side's lines to highlight, such as the lines a new
+    /// comment covers (`diff-view`: *Host Range Highlight*). Every rendered
+    /// line of that side numbered in it is marked `data-in-range`, in either
+    /// layout; nothing else about the line changes.
+    range?: LineRangeHighlight
+}
+
+/// Lines `startLine` to `line` of one side, both included.
+export interface LineRangeHighlight {
+    side: Side
+    startLine: number
+    line: number
 }
 
 /// What the view does for its host on request.
@@ -1054,6 +1066,7 @@ export function DiffView({
                                     slots={slotsByKey.get(key)}
                                     lineSlot={allSlots.get(key)?.line}
                                     lineAction={allSlots.get(key)?.lineAction}
+                                    range={allSlots.get(key)?.range}
                                     shown={shown.get(key)}
                                     onShow={show}
                                     imageReads={readImage ? imageReads : undefined}
@@ -2107,6 +2120,8 @@ interface FileSectionProps {
     lineSlot: LineSlot | undefined
     /// The host's gutter action for one rendered line of this file, if any.
     lineAction: LineAction | undefined
+    /// The host's highlighted range of this file's lines, if any.
+    range: LineRangeHighlight | undefined
     /// The folded hunks of this file the reader showed.
     shown: ReadonlySet<number> | undefined
     onShow: (key: string, index: number, shown: boolean) => void
@@ -2134,6 +2149,8 @@ interface HunkFolds {
     line: LineSlot | undefined
     /// The host's gutter action for one rendered line, if any.
     action: LineAction | undefined
+    /// The host's highlighted range, if any.
+    range: LineRangeHighlight | undefined
     /// Whether the host folds hunk `index`, shown or not.
     hostFolds: (index: number) => boolean
     /// Whether hunk `index` is folded now.
@@ -2164,6 +2181,7 @@ const FileSection = memo(function FileSection({
     slots,
     lineSlot,
     lineAction,
+    range,
     shown,
     onShow,
     imageReads,
@@ -2186,6 +2204,7 @@ const FileSection = memo(function FileSection({
         slots,
         line: lineSlot,
         action: lineAction,
+        range,
         hostFolds: (index) => slots?.folded.has(index) === true,
         folded: (index) => slots?.folded.has(index) === true && shown?.has(index) !== true,
         onShow: (index, isShown) => onShow(key, index, isShown),
@@ -2508,6 +2527,29 @@ function lineActionBox(
             {content}
         </span>
     ) : null
+}
+
+/// What a unified row's number cells name for a gesture that reads lines
+/// off the diff (`data-line-number`): the row's new line, else its old one,
+/// the same identity its one gutter action takes, so a row seen once is one
+/// line whichever number the pointer is over.
+function unifiedLinePlace(identity: { old: number | null; new: number | null }): string | undefined {
+    if (identity.new !== null) { return `new:${identity.new}` }
+    return identity.old === null ? undefined : `old:${identity.old}`
+}
+
+/// Whether a line carrying `identity` falls in the host's highlighted range:
+/// its number on the range's side is within it. `side`, when given, is the
+/// one half of a side-by-side row being drawn, which is in range only when
+/// it is the range's side.
+function inRange(
+    range: LineRangeHighlight | undefined,
+    identity: { old: number | null; new: number | null },
+    side?: Side,
+): boolean {
+    if (range === undefined || (side !== undefined && side !== range.side)) { return false }
+    const number = identity[range.side]
+    return number !== null && number >= range.startLine && number <= range.line
 }
 
 /// A unified row's one gutter action: the new side's when it answers, else
@@ -2939,15 +2981,19 @@ function UnifiedHunks({
                             {hunk.lines.map((line, i) => {
                                 const identity = lineIdentity(line)
                                 const action = unifiedLineAction(folds.action, identity)
+                                // Only a host with line actions reads lines
+                                // off the diff, so commit detail names none.
+                                const place = folds.action === undefined ? undefined : unifiedLinePlace(identity)
                                 return (
                                     <Fragment key={i}>
                                         <div
                                             className={`diff-row diff-line--${line.kind}`}
                                             data-old-line={identity.old ?? undefined}
                                             data-new-line={identity.new ?? undefined}
+                                            data-in-range={inRange(folds.range, identity) ? "" : undefined}
                                         >
                                             {only === null && (
-                                                <span className="diff-num" data-copy="skip">
+                                                <span className="diff-num" data-copy="skip" data-line-number={place}>
                                                     {lineNumber("old", identity.old, line.kind)}
                                                 </span>
                                             )}
@@ -2958,6 +3004,7 @@ function UnifiedHunks({
                                                         : "diff-num diff-num--action"
                                                 }
                                                 data-copy="skip"
+                                                data-line-number={place}
                                             >
                                                 {lineNumber(gutterSide, identity[gutterSide], line.kind)}
                                                 {action}
@@ -3062,7 +3109,7 @@ function SplitHunks({
                             {heading}
                             {only === null
                                 ? splitRows(hunk).map((row, r) =>
-                                      splitRow(hunk, h, row, tokens, r, folds.line, folds.action),
+                                      splitRow(hunk, h, row, tokens, r, folds),
                                   )
                                 : hunk.lines.map((line, i) => {
                                       const identity = lineIdentity(line)
@@ -3081,6 +3128,8 @@ function SplitHunks({
                                                       i,
                                                       tokens[only][i],
                                                       lineActionBox(folds.action, only, identity[only]),
+                                                      inRange(folds.range, identity, only),
+                                                      folds.action !== undefined,
                                                   )}
                                               </tr>
                                               {slot !== null && (
@@ -3127,9 +3176,9 @@ function splitRow(
     row: SplitRow,
     tokens: HunkTokens,
     key: number,
-    line: LineSlot | undefined,
-    action: LineAction | undefined,
+    folds: HunkFolds,
 ): ReactNode {
+    const { line, action } = folds
     const identity = splitRowIdentity(hunk, row)
     const half = (side: Side) => {
         const index = row[side]
@@ -3143,6 +3192,8 @@ function splitRow(
             index,
             tokens[side][index],
             lineActionBox(action, side, identity[side]),
+            inRange(folds.range, identity, side),
+            action !== undefined,
         )
     }
     return (
@@ -3209,7 +3260,8 @@ function splitRowSlots(hunk: Hunk, row: SplitRow, lookup: LineSlot | undefined):
 
 /// One half of a side-by-side row: the line's number on that side, then its
 /// code. Both carry the side, which the named-side rule keys on, and the
-/// line's kind, which tints them.
+/// line's kind, which tints them. `named`, for a host with line actions, puts
+/// the line's place on its number cell for a gesture to read.
 function sideCells(
     side: Side,
     line: Line,
@@ -3217,13 +3269,18 @@ function sideCells(
     lineIndex: number,
     tokens: TokenLine | null,
     action: ReactNode | null = null,
+    highlighted = false,
+    named = false,
 ): ReactNode {
     const cell = `diff-line--${line.kind} diff-cell--${side}`
+    const number = side === "old" ? line.oldNo : line.newNo
     return (
         <>
             <td
                 className={`diff-num ${cell}${action === null ? "" : " diff-num--action"}`}
                 data-copy="skip"
+                data-line-number={!named || number === null ? undefined : `${side}:${number}`}
+                data-in-range={highlighted ? "" : undefined}
             >
                 {lineNumber(side, side === "old" ? line.oldNo : line.newNo, line.kind)}
                 {action}
@@ -3231,6 +3288,7 @@ function sideCells(
             <td
                 className={`diff-code ${cell}`}
                 data-side={side}
+                data-in-range={highlighted ? "" : undefined}
                 data-hunk-index={hunkIndex}
                 data-line-index={lineIndex}
                 data-copy-line=""

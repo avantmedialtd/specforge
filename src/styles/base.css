@@ -5546,6 +5546,26 @@ body[data-surface="image"] #root {
     opacity: 1;
 }
 
+/* A host's highlighted range (`diff-view`: *Host Range Highlight*), such as
+   the lines a new comment covers: an accent wash laid over each cell's own
+   ground as an image, so an added or removed line keeps its tint beneath it,
+   and an accent edge at the start of the line's gutter, so the range is not
+   told by colour alone. Unified marks the row, side by side the cells of
+   the range's side. */
+.diff-row[data-in-range] > .diff-num,
+.diff-row[data-in-range] > .diff-code,
+.diff-split td[data-in-range] {
+    background-image: linear-gradient(
+        color-mix(in srgb, var(--accent) 8%, transparent),
+        color-mix(in srgb, var(--accent) 8%, transparent)
+    );
+}
+
+.diff-row[data-in-range] > .diff-num:first-child,
+.diff-split td.diff-num[data-in-range] {
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
 /* Markers stay visible in both layouts, so a change is never told by colour
    or column alone. */
 .diff-marker {
@@ -6524,6 +6544,97 @@ body[data-surface="image"] #root {
     color: var(--warn);
     font-size: var(--text-sm);
     overflow-wrap: anywhere;
+}
+
+/* A suggested change in a comment (`pull-request-viewer`: *Suggested
+   Changes Render as Changes*): a small diff under its heading, its lines on
+   the diff's own tints and markers. */
+.pr-suggestion {
+    margin: var(--space-2) 0;
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.pr-suggestion-heading {
+    padding: var(--space-1) var(--space-3);
+    border-bottom: var(--border-width) solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+.pr-suggestion-note {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+.pr-suggestion pre.pr-suggestion-lines {
+    box-shadow: none;
+    margin: 0;
+    padding: var(--space-1) 0;
+    overflow-x: auto;
+    border: 0;
+    border-radius: 0;
+    background: var(--diff-context-bg);
+    font-family: var(--font-mono);
+    font-size: var(--diff-code-size);
+    line-height: var(--leading-code);
+}
+
+.pr-suggestion pre.pr-suggestion-lines > code {
+    display: block;
+    min-width: max-content;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+}
+
+.pr-suggestion-line {
+    display: block;
+    min-height: 1lh;
+    padding-right: var(--space-3);
+    white-space: pre;
+}
+
+.pr-suggestion-line--removed {
+    background: var(--diff-removed-bg);
+}
+
+.pr-suggestion-line--added {
+    background: var(--diff-added-bg);
+}
+
+.pr-suggestion-marker {
+    display: inline-block;
+    width: 3ch;
+    text-align: center;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* A line's "Removed: " or "Added: " for a screen reader; never part of what
+   a selection copies, which is the code alone. */
+.pr-suggestion-said {
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.pr-suggestion-line--removed .pr-suggestion-marker {
+    color: var(--diff-removed-ink);
+}
+
+.pr-suggestion-line--added .pr-suggestion-marker {
+    color: var(--diff-added-ink);
+}
+
+/* Beneath a Finish review entry, under its jump control. */
+.pr-thread-index > li > .pr-suggestion {
+    margin-top: 0;
 }
 
 .pull-request-composer-range {

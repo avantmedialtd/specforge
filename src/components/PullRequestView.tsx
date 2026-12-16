@@ -6,6 +6,8 @@ import {
     useMemo,
     useRef,
     useState,
+    type MouseEvent as ReactMouseEvent,
+    type PointerEvent as ReactPointerEvent,
     type ReactNode,
 } from "react"
 import {
@@ -89,10 +91,20 @@ import {
     fileKeysByPath,
     commentableLines,
     renderedLines,
+    threadReplacedLines,
     type DraftAnchors,
     rangeLines,
     suggestionBlock,
 } from "../reviewAnchors"
+import {
+    dragRange,
+    highlightedRange,
+    parseLinePlace,
+    shiftClickAnchor,
+    type LinePlace,
+    type LineRange,
+} from "../lineRangeGesture"
+import { SuggestionHost } from "../pullRequestMarkdown"
 import { createSlotCache, lineSlotLookup, type LineSlotEntry } from "../slotCache"
 import { shareStructure } from "../structuralShare"
 import { sha256Hex } from "../sha256"
@@ -138,6 +150,7 @@ import {
     type FileSlots,
     type HunkSlots,
     type LineAction,
+    type LineRangeHighlight,
     type LineSlot,
 } from "./DiffView"
 import { IdentityTrailing } from "./DocumentView"
@@ -1711,6 +1724,12 @@ export function PullRequestFiles({
     // Marks Re-render Only the Marked File*; design D5). The handlers go
     // through a latest-ref, so a cached slot never calls a stale one.
     const page = detail.row.url
+    // The lines a drag on one file's comment controls has chosen so far,
+    // highlighted until it opens a comment over them (design D2, D3).
+    const [selecting, setSelecting] = useState<FileSlotInputs["selecting"]>(null)
+    const selectRange = useCallback((path: string, range: LineRange | null) => {
+        setSelecting(range === null ? null : { path, ...range })
+    }, [])
     const inputs: FileSlotInputs = useMemo(
         () => ({
             progress,
@@ -1734,6 +1753,7 @@ export function PullRequestFiles({
                         editor.canInline &&
                         !editor.atItemLimit)),
             composing: editor?.composing ?? null,
+            selecting,
             inlineDrafts: draftAnchors.inlineByFile,
             unplacedInline: draftAnchors.unplacedInlineByFile,
         }),
@@ -1751,10 +1771,11 @@ export function PullRequestFiles({
             split.byFile,
             linked,
             editor,
+            selecting,
             draftAnchors,
         ],
     )
-    const handlers = useLatest<SlotHandlers>({ markFile, markHunk, includeFile })
+    const handlers = useLatest<SlotHandlers>({ markFile, markHunk, includeFile, selectRange })
     const [slotCache] = useState(() => createSlotCache<FileSlots>())
     useEffect(() => {
         slotCache.retain(detail.files.map(fileKey))
@@ -1823,6 +1844,9 @@ interface SlotHandlers {
     markFile: (file: DiffFile, viewed: boolean) => void
     markHunk: (file: DiffFile, index: number, viewed: boolean) => void
     includeFile: (file: DiffFile, included: boolean) => void
+    /// Records the range a drag on file `path`'s comment controls has chosen
+    /// so far, or that none is being chosen.
+    selectRange: (path: string, range: LineRange | null) => void
 }
 
 /// One file's slots (`DiffView`'s `FileSlots`):
@@ -1944,7 +1968,7 @@ function buildFileSlots(
                 {(drafts.preamble.length > 0 || unplaced.length > 0) && (
                     <div className="pull-request-view-draft-items">
                         {drafts.preamble.map((item) => (
-                            <DraftItemCard key={item.id} item={item} reference={reference} />
+                            <DraftItemCard key={item.id} item={item} reference={reference} file={file} />
                         ))}
                         {unplaced.map((item) => (
                             <UnplacedInlineDraft key={item.id} item={item} reference={reference} />
@@ -1956,6 +1980,7 @@ function buildFileSlots(
                         threads={anchors.preamble}
                         reference={reference}
                         repliesByThread={inputs.repliesByThread}
+                        file={file}
                         inFile
                     />
                 )}
@@ -1963,6 +1988,7 @@ function buildFileSlots(
         ) : null
     let line: LineSlot | undefined
     let lineAction: LineAction | undefined
+    let range: LineRangeHighlight | undefined
     if (anchors.slots.length > 0 || drafts.slots.length > 0 || inputs.inlineAffordances) {
         const entries: LineSlotEntry<ReactNode>[] = []
         const byPlace = new Map<string, LineSlotParts>()
@@ -1976,6 +2002,7 @@ function buildFileSlots(
                         threads={slot.threads}
                         reference={reference}
                         repliesByThread={inputs.repliesByThread}
+                        file={file}
                         inFile
                     />,
                 ],
@@ -2000,15 +2027,20 @@ function buildFileSlots(
         // a draft, or the one editor that is open.
         const offered = commentableLines(file, hunks?.folded)
         if (inputs.inlineAffordances) {
+            const onSelecting = (chosen: LineRange | null) => handlers.current.selectRange(key, chosen)
             lineAction = (side, lineNo) =>
                 offered[side].has(lineNo) ? (
-                    <LineCommentAction path={key} side={side} line={lineNo} />
+                    <LineCommentAction path={key} file={file} side={side} line={lineNo}
+                        onSelecting={onSelecting} />
                 ) : null
         }
         const composing =
             inputs.composing?.path === key && offered[inputs.composing.side].has(inputs.composing.line)
                 ? inputs.composing
                 : null
+        // The lines a drag is choosing, else those the open comment covers
+        // (`pull-request-actions`: *A Range Is Chosen on Its Lines*).
+        range = highlightedRange(file, key, inputs.selecting, composing) ?? undefined
         if (composing) {
             const place = `${composing.side}\u0000${composing.line}`
             if (!byPlace.has(place)) {
@@ -2029,11 +2061,15 @@ function buildFileSlots(
                     {slot.items.length > 0 && (
                         <div className="pull-request-view-draft-items">
                             {slot.items.map((item) => (
-                                <DraftItemCard key={item.id} item={item} reference={reference} />
+                                <DraftItemCard key={item.id} item={item} reference={reference} file={file} />
                             ))}
                         </div>
                     )}
-                    {open && <LineComposer path={key} side={slot.side} line={slot.line}
+                    {/* Keyed by its line, so an editor opened anew, which
+                        starts from the editor's emptied text, is a new one
+                        wherever the slot it lands in sat before. */}
+                    {open && <LineComposer key={`${slot.side}:${slot.line}`} path={key} side={slot.side}
+                        line={slot.line}
                         choices={rangeLines(file, slot.side, slot.line)}
                         suggest={reference.provider === "github" && slot.side === "new"} />}
                     {slot.threads}
@@ -2043,7 +2079,7 @@ function buildFileSlots(
         line = lineSlotLookup(entries)
     }
 
-    return { headerExtra, preamble, hunks, line, lineAction }
+    return { headerExtra, preamble, hunks, line, lineAction, range }
 }
 
 const NO_DRAFT_ITEMS: readonly DraftItem[] = []
@@ -2052,16 +2088,32 @@ const NO_DRAFT_ITEMS: readonly DraftItem[] = []
 /// focus: a comment icon that opens the line's editor, or, while an unplaced
 /// or moved comment is choosing a line, the icon that places it here. Its
 /// accessible name says which, and names the side and line.
+///
+/// Under a fine pointer it also chooses a range (`pull-request-actions`: *A
+/// Range Is Chosen on Its Lines*; design D2): pressed and dragged over other
+/// lines' controls or number cells of its side, it opens a comment over the
+/// lines from it to the one released over; shift-clicked while a comment is
+/// open in its file, it re-ranges that comment to it. `lineRangeGesture.ts`
+/// decides both. A plain click opens a one-line comment, as it always has.
 function LineCommentAction({
     path,
+    file,
     side,
     line,
+    onSelecting,
 }: {
     path: string
+    file: DiffFile
     side: DiffSide
     line: number
+    onSelecting: (range: LineRange | null) => void
 }) {
     const editor = useDraftItemsEditorContext()
+    // The comment control is drawn, which a drag needs to go on: placing, a
+    // block or the item limit withdraws it while this stays mounted.
+    const offered = editor !== null && editor.placing === null && editor.editable && editor.canInline &&
+        !editor.atItemLimit
+    const gesture = useRangeDrag(onSelecting, offered)
     if (!editor) { return null }
     const place = editor.placing
     if (place !== null && place.kind !== "inline") { return null }
@@ -2083,25 +2135,182 @@ function LineCommentAction({
         )
     }
     if (!editor.editable || !editor.canInline || editor.atItemLimit) { return null }
+    const pressed: LinePlace = { side, line }
     return (
         <button
             type="button"
             className="pull-request-line-comment"
             aria-label={`Comment on ${side} line ${line} of ${path}`}
             title="Comment on this line"
-            onClick={() => editor.beginComposing({ path, side, line })}
+            // A shift-click extends no text selection across the diff.
+            onMouseDown={(event) => { if (event.shiftKey) { event.preventDefault() } }}
+            onPointerDown={(event) => gesture.press(event)}
+            onPointerMove={(event) => gesture.move(event, (over, held) => dragRange(file, pressed, over, held))}
+            onPointerUp={(event) => {
+                const range = gesture.release(event)
+                if (range !== null) {
+                    editor.beginComposing({ path, side, line: range.line, startLine: range.startLine })
+                }
+            }}
+            onPointerCancel={(event) => gesture.abandon(event)}
+            onLostPointerCapture={(event) => gesture.abandon(event)}
+            onClick={(event) => {
+                if (gesture.answered(event)) { return }
+                if (event.shiftKey && !coarsePointer()) {
+                    const anchor = shiftClickAnchor(file, path, pressed, editor.composing)
+                    if (anchor === "ignore") { return }
+                    if (anchor !== null) {
+                        editor.rangeComposing(anchor)
+                        return
+                    }
+                }
+                editor.beginComposing({ path, side, line })
+            }}
         >
             <CommentIcon width={14} height={14} />
         </button>
     )
 }
 
-/// The open new-comment editor beneath the line it was opened on. It lives
-/// in the draft editor's state, not here, so it survives this slot
-/// re-rendering or the affordances turning off while the reviewer types.
-/// "From line" widens the comment to a range of earlier lines of the same
-/// hunk and side; on GitHub's new side, Suggest change quotes the range in a
-/// suggested-change block the author can apply.
+/// One drag under way from a line's comment control.
+interface RangeDrag {
+    pointerId: number
+    target: HTMLElement
+    /// The range chosen so far; null while it covers the pressed line alone.
+    range: LineRange | null
+    /// The animation frame that will publish `range`, if one is pending.
+    frame: number | null
+    /// Removes the Escape listener the drag holds.
+    unlisten: () => void
+}
+
+/// A line control's drag across lines (design D2): pointer capture on a
+/// primary press under a fine pointer, the range published to the host for
+/// its highlight at most once per animation frame (every publish rebuilds the
+/// file's slots, so a fast drag over a long file must not re-render it per
+/// event), and one end however the drag ends. Releasing answers the chosen
+/// range, which the caller opens a comment over; a release with no button
+/// down seen on a move, Escape, a cancelled pointer, a lost capture and an
+/// unmount all end it with nothing. A frame that never comes (rAF stalls in a
+/// hidden window) costs only the highlight: the release still answers the
+/// range. The click a drag ends in, or one that follows Escape, is the
+/// drag's: `answered` swallows it, but never a keyboard's click, and the next
+/// press forgets it. A control withdrawn mid-drag (`offered` false) ends it.
+function useRangeDrag(onSelecting: (range: LineRange | null) => void, offered: boolean) {
+    const drag = useRef<RangeDrag | null>(null)
+    const swallow = useRef(false)
+    const publish = useLatest(onSelecting)
+    const stop = useCallback(() => {
+        const held = drag.current
+        if (held === null) { return }
+        drag.current = null
+        if (held.frame !== null) { cancelAnimationFrame(held.frame) }
+        held.unlisten()
+        if (held.target.hasPointerCapture?.(held.pointerId)) { held.target.releasePointerCapture(held.pointerId) }
+        publish.current(null)
+    }, [publish])
+    // A control that leaves mid-drag hears no release, so it clears the
+    // highlight it set; so does one withdrawn in place.
+    useEffect(() => stop, [stop])
+    useEffect(() => {
+        if (!offered) { stop() }
+    }, [offered, stop])
+    const schedule = (held: RangeDrag) => {
+        if (typeof requestAnimationFrame !== "function") {
+            publish.current(held.range)
+            return
+        }
+        held.frame ??= requestAnimationFrame(() => {
+            held.frame = null
+            if (drag.current === held) { publish.current(held.range) }
+        })
+    }
+    return {
+        press(event: ReactPointerEvent<HTMLElement>) {
+            swallow.current = false
+            stop()
+            if (event.button !== 0 || event.shiftKey || event.altKey || event.ctrlKey ||
+                event.metaKey || event.pointerType === "touch" || coarsePointer()) { return }
+            const onKey = (key: KeyboardEvent) => {
+                if (key.key !== "Escape") { return }
+                key.preventDefault()
+                key.stopPropagation()
+                swallow.current = true
+                stop()
+            }
+            window.addEventListener("keydown", onKey, true)
+            drag.current = {
+                pointerId: event.pointerId,
+                target: event.currentTarget,
+                range: null,
+                frame: null,
+                unlisten: () => window.removeEventListener("keydown", onKey, true),
+            }
+            event.currentTarget.setPointerCapture?.(event.pointerId)
+        },
+        move(
+            event: ReactPointerEvent<HTMLElement>,
+            choose: (over: LinePlace | null, held: LineRange | null) => LineRange | null,
+        ) {
+            const held = drag.current
+            if (held?.pointerId !== event.pointerId) { return }
+            // The release went somewhere this control never heard of.
+            if ((event.buttons & 1) === 0) {
+                stop()
+                return
+            }
+            const next = choose(linePlaceAt(event.clientX, event.clientY, event.currentTarget), held.range)
+            if (sameRange(next, held.range)) { return }
+            held.range = next
+            schedule(held)
+        },
+        release(event: ReactPointerEvent<HTMLElement>): LineRange | null {
+            const held = drag.current
+            if (held?.pointerId !== event.pointerId) { return null }
+            stop()
+            if (held.range !== null) { swallow.current = true }
+            return held.range
+        },
+        abandon(event: ReactPointerEvent<HTMLElement>) {
+            if (drag.current?.pointerId === event.pointerId) { stop() }
+        },
+        /// Whether this click is the one a drag or Escape already answered.
+        answered(event: ReactMouseEvent<HTMLElement>): boolean {
+            if (!swallow.current) { return false }
+            swallow.current = false
+            return event.detail !== 0
+        },
+    }
+}
+
+/// Whether the primary pointer is coarse, where neither range gesture is
+/// offered and the start-line choice is the way to a range.
+function coarsePointer(): boolean {
+    return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true
+}
+
+/// The line under the point, read off the diff's number cells and line
+/// actions in the same file section as `from`; null over anything else.
+function linePlaceAt(x: number, y: number, from: Element): LinePlace | null {
+    const hit = document.elementFromPoint(x, y)
+    const section = from.closest("[data-file-key]")
+    if (!hit || !section || hit.closest("[data-file-key]") !== section) { return null }
+    const marked = hit.closest("[data-line-action], [data-line-number]")
+    return parseLinePlace(marked?.getAttribute("data-line-action") ?? marked?.getAttribute("data-line-number"))
+}
+
+function sameRange(a: LineRange | null, b: LineRange | null): boolean {
+    return a === b || (a !== null && b !== null && a.side === b.side && a.startLine === b.startLine &&
+        a.line === b.line)
+}
+
+/// The open new-comment editor beneath the line it sits on. It lives in the
+/// draft editor's state, not here, so it survives this slot re-rendering or
+/// the affordances turning off while the reviewer types, and its text moves
+/// with it when a gesture moves it to another line. "From line" widens the
+/// comment to a range of earlier lines of the same hunk and side, and shows
+/// the range a gesture chose; on GitHub's new side, Suggest change quotes the
+/// range in a suggested-change block the author can apply.
 function LineComposer({
     path,
     side,
@@ -2116,20 +2325,27 @@ function LineComposer({
     suggest: boolean
 }) {
     const editor = useDraftItemsEditorContext()
-    const [start, setStart] = useState(line)
     if (!editor) { return null }
+    const open = editor.composing
+    const start = open?.path === path && open.side === side && open.line === line
+        ? (open.startLine ?? line)
+        : line
     const first = choices.some((choice) => choice.line === start) ? start : line
     const range = first < line ? first : null
     const label = range === null
         ? `Comment on ${side} line ${line} of ${path}`
         : `Comment on ${side} lines ${range}–${line} of ${path}`
     const quoted = choices.filter((choice) => choice.line >= first)
+    const body = editor.composingBody
     return (
         <div className="pull-request-composer-line">
             {choices.length > 1 && (
                 <label className="pull-request-composer-range">
                     From line{" "}
-                    <select value={first} onChange={(event) => setStart(Number(event.currentTarget.value))}>
+                    <select value={first} onChange={(event) => {
+                        const chosen = Number(event.currentTarget.value)
+                        editor.rangeComposing({ path, side, line, startLine: chosen < line ? chosen : null })
+                    }}>
                         {choices.map((choice) => (
                             <option key={choice.line} value={choice.line}>{choice.line}</option>
                         ))}
@@ -2139,6 +2355,8 @@ function LineComposer({
             )}
             <DraftItemEditor
                 label={label}
+                initial={body.current}
+                onBodyChange={(text) => { body.current = text }}
                 submitLabel="Add comment"
                 errorId="new"
                 tools={suggest && quoted.length > 0 ? (append) => (
@@ -2147,8 +2365,8 @@ function LineComposer({
                         Suggest change
                     </button>
                 ) : undefined}
-                onSubmit={(body) => editor.addInline(
-                    range === null ? { path, side, line } : { path, side, line, startLine: range }, body)}
+                onSubmit={(text) => editor.addInline(
+                    range === null ? { path, side, line } : { path, side, line, startLine: range }, text)}
                 onCancel={editor.cancelComposing}
             />
         </div>
@@ -2477,11 +2695,15 @@ function ReviewThreads({
     threads,
     reference,
     repliesByThread,
+    file,
     inFile = false,
 }: {
     threads: readonly ReviewThread[]
     reference: PullRequestReference
     repliesByThread?: ReadonlyMap<string, readonly PlacedReplyItem[]>
+    /// The threads' file as the diff shows it, whose lines a suggested
+    /// change in a comment is shown against; absent for a file not listed.
+    file?: DiffFile
     inFile?: boolean
 }) {
     return (
@@ -2492,6 +2714,7 @@ function ReviewThreads({
                     thread={thread}
                     reference={reference}
                     replies={repliesByThread?.get(thread.id) ?? NO_REPLIES}
+                    file={file}
                     inFile={inFile}
                 />
             ))}
@@ -2509,13 +2732,19 @@ function ReviewThreadSection({
     thread,
     reference,
     replies,
+    file,
     inFile,
 }: {
     thread: ReviewThread
     reference: PullRequestReference
     replies: readonly PlacedReplyItem[]
+    file: DiffFile | undefined
     inFile: boolean
 }) {
+    // What a suggested change in its comments would replace (*Suggested
+    // Changes Render as Changes*): its current lines, or none.
+    const replaced = useMemo(() => threadReplacedLines(thread, file, reference.provider),
+        [thread, file, reference.provider])
     const place = threadPlace(thread)
     const fold = useThreadFold(thread, replies.length > 0)
     const count = thread.comments.length
@@ -2544,26 +2773,28 @@ function ReviewThreadSection({
                 {fold.toggle}
             </div>
             <div {...fold.body}>
-                <ol className="pull-request-view-entries">
-                    {thread.comments.map((comment) => (
-                        <li key={comment.id}>
-                            <CommentBlock
-                                comment={comment}
-                                review={null}
-                                reference={reference}
-                            />
-                        </li>
-                    ))}
-                    {replies.map((reply) => (
-                        <li key={reply.id}>
-                            <DraftItemCard
-                                item={reply}
-                                reference={reference}
-                                anchor="Your reply"
-                            />
-                        </li>
-                    ))}
-                </ol>
+                <SuggestionHost lines={replaced}>
+                    <ol className="pull-request-view-entries">
+                        {thread.comments.map((comment) => (
+                            <li key={comment.id}>
+                                <CommentBlock
+                                    comment={comment}
+                                    review={null}
+                                    reference={reference}
+                                />
+                            </li>
+                        ))}
+                        {replies.map((reply) => (
+                            <li key={reply.id}>
+                                <DraftItemCard
+                                    item={reply}
+                                    reference={reference}
+                                    anchor="Your reply"
+                                />
+                            </li>
+                        ))}
+                    </ol>
+                </SuggestionHost>
                 <div className="pull-request-thread-actions">
                     <ThreadReply thread={thread} />
                     <ThreadResolution thread={thread} />

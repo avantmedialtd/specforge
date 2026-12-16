@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { act, useRef } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { FakeElement, FakeNode, installFakeDom, type FakeDocument } from "../testing/fakeDom"
@@ -675,6 +675,8 @@ function fakeEditor(overrides: Partial<ReviewDraftEditor> = {}): ReviewDraftEdit
         cancelPlacing: () => {},
         composing: null,
         beginComposing: () => {},
+        rangeComposing: () => {},
+        composingBody: { current: "" },
         cancelComposing: () => {},
         itemBusy: null,
         itemError: null,
@@ -1959,6 +1961,44 @@ describe("review threads render where their line is", () => {
         }
     })
 
+    // `pull-request-viewer`: *Suggested Changes Render as Changes*.
+    test("a suggestion in a thread on current lines shows those lines removed and its own added", async () => {
+        const suggesting = thread("suggesting", {
+            comments: [comment("suggesting-1", { body: "Rename it:\n\n```suggestion\nconst renamed = 1\n```" })],
+        })
+        const mounted = await mountFiles(detailWith([suggesting]))
+        try {
+            const a = sectionOf(mounted.container, "src/a.ts")
+            const suggestion = byClass(a, "pr-suggestion")
+            expect(suggestion).toHaveLength(1)
+            expect(suggestion[0]!.textContent).toContain("Suggested change")
+            const removed = byClass(suggestion[0]!, "pr-suggestion-line--removed")
+            const added = byClass(suggestion[0]!, "pr-suggestion-line--added")
+            expect(removed.map((row) => row.textContent)).toEqual(["-Removed: added line"])
+            expect(added.map((row) => row.textContent)).toEqual(["+Added: const renamed = 1"])
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("a suggestion in an outdated thread shows its own lines alone", async () => {
+        const outdated = thread("outdated", {
+            outdated: true,
+            originalLine: 22,
+            comments: [comment("outdated-1", { body: "```suggestion\nconst renamed = 1\n```" })],
+        })
+        const mounted = await mountFiles(detailWith([outdated]))
+        try {
+            const a = sectionOf(mounted.container, "src/a.ts")
+            const suggestion = byClass(a, "pr-suggestion")
+            expect(suggestion).toHaveLength(1)
+            expect(byClass(suggestion[0]!, "pr-suggestion-line--removed")).toHaveLength(0)
+            expect(byClass(suggestion[0]!, "pr-suggestion-line--added")).toHaveLength(1)
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
     test("outdated, missing-line and unrendered ranged threads keep the file's preamble", async () => {
         const ranged = thread("ranged", { startSide: "new", startLine: 90, line: 99 })
         const outdated = thread("outdated", { outdated: true, originalLine: 22 })
@@ -2298,6 +2338,366 @@ describe("draft comments and replies render where their anchor is", () => {
             await mounted.setEditor(fakeEditor({ composing: opened.anchor, atItemLimit: true }))
             expect(editorOpen()).toBe(true)
             expect(commentActionLabels(sectionOf(mounted.container, "src/a.ts"))).toEqual([])
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    // `pull-request-actions`: *A Range Is Chosen on Its Lines*.
+    test("shift-clicking a line of the open comment's side re-ranges it; the other side is ignored", async () => {
+        const ranged: DraftAnchor[] = []
+        const opened: DraftAnchor[] = []
+        const open = { path: "src/a.ts", side: "new" as const, line: 20 }
+        const editor = fakeEditor({
+            composing: open,
+            rangeComposing: (anchor) => { ranged.push(anchor) },
+            beginComposing: (anchor) => { opened.push(anchor) },
+        })
+        const mounted = await mountFiles(detailWith([], [changedFile("src/a.ts")]), null, editor)
+        try {
+            const a = sectionOf(mounted.container, "src/a.ts")
+            const shiftClick = async (label: string) => {
+                const button = named(a, label)
+                if (!button) { throw new Error(`no ${label}`) }
+                await act(async () => {
+                    ;(reactProps(button).onClick as (event: unknown) => void)({
+                        currentTarget: button, target: button, shiftKey: true,
+                    })
+                })
+            }
+            await shiftClick("Comment on new line 22 of src/a.ts")
+            expect(ranged).toEqual([{ path: "src/a.ts", side: "new", line: 22, startLine: 20 }])
+            await shiftClick("Comment on old line 21 of src/a.ts")
+            expect(ranged).toHaveLength(1)
+            expect(opened).toEqual([])
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    // `pull-request-actions`: *A Range Is Chosen on Its Lines*. The pointer
+    // handlers are called in order, as a browser would: the fake has no
+    // layout, so `elementFromPoint` answers from the pointer's `clientY`.
+    describe("a drag across line controls", () => {
+        let frames: Map<number, () => void>
+        let nextFrame: number
+        let under: Map<number, FakeElement>
+
+        beforeAll(() => {
+            ;(FakeElement.prototype as unknown as { closest: (selector: string) => FakeElement | null })
+                .closest = function (this: FakeElement, selector: string) {
+                    const options = selector.split(",").map((part) => part.trim())
+                    const matches = (node: FakeNode | null): FakeElement | null => {
+                        if (node === null) { return null }
+                        if (node instanceof FakeElement && options.some((part) => matchesSelector(node, part))) {
+                            return node
+                        }
+                        return matches(node.parentNode)
+                    }
+                    return matches(this)
+                }
+        })
+
+        afterAll(() => {
+            Reflect.deleteProperty(FakeElement.prototype, "closest")
+        })
+
+        beforeEach(() => {
+            frames = new Map()
+            nextFrame = 0
+            under = new Map()
+            g.requestAnimationFrame = (callback: () => void) => {
+                nextFrame += 1
+                frames.set(nextFrame, callback)
+                return nextFrame
+            }
+            g.cancelAnimationFrame = (id: number) => { frames.delete(id) }
+            ;(dom.document as unknown as Record<string, unknown>).elementFromPoint =
+                (_x: number, y: number) => under.get(y) ?? null
+        })
+
+        afterEach(() => {
+            delete g.requestAnimationFrame
+            delete g.cancelAnimationFrame
+            delete (g.window as Record<string, unknown>).matchMedia
+            delete (dom.document as unknown as Record<string, unknown>).elementFromPoint
+        })
+
+        async function flushFrames() {
+            await act(async () => {
+                const pending = [...frames.values()]
+                frames.clear()
+                for (const callback of pending) { callback() }
+            })
+        }
+
+        /// A mounted file with its controls, the lines under each `clientY`
+        /// (the number cell of new line `y`, or of old line 21 at 21), and
+        /// what the editor was asked.
+        async function dragging(editorOverrides: Partial<ReviewDraftEditor> = {}) {
+            const begun: DraftAnchor[] = []
+            const ranged: DraftAnchor[] = []
+            const editor = fakeEditor({
+                beginComposing: (anchor) => { begun.push(anchor) },
+                rangeComposing: (anchor) => { ranged.push(anchor) },
+                ...editorOverrides,
+            })
+            const mounted = await mountFiles(detailWith([], [changedFile("src/a.ts"), changedFile("src/b.ts")]),
+                null, editor, () => {}, { initialPath: "src/a.ts" })
+            const a = sectionOf(mounted.container, "src/a.ts")
+            for (const [y, place] of [[20, "new:20"], [21, "old:21"], [22, "new:22"]] as const) {
+                const cell = allElements(a).find((element) => element.getAttribute("data-line-number") === place)
+                if (!cell) { throw new Error(`no number cell for ${place}`) }
+                under.set(y, cell)
+            }
+            const control = (line: number) => {
+                const button = named(sectionOf(mounted.container, "src/a.ts"), `Comment on new line ${line} of src/a.ts`)
+                if (!button) { throw new Error(`no control for new line ${line}`) }
+                return button
+            }
+            const send = async (button: FakeElement, handler: string, event: Record<string, unknown> = {}) => {
+                const props = reactProps(button)
+                const call = props[handler]
+                if (typeof call !== "function") { throw new Error(`no ${handler}`) }
+                await act(async () => {
+                    ;(call as (event: unknown) => void)({
+                        pointerId: 1, button: 0, buttons: 1, pointerType: "mouse", detail: 1,
+                        clientX: 0, clientY: 0, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false,
+                        currentTarget: button, target: button, preventDefault() {},
+                        ...event,
+                    })
+                })
+            }
+            const highlighted = () => allElements(sectionOf(mounted.container, "src/a.ts"))
+                .filter((element) => element.getAttribute("data-in-range") !== null)
+                .map((element) => element.getAttribute("data-new-line") ?? element.getAttribute("data-old-line"))
+            return { mounted, editor, begun, ranged, control, send, highlighted }
+        }
+
+        test("down, move and up open a comment over the lines; the highlight waits for a frame", async () => {
+            const drag = await dragging()
+            try {
+                const from = drag.control(20)
+                await drag.send(from, "onPointerDown")
+                // Over the old side, which changes nothing; then out to 22,
+                // back to the pressed line alone, and out again.
+                await drag.send(from, "onPointerMove", { clientY: 21 })
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                await drag.send(from, "onPointerMove", { clientY: 20 })
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                // Three changes, one frame asked for, and nothing drawn before it.
+                expect(frames.size).toBe(1)
+                expect(drag.highlighted()).toEqual([])
+                await flushFrames()
+                expect(drag.highlighted()).toEqual(["20", "22"])
+                // The same range again asks for nothing.
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                expect(frames.size).toBe(0)
+
+                await drag.send(from, "onPointerUp", { clientY: 22, buttons: 0 })
+                expect(drag.begun).toEqual([{ path: "src/a.ts", side: "new", line: 22, startLine: 20 }])
+                expect(drag.highlighted()).toEqual([])
+                // The click the drag ends in is the drag's.
+                await drag.send(from, "onClick")
+                expect(drag.begun).toHaveLength(1)
+            } finally {
+                await drag.mounted.unmount()
+            }
+        })
+
+        test("a frame that never comes costs the highlight, not the comment", async () => {
+            const drag = await dragging()
+            try {
+                const from = drag.control(20)
+                await drag.send(from, "onPointerDown")
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                await drag.send(from, "onPointerUp", { clientY: 22, buttons: 0 })
+                expect(drag.begun).toEqual([{ path: "src/a.ts", side: "new", line: 22, startLine: 20 }])
+                // The release cancelled the frame, so it draws nothing later.
+                expect(frames.size).toBe(0)
+                expect(drag.highlighted()).toEqual([])
+            } finally {
+                await drag.mounted.unmount()
+            }
+        })
+
+        test("a keyboard's click after a drag, or a click after the next press, is not swallowed", async () => {
+            const drag = await dragging()
+            try {
+                const from = drag.control(20)
+                await drag.send(from, "onPointerDown")
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                await drag.send(from, "onPointerUp", { clientY: 22, buttons: 0 })
+                await drag.send(from, "onClick", { detail: 0 })
+                expect(drag.begun).toHaveLength(2)
+
+                await drag.send(from, "onPointerDown")
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                await drag.send(from, "onPointerUp", { clientY: 22, buttons: 0 })
+                // Its click never came; the next press forgets it.
+                await drag.send(from, "onPointerDown")
+                await drag.send(from, "onPointerUp", { buttons: 0 })
+                await drag.send(from, "onClick")
+                expect(drag.begun.at(-1)).toEqual({ path: "src/a.ts", side: "new", line: 20 })
+                expect(drag.begun).toHaveLength(4)
+            } finally {
+                await drag.mounted.unmount()
+            }
+        })
+
+        for (const ending of ["onPointerCancel", "onLostPointerCapture"] as const) {
+            test(`${ending} ends the drag with nothing`, async () => {
+                const drag = await dragging()
+                try {
+                    const from = drag.control(20)
+                    await drag.send(from, "onPointerDown")
+                    await drag.send(from, "onPointerMove", { clientY: 22 })
+                    await flushFrames()
+                    expect(drag.highlighted()).toEqual(["20", "22"])
+                    await drag.send(from, ending)
+                    expect(drag.highlighted()).toEqual([])
+                    await drag.send(from, "onPointerUp", { clientY: 22, buttons: 0 })
+                    expect(drag.begun).toEqual([])
+                } finally {
+                    await drag.mounted.unmount()
+                }
+            })
+        }
+
+        test("a move with the button up ends the drag", async () => {
+            const drag = await dragging()
+            try {
+                const from = drag.control(20)
+                await drag.send(from, "onPointerDown")
+                await drag.send(from, "onPointerMove", { clientY: 22, buttons: 0 })
+                await flushFrames()
+                expect(drag.highlighted()).toEqual([])
+                await drag.send(from, "onPointerUp", { clientY: 22, buttons: 0 })
+                expect(drag.begun).toEqual([])
+            } finally {
+                await drag.mounted.unmount()
+            }
+        })
+
+        test("Escape ends the drag, clears its highlight and lets go of the window", async () => {
+            const drag = await dragging()
+            const listeners = () => (Reflect.get(g.window as object, "listeners") as Map<string, Set<unknown>>)
+                .get("keydown")?.size ?? 0
+            try {
+                const from = drag.control(20)
+                const before = listeners()
+                await drag.send(from, "onPointerDown")
+                expect(listeners()).toBe(before + 1)
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                await flushFrames()
+                expect(drag.highlighted()).toEqual(["20", "22"])
+                let prevented = false
+                await act(async () => {
+                    ;(g.window as unknown as { dispatch: (type: string, event: unknown) => void }).dispatch(
+                        "keydown",
+                        { key: "Escape", preventDefault() { prevented = true }, stopPropagation() {} },
+                    )
+                })
+                expect(prevented).toBe(true)
+                expect(drag.highlighted()).toEqual([])
+                expect(listeners()).toBe(before)
+                await drag.send(from, "onPointerUp", { clientY: 22, buttons: 0 })
+                await drag.send(from, "onClick")
+                expect(drag.begun).toEqual([])
+            } finally {
+                await drag.mounted.unmount()
+            }
+        })
+
+        test("a touch, or any press under a coarse pointer, chooses no range", async () => {
+            const drag = await dragging()
+            try {
+                const from = drag.control(20)
+                await drag.send(from, "onPointerDown", { pointerType: "touch" })
+                await drag.send(from, "onPointerMove", { clientY: 22, pointerType: "touch" })
+                await flushFrames()
+                expect(drag.highlighted()).toEqual([])
+                await drag.send(from, "onPointerUp", { clientY: 22, pointerType: "touch" })
+                expect(drag.begun).toEqual([])
+
+                ;(g.window as Record<string, unknown>).matchMedia = (query: string) =>
+                    ({ matches: query === "(pointer: coarse)" })
+                await drag.send(from, "onPointerDown")
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                await flushFrames()
+                expect(drag.highlighted()).toEqual([])
+                await drag.send(from, "onPointerUp", { clientY: 22 })
+                expect(drag.begun).toEqual([])
+                // A shift-click there opens the one line, the range left to "From line".
+                await drag.send(from, "onClick", { shiftKey: true })
+                expect(drag.ranged).toEqual([])
+                expect(drag.begun).toEqual([{ path: "src/a.ts", side: "new", line: 20 }])
+            } finally {
+                await drag.mounted.unmount()
+            }
+        })
+
+        test("a shift-press on a control does not extend a text selection", async () => {
+            const drag = await dragging()
+            try {
+                let prevented = 0
+                const prevent = () => { prevented += 1 }
+                await drag.send(drag.control(22), "onMouseDown", { shiftKey: true, preventDefault: prevent })
+                await drag.send(drag.control(22), "onMouseDown", { preventDefault: prevent })
+                expect(prevented).toBe(1)
+            } finally {
+                await drag.mounted.unmount()
+            }
+        })
+
+        test("a control withdrawn mid-drag, or unmounted, clears its highlight", async () => {
+            const drag = await dragging()
+            try {
+                const from = drag.control(20)
+                await drag.send(from, "onPointerDown")
+                await drag.send(from, "onPointerMove", { clientY: 22 })
+                await flushFrames()
+                expect(drag.highlighted()).toEqual(["20", "22"])
+                // Placing a comment keeps the control mounted, drawing the
+                // place action (or, with no such item, nothing) in its stead.
+                await drag.mounted.setEditor({ ...drag.editor, placing: { kind: "inline", itemId: "gone" } })
+                expect(drag.highlighted()).toEqual([])
+                await drag.mounted.setEditor(drag.editor)
+                expect(drag.highlighted()).toEqual([])
+            } finally {
+                await drag.mounted.unmount()
+            }
+
+            const second = await dragging()
+            try {
+                const from = second.control(20)
+                await second.send(from, "onPointerDown")
+                await second.send(from, "onPointerMove", { clientY: 22 })
+                await flushFrames()
+                expect(second.highlighted()).toEqual(["20", "22"])
+                const without = detailWith([], [changedFile("src/b.ts")])
+                await second.mounted.rerender(without, null)
+                await second.mounted.rerender(detailWith([], [changedFile("src/a.ts"), changedFile("src/b.ts")]), null)
+                expect(second.highlighted()).toEqual([])
+            } finally {
+                await second.mounted.unmount()
+            }
+        })
+    })
+
+    test("the open comment's lines are highlighted and its start-line choice shows the range", async () => {
+        const editor = fakeEditor({ composing: { path: "src/a.ts", side: "new", line: 22, startLine: 20 } })
+        const mounted = await mountFiles(detailWith([], [changedFile("src/a.ts")]), null, editor)
+        try {
+            const a = sectionOf(mounted.container, "src/a.ts")
+            const highlighted = allElements(a)
+                .filter((element) => element.getAttribute("data-in-range") !== null)
+                .map((element) => element.getAttribute("data-new-line"))
+            expect(highlighted).toEqual(["20", "22"])
+            const select = a.findAll("select")[0]
+            expect(select).toBeDefined()
+            expect(reactProps(select!).value).toBe(20)
+            expect(named(a, "Comment on new lines 20–22 of src/a.ts")).toBeDefined()
         } finally {
             await mounted.unmount()
         }

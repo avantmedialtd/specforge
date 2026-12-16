@@ -4,8 +4,8 @@ import {
     ReviewDraftEditorContext, type ReviewDraftEditor,
 } from "../hooks/useReviewDraftEditor"
 import { FakeElement, installFakeDom, type FakeDocument } from "../testing/fakeDom"
-import type { ReviewDraft, ReviewActionState } from "../types"
-import { PullRequestReviewSheet } from "./PullRequestReviewSheet"
+import type { DiffFile, PullRequestDetail, ReviewDraft, ReviewActionState, ReviewThread } from "../types"
+import { PullRequestReviewSheet, sheetReplacedLines } from "./PullRequestReviewSheet"
 
 const reference = { provider: "github" as const, owner: "acme", repo: "app", number: 7 }
 const draft: ReviewDraft = {
@@ -55,7 +55,7 @@ function baseEditor(): ReviewDraftEditor {
         confirmation: null, answerConfirmation() {}, formLocked: false, editable: true,
         canInline: true, canReply: true, inlineUnavailable: null, replyUnavailable: null, atItemLimit: false,
         placing: null, beginPlacing() {}, cancelPlacing() {}, composing: null,
-        beginComposing() {}, cancelComposing() {}, itemBusy: null, itemError: null,
+        beginComposing() {}, rangeComposing() {}, composingBody: { current: "" }, cancelComposing() {}, itemBusy: null, itemError: null,
         addInline: async () => true, addReply: async () => true, editItem: async () => true,
         removeItem: async () => true, moveInline: async () => true, moveReply: async () => true,
         actionBusy: null, recover: async () => true, startOver: async () => true,
@@ -334,5 +334,72 @@ test("Tab wraps between actual tab stops, excluding unselected roving radio choi
     } finally {
         await act(async () => root.unmount())
         delete (g.window as Record<string, unknown>).__TAURI_INTERNALS__
+    }
+})
+
+// `pull-request-viewer`: *Suggested Changes Render as Changes*, *A draft's
+// suggestion*.
+const suggestedFile: DiffFile = {
+    oldPath: "src/api.ts", newPath: "src/api.ts", oldMode: "100644", newMode: "100644",
+    status: { kind: "modified" }, additions: 0, deletions: 0,
+    content: { kind: "hunks", hunks: [{
+        oldStart: 24, oldLines: 4, newStart: 24, newLines: 4, section: null,
+        lines: [24, 25, 26, 27].map((number) => ({
+            kind: "context" as const, oldNo: number, newNo: number, text: `line ${number}`,
+        })),
+    }] },
+}
+const suggestedThread: ReviewThread = {
+    id: "thread-1", path: "src/api.ts", side: "new", line: 25, startSide: null, startLine: null,
+    originalLine: null, originalStartLine: null, resolved: false, outdated: false, replyable: true,
+    comments: [],
+}
+/// Only what the sheet reads of a detail: its reference, files and threads.
+const suggestedDetail = {
+    reference, files: [suggestedFile], threads: [suggestedThread],
+} as unknown as PullRequestDetail
+
+test("a draft's suggestion is shown against the lines its comment, or its reply's thread, is on", () => {
+    expect(sheetReplacedLines({ kind: "placedInline", id: "i", body: "", path: "src/api.ts", side: "new",
+        line: 27, startLine: 24 }, suggestedDetail)).toEqual(["line 24", "line 25", "line 26", "line 27"])
+    expect(sheetReplacedLines({ kind: "placedReply", id: "r", body: "", target: "thread-1" }, suggestedDetail))
+        .toEqual(["line 25"])
+    expect(sheetReplacedLines({ kind: "placedReply", id: "r", body: "", target: "gone" }, suggestedDetail))
+        .toBeNull()
+    expect(sheetReplacedLines(draft.items[0]!, suggestedDetail)).toBeNull()
+    expect(sheetReplacedLines({ kind: "placedInline", id: "i", body: "", path: "src/api.ts", side: "new",
+        line: 27 }, null)).toBeNull()
+    // BitBucket never reports a thread outdated, so a reply there gets none.
+    const bitbucket = { ...suggestedDetail, reference: { ...reference, provider: "bitbucket" } } as PullRequestDetail
+    expect(sheetReplacedLines({ kind: "placedReply", id: "r", body: "", target: "thread-1" }, bitbucket))
+        .toBeNull()
+})
+
+test("the sheet shows a draft's suggestion as a change, and its excerpt leaves the fence out", async () => {
+    const container = dom.document.createElement("div")
+    const root = createRoot(container as unknown as Element)
+    const suggesting: ReviewDraft = { ...draft, items: [{ kind: "placedInline", id: "item-2", path: "src/api.ts",
+        side: "new", line: 27, startLine: 24, body: "Simpler:\n```suggestion\nreturn 1\n```" }] }
+    try {
+        await act(async () => root.render(
+            <ReviewDraftEditorContext.Provider value={{ ...baseEditor(), draft: suggesting }}>
+                <PullRequestReviewSheet reference={reference} detail={suggestedDetail} progress={null}
+                    onJump={() => {}} />
+            </ReviewDraftEditorContext.Provider>,
+        ))
+        await fire(button(container, "Finish review"), "onClick")
+        const sheet = dom.document.body.findAll("dialog")[0]!
+        const text = (name: string) => sheet.findAll("span")
+            .filter((element) => (element.getAttribute("class") ?? "").split(" ").includes(name))
+            .map((element) => element.textContent)
+        expect(text("pr-thread-excerpt")).toEqual(["Simpler:"])
+        expect(text("pr-suggestion-line--removed")).toHaveLength(4)
+        expect(text("pr-suggestion-line--added")).toEqual(["+Added: return 1"])
+        expect(sheet.textContent).toContain("Suggested change")
+        // One item is counted in the singular.
+        expect(sheet.textContent).toContain("1 pending comment or reply")
+        expect(sheet.textContent).not.toContain("pending comments")
+    } finally {
+        await act(async () => root.unmount())
     }
 })

@@ -10,6 +10,7 @@ import type {
     DraftItem,
     PlacedInlineItem,
     PlacedReplyItem,
+    PullRequestProvider,
     ReviewThread,
     UnplacedInlineItem,
     UnplacedReplyItem,
@@ -306,6 +307,110 @@ export function rangeLines(file: DiffFile, side: DiffSide, line: number): { line
         }
     }
     return []
+}
+
+/// Every line of the run `line` belongs to on `side`, in order: on the new
+/// side every line of its hunk, on the old side the removed lines between two
+/// context lines, as `rangeLines` walks them. Empty when no hunk shows it.
+function lineRun(file: DiffFile, side: DiffSide, line: number): number[] {
+    if (file.content.kind !== "hunks") { return [] }
+    for (const hunk of file.content.hunks) {
+        let run: number[] = []
+        let found = false
+        for (const shown of hunk.lines) {
+            let number: number | null = null
+            if (side === "new") {
+                number = shown.newNo
+            } else if (shown.newNo === null) {
+                number = shown.oldNo
+            }
+            if (number === null) {
+                if (side === "old" && shown.kind === "context") {
+                    if (found) { return run }
+                    run = []
+                }
+                continue
+            }
+            run.push(number)
+            if (number === line) { found = true }
+        }
+        if (found) { return run }
+    }
+    return []
+}
+
+/// A range chosen on the diff from line `from` to line `to` of `side`
+/// (`pull-request-actions`: *A Range Is Chosen on Its Lines*), clamped to what
+/// a comment may cover: the lines `rangeLines` allows for its last line. A
+/// `to` outside `from`'s hunk (or run of removed lines) ends the range at that
+/// run's nearest edge, and a range longer than `MAX_RANGE_LINES` keeps the
+/// lines nearest its end. The comment sits on the later line; `startLine` is
+/// the earlier one, or null when the range is that one line. Null when no hunk
+/// shows `from` on `side`.
+export function clampRange(
+    file: DiffFile,
+    side: DiffSide,
+    from: number,
+    to: number,
+): { line: number; startLine: number | null } | null {
+    const run = lineRun(file, side, from)
+    if (run.length === 0) { return null }
+    // The run's line nearest `to`: `to` itself when the run holds it, else
+    // the edge it went past.
+    const reached = run.reduce((best, number) => (Math.abs(number - to) < Math.abs(best - to) ? number : best))
+    const line = Math.max(from, reached)
+    const allowed = rangeLines(file, side, line)
+    const start = Math.max(Math.min(from, reached), allowed[0]?.line ?? line)
+    return { line, startLine: start < line ? start : null }
+}
+
+/// The text of `side` lines `startLine` to `line` of `file`, as its hunks
+/// hold them: what a suggested change on those lines would replace. Null
+/// unless every one of them is in the file's hunks, so a file not loaded, a
+/// line past a hunk's edge or a range across two hunks gives none.
+export function anchorLines(
+    file: DiffFile | undefined,
+    side: DiffSide,
+    startLine: number,
+    line: number,
+): string[] | null {
+    if (file?.content.kind !== "hunks" || startLine > line) { return null }
+    const texts: string[] = []
+    let wanted = startLine
+    for (const hunk of file.content.hunks) {
+        for (const shown of hunk.lines) {
+            const number = side === "new" ? shown.newNo : shown.oldNo
+            if (number !== wanted) { continue }
+            texts.push(shown.text)
+            wanted += 1
+            if (wanted > line) { return texts }
+        }
+    }
+    return null
+}
+
+/// The lines a suggestion in `thread` would replace: its range on its side,
+/// while it is current and names a line. Null for an outdated thread, one on
+/// the whole file, a range whose start is on the other side, and a file whose
+/// lines are not at hand (`pull-request-viewer`: *Suggested Changes Render as
+/// Changes*). Null on any provider but GitHub too: only GitHub reports a
+/// thread outdated (BitBucket's is always false), so elsewhere an old
+/// comment's suggestion would be shown against lines it was never on.
+export function threadReplacedLines(
+    thread: ReviewThread,
+    file: DiffFile | undefined,
+    provider: PullRequestProvider,
+): string[] | null {
+    if (provider !== "github" || thread.outdated || thread.line === null) { return null }
+    if (thread.startSide !== null && thread.startSide !== thread.side) { return null }
+    return anchorLines(file, thread.side, thread.startLine ?? thread.line, thread.line)
+}
+
+/// The listed file `path` names, by its new path or, for a file renamed away
+/// from it, its old one; undefined when no listed file answers to it.
+export function fileAtPath(files: readonly DiffFile[], path: string): DiffFile | undefined {
+    const key = fileKeysByPath(files).get(path)
+    return key === undefined ? undefined : files.find((file) => fileKey(file) === key)
 }
 
 /// A GitHub suggested-change block quoting `lines`, fenced longer than any

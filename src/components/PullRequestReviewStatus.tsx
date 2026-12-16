@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useReviewDraftEditorContext } from "../hooks/useReviewDraftEditor"
+import { pendingItemsText } from "../pullRequestView"
 import {
     blockedReasonText,
     draftHoldsContent,
@@ -278,7 +279,7 @@ function StartOver({
         }
     }
     if (question) {
-        const items = itemCount === 1 ? "1 pending comment or reply" : `${itemCount} pending comments and replies`
+        const items = pendingItemsText(itemCount)
         return (
             <div
                 className="pull-request-review-status-start-over"

@@ -1118,3 +1118,94 @@ describe("the diff's item half of the editor", () => {
         }
     })
 })
+
+// `pull-request-actions`: *A Range Is Chosen on Its Lines*. The open comment's
+// text lives in the editor while a gesture moves or re-ranges the comment.
+describe("the open comment's text", () => {
+    const A27 = { path: "src/a.ts", side: "new" as const, line: 27 }
+
+    async function opened() {
+        const desktop = installDesktop({ edit_review_draft: stored })
+        const mounted = await mount(actions(state(draft([], { revision: 3 }))))
+        await act(async () => mounted.get().beginComposing(A27))
+        mounted.get().composingBody.current = "rename"
+        return { desktop, mounted }
+    }
+
+    test("opening the comment already open changes nothing", async () => {
+        const { desktop, mounted } = await opened()
+        try {
+            const before = mounted.get().composing
+            await act(async () => mounted.get().beginComposing({ ...A27 }))
+            expect(mounted.get().composing).toBe(before)
+            expect(mounted.get().composingBody.current).toBe("rename")
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("opening it again over a range on the same line re-ranges it and keeps its text", async () => {
+        const { desktop, mounted } = await opened()
+        try {
+            await act(async () => mounted.get().beginComposing({ ...A27, startLine: 24 }))
+            expect(mounted.get().composing).toEqual({ ...A27, startLine: 24 })
+            expect(mounted.get().composingBody.current).toBe("rename")
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("re-ranging it onto another line keeps its text", async () => {
+        const { desktop, mounted } = await opened()
+        try {
+            await act(async () => mounted.get().rangeComposing({ ...A27, line: 30, startLine: 24 }))
+            expect(mounted.get().composing).toEqual({ ...A27, line: 30, startLine: 24 })
+            expect(mounted.get().composingBody.current).toBe("rename")
+            // Another file's anchor is no re-range of this comment.
+            await act(async () => mounted.get().rangeComposing({ ...A27, path: "src/b.ts" }))
+            expect(mounted.get().composing).toEqual({ ...A27, line: 30, startLine: 24 })
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("cancelling it empties its text", async () => {
+        const { desktop, mounted } = await opened()
+        try {
+            await act(async () => mounted.get().cancelComposing())
+            expect(mounted.get().composing).toBeNull()
+            expect(mounted.get().composingBody.current).toBe("")
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("adding it empties its text", async () => {
+        const { desktop, mounted } = await opened()
+        try {
+            expect(await run(() => mounted.get().addInline(A27, "rename"))).toBe(true)
+            expect(mounted.get().composingBody.current).toBe("")
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
+    test("a comment on another line, side or file starts empty", async () => {
+        for (const other of [{ ...A27, line: 28 }, { ...A27, side: "old" as const }, { ...A27, path: "src/b.ts" }]) {
+            const { desktop, mounted } = await opened()
+            try {
+                await act(async () => mounted.get().beginComposing(other))
+                expect(mounted.get().composing).toEqual(other)
+                expect(mounted.get().composingBody.current).toBe("")
+            } finally {
+                await mounted.unmount()
+                desktop.uninstall()
+            }
+        }
+    })
+})

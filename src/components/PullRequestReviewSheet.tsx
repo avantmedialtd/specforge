@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useReviewDraftEditorContext } from "../hooks/useReviewDraftEditor"
-import { fileCounts, sheetProgressText } from "../pullRequestView"
+import { SuggestionChange, suggestionBlocks } from "../pullRequestMarkdown"
+import { fileCounts, pendingItemsText, sheetProgressText } from "../pullRequestView"
+import { anchorLines, fileAtPath, threadReplacedLines } from "../reviewAnchors"
 import type { ReviewJump } from "../pullRequestWorkspace"
 import { submittedReviewText } from "../reviewActions"
-import type { PullRequestDetail, PullRequestReference, ReviewProgress } from "../types"
+import type { DraftItem, PullRequestDetail, PullRequestReference, ReviewProgress } from "../types"
 import { PullRequestReviewComposer } from "./PullRequestReviewComposer"
 import { EscapedText } from "./DiffView"
 
@@ -117,7 +119,7 @@ export function PullRequestReviewSheet({
                     <button type="button" className="pull-request-view-action" onClick={close}>Close</button>
                 </div>
                 <p className="pull-request-view-note">{progressText}</p>
-                <h3 className="pull-request-view-heading">{items.length} pending comments and replies</h3>
+                <h3 className="pull-request-view-heading">{pendingItemsText(items.length)}</h3>
                 <ol className="pr-thread-index">
                     {items.map((item) => {
                         const path = "path" in item ? item.path :
@@ -129,6 +131,10 @@ export function PullRequestReviewSheet({
                         } else if (item.kind === "placedReply") {
                             kindLabel = "Reply"
                         }
+                        // A suggested change shows as one, beneath the entry,
+                        // rather than as its fence's text in the excerpt.
+                        const { prose, suggestions } = suggestionBlocks(item.body)
+                        const replaced = suggestions.length > 0 ? sheetReplacedLines(item, detail) : null
                         return <li key={item.id}>
                             <button type="button" className="pr-thread-jump" onClick={() => {
                                 jumpRef.current = true
@@ -137,9 +143,12 @@ export function PullRequestReviewSheet({
                             }}>
                                 <span>{kindLabel}
                                     {path && <> · <EscapedText text={path} /></>}</span>
-                                <span className="pr-thread-excerpt"><EscapedText text={item.body.slice(0, 180)} /></span>
+                                <span className="pr-thread-excerpt"><EscapedText text={prose.slice(0, 180)} /></span>
                                 <span className="pr-thread-jump-label">{unplaced ? "Choose placement →" : "View in Files →"}</span>
                             </button>
+                            {suggestions.map((lines, index) => (
+                                <SuggestionChange key={index} added={lines} replaced={replaced} />
+                            ))}
                         </li>
                     })}
                 </ol>
@@ -147,4 +156,21 @@ export function PullRequestReviewSheet({
             </dialog>, document.body,
         )}
     </>
+}
+
+/// The lines a suggested change in a draft item would replace, as the Finish
+/// review sheet shows it (`pull-request-viewer`: *Suggested Changes Render as
+/// Changes*): a placed comment's lines, or the lines of the thread a placed
+/// reply answers, from the detail's files; none for an unplaced item, a file
+/// whose lines the detail does not hold, or no detail yet.
+export function sheetReplacedLines(item: DraftItem, detail: PullRequestDetail | null): string[] | null {
+    if (detail === null) { return null }
+    if (item.kind === "placedInline") {
+        return anchorLines(fileAtPath(detail.files, item.path), item.side, item.startLine ?? item.line, item.line)
+    }
+    if (item.kind === "placedReply") {
+        const thread = detail.threads.find((candidate) => candidate.id === item.target)
+        return thread ? threadReplacedLines(thread, fileAtPath(detail.files, thread.path), detail.reference.provider) : null
+    }
+    return null
 }
