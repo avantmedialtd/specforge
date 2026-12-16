@@ -22,8 +22,8 @@ import type {
 } from "./types"
 
 // `pull-request-viewer`: *Changed Files in the Pull-Request View*; design D11.
-// A file's current single-line threads go on their line; everything the diff
-// cannot render there keeps the file's preamble.
+// A file's current threads go on their line, a range's on its last line;
+// everything the diff cannot render there keeps the file's preamble.
 
 function comment(id: string, overrides: Partial<PullRequestComment> = {}): PullRequestComment {
     return {
@@ -149,8 +149,25 @@ describe("anchorThreads", () => {
         expect(anchors.slots[0]!.threads).toEqual([first, second])
     })
 
-    test("a ranged thread keeps the preamble", () => {
+    // `pull-request-viewer`: *A ranged thread renders at its last line*.
+    test("a current ranged thread is placed at its last line", () => {
         const ranged = thread({ startSide: "new", startLine: 20 })
+        const anchors = anchorThreads([ranged], file())
+        expect(anchors.preamble).toEqual([])
+        expect(anchors.slots.map((slot) => [slot.side, slot.line, slot.threads])).toEqual([
+            ["new", 22, [ranged]],
+        ])
+    })
+
+    test("a ranged thread whose last line is not rendered keeps the preamble", () => {
+        const ranged = thread({ startSide: "new", startLine: 20, line: 30 })
+        const anchors = anchorThreads([ranged], file())
+        expect(anchors.slots).toEqual([])
+        expect(anchors.preamble).toEqual([ranged])
+    })
+
+    test("an outdated ranged thread keeps the preamble", () => {
+        const ranged = thread({ startSide: "new", startLine: 20, outdated: true })
         const anchors = anchorThreads([ranged], file())
         expect(anchors.slots).toEqual([])
         expect(anchors.preamble).toEqual([ranged])
@@ -163,11 +180,11 @@ describe("anchorThreads", () => {
         expect(anchors.slots.map((slot) => [slot.side, slot.line])).toEqual([["new", 22]])
     })
 
-    test("a start on another side is a range", () => {
+    test("a range across sides is placed at its own line on its own side", () => {
         const ranged = thread({ side: "new", line: 22, startSide: "old", startLine: 20 })
         const anchors = anchorThreads([ranged], file())
-        expect(anchors.slots).toEqual([])
-        expect(anchors.preamble).toEqual([ranged])
+        expect(anchors.preamble).toEqual([])
+        expect(anchors.slots.map((slot) => [slot.side, slot.line])).toEqual([["new", 22]])
     })
 
     test("an outdated thread keeps the preamble even on a rendered line", () => {
@@ -210,10 +227,10 @@ describe("anchorThreads", () => {
 
     test("the placed and unplaced keep the detail's order among themselves", () => {
         const first = thread({ id: "a", line: 22 })
-        const ranged = thread({ id: "b", startLine: 20 })
+        const outdated = thread({ id: "b", outdated: true })
         const second = thread({ id: "c", side: "old", line: 21 })
-        const third = thread({ id: "d", line: 22 })
-        const anchors = anchorThreads([first, ranged, second, third], file())
+        const ranged = thread({ id: "d", startLine: 20, line: 22 })
+        const anchors = anchorThreads([first, outdated, second, ranged], file())
         expect(anchors.preamble.map((each) => each.id)).toEqual(["b"])
         expect(anchors.slots.map((slot) => slot.threads.map((each) => each.id))).toEqual([
             ["a", "d"],

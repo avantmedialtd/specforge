@@ -90,10 +90,10 @@ use openspec_app::events::{
 };
 use openspec_app::github::GithubPullRequestsState;
 use openspec_app::pull_request_detail::{
-    ConversationEntry, DiffSide, FileReadFailure, ImageSide, ImageVersions, PullRequestCheck,
-    PullRequestCheckState, PullRequestComment, PullRequestDetail, PullRequestDetailOutcome,
-    PullRequestFileOutcome, PullRequestImageOutcome, PullRequestReference, ReviewState,
-    ReviewThread,
+    ConversationEntry, DetailReviewer, DiffSide, FileReadFailure, ImageSide, ImageVersions,
+    PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestDetail,
+    PullRequestDetailOutcome, PullRequestFileOutcome, PullRequestImageOutcome,
+    PullRequestReference, PullRequestState, ReviewState, ReviewThread,
 };
 use openspec_app::pull_request_links::{
     LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,
@@ -1270,6 +1270,21 @@ fn pull_request_detail() -> PullRequestDetail {
         unlisted_files: 200,
         read_at_unix: 1_700_000_000,
         no_longer_listed: true,
+        state: PullRequestState::Merged,
+        reviewers: vec![
+            DetailReviewer {
+                name: "grace".to_string(),
+                stance: ReviewState::Approved,
+            },
+            DetailReviewer {
+                name: "linus".to_string(),
+                stance: ReviewState::ChangesRequested,
+            },
+        ],
+        awaited_reviewers: vec!["sam-okoro".to_string()],
+        awaited_teams: 1,
+        omitted_comments: 40,
+        omitted_threads: 3,
     }
 }
 
@@ -1508,7 +1523,24 @@ fn pull_request_detail_keys_match_the_declared_mirror() {
             "unlistedFiles",
             "readAtUnix",
             "noLongerListed",
+            "state",
+            "reviewers",
+            "awaitedReviewers",
+            "awaitedTeams",
+            "omittedComments",
+            "omittedThreads",
         ])
+    );
+    assert_eq!(keys(&wire["reviewers"][0]), sorted(&["name", "stance"]));
+    assert_eq!(wire["reviewers"][1]["stance"], "changesRequested");
+    assert_eq!(wire["awaitedReviewers"], serde_json::json!(["sam-okoro"]));
+    assert_eq!(
+        (
+            &wire["awaitedTeams"],
+            &wire["omittedComments"],
+            &wire["omittedThreads"]
+        ),
+        (&Value::from(1), &Value::from(40), &Value::from(3))
     );
     assert_eq!(
         keys(&wire["conversation"][0]),
@@ -1810,6 +1842,36 @@ fn review_state_matches_the_declared_union() {
     );
     assert_wire_value("Commented", ReviewState::Commented, "commented");
     assert_wire_value("Dismissed", ReviewState::Dismissed, "dismissed");
+}
+
+/// `PullRequestState` — `src/types.ts`: `"open" | "closed" | "merged"`.
+#[test]
+fn pull_request_state_matches_the_declared_union() {
+    assert_wire_value("Open", PullRequestState::Open, "open");
+    assert_wire_value("Closed", PullRequestState::Closed, "closed");
+    assert_wire_value("Merged", PullRequestState::Merged, "merged");
+}
+
+/// A reviewer's stance is a `ReviewState` on the wire — `src/types.ts`:
+/// `DetailReviewer.stance` — each spelt as the union declares it.
+#[test]
+fn a_reviewers_stance_matches_the_declared_union() {
+    for (stance, expected) in [
+        (ReviewState::Approved, "approved"),
+        (ReviewState::ChangesRequested, "changesRequested"),
+        (ReviewState::Dismissed, "dismissed"),
+        (ReviewState::Commented, "commented"),
+    ] {
+        let wire = serde_json::to_value(DetailReviewer {
+            name: "grace".to_string(),
+            stance,
+        })
+        .unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({ "name": "grace", "stance": expected })
+        );
+    }
 }
 
 /// `PullRequestRole` — `src/types.ts`: `"authored" | "reviewRequested"`.

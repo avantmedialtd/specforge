@@ -81,6 +81,25 @@ test("Discussion shows comments and review summaries newest first without reorde
     expect(entries.map((item) => item.comment.id)).toEqual(["first", "summary", "last"])
 })
 
+// `pull-request-viewer`: *A bare approval names its reviewer*.
+test("a review without a body is one line: reviewer, decision and time, with no control", () => {
+    const bare: ConversationEntry = {
+        ...entry("bare", { author: "priya-raman", body: "", postedAtUnix: 400, viewerCanEdit: true }),
+        review: "approved",
+    }
+    const html = markup([bare, entry("c1", { postedAtUnix: 100 })], recordingOps("github"))
+    const start = html.indexOf("pr-review-event")
+    const line = html.slice(start, html.indexOf("</article>", start))
+    expect(line).toContain("priya-raman")
+    expect(line).toContain("approved these changes")
+    expect(line).toContain("pull-request-view-comment-time")
+    for (const control of [">Reply<", ">Edit<", ">Delete<", "markdown-view"]) {
+        expect(line).not.toContain(control)
+    }
+    // The comment beside it keeps its own controls.
+    expect(html.match(/>Reply</g)).toHaveLength(1)
+})
+
 test("unavailable actions offer no box, Reply, Edit or Delete", () => {
     const entries = [entry("c1", { viewerCanEdit: true, viewerCanDelete: true })]
     for (const ops of [null, { ...recordingOps("github"), available: false }]) {

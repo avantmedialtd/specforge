@@ -1,6 +1,6 @@
 // Where a file's review threads and the reviewer's own draft items render: on
-// their line in the diff, in the file's preamble, or after the files
-// (`pull-request-viewer`: *Changed Files in the Pull-Request View`; design
+// their line in the diff (a range's last line), in the file's preamble, or
+// after the files (`pull-request-viewer`: *Changed Files in the Pull-Request View`; design
 // D8, D11). Pure, so the choice is tested without a DOM.
 
 import { fileKey } from "./diffFiles"
@@ -30,7 +30,7 @@ export interface ThreadAnchors {
     slots: readonly ThreadSlot[]
     /// The threads the file's diff cannot render on their line, for the
     /// file's preamble, where each states its original anchor: outdated,
-    /// ranged, without a line, or on a line the diff does not render.
+    /// without a line, or on a line the diff does not render.
     preamble: readonly ReviewThread[]
 }
 
@@ -118,11 +118,14 @@ export function fileKeysByPath(files: readonly DiffFile[]): ReadonlyMap<string, 
 /// Splits `threads` — all on `file`, as `splitThreads` gives them — by
 /// whether the file's diff renders their anchor.
 ///
-/// A thread is placed only when it is current, names one line, and that line
-/// is rendered. A hunk the host folds renders none of its lines, and a
-/// withheld, too-large or binary file renders none at all, so their threads
-/// keep the preamble rather than vanishing inside the diff. Every unplaced
-/// thread stays in the preamble, and a placed one moves to its line slot.
+/// A thread is placed only when it is current, names a line, and that line
+/// is rendered. A thread on a range is placed at its own `line` on its own
+/// `side`, the range's last line, as a draft on a range is and as GitHub
+/// shows one; its heading names the whole range. A hunk the host folds
+/// renders none of its lines, and a withheld, too-large or binary file
+/// renders none at all, so their threads keep the preamble rather than
+/// vanishing inside the diff. Every unplaced thread stays in the preamble,
+/// and a placed one moves to its line slot.
 export function anchorThreads(
     threads: readonly ReviewThread[],
     file: DiffFile,
@@ -135,12 +138,7 @@ export function anchorThreads(
     const preamble: ReviewThread[] = []
     for (const thread of threads) {
         const { side, line } = thread
-        if (
-            thread.outdated ||
-            line === null ||
-            spansRange(thread) ||
-            !rendered[side].has(line)
-        ) {
+        if (thread.outdated || line === null || !rendered[side].has(line)) {
             preamble.push(thread)
             continue
         }
@@ -250,13 +248,6 @@ function push<V>(map: Map<string, V[]>, key: string, value: V): void {
     const sitting = map.get(key)
     if (sitting) { sitting.push(value) }
     else { map.set(key, [value]) }
-}
-
-/// A thread that names a range rather than one line, as `threadPlace` spells
-/// it: a start line, or a start side, different from the thread's own.
-function spansRange(thread: ReviewThread): boolean {
-    if (thread.startLine === null) { return false }
-    return thread.startLine !== thread.line || (thread.startSide ?? thread.side) !== thread.side
 }
 
 /// The line numbers the file's diff renders on each side: a context line on

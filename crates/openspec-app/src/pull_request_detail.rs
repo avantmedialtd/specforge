@@ -161,6 +161,29 @@ pub enum ReviewState {
     Dismissed,
 }
 
+/// Where a pull request stands, as its last read saw it (`pull-request-viewer`:
+/// *Pull-Request State and Reviewers*). BitBucket's declined and superseded
+/// pull requests are closed, and a value this version does not know, or none,
+/// reads as open, as it did before the read carried a state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestState {
+    #[default]
+    Open,
+    Closed,
+    Merged,
+}
+
+/// One reviewer and where they stand: their latest approval, request for
+/// changes or dismissal, else that they commented. The stance is spelt as a
+/// review's state is, since it is one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailReviewer {
+    pub name: String,
+    pub stance: ReviewState,
+}
+
 /// One check's state, mapped explicitly from every value its provider
 /// reports: a GitHub check run's `status` and `conclusion`, a GitHub status
 /// context's `state`, and a BitBucket build status's `state`. A value this
@@ -316,6 +339,21 @@ pub struct PullRequestDetail {
     /// The pull request has left its provider's list since this, its last
     /// detail, was read.
     pub no_longer_listed: bool,
+    /// Open, closed or merged, as this read saw it. A pull request that has
+    /// left its list is never read again, so this stays what it was.
+    pub state: PullRequestState,
+    /// Everyone but the author who has reviewed, with where they stand.
+    pub reviewers: Vec<DetailReviewer>,
+    /// The people whose review is still requested, by name.
+    pub awaited_reviewers: Vec<String>,
+    /// How many teams' reviews are still requested: counted, never named,
+    /// since naming one needs a token scope the documented token lacks.
+    pub awaited_teams: u32,
+    /// Conversation entries (comments, reviews and thread comments) the read
+    /// could not include.
+    pub omitted_comments: u32,
+    /// Review threads the read could not include.
+    pub omitted_threads: u32,
 }
 
 /// What `get_pull_request_detail` answers (`pull-request-viewer`: *Detail
@@ -700,6 +738,12 @@ pub(crate) struct ReadParts {
     pub(crate) files: ReadFiles,
     /// The links a BitBucket payload named; `None` on GitHub.
     pub(crate) links: Option<ReadLinks>,
+    pub(crate) state: PullRequestState,
+    pub(crate) reviewers: Vec<DetailReviewer>,
+    pub(crate) awaited_reviewers: Vec<String>,
+    pub(crate) awaited_teams: u32,
+    pub(crate) omitted_comments: u32,
+    pub(crate) omitted_threads: u32,
 }
 
 /// One file of a cached detail, beside the file the detail carries. Never on
@@ -829,6 +873,12 @@ pub(crate) fn assemble(
         unlisted_files,
         read_at_unix: read_at,
         no_longer_listed: false,
+        state: parts.state,
+        reviewers: parts.reviewers,
+        awaited_reviewers: parts.awaited_reviewers,
+        awaited_teams: parts.awaited_teams,
+        omitted_comments: parts.omitted_comments,
+        omitted_threads: parts.omitted_threads,
     };
     Assembled {
         detail,
@@ -1219,6 +1269,15 @@ mod tests {
             threads: Vec::new(),
             files: ReadFiles::Listed { files, unlisted: 3 },
             links: None,
+            state: PullRequestState::Merged,
+            reviewers: vec![DetailReviewer {
+                name: "grace".to_string(),
+                stance: ReviewState::Approved,
+            }],
+            awaited_reviewers: vec!["sam".to_string()],
+            awaited_teams: 2,
+            omitted_comments: 40,
+            omitted_threads: 3,
         }
     }
 
@@ -1461,6 +1520,32 @@ mod tests {
         assert_eq!(merge_base.as_deref(), Some("merge"));
         assert_eq!(detail.description, "Adds rate limits.", "the rest is read");
         assert_eq!(detail.read_at_unix, NOW);
+    }
+
+    /// `pull-request-viewer`: *Pull-Request State and Reviewers*, *Detail
+    /// Lists Keep the Newest Entries*: the state, the reviewers and the
+    /// counts a recipe read reach the detail as read.
+    #[test]
+    fn the_state_reviewers_and_omitted_counts_reach_the_detail() {
+        let (detail, _) = assembled(Vec::new());
+        assert_eq!(detail.state, PullRequestState::Merged);
+        assert_eq!(
+            detail.reviewers,
+            [DetailReviewer {
+                name: "grace".to_string(),
+                stance: ReviewState::Approved,
+            }]
+        );
+        assert_eq!(detail.awaited_reviewers, ["sam"]);
+        assert_eq!(
+            (
+                detail.awaited_teams,
+                detail.omitted_comments,
+                detail.omitted_threads
+            ),
+            (2, 40, 3)
+        );
+        assert_eq!(PullRequestState::default(), PullRequestState::Open);
     }
 
     /// One SHA-256 per body, in order, each of that body's bytes alone.

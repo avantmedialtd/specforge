@@ -1097,6 +1097,17 @@ export type DiffSide = "old" | "new"
 /** A submitted GitHub review's state. A pending review never arrives. */
 export type ReviewState = "approved" | "changesRequested" | "commented" | "dismissed"
 
+/** Where a pull request stands as its last read saw it. BitBucket's declined
+ *  and superseded pull requests are `closed`; an unknown value reads `open`. */
+export type PullRequestState = "open" | "closed" | "merged"
+
+/** One reviewer and where they stand: their latest approval, request for
+ *  changes or dismissal, else that they commented. */
+export interface DetailReviewer {
+    name: string
+    stance: ReviewState
+}
+
 /** One check's state, mapped from every value its provider reports;
  *  `unknown` for a value SpecForge does not know. */
 export type PullRequestCheckState =
@@ -1198,7 +1209,9 @@ export interface PullRequestDetail {
     author: string | null
     /** Untrusted markdown. */
     description: string
-    /** Comments and review summaries, in submission order. */
+    /** Comments and submitted reviews, in submission order. An approval,
+     *  request for changes or dismissal with an empty body is a one-line
+     *  event; GitHub's commented reviews without one are never sent. */
     conversation: ConversationEntry[]
     checks: PullRequestCheck[]
     threads: ReviewThread[]
@@ -1210,6 +1223,20 @@ export interface PullRequestDetail {
     /** When it was read, Unix epoch seconds. */
     readAtUnix: number
     noLongerListed: boolean
+    /** Open, closed or merged, as this read saw it. A pull request that has
+     *  left its list is never read again, so this stays what it was. */
+    state: PullRequestState
+    /** Everyone but the author who has reviewed, with where they stand. */
+    reviewers: DetailReviewer[]
+    /** The people whose review is still requested, by name. */
+    awaitedReviewers: string[]
+    /** Teams whose review is still requested: counted, never named. */
+    awaitedTeams: number
+    /** Conversation entries (comments, reviews and thread comments) the
+     *  read could not include. */
+    omittedComments: number
+    /** Review threads the read could not include. */
+    omittedThreads: number
 }
 
 /** What `get_pull_request_detail` answers. Only `detail` and `deferred` carry

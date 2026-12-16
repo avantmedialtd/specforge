@@ -8002,6 +8002,78 @@ body[data-surface="image"] #root {
     color: var(--warn);
 }
 
+/* A reviewer still awaited: the verdict's outline, dashed and quiet, since
+   nothing has been decided yet. */
+.pr-reviewer-awaited {
+    border-style: dashed;
+    color: var(--text-muted);
+}
+
+/* A review submitted without a body: one quiet line on the conversation's
+   rail, the decision in words, inked as its verdict chip is. */
+.pr-review-event-decision {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
+.pr-review-event-decision--approved {
+    color: var(--ok-strong);
+}
+
+.pr-review-event-decision--changesRequested {
+    color: var(--warn);
+}
+
+/* The header's word for a pull request its last read saw merged or closed:
+   the verdict chip's outline, inked purple for merged as the providers show
+   it, and muted for closed. */
+.pr-state-chip {
+    flex: none;
+    padding: 0 var(--chip-pad-x);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-2xs);
+    letter-spacing: var(--label-tracking);
+    text-transform: var(--label-transform);
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.pr-state-chip--merged {
+    border-color: var(--ws-swatch-purple);
+    color: var(--ws-text-purple);
+}
+
+/* What a read left out of a list, above the list it belongs to. */
+.pr-omitted-note {
+    margin: var(--space-3) 0;
+}
+
+/* The way to the provider's page from a notice: a link in the browser, a
+   button on the desktop, both drawn as the app's links are. */
+.pr-omitted-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--accent);
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.pr-omitted-link:hover {
+    color: var(--accent-hover);
+    text-decoration: underline;
+}
+
+.pr-omitted-link::after {
+    content: "\2197";
+    display: inline-block;
+    margin-left: 0.15em;
+    font-size: max(0.75em, var(--text-floor));
+    vertical-align: super;
+}
+
 /* A minimised comment, collapsed behind its stated reason until opened. */
 .pull-request-view-minimised > summary {
     font-size: var(--text-sm);

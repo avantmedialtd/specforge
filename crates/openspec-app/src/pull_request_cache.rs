@@ -891,6 +891,12 @@ mod tests {
             unlisted_files: 0,
             read_at_unix: read_at,
             no_longer_listed: false,
+            state: crate::pull_request_detail::PullRequestState::Open,
+            reviewers: Vec::new(),
+            awaited_reviewers: Vec::new(),
+            awaited_teams: 0,
+            omitted_comments: 0,
+            omitted_threads: 0,
         }
     }
 

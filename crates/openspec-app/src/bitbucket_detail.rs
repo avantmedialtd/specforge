@@ -46,13 +46,17 @@ use std::io::Read as _;
 use openspec_core::{parse_diff_with_spans, DiffContent, DiffFile, FileStatus, SpannedFile};
 use serde_json::Value;
 
-use crate::bitbucket::{encode, BitbucketLimits, API_BASE, DETAIL_MAX_PAGES, USER_AGENT};
+use crate::bitbucket::{
+    encode, has_approved, has_requested_changes, same_account, BitbucketLimits, API_BASE,
+    DETAIL_MAX_PAGES, USER_AGENT,
+};
 use crate::github_detail::{is_commit, VERSION_READ_LIMIT};
 use crate::pull_request_cache::ImageFetch;
 use crate::pull_request_detail::{
-    file_path, hunk_digests, ConversationEntry, DiffSide, PatchDigest, PullRequestCheck,
-    PullRequestCheckState, PullRequestComment, PullRequestReference, ReadEnd, ReadFile, ReadFiles,
-    ReadLinks, ReadParts, ReusedFiles, ReviewThread, Versions,
+    file_path, hunk_digests, ConversationEntry, DetailReviewer, DiffSide, PatchDigest,
+    PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestReference,
+    PullRequestState, ReadEnd, ReadFile, ReadFiles, ReadLinks, ReadParts, ReusedFiles, ReviewState,
+    ReviewThread, Versions,
 };
 use crate::pull_request_limits::Deadlines;
 use crate::pull_requests::saturating_u32;
@@ -338,7 +342,7 @@ fn read_parts(
             ReadFiles::Listed { files, unlisted }
         }
     };
-    let (comments, _) = pages(
+    let (comments, size) = pages(
         fetch,
         format!("{base}/comments?pagelen={PAGE_LEN}"),
         COMMENTS_PATH,
@@ -349,7 +353,10 @@ fn read_parts(
         STATUSES_PATH,
     )?)?;
 
+    // The comments the page cap left out, by the listing's own count.
+    let omitted_comments = size.map_or(0, |size| size.saturating_sub(comments.len() as u64));
     let (conversation, threads) = conversation_and_threads(&comments);
+    let (reviewers, awaited_reviewers) = reviewers(&read);
     Ok(ReadParts {
         head_branch: text(&read, "/source/branch/name"),
         base_branch: text(&read, "/destination/branch/name"),
@@ -371,7 +378,82 @@ fn read_parts(
         threads,
         files,
         links: Some(links),
+        state: pull_request_state(&text(&read, "/state")),
+        reviewers,
+        awaited_reviewers,
+        // BitBucket's reviewers are people.
+        awaited_teams: 0,
+        omitted_comments: saturating_u32(omitted_comments),
+        omitted_threads: 0,
     })
+}
+
+/// The pull request's state: `OPEN` and `MERGED` as themselves, `DECLINED`
+/// and `SUPERSEDED` as closed, and open for a value this version does not
+/// know, or none.
+fn pull_request_state(state: &str) -> PullRequestState {
+    match state {
+        "MERGED" => PullRequestState::Merged,
+        "DECLINED" | "SUPERSEDED" => PullRequestState::Closed,
+        _ => PullRequestState::Open,
+    }
+}
+
+/// A user's name as the view shows it: their `display_name`, else their
+/// `nickname`; `None` for a user with neither.
+fn user_name(user: Option<&Value>) -> Option<String> {
+    let user = user?;
+    ["display_name", "nickname"]
+        .into_iter()
+        .find_map(|key| {
+            user.get(key)
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+        })
+        .map(str::to_string)
+}
+
+/// The participants other than the author who approved or requested
+/// changes, as having done so, and the pull request's reviewers who have
+/// done neither, by name: the people the list's review summary counts
+/// (design D3).
+fn reviewers(pull_request: &Value) -> (Vec<DetailReviewer>, Vec<String>) {
+    let author = pull_request.get("author");
+    let participants: Vec<&Value> = pull_request
+        .get("participants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|participant| has_approved(participant) || has_requested_changes(participant))
+        .collect();
+    let responded = participants
+        .iter()
+        .filter(|participant| !same_account(participant.get("user"), author))
+        .filter_map(|participant| {
+            let stance = if has_approved(participant) {
+                ReviewState::Approved
+            } else {
+                ReviewState::ChangesRequested
+            };
+            Some(DetailReviewer {
+                name: user_name(participant.get("user"))?,
+                stance,
+            })
+        })
+        .collect();
+    let awaited = pull_request
+        .get("reviewers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|reviewer| {
+            !participants
+                .iter()
+                .any(|participant| same_account(participant.get("user"), Some(reviewer)))
+        })
+        .filter_map(|reviewer| user_name(Some(reviewer)))
+        .collect();
+    (responded, awaited)
 }
 
 /// The merge base of the cached detail's `head` and `base`, which an image
@@ -1739,6 +1821,120 @@ mod tests {
         let parts = parts_of(&api);
         assert_eq!(parts.description, "From the summary.");
         assert_eq!(parts.author, None);
+    }
+
+    /// `pull-request-viewer`: *Pull-Request State and Reviewers*: `OPEN`
+    /// and `MERGED` as themselves, declined and superseded as closed, and
+    /// open for anything else, or none.
+    #[test]
+    fn every_pull_request_state_maps_and_the_rest_read_open() {
+        for (state, expected) in [
+            ("OPEN", PullRequestState::Open),
+            ("MERGED", PullRequestState::Merged),
+            ("DECLINED", PullRequestState::Closed),
+            ("SUPERSEDED", PullRequestState::Closed),
+            ("SOMETHING_NEW", PullRequestState::Open),
+            ("", PullRequestState::Open),
+        ] {
+            assert_eq!(pull_request_state(state), expected, "{state}");
+        }
+        let mut api = Api::new();
+        api.payload["state"] = json!("DECLINED");
+        assert_eq!(parts_of(&api).state, PullRequestState::Closed);
+        assert_eq!(
+            parts_of(&Api::new()).state,
+            PullRequestState::Open,
+            "no state"
+        );
+    }
+
+    fn user(name: &str, id: &str) -> Value {
+        json!({ "display_name": name, "nickname": format!("{id}-nick"), "account_id": id })
+    }
+
+    fn participant(user: Value, approved: bool, state: Option<&str>) -> Value {
+        json!({ "user": user, "role": "PARTICIPANT", "approved": approved, "state": state })
+    }
+
+    /// `pull-request-viewer`: *BitBucket names its reviewers*: the
+    /// participants other than the author who approved or requested changes,
+    /// with where they stand, and the reviewers who did neither as awaited;
+    /// a reviewer who approved is not awaited, a participant who only
+    /// commented names nobody, and a user with no display name goes by
+    /// their nickname.
+    #[test]
+    fn reviewers_are_the_participants_who_responded_and_awaited_the_rest() {
+        let mut api = Api::new();
+        api.payload["author"] = user("Ada Lovelace", "ada");
+        api.payload["participants"] = json!([
+            participant(user("Ada Lovelace", "ada"), true, Some("approved")),
+            participant(user("Grace Hopper", "grace"), true, Some("approved")),
+            participant(
+                json!({ "nickname": "linus", "account_id": "linus" }),
+                false,
+                Some("changes_requested")
+            ),
+            participant(user("Sam Okoro", "sam"), false, None),
+            participant(json!({ "account_id": "nameless" }), true, None),
+        ]);
+        api.payload["reviewers"] = json!([
+            user("Grace Hopper", "grace"),
+            user("Sam Okoro", "sam"),
+            user("", "priya"),
+            json!({ "account_id": "nobody" }),
+        ]);
+        let parts = parts_of(&api);
+        let reviewers: Vec<(&str, ReviewState)> = parts
+            .reviewers
+            .iter()
+            .map(|reviewer| (reviewer.name.as_str(), reviewer.stance))
+            .collect();
+        assert_eq!(
+            reviewers,
+            [
+                ("Grace Hopper", ReviewState::Approved),
+                ("linus", ReviewState::ChangesRequested),
+            ]
+        );
+        assert_eq!(parts.awaited_reviewers, ["Sam Okoro", "priya-nick"]);
+        assert_eq!(parts.awaited_teams, 0, "BitBucket's reviewers are people");
+        let bare = parts_of(&Api::new());
+        assert!(bare.reviewers.is_empty() && bare.awaited_reviewers.is_empty());
+    }
+
+    /// A participant who both approved and requested changes stands as
+    /// approved, as the latest of BitBucket's two marks shows.
+    #[test]
+    fn an_approval_outranks_a_request_for_changes() {
+        let mut api = Api::new();
+        api.payload["participants"] = json!([participant(
+            user("Grace Hopper", "grace"),
+            true,
+            Some("changes_requested")
+        ),]);
+        assert_eq!(parts_of(&api).reviewers[0].stance, ReviewState::Approved);
+    }
+
+    /// `pull-request-viewer`: *BitBucket counts what its page cap left*: the
+    /// listing's `size` less the comments read, and nothing without a size.
+    #[test]
+    fn the_comments_the_page_cap_left_are_counted_from_the_listings_size() {
+        let mut api = Api::new();
+        api.comments = vec![(1..=3)
+            .map(|id| comment(id, "2026-09-01T10:00:00Z", None, None))
+            .collect()];
+        assert_eq!(parts_of(&api).omitted_comments, 0, "no size");
+        let page = json!({
+            "values": (1..=3).map(|id| comment(id, "2026-09-01T10:00:00Z", None, None)).collect::<Vec<_>>(),
+            "size": 1200,
+        });
+        let api = Api::new().reply(&format!("{BASE}/comments"), ok(page.to_string()));
+        let parts = parts_of(&api);
+        assert_eq!(parts.omitted_comments, 1197);
+        assert_eq!(parts.omitted_threads, 0);
+        let within = json!({ "values": [], "size": 0 });
+        let api = Api::new().reply(&format!("{BASE}/comments"), ok(within.to_string()));
+        assert_eq!(parts_of(&api).omitted_comments, 0);
     }
 
     // ------------------------------------------------------------ comments
