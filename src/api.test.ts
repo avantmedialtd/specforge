@@ -112,6 +112,7 @@ describe("PR content loading transport contract and privacy", () => {
             ["get_pull_request_detail", ["result", "error"]],
             ["get_pull_request_file_image", ["result", "error"]],
             ["get_pull_request_file_text", ["result", "error"]],
+            ["get_pull_request_commits", ["result", "error"]],
             ["get_pull_request_file", ["result", "error"]],
         ] as const) {
             for (const part of parts) {

@@ -92,9 +92,9 @@ use openspec_app::github::GithubPullRequestsState;
 use openspec_app::pull_request_detail::{
     ConversationEntry, DetailReviewer, DiffSide, FileLines, FileReadFailure, FileTextOutcome,
     ImageSide, ImageVersions, PullRequestCheck, PullRequestCheckState, PullRequestComment,
-    PullRequestDetail, PullRequestDetailOutcome, PullRequestFileOutcome,
-    PullRequestFileTextOutcome, PullRequestImageOutcome, PullRequestReference, PullRequestState,
-    ReviewState, ReviewThread,
+    PullRequestCommit, PullRequestCommitsOutcome, PullRequestDetail, PullRequestDetailOutcome,
+    PullRequestFileOutcome, PullRequestFileTextOutcome, PullRequestImageOutcome,
+    PullRequestReference, PullRequestState, ReviewState, ReviewThread,
 };
 use openspec_app::pull_request_links::{
     LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,
@@ -1500,6 +1500,57 @@ fn file_text_payloads_match_the_declared_unions() {
             serde_json::json!({ "kind": "changed" }),
             serde_json::json!({ "kind": "failed", "reason": "deferred", "untilUnix": 1_700_000_600 }),
             serde_json::json!({ "kind": "failed", "reason": "refused", "untilUnix": null }),
+        ]
+    );
+}
+
+/// `get_pull_request_commits`' answer, as `src/types.ts` declares it.
+#[test]
+fn commits_payloads_match_the_declared_union() {
+    let commit = PullRequestCommit {
+        id: "a".repeat(40),
+        headline: "Persist the queue".to_string(),
+        author: Some("ada".to_string()),
+        committed_at_unix: 1_700_000_000,
+        url: Some("https://github.com/acme/api/commit/aaa".to_string()),
+    };
+    let outcomes = [
+        PullRequestCommitsOutcome::Commits {
+            commits: vec![commit.clone()],
+            total: Some(240),
+        },
+        PullRequestCommitsOutcome::Commits {
+            commits: vec![PullRequestCommit {
+                author: None,
+                url: None,
+                ..commit
+            }],
+            total: None,
+        },
+        PullRequestCommitsOutcome::Changed,
+        PullRequestCommitsOutcome::Failed {
+            reason: FileReadFailure::Deferred,
+            until_unix: Some(1_700_000_600),
+        },
+    ];
+    for outcome in &outcomes {
+        assert_camel_case("PullRequestCommitsOutcome", outcome);
+    }
+    let id = "a".repeat(40);
+    assert_eq!(
+        outcomes.map(|outcome| serde_json::to_value(outcome).unwrap()),
+        [
+            serde_json::json!({ "kind": "commits", "total": 240, "commits": [{
+                "id": id, "headline": "Persist the queue", "author": "ada",
+                "committedAtUnix": 1_700_000_000u64,
+                "url": "https://github.com/acme/api/commit/aaa",
+            }] }),
+            serde_json::json!({ "kind": "commits", "total": null, "commits": [{
+                "id": id, "headline": "Persist the queue", "author": null,
+                "committedAtUnix": 1_700_000_000u64, "url": null,
+            }] }),
+            serde_json::json!({ "kind": "changed" }),
+            serde_json::json!({ "kind": "failed", "reason": "deferred", "untilUnix": 1_700_000_600 }),
         ]
     );
 }

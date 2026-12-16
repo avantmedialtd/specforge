@@ -401,6 +401,14 @@ pub async fn dispatch(
                     .await,
             )?
         }
+        // The rail's commits read: no write either.
+        "get_pull_request_commits" => {
+            let a: PullRequestCommitsArg = parse(args)?;
+            to_val(
+                svc.pull_request_commits(&a.reference, &a.head, &a.base)
+                    .await,
+            )?
+        }
         "get_pr_content_loading" => to_val(svc.pr_content_loading().await?)?,
         "set_pr_content_loading" => {
             let a: PrContentLoadingArg = parse(args)?;
@@ -791,6 +799,14 @@ struct PullRequestDetailArg {
 struct PullRequestFileArg {
     reference: PullRequestReference,
     path: String,
+    head: String,
+    base: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PullRequestCommitsArg {
+    reference: PullRequestReference,
     head: String,
     base: String,
 }
@@ -1667,6 +1683,32 @@ mod tests {
             .expect("an outcome, not an error");
         assert_eq!(changed, json!({ "kind": "changed" }));
         let refused = dispatch(&svc, &tx, "get_pull_request_file_text", ask("bitbucket"))
+            .await
+            .expect("an outcome, not an error");
+        assert_eq!(
+            refused,
+            json!({ "kind": "failed", "reason": "refused", "untilUnix": null })
+        );
+    }
+
+    /// `pull-request-viewer`: *Pull-Request Commit Reads*, in the browser
+    /// skin: `get_pull_request_commits` takes its three arguments as
+    /// `src/api.ts` sends them, and answers as the desktop application
+    /// would: `changed` with nothing cached, and `failed` with `refused`
+    /// while its provider is disabled.
+    #[tokio::test]
+    async fn get_pull_request_commits_is_served_on_the_web_transport() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let (tx, _rx) = broadcast::channel(8);
+        svc.set_github_enabled(true).unwrap();
+        let ask = |provider: &str| json!({ "reference": reference_json(provider), "head": HEAD, "base": BASE });
+
+        let changed = dispatch(&svc, &tx, "get_pull_request_commits", ask("github"))
+            .await
+            .expect("an outcome, not an error");
+        assert_eq!(changed, json!({ "kind": "changed" }));
+        let refused = dispatch(&svc, &tx, "get_pull_request_commits", ask("bitbucket"))
             .await
             .expect("an outcome, not an error");
         assert_eq!(

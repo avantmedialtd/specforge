@@ -16,6 +16,7 @@ import type {
     DraftItem,
     DraftItemInput,
     FileReviewProgress,
+    PullRequestCommitsOutcome,
     PullRequestContentImageOutcome,
     PullRequestDetail,
     PullRequestDetailOutcome,
@@ -43,6 +44,7 @@ import {
     NOW,
     progressOf,
     PULL_REQUEST,
+    pullRequestCommits,
     pullRequestDetail,
 } from "./world"
 
@@ -479,6 +481,24 @@ const handbookFile: DiffFile = {
 
 /// BitBucket's shape of the same thing: display names for authors, tasks, no
 /// checks, general comments that can be resolved, and no draft reviews.
+/// The onboarding pull request's commits, newest first, as BitBucket lists
+/// them: full hashes, where its payload and a last mark name short ones.
+export const bitbucketCommits: PullRequestCommitsOutcome = {
+    kind: "commits",
+    commits: [
+        [HEAD, "Give week one a goal", "Priya Raman", 2 * HOUR],
+        ["a7b6c5d4".padEnd(40, "1"), "Split week one into days", "Priya Raman", 5 * HOUR],
+        ["0f9e8d7c".padEnd(40, "2"), "Move the laptop checklist out", "Jonas Berg", 2 * DAY],
+    ].map(([id, headline, author, ago]) => ({
+        id: id as string,
+        headline: headline as string,
+        author: author as string,
+        committedAtUnix: NOW - (ago as number),
+        url: `https://bitbucket.org/northwind/handbook/commits/${id as string}`,
+    })),
+    total: 3,
+}
+
 export const bitbucketDetail: PullRequestDetail = {
     reference: BITBUCKET_PULL_REQUEST,
     row: bitbucketPullRequests.pullRequests[0]!,
@@ -552,6 +572,11 @@ export interface PullRequestWorld {
     groups?: string[]
     /// What reading a description's image answers.
     contentImage?: PullRequestContentImageOutcome
+    /// What reading the pull request's commits answers, for the rail.
+    commits?: PullRequestCommitsOutcome
+    /// The head commit at the reader's last mark; the detail's head by
+    /// default, so no commit is new.
+    lastMarkedHead?: string | null
 }
 
 /// The service's own sentence for a decision the provider does not offer the
@@ -622,7 +647,7 @@ export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands
             changedSinceViewed: count("changedSinceViewed"),
             skipped: count("skipped"),
             total: files.length,
-            lastMarkedHead: detail.headCommit,
+            lastMarkedHead: world.lastMarkedHead === undefined ? detail.headCommit : world.lastMarkedHead,
             headCommit: detail.headCommit,
             baseCommit: detail.baseCommit,
             groups: world.groups ?? [],
@@ -645,6 +670,8 @@ export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands
                 ? { kind: "failed", reason: "refused", untilUnix: null }
                 : { kind: "text", lines: versionText(file) }
         },
+        get_pull_request_commits: (): PullRequestCommitsOutcome =>
+            world.commits ?? (reference.provider === "bitbucket" ? bitbucketCommits : pullRequestCommits),
         get_pull_request_file_image: (): PullRequestImageOutcome => ({
             kind: "images",
             old: { ...image, data: iconBefore },

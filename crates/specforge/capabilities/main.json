@@ -46,6 +46,7 @@
         "allow-get-proxy-config",
         "allow-get-pull-request-detail",
         "allow-get-pr-content-loading",
+        "allow-get-pull-request-commits",
         "allow-get-pull-request-content-image",
         "allow-get-pull-request-file",
         "allow-get-pull-request-file-image",

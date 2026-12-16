@@ -51,6 +51,8 @@ import type {
     PullRequestDetailOutcome,
     PullRequestFileOutcome,
     PullRequestFileTextOutcome,
+    PullRequestCommit,
+    PullRequestCommitsOutcome,
     PullRequestLinks,
     PullRequestReference,
     PullRequestSummary,
@@ -712,6 +714,28 @@ export function comment(id: string, author: string, body: string, secondsAgo: nu
     }
 }
 
+/// The offline-sync pull request's five commits, newest first as the service
+/// lists them, its head first.
+export const pullRequestCommitList: PullRequestCommit[] = [
+    [HEAD, "Retry a queued mutation once the connection returns", "robin-vale", 50 * 60],
+    ["7c3e9a1d".padEnd(40, "c"), "Show the queue's length in the status bar", "robin-vale", 3 * HOUR],
+    ["2b8f4e6a".padEnd(40, "d"), "Persist the queue across restarts", "robin-vale", 26 * HOUR],
+    ["e1d0c9b8".padEnd(40, "e"), "Address review: name the queue's states", "sam-okoro", 2 * 24 * HOUR],
+    ["5a4b3c2d".padEnd(40, "f"), "Queue mutations made offline", "robin-vale", 3 * 24 * HOUR],
+].map(([id, headline, author, ago]) => ({
+    id: id as string,
+    headline: headline as string,
+    author: author as string,
+    committedAtUnix: NOW - (ago as number),
+    url: `https://github.com/northwind/atlas/commit/${id as string}`,
+}))
+
+export const pullRequestCommits: PullRequestCommitsOutcome = {
+    kind: "commits",
+    commits: pullRequestCommitList,
+    total: pullRequestCommitList.length,
+}
+
 export const pullRequestDetail: PullRequestDetail = {
     reference: PULL_REQUEST,
     row: offlineSyncRow,
@@ -1009,6 +1033,7 @@ export function worldCommands(overrides: StoryCommands = {}): StoryCommands {
             kind: "text",
             lines: versionText(syncFiles.find((file) => file.newPath === path) ?? syncFiles[0]!),
         }),
+        get_pull_request_commits: (): PullRequestCommitsOutcome => pullRequestCommits,
         get_review_progress: reviewProgress,
         set_file_viewed: ({ path, viewed }) => {
             if (viewed) { state.viewed.add(path as string) }

@@ -24,6 +24,7 @@
 //! passed in.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use openspec_core::diff::REQUESTED_FILE_BYTES_LIMIT;
@@ -37,8 +38,8 @@ use crate::pull_request_content_images::{
     published_bodies, ContentImageAuthority, PublishedBodies,
 };
 use crate::pull_request_detail::{
-    file_path, CachedFile, FetchPaths, Fetched, PullRequestDetail, PullRequestDetailOutcome,
-    PullRequestKey, ReadLinks, ReusedFiles,
+    file_path, CachedFile, FetchPaths, Fetched, PullRequestCommitsOutcome, PullRequestDetail,
+    PullRequestDetailOutcome, PullRequestKey, ReadCommits, ReadLinks, ReusedFiles,
 };
 use crate::pull_requests::{ChecksState, PullRequestSummary};
 use crate::review_actions::CommitBasis;
@@ -108,6 +109,11 @@ pub(crate) struct CachedDetail {
     merge_base: Option<String>,
     /// The BitBucket links it was read by; `None` on GitHub.
     links: Option<ReadLinks>,
+    /// The commits a commits read found, kept so showing the rail again
+    /// sends nothing (`pull-request-viewer`: *Pull-Request Commit Reads*).
+    /// A new read of the pull request keeps them while that read reports the
+    /// same head and base commits, and drops them otherwise.
+    commits: Option<ReadCommits>,
     /// Stable fingerprint of the credential that read this detail. Private to
     /// the service; it is never copied into [`PullRequestDetail`].
     credential_fingerprint: CredentialFingerprint,
@@ -176,6 +182,33 @@ pub(crate) enum TextAnswer {
     /// Not read yet: a text read fetches it.
     Fetch(TextFetch),
 }
+
+/// What a commits read needs, all from the cached detail
+/// (`pull-request-viewer`: *Pull-Request Commit Reads*): the commits it was
+/// asked at and, on BitBucket, the `links.commits` its payload named when
+/// that may be followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommitsFetch {
+    pub(crate) head: String,
+    pub(crate) base: String,
+    /// `None` on GitHub, and on BitBucket when the payload named no link a
+    /// read may follow.
+    pub(crate) link: Option<String>,
+    pub(crate) credential_fingerprint: CredentialFingerprint,
+}
+
+/// A pull request's commits, as `get_pull_request_commits` asks for them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CommitsAnswer {
+    /// The commits a commits read of this detail already kept: no request.
+    Ready(ReadCommits),
+    /// Not read yet: a commits read fetches them.
+    Fetch(CommitsFetch),
+}
+
+/// What one commits read is asked for, and so what asks share its flight:
+/// the pull request and the head and base commits it is read at.
+pub(crate) type CommitsReadKey = (PullRequestKey, String, String);
 
 /// Why the cache has no file to give: nothing cached, a commit that differs
 /// from the cached detail's, or a path that is none of its files. The view
@@ -328,17 +361,19 @@ impl Cache {
     }
 }
 
-/// The reads in flight, by pull request, each with the channel its outcome
-/// is published on.
-type InFlight =
-    Arc<Mutex<HashMap<PullRequestKey, Arc<watch::Sender<Option<PullRequestDetailOutcome>>>>>>;
+/// The reads of one kind in flight, by what each was asked for, each with
+/// the channel its outcome is published on.
+type InFlight<K, T> = Arc<Mutex<HashMap<K, Arc<watch::Sender<Option<T>>>>>>;
 
 /// The detail cache and the reads in flight. Cheap to clone; clones share
 /// one state, as the snapshot handles do.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PullRequestDetails {
     cache: Arc<Mutex<Cache>>,
-    in_flight: InFlight,
+    in_flight: InFlight<PullRequestKey, PullRequestDetailOutcome>,
+    /// The commits reads in flight (`pull-request-viewer`: *Pull-Request
+    /// Commit Reads*).
+    commit_reads: InFlight<CommitsReadKey, PullRequestCommitsOutcome>,
 }
 
 impl PullRequestDetails {
@@ -482,7 +517,7 @@ impl PullRequestDetails {
         let entry = cache.get(key)?;
         let same = entry.detail.head_commit == head
             && entry.detail.base_commit == base
-            && entry.links.as_ref() == links
+            && entry.links.as_ref().map(ReadLinks::files) == links.map(ReadLinks::files)
             && entry.credential_fingerprint == credential_fingerprint;
         same.then(|| ReusedFiles {
             files: entry.detail.files.clone(),
@@ -500,8 +535,9 @@ impl PullRequestDetails {
     ///
     /// It merges against the entry it replaces, under the same lock
     /// (`pull-request-viewer`: *Detail Re-reads Reuse Unchanged Files*).
-    /// While that entry has the read's head and base commits, its merge base
-    /// is kept, and a read that reused the files takes that entry's files as
+    /// While that entry has the read's head and base commits and was read
+    /// under the same credential, its merge base and its kept commits are
+    /// kept, and a read that reused the files takes that entry's files as
     /// they are now, so a file read or an image read kept since the reuse
     /// probe is not lost. Otherwise a reused read stores the files it probed,
     /// and a listed read stores its own with no merge base. Returns whether
@@ -521,12 +557,17 @@ impl PullRequestDetails {
         let mut detail = read.detail;
         let mut files = read.files;
         let mut merge_base = read.merge_base;
+        let mut commits = None;
+        // Only an entry read under the same credential gives anything up: a
+        // merge base or commits read under another are not this read's.
         let same_commits = live.filter(|entry| {
             entry.detail.head_commit == detail.head_commit
                 && entry.detail.base_commit == detail.base_commit
+                && entry.credential_fingerprint == read.credential_fingerprint
         });
         if let Some(live) = same_commits {
             merge_base = live.merge_base.take();
+            commits = live.commits.take();
             if read.reused {
                 detail.files = std::mem::take(&mut live.detail.files);
                 detail.unlisted_files = live.detail.unlisted_files;
@@ -540,6 +581,7 @@ impl PullRequestDetails {
             last_manual_read,
             merge_base,
             links: read.links,
+            commits,
             credential_fingerprint: read.credential_fingerprint,
             published_bodies,
         };
@@ -841,6 +883,58 @@ impl PullRequestDetails {
         true
     }
 
+    /// The commits of the cached detail of `key`, as a commits read asks for
+    /// them (`pull-request-viewer`: *Pull-Request Commit Reads*): the ones a
+    /// commits read of this detail kept, or what one needs. `head` and `base`
+    /// are the commits the view rendered. [`FileChanged`] with nothing cached,
+    /// and when either commit differs from the cached detail's.
+    pub(crate) fn commits(
+        &self,
+        key: &PullRequestKey,
+        head: &str,
+        base: &str,
+    ) -> Result<CommitsAnswer, FileChanged> {
+        let mut cache = self.lock();
+        let entry = cache.touch_at(key, head, base).ok_or(FileChanged)?;
+        if let Some(commits) = &entry.commits {
+            return Ok(CommitsAnswer::Ready(commits.clone()));
+        }
+        Ok(CommitsAnswer::Fetch(CommitsFetch {
+            head: head.to_string(),
+            base: base.to_string(),
+            link: entry.links.as_ref().and_then(|links| links.commits.clone()),
+            credential_fingerprint: entry.credential_fingerprint,
+        }))
+    }
+
+    /// Keeps the commits a commits read found, on the terms
+    /// [`Self::keep_fetched`] keeps a file read's: unless the provider is no
+    /// longer enabled, its credential generation has moved on since the read
+    /// started, or the cached detail is no longer the one the read was asked
+    /// of. Returns whether they were kept.
+    pub(crate) fn keep_commits(
+        &self,
+        key: &PullRequestKey,
+        fetch: &CommitsFetch,
+        commits: ReadCommits,
+        generation: u64,
+        enabled: impl Fn() -> bool,
+    ) -> bool {
+        let mut cache = self.lock();
+        let Some(entry) = cache.keepable(
+            key,
+            &fetch.head,
+            &fetch.base,
+            generation,
+            fetch.credential_fingerprint,
+            enabled,
+        ) else {
+            return false;
+        };
+        entry.commits = Some(commits);
+        true
+    }
+
     /// Runs `read` on the cached detail of `key` and its files' cached parts,
     /// in the detail's file order: the review keys are computed from these
     /// (`pull-request-viewer`: *Review Progress*). `None` when nothing is
@@ -865,54 +959,113 @@ impl PullRequestDetails {
         key: PullRequestKey,
         read: impl FnOnce() -> PullRequestDetailOutcome + Send + 'static,
     ) -> PullRequestDetailOutcome {
-        let mut outcome = {
-            let mut in_flight = self.in_flight.lock().unwrap();
-            match in_flight.get(&key) {
-                Some(flight) => flight.subscribe(),
-                None => {
-                    let (sender, receiver) = watch::channel(None);
-                    let sender = Arc::new(sender);
-                    in_flight.insert(key.clone(), sender.clone());
-                    let flight = Flight {
-                        in_flight: self.in_flight.clone(),
-                        key,
-                        sender,
-                    };
-                    tokio::task::spawn_blocking(move || flight.land(read()));
-                    receiver
-                }
-            }
+        once(
+            &self.in_flight,
+            key,
+            read,
+            PullRequestDetailOutcome::Transient,
+        )
+        .await
+    }
+
+    /// The outcome of the commits read of `key` already in flight, or of
+    /// `read`, started now, as [`Self::read_once`] shares a detail read: at
+    /// most one per pull request and commits at a time.
+    ///
+    /// The key names no credential generation. An ask made just after a
+    /// credential change can therefore join a read begun under the old one;
+    /// that read keeps nothing (`keep_commits` checks the generation) and
+    /// answers transient, and the next ask reads afresh. That one transient
+    /// answer is accepted rather than widening the key.
+    pub(crate) async fn read_commits_once(
+        &self,
+        key: CommitsReadKey,
+        read: impl FnOnce() -> PullRequestCommitsOutcome + Send + 'static,
+    ) -> PullRequestCommitsOutcome {
+        let panicked = PullRequestCommitsOutcome::Failed {
+            reason: crate::pull_request_detail::FileReadFailure::Transient,
+            until_unix: None,
         };
-        outcome
-            .wait_for(Option::is_some)
-            .await
-            .ok()
-            .and_then(|answer| answer.as_ref().cloned())
-            // The read ended without an outcome: it panicked.
-            .unwrap_or(PullRequestDetailOutcome::Transient)
+        once(&self.commit_reads, key, read, panicked).await
     }
 
     /// How many callers are waiting on the read of `key` in flight.
     #[cfg(test)]
     pub(crate) fn waiting(&self, key: &PullRequestKey) -> usize {
-        self.in_flight
-            .lock()
-            .unwrap()
-            .get(key)
-            .map_or(0, |flight| flight.receiver_count())
+        waiting_on(&self.in_flight, key)
     }
+
+    /// How many callers are waiting on the commits read of `key` in flight.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_commits(&self, key: &CommitsReadKey) -> usize {
+        waiting_on(&self.commit_reads, key)
+    }
+}
+
+#[cfg(test)]
+fn waiting_on<K: Hash + Eq, T>(in_flight: &InFlight<K, T>, key: &K) -> usize {
+    in_flight
+        .lock()
+        .unwrap()
+        .get(key)
+        .map_or(0, |flight| flight.receiver_count())
+}
+
+/// The outcome of the read of `key` already in `in_flight`, or of `read`,
+/// started now on the blocking pool and run to its end even when no caller is
+/// left to hear it. Every caller asking for `key` meanwhile receives the same
+/// outcome, and `panicked` is answered when the read ended without one.
+async fn once<K, T>(
+    in_flight: &InFlight<K, T>,
+    key: K,
+    read: impl FnOnce() -> T + Send + 'static,
+    panicked: T,
+) -> T
+where
+    K: Hash + Eq + Clone + Send + 'static,
+    T: Clone + Send + Sync + 'static,
+{
+    let (mut outcome, started) = {
+        let mut flights = in_flight.lock().unwrap();
+        match flights.get(&key) {
+            Some(flight) => (flight.subscribe(), None),
+            None => {
+                let (sender, receiver) = watch::channel(None);
+                let sender = Arc::new(sender);
+                flights.insert(key.clone(), sender.clone());
+                let flight = Flight {
+                    in_flight: in_flight.clone(),
+                    key,
+                    sender,
+                };
+                (receiver, Some(flight))
+            }
+        }
+    };
+    // Spawned with the lock released: a runtime shutting down drops the task
+    // at once, and its flight's leaving takes the same lock.
+    if let Some(flight) = started {
+        tokio::task::spawn_blocking(move || flight.land(read()));
+    }
+    outcome
+        .wait_for(Option::is_some)
+        .await
+        .ok()
+        .and_then(|answer| answer.as_ref().cloned())
+        // The read ended without an outcome: it panicked.
+        .unwrap_or(panicked)
 }
 
 /// A read in flight. It publishes its outcome to every caller waiting on it,
 /// and leaves the reads in flight however it ends, so the next ask starts a
 /// read of its own.
-struct Flight {
-    in_flight: InFlight,
-    key: PullRequestKey,
-    sender: Arc<watch::Sender<Option<PullRequestDetailOutcome>>>,
+struct Flight<K: Hash + Eq, T> {
+    in_flight: InFlight<K, T>,
+    key: K,
+    sender: Arc<watch::Sender<Option<T>>>,
 }
 
-impl Flight {
+impl<K: Hash + Eq, T> Flight<K, T> {
     /// Leaves the reads in flight, unless a later read of the same pull
     /// request has already taken its place there.
     fn leave(&self) {
@@ -928,13 +1081,13 @@ impl Flight {
     /// Publishes the read's outcome. It leaves first: a caller asking from
     /// then on finds the cache this read has just filled, or starts a read of
     /// its own, and never joins one that has ended.
-    fn land(self, outcome: PullRequestDetailOutcome) {
+    fn land(self, outcome: T) {
         self.leave();
         self.sender.send_replace(Some(outcome));
     }
 }
 
-impl Drop for Flight {
+impl<K: Hash + Eq, T> Drop for Flight<K, T> {
     /// A read that panicked never lands; it leaves all the same, and its
     /// waiters, their channel closed, answer transient.
     fn drop(&mut self) {
@@ -1393,6 +1546,7 @@ mod tests {
         ReadLinks {
             diff: diff.to_string(),
             diffstat: "diffstat".to_string(),
+            commits: Some("commits".to_string()),
         }
     }
 
@@ -1442,6 +1596,24 @@ mod tests {
                 by_links.as_ref()
             )
             .is_some());
+        // The commits link names no file: another one, or none, still reuses
+        // (`pull-request-viewer`: *Pull-Request Commit Reads*).
+        for commits in [Some("elsewhere".to_string()), None] {
+            let other_commits = ReadLinks {
+                commits,
+                ..links("diff")
+            };
+            assert!(details
+                .reusable(
+                    &pr,
+                    0,
+                    fixture_fingerprint(),
+                    "head",
+                    "base",
+                    Some(&other_commits)
+                )
+                .is_some());
+        }
     }
 
     /// One condition at a time: another head, another base, other links (or
@@ -2467,5 +2639,247 @@ mod tests {
                 "head {head:?} and base {base:?} are no basis"
             );
         }
+    }
+
+    // ------------------------------------------------------------ commits
+
+    fn read_commits(ids: &[&str]) -> ReadCommits {
+        ReadCommits {
+            commits: ids
+                .iter()
+                .map(|id| crate::pull_request_detail::PullRequestCommit {
+                    id: (*id).to_string(),
+                    headline: format!("Commit {id}"),
+                    author: None,
+                    committed_at_unix: 0,
+                    url: None,
+                })
+                .collect(),
+            total: Some(ids.len() as u32),
+        }
+    }
+
+    fn commits_fetch(details: &PullRequestDetails, pr: &PullRequestKey) -> CommitsFetch {
+        match details.commits(pr, "head", "base") {
+            Ok(CommitsAnswer::Fetch(fetch)) => fetch,
+            other => panic!("expected a fetch, got {other:?}"),
+        }
+    }
+
+    /// `pull-request-viewer`: *Pull-Request Commit Reads*: a commits read
+    /// takes its commits, its link and its credential from the cached
+    /// detail, and nothing cached or other commits answer changed.
+    #[test]
+    fn a_commits_read_takes_what_it_needs_from_the_cached_detail() {
+        let pr = github(42);
+        let details = holding([read(&pr, NOW)]);
+        assert_eq!(
+            details.commits(&pr, "head", "base"),
+            Ok(CommitsAnswer::Fetch(CommitsFetch {
+                head: "head".to_string(),
+                base: "base".to_string(),
+                link: None,
+                credential_fingerprint: fixture_fingerprint(),
+            }))
+        );
+        assert_eq!(details.commits(&pr, "pushed", "base"), Err(FileChanged));
+        assert_eq!(details.commits(&pr, "head", "rebased"), Err(FileChanged));
+        assert_eq!(
+            details.commits(&github(7), "head", "base"),
+            Err(FileChanged)
+        );
+
+        let linked = holding([ReadDetail {
+            links: Some(links("diff")),
+            ..read(&pr, NOW)
+        }]);
+        assert_eq!(commits_fetch(&linked, &pr).link.as_deref(), Some("commits"));
+    }
+
+    /// Kept commits answer later asks with no request, a re-read at the same
+    /// commits keeps them, and one reporting other commits drops them.
+    #[test]
+    fn kept_commits_serve_later_asks_until_the_commits_change() {
+        let pr = github(42);
+        let details = holding([read(&pr, NOW)]);
+        let fetch = commits_fetch(&details, &pr);
+        assert!(details.keep_commits(&pr, &fetch, read_commits(&["a", "b"]), 0, || true));
+        assert_eq!(
+            details.commits(&pr, "head", "base"),
+            Ok(CommitsAnswer::Ready(read_commits(&["a", "b"])))
+        );
+
+        assert!(details.store(read(&pr, NOW + 70), || true));
+        assert_eq!(
+            details.commits(&pr, "head", "base"),
+            Ok(CommitsAnswer::Ready(read_commits(&["a", "b"]))),
+            "the same commits keep them"
+        );
+
+        for (head, base) in [("pushed", "base"), ("pushed", "rebased")] {
+            assert!(details.store(
+                ReadDetail {
+                    detail: PullRequestDetail {
+                        head_commit: head.to_string(),
+                        base_commit: base.to_string(),
+                        ..detail(&pr, NOW + 140)
+                    },
+                    ..read(&pr, NOW + 140)
+                },
+                || true
+            ));
+            assert!(
+                matches!(
+                    details.commits(&pr, head, base),
+                    Ok(CommitsAnswer::Fetch(_))
+                ),
+                "{head} {base}"
+            );
+        }
+        let details = holding([read(&pr, NOW)]);
+        let fetch = commits_fetch(&details, &pr);
+        assert!(details.keep_commits(&pr, &fetch, read_commits(&["a"]), 0, || true));
+        assert!(details.store(
+            ReadDetail {
+                detail: PullRequestDetail {
+                    base_commit: "rebased".to_string(),
+                    ..detail(&pr, NOW + 70)
+                },
+                ..read(&pr, NOW + 70)
+            },
+            || true
+        ));
+        assert!(matches!(
+            details.commits(&pr, "head", "rebased"),
+            Ok(CommitsAnswer::Fetch(_))
+        ));
+    }
+
+    /// A re-read at the same commits under another credential carries
+    /// neither the kept commits nor the merge base: they were read under
+    /// the other.
+    #[test]
+    fn a_re_read_under_another_credential_carries_nothing() {
+        let pr = github(42);
+        let details = holding([ReadDetail {
+            merge_base: Some("merge".to_string()),
+            ..read(&pr, NOW)
+        }]);
+        let fetch = commits_fetch(&details, &pr);
+        assert!(details.keep_commits(&pr, &fetch, read_commits(&["a"]), 0, || true));
+        let other = crate::credential_store::test_fingerprint("other");
+        assert!(details.store(
+            ReadDetail {
+                credential_fingerprint: other,
+                ..read(&pr, NOW + 70)
+            },
+            || true
+        ));
+        let entry = details.lock().get(&pr).unwrap().clone();
+        assert_eq!(entry.commits, None);
+        assert_eq!(entry.merge_base, None);
+        assert_eq!(entry.credential_fingerprint, other);
+    }
+
+    /// *Credential changes*, for a commits read: its commits are kept only
+    /// while the provider is enabled under the generation and credential it
+    /// started with, and only into the detail it was asked of.
+    #[test]
+    fn a_commits_read_is_kept_only_under_its_generation_and_commits() {
+        let pr = github(42);
+        let details = holding([read(&pr, NOW)]);
+        let fetch = commits_fetch(&details, &pr);
+        let keep = |pr: &PullRequestKey, fetch: &CommitsFetch, generation, enabled: bool| {
+            details.keep_commits(pr, fetch, read_commits(&["a"]), generation, || enabled)
+        };
+        assert!(!keep(&pr, &fetch, 0, false));
+        assert!(!keep(&pr, &fetch, 1, true));
+        for other in [
+            CommitsFetch {
+                base: "rebased".to_string(),
+                ..fetch.clone()
+            },
+            CommitsFetch {
+                head: "pushed".to_string(),
+                ..fetch.clone()
+            },
+            CommitsFetch {
+                credential_fingerprint: crate::credential_store::test_fingerprint("other"),
+                ..fetch.clone()
+            },
+        ] {
+            assert!(!keep(&pr, &other, 0, true), "{other:?}");
+        }
+        assert!(!keep(&github(7), &fetch, 0, true));
+        assert!(matches!(
+            details.commits(&pr, "head", "base"),
+            Ok(CommitsAnswer::Fetch(_))
+        ));
+        assert!(keep(&pr, &fetch, 0, true));
+    }
+
+    /// Two asks for one pull request's commits while a commits read is in
+    /// flight run one read; asks at other commits run their own; and a read
+    /// that panicked answers transient.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_asks_for_one_pull_requests_commits_share_one_read() {
+        let details = PullRequestDetails::default();
+        let key: CommitsReadKey = (github(42), "head".to_string(), "base".to_string());
+        let (entered, entered_rx) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let changed = || PullRequestCommitsOutcome::Changed;
+
+        let first = {
+            let (details, key) = (details.clone(), key.clone());
+            tokio::spawn(async move {
+                details
+                    .read_commits_once(key, move || {
+                        entered.send(()).unwrap();
+                        released.recv().unwrap();
+                        PullRequestCommitsOutcome::Changed
+                    })
+                    .await
+            })
+        };
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the first read starts");
+        let second = {
+            let (details, key) = (details.clone(), key.clone());
+            tokio::spawn(async move {
+                details
+                    .read_commits_once(key, || panic!("a second read is never started"))
+                    .await
+            })
+        };
+        // Other commits are another read, answered while the first waits.
+        let other = (github(42), "pushed".to_string(), "base".to_string());
+        let empty = PullRequestCommitsOutcome::Commits {
+            commits: Vec::new(),
+            total: Some(0),
+        };
+        let answer = empty.clone();
+        assert_eq!(
+            within_bound(details.read_commits_once(other, move || answer)).await,
+            empty
+        );
+        within_bound(async {
+            while details.waiting_for_commits(&key) < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        release.send(()).unwrap();
+        assert_eq!(within_bound(first).await.unwrap(), changed());
+        assert_eq!(within_bound(second).await.unwrap(), changed());
+        assert_eq!(details.waiting_for_commits(&key), 0);
+
+        assert_eq!(
+            within_bound(details.read_commits_once(key, || panic!("the read fails"))).await,
+            PullRequestCommitsOutcome::Failed {
+                reason: crate::pull_request_detail::FileReadFailure::Transient,
+                until_unix: None,
+            }
+        );
     }
 }

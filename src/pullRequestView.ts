@@ -24,6 +24,7 @@ import type { PullRequestResolution } from "./routing/resolve"
 import type {
     ChecksState,
     ConversationEntry,
+    PullRequestCommit,
     DiffFile,
     DiffSide,
     FileReadFailure,
@@ -82,13 +83,20 @@ export function nowUnix(): number {
 /// minute, then whole minutes, hours and days, each rounded down. A read time
 /// ahead of the clock (a skewed clock, a reply stamped late) reads as just now.
 export function readAge(readAtUnix: number, nowUnix: number): string {
-    const seconds = Math.max(0, nowUnix - readAtUnix)
+    return `read ${ageText(readAtUnix, nowUnix)}`
+}
+
+/// How long ago an instant was, in the words `readAge` says it: "just now"
+/// under a minute, then whole minutes, hours and days, each rounded down, and
+/// an instant ahead of the clock as just now.
+export function ageText(atUnix: number, nowUnix: number): string {
+    const seconds = Math.max(0, nowUnix - atUnix)
     const minutes = Math.floor(seconds / 60)
-    if (minutes < 1) { return "read just now" }
-    if (minutes < 60) { return `read ${minutes} min ago` }
+    if (minutes < 1) { return "just now" }
+    if (minutes < 60) { return `${minutes} min ago` }
     const hours = Math.floor(minutes / 60)
-    if (hours < 24) { return `read ${hours} h ago` }
-    return `read ${Math.floor(hours / 24)} d ago`
+    if (hours < 24) { return `${hours} h ago` }
+    return `${Math.floor(hours / 24)} d ago`
 }
 
 /// Which ends of a sideways scroller have content past them, so the header's
@@ -1323,3 +1331,143 @@ export function authorHue(author: string | null): number {
     for (const char of author ?? "") { hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 360 }
     return hash
 }
+
+// ---- The rail's commits ------------------------------------------------------
+
+/// The shortest commit prefix taken as naming a commit, as git abbreviates
+/// one; BitBucket names a pull request's commits by 12.
+const SHORT_COMMIT = 7
+
+/// Whether two names of a commit name the same one: equal ignoring case, or
+/// one a prefix of the other of at least seven characters. A BitBucket mark
+/// carries the payload's short hash while the commits list carries full
+/// ones.
+export function sameCommit(a: string, b: string): boolean {
+    const [shorter, longer] = a.length <= b.length ? [a, b] : [b, a]
+    if (shorter.length < SHORT_COMMIT) { return false }
+    return longer.toLowerCase().startsWith(shorter.toLowerCase())
+}
+
+/// Which of the rail's commits are new since the reader last looked
+/// (`pull-request-viewer`: *Pull-Request Commit Reads*; design D4). The
+/// commits come newest first: every one before the commit the last mark was
+/// made at is new. With no mark nothing is new. With a mark at a commit the
+/// list does not hold, it depends on whether the list is the whole history:
+/// when the provider holds more (`total` past the list, or not counted), the
+/// mark lies past the list and every listed commit is new (`pastTheList`);
+/// when it holds no more, the mark's commit was rewritten away, nothing is
+/// new and the history changed since the mark.
+export interface CommitMarks {
+    fresh: ReadonlySet<string>
+    historyChanged: boolean
+    pastTheList: boolean
+}
+
+const NO_MARKS: CommitMarks = { fresh: new Set(), historyChanged: false, pastTheList: false }
+
+export function commitMarks(
+    commits: readonly Pick<PullRequestCommit, "id">[],
+    lastMarkedHead: string | null,
+    total: number | null,
+): CommitMarks {
+    if (lastMarkedHead === null) { return NO_MARKS }
+    const at = commits.findIndex((commit) => sameCommit(commit.id, lastMarkedHead))
+    if (at >= 0) {
+        return { fresh: new Set(commits.slice(0, at).map((commit) => commit.id)), historyChanged: false, pastTheList: false }
+    }
+    if (total === null || total > commits.length) {
+        return { fresh: new Set(commits.map((commit) => commit.id)), historyChanged: false, pastTheList: true }
+    }
+    return { fresh: new Set(), historyChanged: true, pastTheList: false }
+}
+
+/// What the rail says when its last-mark commit is not among the commits and
+/// the list is the whole history.
+export const HISTORY_CHANGED_TEXT =
+    "The history changed since your last mark, so no commit is marked new."
+
+/// The rail's count of new commits, said once above the list: "1 new commit
+/// since your last mark", "More than 50 new commits since your last mark"
+/// when the mark lies past the list, or null when none is new.
+export function freshCommitsText(count: number, pastTheList = false): string | null {
+    if (count <= 0) { return null }
+    if (pastTheList) { return `More than ${count} new ${count === 1 ? "commit" : "commits"} since your last mark` }
+    return count === 1 ? "1 new commit since your last mark" : `${count} new commits since your last mark`
+}
+
+/// What the rail says when the provider holds more commits than it lists,
+/// beside the way to the pull request's page: "Showing the newest 100 of 240
+/// commits.", or "Showing the newest 50 commits." when the provider named more
+/// without counting them; null when the list is the whole history.
+export function commitsShownText(shown: number, total: number | null): string | null {
+    if (total === null) { return `Showing the newest ${shown} ${shown === 1 ? "commit" : "commits"}.` }
+    if (total <= shown) { return null }
+    return `Showing the newest ${shown} of ${total} commits.`
+}
+
+/// A commit's age in the rail, in the header's words, or null when the
+/// provider gave no time for it.
+export function commitAge(committedAtUnix: number, nowUnix: number): string | null {
+    return committedAtUnix > 0 ? ageText(committedAtUnix, nowUnix) : null
+}
+
+/// A commit's short id, as the rail and the header name a commit.
+export function shortCommit(id: string): string {
+    return id.slice(0, SHORT_COMMIT)
+}
+
+/// Each provider's own site, the only place a commit's page may lead
+/// (`pull-request-viewer`: *Pull-Request Commit Reads*). The service keeps no
+/// other, and the rail checks again before it offers one.
+const COMMIT_PAGE_PREFIX: Record<PullRequestProvider, string> = {
+    github: "https://github.com/",
+    bitbucket: "https://bitbucket.org/",
+}
+
+/// The commit's page on its provider, when it has one on the provider's own
+/// site; null otherwise, and the commit is listed without a link.
+export function commitPage(provider: PullRequestProvider, url: string | null): string | null {
+    return url !== null && url.startsWith(COMMIT_PAGE_PREFIX[provider]) ? url : null
+}
+
+/// The heading of the rail's placeholder whenever its commits cannot be
+/// shown, whatever the reason: "No commits" would read as an empty pull
+/// request, which only an empty list is.
+export const COMMITS_UNAVAILABLE_TITLE = "Commits unavailable"
+
+/// What the rail says while the view has no detail and has not said why: the
+/// commits are read for the detail the view shows.
+export const COMMITS_AWAIT_DETAIL_TEXT = "Commits show once the pull request is read."
+
+/// Why the rail shows no commits, in its placeholder (`commit-graph`:
+/// *Commit-Graph Rail Pane*): a failed read by its reason, a deferral naming
+/// the time of day the rail reads again, as `fileFailureText` names one.
+export function commitsFailureText(
+    provider: PullRequestProvider,
+    reason: FileReadFailure,
+    untilUnix: number | null,
+    clock: (unixSeconds: number) => string = clockTime,
+): string {
+    const name = PROVIDER_NAMES[provider]
+    switch (reason) {
+        case "deferred":
+            return untilUnix === null
+                ? `${name}'s rate limit holds. Show the pull request again later.`
+                : `${name}'s rate limit holds until ${clock(untilUnix)}. Its commits show after then.`
+        case "unauthenticated":
+            return `${name} refused the credential. Check ${SETTINGS_INTEGRATIONS}.`
+        case "unavailable":
+        case "redirected":
+            return `${name} did not give this pull request's commits.`
+        case "refused":
+            return `${name} is switched off.`
+        case "transient":
+            return `${name} did not answer. Show the pull request again to retry.`
+    }
+}
+
+/// What the rail says when the service answers that the pull request changed
+/// since the view read it: the view's next read brings the commits.
+export const COMMITS_CHANGED_TEXT =
+    "This pull request changed since it was read. Refresh it to see its commits."
+

@@ -138,11 +138,16 @@ import {
     type Expansion,
     type ShownHunk,
 } from "../diffContext"
-import { escapeLine, escapeText, hunksWarn, sourceOffsetIn, type Segment } from "../hiddenChars"
+import { escapeLine, escapeText, hunksWarn, sourceOffsetIn } from "../hiddenChars"
+import { drawSegment, EscapedText } from "./EscapedText"
 import { reuseMap } from "../slotCache"
 import { useDiffHorizontalScroll } from "../hooks/useDiffHorizontalScroll"
 import { contentIsVisible, keepContentPlace, observeContent, type PrContentLoading } from "../prContentLoading"
 import type { DiffContent, DiffFile, Hunk, ImageVersions, Line, LineKind } from "../types"
+
+// Moved to its own module so the rail (main chunk) can draw headlines without
+// pulling in this lazy one; re-exported for the existing importers.
+export { EscapedText }
 
 export interface DiffViewProps {
     visible?: boolean
@@ -3984,27 +3989,3 @@ function scoped(scopes: readonly string[], children: ReactNode, key: number): Re
     )
 }
 
-/// Text through the escapes: a path, a side name or a hunk's section heading,
-/// and a host's text outside changed lines, such as a pull request's title and
-/// branch names (`pull-request-viewer`: *Hidden characters in the header are
-/// visible*).
-export function EscapedText({ text }: { text: string }) {
-    return <>{escapeText(text).segments.map(drawSegment)}</>
-}
-
-/// One drawn segment: text as itself, and an escape as its label, marked,
-/// carrying its code point so a copy in document order puts the real
-/// character back. The character itself is never in the page, so it can
-/// reorder nothing around it.
-function drawSegment(segment: Segment, key: number): ReactNode {
-    if (segment.kind === "text") { return segment.text }
-    return (
-        <span
-            key={key}
-            className={segment.warns ? "diff-escape diff-escape--warns" : "diff-escape"}
-            data-code-point={segment.text.codePointAt(0)?.toString(16)}
-        >
-            {segment.label}
-        </span>
-    )
-}

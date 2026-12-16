@@ -3,6 +3,7 @@ import { act, useRef } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { FakeElement, FakeNode, installFakeDom, type FakeDocument } from "../testing/fakeDom"
 import { minimisedText } from "../pullRequestView"
+import { publishShownPullRequest, shownPullRequest } from "../pullRequestShown"
 import { installFakeTransport, settle } from "../testing/fakeTransport"
 import { prProgressReconciler } from "../prContentLoading"
 import { readWorkspace, workspaceKey, writeWorkspace, type ReviewJump } from "../pullRequestWorkspace"
@@ -1012,6 +1013,42 @@ describe("review threads render where their line is", () => {
             expect(tab.textContent).toBe("Discussion")
             expect(tab.getAttribute("aria-label")).toBeNull()
             expect(container.textContent).toContain("Body of general")
+        } finally {
+            await act(async () => root.unmount())
+            transport.uninstall()
+        }
+    })
+
+    // `commit-graph`: *Commit-Graph Rail Pane*: the rail follows the view,
+    // so a read that drops the detail drops the commits the rail lists, and
+    // says why in the notice's words.
+    test("a view that loses its detail tells the rail why, and withdraws on unmount", async () => {
+        let outcome: unknown = { kind: "detail", detail: detailWith([]) }
+        const transport = installFakeTransport(command => command === "get_pull_request_detail" ? outcome : null)
+        publishShownPullRequest(null)
+        const container = dom.document.createElement("div")
+        const root = createRoot(container as unknown as Element)
+        try {
+            await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
+                views={[]} links={null} pane={PANE} />))
+            await settle()
+            const shown = detailWith([])
+            expect(shownPullRequest()?.commits).toEqual({ head: shown.headCommit, base: shown.baseCommit })
+            expect(shownPullRequest()?.notice).toBeNull()
+            outcome = { kind: "unauthenticated" }
+            await press(container.findAll("button").find(button => button.getAttribute("aria-label") === "Refresh")!)
+            await settle()
+            expect(container.textContent).toContain("GitHub didn't accept the token")
+            expect(shownPullRequest()?.commits).toBeNull()
+            expect(shownPullRequest()?.notice).toBe("GitHub didn't accept the token")
+            outcome = { kind: "detail", detail: detailWith([]) }
+            await press(container.findAll("button").find(button => button.textContent.includes("Refresh")
+                || button.getAttribute("aria-label") === "Refresh")!)
+            await settle()
+            expect(shownPullRequest()?.commits).toEqual({ head: shown.headCommit, base: shown.baseCommit })
+            expect(shownPullRequest()?.notice).toBeNull()
+            await act(async () => root.unmount())
+            expect(shownPullRequest()).toBeNull()
         } finally {
             await act(async () => root.unmount())
             transport.uninstall()

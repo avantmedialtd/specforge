@@ -1314,6 +1314,28 @@ export type PullRequestFileTextOutcome =
     | { kind: "changed" }
     | { kind: "failed"; reason: FileReadFailure; untilUnix: number | null }
 
+/// One commit of a pull request as the rail lists it (`PullRequestCommit`).
+/// `headline` is the first line of its message, untrusted text rendered as
+/// text; `author` is a login or display name, never an address; `url` is the
+/// commit's page on the provider's own site, or null.
+export interface PullRequestCommit {
+    id: string
+    headline: string
+    author: string | null
+    committedAtUnix: number
+    url: string | null
+}
+
+/// What `get_pull_request_commits` answers (`PullRequestCommitsOutcome`):
+/// the commits newest first, with the pull request's total (null when the
+/// provider named more past the page without counting them); `changed`, when
+/// the view's commits are no longer the cached detail's; or `failed` with its
+/// reason, `untilUnix` set only when `deferred`.
+export type PullRequestCommitsOutcome =
+    | { kind: "commits"; commits: PullRequestCommit[]; total: number | null }
+    | { kind: "changed" }
+    | { kind: "failed"; reason: FileReadFailure; untilUnix: number | null }
+
 /// Credentialless embedded-image reads, separate from provider version reads.
 export type ContentImageFailure =
     | "refused" | "unsafeSource" | "unsafeAddress" | "unavailable"

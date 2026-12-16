@@ -143,6 +143,7 @@ import { useLatest } from "../hooks/useLatest"
 import { actionChangesFeedback } from "../pullRequestActions"
 import { useDefaultFileFilter } from "../hooks/useDefaultFileFilter"
 import { useSeenPullRequest } from "../hooks/usePullRequestUpdates"
+import { publishShownPullRequest, withdrawShownPullRequest, type ShownPullRequest } from "../pullRequestShown"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import {
     WORKSPACE_TABS, FILE_FILTERS, progressFilter, reviewFileList,
@@ -486,6 +487,37 @@ export function PullRequestView({
     const words = notice
         ? noticeWords(provider, notice, { kept: detail !== null, nowUnix: nowUnix() })
         : null
+
+    // The rail beside the center pane lists this pull request's commits, at
+    // the commits this view rendered, marking those after the reader's last
+    // mark (`commit-graph`: *Commit-Graph Rail Pane*); while the view shows no
+    // detail, it says why instead, in the notice's words. The pull-request
+    // window has no rail, so it publishes nothing.
+    const inPane = pane !== undefined
+    const shownHead = detail?.headCommit ?? null
+    const shownBase = detail?.baseCommit ?? null
+    const railNotice = shownHead === null ? words?.title ?? null : null
+    const lastMarkedHead = progress?.lastMarkedHead ?? null
+    const railPage = providerPage(row, detail)
+    const railPageUrl = railPage?.url ?? null
+    const railPageThrough = railPage?.through ?? null
+    const published = useRef<ShownPullRequest | null>(null)
+    useEffect(() => {
+        if (!inPane) { return }
+        const next: ShownPullRequest = {
+            reference,
+            commits: shownHead !== null && shownBase !== null ? { head: shownHead, base: shownBase } : null,
+            notice: railNotice,
+            lastMarkedHead,
+            page: railPageUrl !== null && railPageThrough !== null
+                ? { url: railPageUrl, through: railPageThrough } : null,
+        }
+        published.current = next
+        publishShownPullRequest(next)
+    }, [inPane, reference, shownHead, shownBase, railNotice, lastMarkedHead, railPageUrl, railPageThrough])
+    useEffect(() => () => {
+        if (published.current) { withdrawShownPullRequest(published.current) }
+    }, [])
 
     // In place of the detail while there is none: the notice an answer left,
     // or "Loading…" until the first answer lands.

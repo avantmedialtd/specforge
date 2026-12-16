@@ -38,20 +38,22 @@ use crate::events::{
 };
 use crate::github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};
 use crate::proxy::ProxyConfigView;
-use crate::pull_request_cache::{FileAnswer, FileChanged, PullRequestDetails, TextAnswer};
+use crate::pull_request_cache::{
+    CommitsAnswer, FileAnswer, FileChanged, PullRequestDetails, TextAnswer,
+};
 use crate::pull_request_content_images::{
     read_content_image, ContentImageFailure, ContentImageIo, ContentImageLimits,
     LiveContentImageIo, PullRequestContentImageOutcome,
 };
 use crate::pull_request_detail::{
     listed_row, openable_link, CachedFile, FileLines, FileTextOutcome, ImageSide, ImageVersions,
-    PullRequestDetail, PullRequestDetailOutcome, PullRequestFileOutcome,
+    PullRequestCommitsOutcome, PullRequestDetail, PullRequestDetailOutcome, PullRequestFileOutcome,
     PullRequestFileTextOutcome, PullRequestImageOutcome, PullRequestReference, ReadEnd,
 };
 use crate::pull_request_read::{
-    file_failure, image_failure, now_unix, provider_enabled, read_pull_request,
-    read_pull_request_file, read_pull_request_image, read_pull_request_text, text_failure,
-    text_refused, DetailIo, LiveIo, ReadContext,
+    commits_failure, file_failure, image_failure, now_unix, provider_enabled, read_pull_request,
+    read_pull_request_commits, read_pull_request_file, read_pull_request_image,
+    read_pull_request_text, text_failure, text_refused, DetailIo, LiveIo, ReadContext,
 };
 use crate::quota::{ClaudeQuotaState, QuotaHandle};
 use crate::review_action_store::{new_record_id, reference_key, ReviewActionStore};
@@ -5151,6 +5153,63 @@ impl AppService {
         tokio::task::spawn_blocking(move || read_pull_request_text(&context, &listed, fetch, &*io))
             .await
             .unwrap_or_else(|_| text_failure(ReadEnd::Transient, true))
+    }
+
+    /// A pull request's commits, newest first, for the rail — the service
+    /// half of `get_pull_request_commits` (`pull-request-viewer`:
+    /// *Pull-Request Commit Reads*). `head` and `base` are the commits the
+    /// view rendered.
+    ///
+    /// Refused while the provider is disabled, and `Changed` with nothing
+    /// cached or against another commit. Commits a commits read of this
+    /// detail already kept come from the cache with no request. Otherwise one
+    /// request on the blocking pool, only while the pull request is in its
+    /// provider's current snapshot and spelt as its row spells it, which
+    /// re-checks the enabled flag and the credential generation before it is
+    /// sent: at most one per pull request and commits, every ask meanwhile
+    /// receiving its outcome.
+    pub async fn pull_request_commits(
+        &self,
+        reference: &PullRequestReference,
+        head: &str,
+        base: &str,
+    ) -> PullRequestCommitsOutcome {
+        self.pull_request_commits_with(reference, head, base, Arc::new(LiveIo))
+            .await
+    }
+
+    /// [`Self::pull_request_commits`] over `io`: the clock, the credential's
+    /// sources and the transport, which tests script.
+    pub(crate) async fn pull_request_commits_with(
+        &self,
+        reference: &PullRequestReference,
+        head: &str,
+        base: &str,
+        io: Arc<dyn DetailIo>,
+    ) -> PullRequestCommitsOutcome {
+        let provider = reference.provider;
+        if !provider_enabled(&self.settings, provider) {
+            return commits_failure(ReadEnd::Abandoned, false);
+        }
+        let key = reference.key();
+        let fetch = match self.pull_request_details.commits(&key, head, base) {
+            Err(FileChanged) => return PullRequestCommitsOutcome::Changed,
+            Ok(CommitsAnswer::Ready(commits)) => return PullRequestCommitsOutcome::of(commits),
+            Ok(CommitsAnswer::Fetch(fetch)) => fetch,
+        };
+        // A commits read goes only to a pull request its snapshot lists now,
+        // as its row spells it.
+        let listed = listed_row(reference, &self.bitbucket.get(), &self.github.get())
+            .and_then(|row| PullRequestReference::of_row(provider, &row));
+        let Some(listed) = listed else {
+            return commits_failure(ReadEnd::Unavailable, true);
+        };
+        let context = self.read_context();
+        self.pull_request_details
+            .read_commits_once((key, head.to_string(), base.to_string()), move || {
+                read_pull_request_commits(&context, &listed, fetch, &*io)
+            })
+            .await
     }
 
     /// A credentialless read authorised only by current published content.
@@ -12178,10 +12237,10 @@ mod tests {
             assert!(!svc.settings.pr_content_loading().unwrap().auto_show_images);
         }
 
-        /// A file read, an image read and a text read whose blocking work the
-        /// runtime cancelled are transient failures: a later load asks again.
+        /// A detail, file, image, text or commits read whose blocking work the
+        /// runtime cancelled is a transient failure: a later load asks again.
         #[tokio::test]
-        async fn a_cancelled_file_image_or_text_read_is_a_transient_failure() {
+        async fn a_cancelled_detail_file_image_text_or_commits_read_is_a_transient_failure() {
             let (_cfg, svc, io, acme) = serving_a_patchless_page().await;
             let sent = io.requests().len();
             assert_eq!(
@@ -12208,6 +12267,23 @@ mod tests {
                 text_failed(FileReadFailure::Transient)
             );
             assert_eq!(io.requests().len(), sent);
+            let (_cfg, svc, io, acme) = serving_commits(Github).await;
+            let sent = io.requests().len();
+            assert_eq!(
+                on_a_stopped_runtime(read_commits(&svc, &acme, &io)),
+                commits_failed(FileReadFailure::Transient)
+            );
+            assert_eq!(io.requests().len(), sent);
+
+            // A detail read too: its flight leaves with nothing in its way.
+            let (_cfg, svc, io) =
+                serving(Github, vec![listed_pull_request(Github, "acme/api", 42)]);
+            let acme = pull_request(Github, "acme", "api", 42);
+            assert_eq!(
+                on_a_stopped_runtime(ask(&svc, &acme, false, false, &io)),
+                PullRequestDetailOutcome::Transient
+            );
+            assert!(io.requests().is_empty());
         }
     }
 
@@ -13935,6 +14011,300 @@ mod tests {
         assert_eq!(
             read_text(&svc, &acme, "web/app.ts", &io).await,
             text_failed(FileReadFailure::Unauthenticated)
+        );
+    }
+
+    // ------------------------------------------------------- commits reads
+
+    async fn read_commits(
+        svc: &AppService,
+        reference: &PullRequestReference,
+        io: &Arc<FakeIo>,
+    ) -> PullRequestCommitsOutcome {
+        svc.pull_request_commits_with(reference, fake::HEAD, fake::BASE, io.clone())
+            .await
+    }
+
+    fn commits_failed(reason: FileReadFailure) -> PullRequestCommitsOutcome {
+        PullRequestCommitsOutcome::Failed {
+            reason,
+            until_unix: None,
+        }
+    }
+
+    /// A service listing `provider`'s `acme/api#42`, read once so its detail
+    /// is cached.
+    async fn serving_commits(
+        provider: PullRequestProvider,
+    ) -> (
+        tempfile::TempDir,
+        AppService,
+        Arc<FakeIo>,
+        PullRequestReference,
+    ) {
+        let (cfg, svc, io) = serving(
+            provider,
+            vec![listed_pull_request(provider, "acme/api", 42)],
+        );
+        let acme = pull_request(provider, "acme", "api", 42);
+        detail(ask(&svc, &acme, false, false, &io).await);
+        (cfg, svc, io, acme)
+    }
+
+    /// The ids of the commits an outcome lists, in its order, and its total.
+    fn listed(outcome: &PullRequestCommitsOutcome) -> (Vec<&str>, Option<u32>) {
+        let PullRequestCommitsOutcome::Commits { commits, total } = outcome else {
+            panic!("expected commits, got {outcome:?}");
+        };
+        (
+            commits.iter().map(|commit| commit.id.as_str()).collect(),
+            *total,
+        )
+    }
+
+    /// `pull-request-viewer`: *Pull-Request Commit Reads*;
+    /// `github-pull-requests`: *A commits read stays on the API host*;
+    /// `bitbucket-pull-requests`: *A commits read follows only a checked
+    /// payload link*: one request, newest first, and none for the second ask.
+    #[tokio::test]
+    async fn a_commits_read_sends_one_request_and_then_none() {
+        for (provider, request) in [
+            (Github, "POST https://api.github.com/graphql {".to_string()),
+            (Bitbucket, format!("GET {}?pagelen=50", fake::COMMITS_LINK)),
+        ] {
+            let (_cfg, svc, io, acme) = serving_commits(provider).await;
+            let sent = io.requests().len();
+            let outcome = read_commits(&svc, &acme, &io).await;
+            assert_eq!(
+                listed(&outcome),
+                (vec![fake::HEAD, fake::FIRST_COMMIT], Some(2)),
+                "{provider:?}"
+            );
+            let requests = io.requests();
+            assert_eq!(requests.len(), sent + 1, "{provider:?}");
+            assert!(
+                requests[sent].starts_with(&request),
+                "{provider:?}: {}",
+                requests[sent]
+            );
+            if provider == Github {
+                assert!(requests[sent].contains("SpecForgePullRequestCommits"));
+            }
+            assert_eq!(read_commits(&svc, &acme, &io).await, outcome);
+            assert_eq!(io.requests().len(), sent + 1, "{provider:?}");
+        }
+    }
+
+    /// A push between the view's read and the rail's: the provider lists the
+    /// commits as they are now, without the head the view rendered, so the
+    /// read answers changed and keeps nothing; the next ask reads again.
+    #[tokio::test]
+    async fn commits_without_the_rendered_head_answer_changed_and_are_not_kept() {
+        for provider in [Github, Bitbucket] {
+            let (_cfg, svc, io, acme) = serving_commits(provider).await;
+            io.push(|pushed| {
+                pushed.commits = vec![
+                    (
+                        fake::FIRST_COMMIT.to_string(),
+                        "Start the queue".to_string(),
+                    ),
+                    (
+                        "5555555555555555555555555555555555555555".to_string(),
+                        "Pushed since".to_string(),
+                    ),
+                ];
+            });
+            let sent = io.requests().len();
+            assert_eq!(
+                read_commits(&svc, &acme, &io).await,
+                PullRequestCommitsOutcome::Changed,
+                "{provider:?}"
+            );
+            assert_eq!(
+                read_commits(&svc, &acme, &io).await,
+                PullRequestCommitsOutcome::Changed,
+                "{provider:?}: nothing was kept, so it asks again"
+            );
+            assert_eq!(io.requests().len(), sent + 2, "{provider:?}");
+        }
+    }
+
+    /// `bitbucket-pull-requests`: *A commits read follows only a checked
+    /// payload link*: a payload naming no commits link, or one off the API,
+    /// sends nothing and answers unavailable.
+    #[tokio::test]
+    async fn a_bitbucket_payload_without_a_followable_commits_link_reads_nothing() {
+        for link in [
+            None,
+            Some("https://evil.example/2.0/repositories/acme/api/pullrequests/42/commits"),
+        ] {
+            let (cfg, svc, io) = serving(
+                Bitbucket,
+                vec![listed_pull_request(Bitbucket, "acme/api", 42)],
+            );
+            io.push(|pushed| pushed.bitbucket_commits_link = link.map(str::to_string));
+            let acme = pull_request(Bitbucket, "acme", "api", 42);
+            detail(ask(&svc, &acme, false, false, &io).await);
+            let sent = io.requests().len();
+            assert_eq!(
+                read_commits(&svc, &acme, &io).await,
+                commits_failed(FileReadFailure::Unavailable),
+                "{link:?}"
+            );
+            assert_eq!(io.requests().len(), sent, "{link:?}");
+            drop(cfg);
+        }
+    }
+
+    /// `pull-request-viewer`: *A push since the view's read*, for commits:
+    /// another head or base, or nothing cached, answers changed with no
+    /// request.
+    #[tokio::test]
+    async fn a_commits_read_after_a_push_answers_changed() {
+        let (_cfg, svc, io, acme) = serving_commits(Github).await;
+        let sent = io.requests().len();
+        for (head, base) in [
+            ("5555555555555555555555555555555555555555", fake::BASE),
+            (fake::HEAD, "5555555555555555555555555555555555555555"),
+        ] {
+            assert_eq!(
+                svc.pull_request_commits_with(&acme, head, base, io.clone())
+                    .await,
+                PullRequestCommitsOutcome::Changed
+            );
+        }
+        let other = pull_request(Github, "acme", "api", 7);
+        assert_eq!(
+            read_commits(&svc, &other, &io).await,
+            PullRequestCommitsOutcome::Changed
+        );
+        assert_eq!(io.requests().len(), sent);
+    }
+
+    /// The public commits read is the scripted one over the live transport,
+    /// and refuses exactly as it does before that transport is ever asked.
+    #[tokio::test]
+    async fn the_public_commits_read_refuses_before_any_request() {
+        let (_cfg, svc, _io, acme) = serving_commits(Github).await;
+        assert_eq!(
+            svc.pull_request_commits(
+                &acme,
+                "5555555555555555555555555555555555555555",
+                fake::BASE
+            )
+            .await,
+            PullRequestCommitsOutcome::Changed
+        );
+        svc.settings.set_github_enabled(false).unwrap();
+        assert_eq!(
+            svc.pull_request_commits(&acme, fake::HEAD, fake::BASE)
+                .await,
+            commits_failed(FileReadFailure::Refused)
+        );
+    }
+
+    /// `pull-request-viewer`: *Pull-Request Commit Reads*: refused while the
+    /// provider is disabled and unavailable for a pull request the snapshot
+    /// no longer lists, sending nothing either way.
+    #[tokio::test]
+    async fn a_disabled_or_unlisted_provider_reads_no_commits() {
+        for provider in [Github, Bitbucket] {
+            let (_cfg, svc, io, acme) = serving_commits(provider).await;
+            let sent = io.requests().len();
+            list(&svc, provider, Vec::new());
+            assert_eq!(
+                read_commits(&svc, &acme, &io).await,
+                commits_failed(FileReadFailure::Unavailable)
+            );
+            match provider {
+                Github => svc.settings.set_github_enabled(false).unwrap(),
+                Bitbucket => svc.settings.set_bitbucket_enabled(false).unwrap(),
+            }
+            assert_eq!(
+                read_commits(&svc, &acme, &io).await,
+                commits_failed(FileReadFailure::Refused)
+            );
+            assert_eq!(io.requests().len(), sent, "{provider:?}");
+        }
+    }
+
+    /// A commits read goes to the pull request as its row spells it, not as
+    /// the ask does.
+    #[tokio::test]
+    async fn a_commits_read_names_the_pull_request_as_its_row_does() {
+        let (_cfg, svc, io, _acme) = serving_commits(Github).await;
+        let shouted = pull_request(Github, "ACME", "Api", 42);
+        let sent = io.requests().len();
+        listed(&read_commits(&svc, &shouted, &io).await);
+        assert!(
+            io.requests()[sent]
+                .contains(r#""variables":{"name":"api","number":42,"owner":"acme"}"#),
+            "{}",
+            io.requests()[sent]
+        );
+    }
+
+    /// `pull-request-viewer`: *Credential changes*, for a commits read: a
+    /// credential saved while its request is out keeps nothing and answers
+    /// transient.
+    #[tokio::test]
+    async fn a_credential_saved_mid_commits_read_keeps_nothing() {
+        let (_cfg, svc, io, acme) = serving_commits(Github).await;
+        let saver = svc.clone();
+        let sent = io.requests().len();
+        io.before_request(move |number| {
+            if number == sent + 1 {
+                saver.set_github_token("ghp_another".to_string()).unwrap();
+            }
+        });
+        assert_eq!(
+            read_commits(&svc, &acme, &io).await,
+            commits_failed(FileReadFailure::Transient)
+        );
+        assert_eq!(
+            read_commits(&svc, &acme, &io).await,
+            PullRequestCommitsOutcome::Changed,
+            "the save dropped the cached detail"
+        );
+    }
+
+    /// A commits read counts against the detail budget and is classified as
+    /// a detail read: deferred without a request once the budget is spent,
+    /// unavailable on a BitBucket redirect, and unauthenticated with no
+    /// credential.
+    #[tokio::test]
+    async fn a_commits_read_is_budgeted_and_classified_as_a_detail_read() {
+        for provider in [Github, Bitbucket] {
+            let (_cfg, svc, io, acme) = serving_commits(provider).await;
+            match provider {
+                Github => spend_budget(&svc.github_limits),
+                Bitbucket => spend_budget(&svc.bitbucket_limits),
+            }
+            let sent = io.requests().len();
+            let outcome = read_commits(&svc, &acme, &io).await;
+            assert!(
+                matches!(
+                    outcome,
+                    PullRequestCommitsOutcome::Failed {
+                        reason: FileReadFailure::Deferred,
+                        until_unix: Some(_),
+                    }
+                ),
+                "{provider:?}: {outcome:?}"
+            );
+            assert_eq!(io.requests().len(), sent, "{provider:?}");
+        }
+        let (_cfg, svc, io, acme) = serving_commits(Bitbucket).await;
+        io.push(|pushed| pushed.commits_status = 302);
+        assert_eq!(
+            read_commits(&svc, &acme, &io).await,
+            commits_failed(FileReadFailure::Unavailable)
+        );
+        let (_cfg, svc, io, acme) = serving_commits(Bitbucket).await;
+        io.withhold_credentials();
+        assert_eq!(
+            read_commits(&svc, &acme, &io).await,
+            commits_failed(FileReadFailure::Unauthenticated)
         );
     }
 

@@ -12,6 +12,7 @@ import {
     type ScrollAnchor,
 } from "./components/DetailPane"
 import { GraphRail } from "./components/GraphRail"
+import { PullRequestCommitsRail } from "./components/PullRequestCommitsRail"
 import { DashboardView } from "./components/DashboardView"
 import { DisabledAddressNotice } from "./components/DisabledAddressNotice"
 import { QuotaPill } from "./components/QuotaPill"
@@ -1184,8 +1185,17 @@ function App({ history }: { history?: History } = {}) {
     // The far pane (`spec-browser`: *Rail Exists Only While Commit History Is
     // On*): the commit graph while history is on, and `null` while it is off, which
     // `SplitPane` already renders as no pane, no divider and no restore
-    // chevron.
-    const rail = commitHistoryEnabled ? (
+    // chevron. While the center pane shows a pull request, the rail lists its
+    // commits instead, never the graph of the repository holding its row
+    // (`commit-graph`: *Commit-Graph Rail Pane*). `SplitPane` mounts the far
+    // pane only while it is shown, so a hidden rail reads nothing.
+    const railPullRequest = selectedCommit || emptyChange ? null : pullRequestShown
+    const commitRail = railPullRequest ? (
+        <PullRequestCommitsRail
+            address={railPullRequest.address}
+            resolution={railPullRequest.resolution.status}
+        />
+    ) : (
         <GraphRail
             repoId={graphRepoId}
             graph={graph}
@@ -1195,7 +1205,8 @@ function App({ history }: { history?: History } = {}) {
             onSelectCommit={handleSelectCommit}
             onLoadMore={() => setGraphLimit((l) => l + GRAPH_PAGE)}
         />
-    ) : null
+    )
+    const rail = commitHistoryEnabled ? commitRail : null
 
     // Turning history on from Settings also shows the rail on THIS surface:
     // the reader just asked for it, and a remembered hidden state would leave
