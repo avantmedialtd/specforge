@@ -393,7 +393,7 @@ The system SHALL send the GitHub token only to `https://api.github.com`, and onl
 - the pull-request viewer's detail, file, file text and changed-file image reads (see the *GitHub Detail Reads*, *Pull-Request File Text Reads* and *Pull-Request Image Reads* requirements in the `pull-request-viewer` capability); and
 - the bounded query and mutation operations required by *GitHub Submission Owns a Commit-Pinned Pending Review* in the `pull-request-actions` capability.
 
-A commits read SHALL consist only of one `POST` to `https://api.github.com/graphql` carrying a read-only commits query fixed at build time (see the *Pull-Request Commit Reads* requirement in the `pull-request-viewer` capability), its values only in variables. A detail read SHALL consist only of:
+A commits read SHALL consist only of one `POST` to `https://api.github.com/graphql` carrying a read-only commits query fixed at build time (see the *Pull-Request Commit Reads* requirement in the `pull-request-viewer` capability), its values only in variables. An attributes read SHALL consist only of one `GET` of `https://api.github.com/repos/{owner}/{name}/contents/.gitattributes` naming the cached detail's head commit as its `ref`: the one read of a path that need not be among the cached detail's files, fixed at build time (see the *Generated Files Are Skipped* requirement in the `pull-request-viewer` capability). A detail read SHALL consist only of:
 
 - a `POST` to `https://api.github.com/graphql` carrying a read-only query fixed at build time, never a mutation or subscription; and
 - `GET` requests for the pages of `https://api.github.com/repos/{owner}/{name}/pulls/{number}/files`.
