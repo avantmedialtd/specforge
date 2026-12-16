@@ -10,7 +10,7 @@ Defines the commit-graph rail: the third, resizable right-hand pane of the main 
 
 While commit history is on (see the *Commit History Can Be Turned Off* requirement), the main window SHALL present the commit graph in a rail: a third, resizable pane positioned to the far right of the tree and detail panes. The rail SHALL render the commit graph of the repository that owns the current tree selection. The rail SHALL be hideable and restorable by the user (see the *Side-Pane Visibility Toggles* requirement in the `spec-browser` capability); while visible it behaves as specified here. While commit history is off, the commit graph is not rendered and the rail is absent (see the *Rail Exists Only While Commit History Is On* requirement in the `spec-browser` capability).
 
-When the current tree selection belongs to a git repository, the rail SHALL render that repository's graph. When the selection is a non-git (flat) workspace, or when no node is selected, the rail SHALL render an empty placeholder state and SHALL NOT error. As the tree selection moves between nodes belonging to different repositories, the rail SHALL re-target to the newly selected repository. A pull-request row shown selected because the address names its pull request (see the *Pull-Request Rows in the Workspace Tree* requirement in the `spec-browser` capability) is not a tree selection in this sense: while the detail pane shows a pull request the rail SHALL render the empty placeholder, whichever repository's group holds that row.
+When the current tree selection belongs to a git repository, the rail SHALL render that repository's graph. When the selection is a non-git (flat) workspace, or when no node is selected, the rail SHALL render an empty placeholder state and SHALL NOT error. As the tree selection moves between nodes belonging to different repositories, the rail SHALL re-target to the newly selected repository. A pull-request row shown selected because the address names its pull request (see the *Pull-Request Rows in the Workspace Tree* requirement in the `spec-browser` capability) is not a tree selection in this sense: while the detail pane shows a pull request the rail SHALL NOT render that repository's graph, whichever repository's group holds that row; it SHALL render the pull request's commits (see the *Pull-Request Commit Reads* requirement in the `pull-request-viewer` capability), and the empty placeholder, saying why, while they are unavailable.
 
 While the rail is hidden, the application SHALL NOT perform commit-graph reads (git subprocess work) on the rail's behalf: hiding the rail suspends graph fetching, and re-targeting the rail's repository while hidden SHALL cost nothing. Restoring the rail SHALL fetch and render the graph for the repository that owns the current tree selection at that moment.
 
@@ -57,7 +57,7 @@ The divider between the detail pane and the rail SHALL be draggable to resize th
 
 - **WHEN** commit history is on and the user opens a pull request whose row sits in a git repository's group
 - **THEN** that row is shown selected in the tree
-- **AND** the rail renders the empty placeholder state, not that repository's graph
+- **AND** the rail renders the pull request's commits, or its placeholder while they are unavailable, not that repository's graph
 
 ### Requirement: Faithful Commit Graph Rendering
 
