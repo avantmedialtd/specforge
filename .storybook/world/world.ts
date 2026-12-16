@@ -858,6 +858,7 @@ export const pullRequestDetail: PullRequestDetail = {
     awaitedTeams: 0,
     omittedComments: 0,
     omittedThreads: 0,
+    providerViewed: [],
 }
 
 export function progressOf(file: DiffFile, state: FileReviewProgress["state"]): FileReviewProgress {

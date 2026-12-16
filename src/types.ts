@@ -1245,6 +1245,12 @@ export interface PullRequestDetail {
     omittedComments: number
     /** Review threads the read could not include. */
     omittedThreads: number
+    /** The listed files' paths (`newPath ?? oldPath`) the provider reports
+     *  the viewer marked viewed there: on GitHub, among its first 100 files;
+     *  always empty on BitBucket. Files offers to mark them viewed here and
+     *  never does so by itself (`pull-request-viewer`: *GitHub Viewed Marks
+     *  Can Be Imported*). */
+    providerViewed: string[]
 }
 
 /** What `get_pull_request_detail` answers. Only `detail` and `deferred` carry

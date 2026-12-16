@@ -1291,6 +1291,7 @@ fn pull_request_detail() -> PullRequestDetail {
         awaited_teams: 1,
         omitted_comments: 40,
         omitted_threads: 3,
+        provider_viewed: vec!["src/limits.rs".to_string()],
     }
 }
 
@@ -1637,11 +1638,13 @@ fn pull_request_detail_keys_match_the_declared_mirror() {
             "awaitedTeams",
             "omittedComments",
             "omittedThreads",
+            "providerViewed",
         ])
     );
     assert_eq!(keys(&wire["reviewers"][0]), sorted(&["name", "stance"]));
     assert_eq!(wire["reviewers"][1]["stance"], "changesRequested");
     assert_eq!(wire["awaitedReviewers"], serde_json::json!(["sam-okoro"]));
+    assert_eq!(wire["providerViewed"], serde_json::json!(["src/limits.rs"]));
     assert_eq!(
         (
             &wire["awaitedTeams"],

@@ -26,6 +26,7 @@ use openspec_core::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::bitbucket::BitbucketPullRequestsState;
@@ -355,6 +356,12 @@ pub struct PullRequestDetail {
     pub omitted_comments: u32,
     /// Review threads the read could not include.
     pub omitted_threads: u32,
+    /// The listed files' paths, as `file_path` keys them, that the provider
+    /// reports the viewer marked viewed there: on GitHub, among its first
+    /// 100 files; none on BitBucket, which keeps no such state. The view
+    /// offers to mark them viewed here, and never does so by itself
+    /// (`pull-request-viewer`: *GitHub Viewed Marks Can Be Imported*).
+    pub provider_viewed: Vec<String>,
 }
 
 /// What `get_pull_request_detail` answers (`pull-request-viewer`: *Detail
@@ -694,6 +701,18 @@ pub(crate) fn file_path(file: &DiffFile) -> Option<&str> {
     file.new_path.as_deref().or(file.old_path.as_deref())
 }
 
+/// The `paths` that name one of `files`, by [`file_path`], each once, in the
+/// order given: a provider's paths are untrusted, so one the detail does not
+/// list, or lists only past the thousandth file, is dropped.
+fn listed_only(paths: Vec<String>, files: &[DiffFile]) -> Vec<String> {
+    let listed: HashSet<&str> = files.iter().filter_map(file_path).collect();
+    let mut kept = HashSet::new();
+    paths
+        .into_iter()
+        .filter(|path| listed.contains(path.as_str()) && kept.insert(path.clone()))
+        .collect()
+}
+
 /// Why a read ended without a detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReadEnd {
@@ -918,6 +937,9 @@ pub(crate) struct ReadParts {
     pub(crate) awaited_teams: u32,
     pub(crate) omitted_comments: u32,
     pub(crate) omitted_threads: u32,
+    /// The paths the provider reports viewed, as it sent them: untrusted
+    /// until [`assemble`] keeps only the listed ones.
+    pub(crate) provider_viewed: Vec<String>,
 }
 
 /// One file of a cached detail, beside the file the detail carries. Never on
@@ -1048,7 +1070,6 @@ pub(crate) fn assemble(
         conversation: parts.conversation,
         checks: parts.checks,
         threads: parts.threads,
-        files,
         unlisted_files,
         read_at_unix: read_at,
         no_longer_listed: false,
@@ -1058,6 +1079,8 @@ pub(crate) fn assemble(
         awaited_teams: parts.awaited_teams,
         omitted_comments: parts.omitted_comments,
         omitted_threads: parts.omitted_threads,
+        provider_viewed: listed_only(parts.provider_viewed, &files),
+        files,
     };
     Assembled {
         detail,
@@ -1460,6 +1483,7 @@ mod tests {
             awaited_teams: 2,
             omitted_comments: 40,
             omitted_threads: 3,
+            provider_viewed: Vec::new(),
         }
     }
 
@@ -1728,6 +1752,40 @@ mod tests {
             (2, 40, 3)
         );
         assert_eq!(PullRequestState::default(), PullRequestState::Open);
+    }
+
+    /// `pull-request-viewer`: *GitHub Viewed Marks Can Be Imported*: the
+    /// detail carries the provider's viewed paths that name a listed file,
+    /// a deleted one by its old path, each once and in the provider's
+    /// order; a path it does not list, a renamed file's old path among
+    /// them, is untrusted and dropped.
+    #[test]
+    fn the_provider_viewed_paths_keep_only_the_listed_files() {
+        let mut deleted = patched("gone.rs", 1);
+        deleted.file.new_path = None;
+        let mut renamed = patched("new.rs", 1);
+        renamed.file.old_path = Some("old.rs".to_string());
+        let viewed = [
+            "new.rs",
+            "../etc/passwd",
+            "gone.rs",
+            "old.rs",
+            "a.rs",
+            "new.rs",
+            "",
+        ];
+        let Assembled { detail, .. } = assemble(
+            github("acme", "api"),
+            listed("acme/api"),
+            ReadParts {
+                provider_viewed: viewed.iter().map(|path| (*path).to_string()).collect(),
+                ..parts_with(vec![patched("a.rs", 1), deleted, renamed])
+            },
+            NOW,
+        );
+        assert_eq!(detail.provider_viewed, ["new.rs", "gone.rs", "a.rs"]);
+        let (none, _) = assembled(vec![patched("a.rs", 1)]);
+        assert!(none.provider_viewed.is_empty());
     }
 
     /// One SHA-256 per body, in order, each of that body's bytes alone.

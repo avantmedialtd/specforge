@@ -126,6 +126,7 @@ function detail(overrides: Partial<PullRequestDetail> = {}): PullRequestDetail {
         awaitedTeams: 0,
         omittedComments: 0,
         omittedThreads: 0,
+        providerViewed: [],
         ...overrides,
     }
 }

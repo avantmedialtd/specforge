@@ -397,6 +397,8 @@ fn read_parts(
         awaited_teams: 0,
         omitted_comments: saturating_u32(omitted_comments),
         omitted_threads: 0,
+        // BitBucket keeps no viewed state of its own to bring over.
+        provider_viewed: Vec::new(),
     })
 }
 
@@ -2131,6 +2133,10 @@ mod tests {
         let parts = parts_of(&api);
         assert_eq!(parts.omitted_comments, 1197);
         assert_eq!(parts.omitted_threads, 0);
+        assert!(
+            parts.provider_viewed.is_empty(),
+            "BitBucket keeps no viewed state"
+        );
         let within = json!({ "values": [], "size": 0 });
         let api = Api::new().reply(&format!("{BASE}/comments"), ok(within.to_string()));
         assert_eq!(parts_of(&api).omitted_comments, 0);

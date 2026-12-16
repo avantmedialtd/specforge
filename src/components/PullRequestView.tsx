@@ -43,6 +43,8 @@ import {
     fileFailureText,
     fileHunkStates,
     changedSinceViewedWords,
+    importableViewed,
+    importViewedWords,
     filesLeftWords,
     fileSlotSignature,
     fileViewedIn,
@@ -148,7 +150,7 @@ import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import { touchedChanges } from "../pullRequestChange"
 import {
     FILE_FILTERS, progressFilter, reviewFileList, restingScroll, tabByKey, workspaceTabs,
-    fileTabStatus, firstChangedSinceViewed, changedNoticeKey, changedNoticeDismissed, dismissChangedNotice, groupedChecks, openingFile, checkSummary, focusFollowsSelection, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
+    fileTabStatus, firstChangedSinceViewed, changedNoticeKey, noticeDismissed, dismissNotice, restoreNotice, importNoticeKey, importTakenKey, groupedChecks, openingFile, checkSummary, focusFollowsSelection, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
 } from "../pullRequestWorkspace"
 import { PullRequestActionsContext, usePullRequestActions } from "../hooks/usePullRequestActions"
 import {
@@ -1715,6 +1717,8 @@ export function PullRequestFiles({
     if (selected !== null && !selectedListed) { setSelected(null) }
     const fileNavigationHintId = useId()
     const fileBarHintId = useId()
+    const changedNoticeId = useId()
+    const importNoticeId = useId()
     const currentProgress = progress?.headCommit === head && progress.baseCommit === base &&
         progress.total === detail.files.length ? progress : null
     // A mark the reader makes here that leaves the file being read viewed
@@ -1807,13 +1811,14 @@ export function PullRequestFiles({
     // the heading of the file it selects (the toolbar when the selection
     // stays), Dismiss the toolbar's first control.
     const noticeKey = changedNoticeKey(reference, head, base)
-    const [, noticeDismissed] = useReducer((n: number) => n + 1, 0)
-    const changedWords = changedNoticeDismissed(noticeKey) ? null : changedSinceViewedWords(counts)
+    // The session set lives outside React: a change to it renders through this.
+    const [, noticesChanged] = useReducer((n: number) => n + 1, 0)
+    const changedWords = noticeDismissed(noticeKey) ? null : changedSinceViewedWords(counts)
     const focusAfterNotice = useRef<{ heading: string } | "toolbar" | null>(null)
     const dismissChanged = () => {
         focusAfterNotice.current ??= "toolbar"
-        dismissChangedNotice(noticeKey)
-        noticeDismissed()
+        dismissNotice(noticeKey)
+        noticesChanged()
     }
     const showChanged = () => {
         setFileQuery("")
@@ -1822,6 +1827,43 @@ export function PullRequestFiles({
         focusAfterNotice.current = first !== null && first !== selectedPath ? { heading: first } : "toolbar"
         if (first !== null) { chooseFile(first) }
         dismissChanged()
+    }
+    // The files the provider reports the reader viewed there that are not
+    // viewed here, offered until dismissed for these commits; nothing is
+    // marked until the reader asks (`pull-request-viewer`: *GitHub Viewed
+    // Marks Can Be Imported*). Mark them viewed takes every file offered at
+    // once, so the notice leaves (focus going to the toolbar's first
+    // control), then writes each through the reader's own mark, one after
+    // another, at the commits shown, quietly: the selection stays and the
+    // file shown stays open. A file whose write fails is offered again; a
+    // taken file the reader unmarks here is not, while one the provider
+    // reports viewed later is.
+    const importKey = importNoticeKey(reference, head, base)
+    const offered = importableViewed(detail, progress)
+        .filter((path) => !noticeDismissed(importTakenKey(importKey, path)))
+    const importWords = noticeDismissed(importKey)
+        ? null
+        : importViewedWords(offered.length, reference.provider, detail.files.length)
+    const dismissImport = () => {
+        focusAfterNotice.current ??= "toolbar"
+        dismissNotice(importKey)
+        noticesChanged()
+    }
+    const importViewed = async () => {
+        const taken = offered.flatMap((path) => {
+            const file = filesRef.current.find((item) => fileKey(item) === path)
+            return file ? [file] : []
+        })
+        for (const file of taken) { dismissNotice(importTakenKey(importKey, fileKey(file))) }
+        focusAfterNotice.current ??= "toolbar"
+        noticesChanged()
+        for (const file of taken) {
+            const saved = await new Promise<boolean>((settled) => { storeFileMark(file, true, true, settled) })
+            if (!saved) {
+                restoreNotice(importTakenKey(importKey, fileKey(file)))
+                noticesChanged()
+            }
+        }
     }
     useLayoutEffect(() => {
         const target = focusAfterNotice.current
@@ -2113,12 +2155,22 @@ export function PullRequestFiles({
             {unlisted && <p className="pull-request-view-note">{unlisted}</p>}
             {notice}
             {changedWords && <p className="pull-request-view-note pr-changed-notice">
-                {changedWords.text}{" "}
-                <button type="button" className="pr-notice-action" onClick={showChanged}>
+                <span id={changedNoticeId}>{changedWords.text}</span>{" "}
+                <button type="button" className="pr-notice-action" aria-describedby={changedNoticeId}
+                    onClick={showChanged}>
                     {changedWords.show}
                 </button>{" "}
-                <button type="button" className="pr-notice-action" aria-label="Dismiss this notice"
+                <button type="button" className="pr-notice-action" aria-label="Dismiss the changed files notice"
                     onClick={dismissChanged}>Dismiss</button>
+            </p>}
+            {importWords && <p className="pull-request-view-note pr-import-notice">
+                <span id={importNoticeId}>{importWords.text}</span>{" "}
+                <button type="button" className="pr-notice-action" aria-describedby={importNoticeId}
+                    onClick={() => { void importViewed() }}>
+                    {importWords.mark}
+                </button>{" "}
+                <button type="button" className="pr-notice-action" aria-label={importWords.dismiss}
+                    onClick={dismissImport}>Dismiss</button>
             </p>}
             {detail.files.length === 0 ? (
                 <>
@@ -2801,7 +2853,9 @@ function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<strin
 /// progress that follows a mark the reader made here shows its file viewed,
 /// `completed` is told, with whether the mark was the file's own or one of
 /// its hunks', and nothing else ever tells it: an inclusion never completes a
-/// file.
+/// file, and neither does a quiet mark, an import's, which leaves the file as
+/// it is shown. `settled`, when given, hears whether the mark was saved and
+/// the progress after it read.
 function useReviewMarks(
     reference: PullRequestReference,
     detail: PullRequestDetail,
@@ -2827,6 +2881,7 @@ function useReviewMarks(
             mark: "file" | "hunk" | null,
             write: Promise<void>,
             done: () => void,
+            settled?: (saved: boolean) => void,
         ) => {
             const key = fileKey(file)
             setFailed((current) => without(current, key))
@@ -2836,11 +2891,13 @@ function useReviewMarks(
                     (next) => {
                         const shown = { headCommit: head, baseCommit: base }
                         if (mark !== null && fileViewedIn(next, shown, key)) { completed(file, mark) }
+                        settled?.(true)
                     },
                     (err: unknown) => {
                         setFailed((current) =>
                             new Map(current).set(key, `Not saved: ${errorText(err)}`),
                         )
+                        settled?.(false)
                     },
                 )
                 .finally(done)
@@ -2849,11 +2906,15 @@ function useReviewMarks(
     )
 
     const markFile = useCallback(
-        (file: DiffFile, viewed: boolean) => {
+        (file: DiffFile, viewed: boolean, quiet = false, settled?: (saved: boolean) => void) => {
             const key = fileKey(file)
             setPending((current) => new Map(current).set(key, viewed))
-            settle(file, viewed ? "file" : null, setFileViewed(reference, key, viewed, head, base), () =>
-                setPending((current) => without(current, key)),
+            settle(
+                file,
+                viewed && !quiet ? "file" : null,
+                setFileViewed(reference, key, viewed, head, base),
+                () => setPending((current) => without(current, key)),
+                settled,
             )
         },
         [reference, head, base, settle],

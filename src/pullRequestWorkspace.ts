@@ -297,21 +297,42 @@ export function openingFile(order: readonly string[], skipped: (key: string) => 
     return order.find((key) => !skipped(key)) ?? order[0] ?? ""
 }
 
-/// The changed-since-viewed notices the reader dismissed in this window's
-/// session, by pull request and commits: reopening the same pull request at
-/// the same commits keeps it away, and a push brings it back. Never stored.
+/// The notices of Files the reader dismissed in this window's session (the
+/// changed-since-viewed notice and the viewed-marks import), each by pull
+/// request and commits, and the files an import has taken, each by its
+/// notice's key and its path: reopening the same pull request at the same
+/// commits keeps them away, and a push brings them back. Never stored.
 const dismissedNotices = new Set<string>()
 
 export function changedNoticeKey(reference: PullRequestReference, head: string, base: string): string {
     return `${referenceKey(reference)}@${head}..${base}`
 }
 
-export function changedNoticeDismissed(key: string): boolean {
+/// The import notice's key (`pull-request-viewer`: *GitHub Viewed Marks Can
+/// Be Imported*): its own, so dismissing one notice leaves the other.
+export function importNoticeKey(reference: PullRequestReference, head: string, base: string): string {
+    return `${changedNoticeKey(reference, head, base)}#import`
+}
+
+/// The key under which an import records that it took `path`: once taken,
+/// the notice no longer offers the file at these commits, so a reader who
+/// unmarks it here is not asked again, while a file the provider reports
+/// viewed later still is. A take whose write fails is withdrawn
+/// (`restoreNotice`), and the file is offered again.
+export function importTakenKey(importKey: string, path: string): string {
+    return `${importKey}\n${path}`
+}
+
+export function noticeDismissed(key: string): boolean {
     return dismissedNotices.has(key)
 }
 
-export function dismissChangedNotice(key: string): void {
+export function dismissNotice(key: string): void {
     dismissedNotices.add(key)
+}
+
+export function restoreNotice(key: string): void {
+    dismissedNotices.delete(key)
 }
 
 /// The file Show them selects: the first in `order`, the navigator's, that

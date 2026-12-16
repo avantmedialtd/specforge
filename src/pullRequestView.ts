@@ -733,6 +733,54 @@ export function changedSinceViewedWords(counts: FileCounts | null): { text: stri
         : { text: `${changed} files changed since you viewed them`, show: "Show them" }
 }
 
+/// The files Files offers to mark viewed because the provider reports the
+/// reader viewed them there (`pull-request-viewer`: *GitHub Viewed Marks Can
+/// Be Imported*): the listed files `detail.providerViewed` names whose state
+/// here is unviewed or partly viewed, in the detail's order. A file skipped,
+/// already viewed or changed since viewed here is left alone, as is one the
+/// progress does not name. None while progress is unknown: none read, or a
+/// read for other commits or another number of listed files, as
+/// `fileCounts` has it.
+export function importableViewed(
+    detail: Pick<PullRequestDetail, "files" | "providerViewed" | "headCommit" | "baseCommit">,
+    progress: ReviewProgress | null,
+): string[] {
+    if (!progress || progress.headCommit !== detail.headCommit ||
+        progress.baseCommit !== detail.baseCommit || progress.total !== detail.files.length) {
+        return []
+    }
+    const reported = new Set(detail.providerViewed)
+    const states = progressByPath(progress)
+    return detail.files.map(fileKey).filter((path) => {
+        const state = states.get(path)?.state
+        return reported.has(path) && (state === "unviewed" || state === "partlyViewed")
+    })
+}
+
+/// How many of a pull request's files the provider's viewed marks are read
+/// for: GitHub's detail query asks for the first 100 files' states
+/// (`DETAIL_QUERY` in `crates/openspec-app/src/github_detail.rs`).
+export const VIEWED_MARKS_READ = 100
+
+/// The import notice's words: `12 files you marked viewed on GitHub aren't
+/// viewed here`, `(of the first 100 files)` added when more files are listed
+/// than the marks were read for, its control's name, `Mark them viewed`, and
+/// its Dismiss control's accessible name. `null` when there is nothing to
+/// import.
+export function importViewedWords(
+    count: number,
+    provider: PullRequestProvider,
+    listed: number,
+): { text: string; mark: string; dismiss: string } | null {
+    if (count <= 0) { return null }
+    const where = PROVIDER_NAMES[provider]
+    const of = listed > VIEWED_MARKS_READ ? ` (of the first ${VIEWED_MARKS_READ} files)` : ""
+    const dismiss = `Dismiss the ${where} viewed marks notice`
+    return count === 1
+        ? { text: `1 file you marked viewed on ${where} isn't viewed here${of}`, mark: "Mark it viewed", dismiss }
+        : { text: `${count} files you marked viewed on ${where} aren't viewed here${of}`, mark: "Mark them viewed", dismiss }
+}
+
 /// The Files toolbar's count of files left to view: `4 left`, or `All
 /// viewed` once none is, with the name assistive technology reads; while
 /// some changed files are not listed it stays `0 left`, read as every

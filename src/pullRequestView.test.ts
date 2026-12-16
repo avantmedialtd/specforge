@@ -41,6 +41,8 @@ import {
     hunkMarkLabel,
     hunkStates,
     imageReadLinksToHost,
+    importableViewed,
+    importViewedWords,
     KEYED_BY_HEAD_REASON,
     linkedChange,
     minimisedText,
@@ -147,6 +149,7 @@ function detail(overrides: Partial<PullRequestDetail> = {}): PullRequestDetail {
         awaitedTeams: 0,
         omittedComments: 0,
         omittedThreads: 0,
+        providerViewed: [],
         ...overrides,
     }
 }
@@ -1411,6 +1414,79 @@ function progressOf(files: FileReviewProgress[], head = "head1"): ReviewProgress
         groups: [],
     }
 }
+
+// `pull-request-viewer`: *GitHub Viewed Marks Can Be Imported*.
+describe("importing the provider's viewed marks", () => {
+    const paths = ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "f.rs", "g.rs"]
+    const shown = detail({
+        files: paths.map((path) => file(path)),
+        providerViewed: ["g.rs", "a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "elsewhere.rs"],
+    })
+    const states = progressOf([
+        fileProgress("a.rs", "unviewed"),
+        fileProgress("b.rs", "partlyViewed"),
+        fileProgress("c.rs", "viewed"),
+        fileProgress("d.rs", "changedSinceViewed"),
+        fileProgress("e.rs", "skipped", null, false, "generated"),
+        fileProgress("f.rs", "unviewed"),
+        fileProgress("g.rs", "unviewed"),
+    ])
+
+    test("only the reported files unviewed or partly viewed here, in the detail's order", () => {
+        expect(importableViewed(shown, states)).toEqual(["a.rs", "b.rs", "g.rs"])
+    })
+
+    // *Local marks win*: a file changed since viewed here is neither counted
+    // nor marked, nor is a skipped or viewed one.
+    test("local marks win", () => {
+        const only = (state: FileReviewProgress["state"]) =>
+            importableViewed(detail({ files: [file("a.rs")], providerViewed: ["a.rs"] }),
+                progressOf([fileProgress("a.rs", state)]))
+        expect(only("changedSinceViewed")).toEqual([])
+        expect(only("viewed")).toEqual([])
+        expect(only("skipped")).toEqual([])
+        expect(only("unviewed")).toEqual(["a.rs"])
+        expect(only("partlyViewed")).toEqual(["a.rs"])
+    })
+
+    test("a deleted file goes by its old path; a path the progress does not name is left alone", () => {
+        const deleted = detail({ files: [file(null, "gone.rs"), file("new.rs")], providerViewed: ["gone.rs", "new.rs"] })
+        expect(importableViewed(deleted, progressOf([fileProgress("gone.rs", "unviewed"), fileProgress("other.rs", "unviewed")])))
+            .toEqual(["gone.rs"])
+    })
+
+    test("nothing while progress is unknown or read for another detail", () => {
+        expect(importableViewed(shown, null)).toEqual([])
+        expect(importableViewed(shown, progressOf(states.files, "head0"))).toEqual([])
+        expect(importableViewed(shown, { ...states, baseCommit: "base0" })).toEqual([])
+        expect(importableViewed(shown, { ...states, total: 6 })).toEqual([])
+        expect(importableViewed(detail({ ...shown, providerViewed: [] }), states)).toEqual([])
+    })
+
+    test("the notice names how many and its controls", () => {
+        expect(importViewedWords(12, "github", 40)).toEqual({
+            text: "12 files you marked viewed on GitHub aren't viewed here",
+            mark: "Mark them viewed",
+            dismiss: "Dismiss the GitHub viewed marks notice",
+        })
+        expect(importViewedWords(1, "github", 40)).toEqual({
+            text: "1 file you marked viewed on GitHub isn't viewed here",
+            mark: "Mark it viewed",
+            dismiss: "Dismiss the GitHub viewed marks notice",
+        })
+        expect(importViewedWords(0, "github", 40)).toBeNull()
+    })
+
+    // Only the first 100 files' marks are read: past them, the notice says so.
+    test("past the first 100 files, the notice says its count is of those", () => {
+        expect(importViewedWords(3, "github", 100)?.text)
+            .toBe("3 files you marked viewed on GitHub aren't viewed here")
+        expect(importViewedWords(3, "github", 101)?.text)
+            .toBe("3 files you marked viewed on GitHub aren't viewed here (of the first 100 files)")
+        expect(importViewedWords(1, "github", 1000)?.text)
+            .toBe("1 file you marked viewed on GitHub isn't viewed here (of the first 100 files)")
+    })
+})
 
 describe("skipMark", () => {
     // *A skipped file opens collapsed*: "skipped · matches `**/tests/**`"
