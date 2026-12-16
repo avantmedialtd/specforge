@@ -2440,8 +2440,10 @@ body[data-doc-width="full"] {
    invalid-diagram tone (a note, not an alert), but a self-clearing toast
    rather than a permanent fence replacement since there's no block here to
    swap in place. Fixed to the viewport so it stays visible regardless of
-   scroll position; below the confetti layer's z-index but above ordinary
-   in-flow content. */
+   scroll position, and rendered into `body` so no query container on the
+   way (the diff view, the pull-request Files panel) becomes its containing
+   block; below the confetti layer's z-index but above ordinary in-flow
+   content. */
 .markdown-link-failure {
     position: fixed;
     left: 50%;
@@ -4564,7 +4566,12 @@ body[data-platform="mac"] .split-pane-far {
     --diff-navigator-width: 280px;
     --diff-navigator-gap: var(--space-4);
     --diff-code-size: var(--text-sm);
-    /* The height every control in the toolbar shares. */
+}
+
+/* The height every control in the toolbar shares, and in the pull-request
+   Files bar that takes the toolbar's file stepping on a narrow pane. */
+.diff-view,
+.pr-files-bar {
     --diff-control-height: 28px;
 }
 
@@ -6255,40 +6262,6 @@ body[data-surface="image"] #root {
     container-name: pr-header;
 }
 
-/* A narrow header: each chip keeps to one line and cuts its long name
-   short, and the status items become one joined list the width of the
-   view, with the progress line under it at the same edge. */
-@container pr-header (max-width: 520px) {
-    .pr-branch-chip,
-    .pull-request-view-linked {
-        min-width: 0;
-        max-width: 100%;
-    }
-
-    .pr-branch-head,
-    .pull-request-view-linked-name {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .pull-request-view-header .pr-workspace-status {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-        gap: 0;
-    }
-
-    .pr-workspace-status .pr-status-item {
-        justify-content: flex-start;
-        width: 100%;
-    }
-
-    .pr-workspace-status .pull-request-view-progress {
-        margin: var(--space-2) 0 0;
-    }
-}
-
 .pr-workspace-bar {
     position: relative;
     display: flex;
@@ -6527,8 +6500,145 @@ body[data-surface="image"] #root {
     box-shadow: var(--shadow-focus);
 }
 
+/* The read's age: "read 4 min ago" grows and shrinks by a digit or a unit as
+   the minutes pass, so it keeps one width, its digits tabular, and the strip
+   does not re-wrap each minute. 13ch holds its widest, "read 59 min ago",
+   in every theme (12.2ch at most). */
 .pr-status-caption {
+    display: inline-block;
+    min-width: 13ch;
+    font-variant-numeric: tabular-nums;
     color: var(--text-faint);
+}
+
+/* The title row with the meta and status rows, and the meta row with the
+   status strip: wrapped so a narrow pane can lay them out afresh; on a wide
+   pane the wrappers draw nothing, and the rows are as they were. */
+.pr-header-rows,
+.pr-header-line {
+    display: contents;
+}
+
+/* Below 640px of pane width (the header's, never the window's), the meta row
+   and the status strip are one line that scrolls sideways within itself, so
+   the diff keeps the screen (`pr-review-workspace`: *Narrow Panes Keep the
+   Diff in View*). Nothing wraps and nothing is cut: every item keeps its
+   name and its control, a focused item scrolls into view clear of the
+   edges, and the end with more past it fades. The title keeps its controls
+   at its trailing edge, and the line follows it directly. Each selector
+   here goes through a header wrapper: it outranks the rule it narrows, or
+   matches it and comes after it in the sheet. */
+@container pr-header (width < 640px) {
+    .pr-header-rows {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            "title controls"
+            "line line";
+        align-items: center;
+        column-gap: var(--space-3);
+    }
+
+    .pr-header-rows .pull-request-view-identity {
+        display: contents;
+    }
+
+    .pr-header-rows .pull-request-view-title {
+        grid-area: title;
+        padding: var(--space-2) 0 var(--space-1) var(--space-6);
+    }
+
+    .pr-header-rows .identity-trailing {
+        grid-area: controls;
+        flex-wrap: nowrap;
+        margin: 0;
+        padding-right: var(--space-6);
+    }
+
+    .pr-header-line {
+        grid-area: line;
+        display: flex;
+        align-items: center;
+        gap: var(--space-4);
+        min-width: 0;
+        padding: 0 var(--space-6) var(--space-1);
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
+        scroll-padding-inline: var(--space-6);
+        white-space: nowrap;
+    }
+
+    /* A mask reads only alpha: `black` is opaque, never a colour drawn. */
+    .pr-header-line[data-more-end] {
+        mask-image: linear-gradient(to right, black calc(100% - var(--space-6)), transparent);
+    }
+
+    .pr-header-line[data-more-start] {
+        mask-image: linear-gradient(to left, black calc(100% - var(--space-6)), transparent);
+    }
+
+    .pr-header-line[data-more-start][data-more-end] {
+        mask-image: linear-gradient(to right, transparent, black var(--space-6),
+            black calc(100% - var(--space-6)), transparent);
+    }
+
+    .pr-header-line .pull-request-view-meta,
+    .pr-header-line .pr-workspace-status {
+        flex: none;
+        flex-wrap: nowrap;
+        align-items: center;
+        max-width: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    .pr-header-line .pull-request-view-meta > *,
+    .pr-header-line .pr-workspace-status > * {
+        flex: none;
+    }
+
+    .pr-header-line .pr-branch-chip,
+    .pr-header-line .pr-status-item {
+        flex-wrap: nowrap;
+        max-width: none;
+    }
+}
+
+/* Too narrow for the controls beside the title as well (the title would keep
+   under 160px beside them): the title takes the row, and the controls end the
+   folded line, outside its scroller. */
+@container pr-header (width < 336px) {
+    .pr-header-rows {
+        grid-template-areas:
+            "title title"
+            "line controls";
+    }
+
+    .pr-header-rows .pull-request-view-title {
+        padding-right: var(--space-6);
+    }
+
+    .pr-header-rows .pr-header-line {
+        padding-right: var(--space-3);
+        scroll-padding-inline: var(--space-6) var(--space-3);
+    }
+
+    .pr-header-rows .identity-trailing {
+        padding-bottom: var(--space-1);
+    }
+}
+
+/* A touch screen scrolls the line by swiping, so it shows no scrollbar there;
+   under a mouse or trackpad the scrollbar stays, the way to its far end. */
+@media (pointer: coarse) {
+    .pr-header-line {
+        scrollbar-width: none;
+    }
+
+    .pr-header-line::-webkit-scrollbar {
+        display: none;
+    }
 }
 
 .pr-section-toolbar {
@@ -8634,6 +8744,88 @@ body[data-surface="image"] #root {
     height: var(--space-3);
     margin-top: calc(-1 * var(--space-3));
     background: var(--bg);
+}
+
+/* Files' query container. The tab panel spans the pane edge to edge, so the
+   width the rules below ask about is the pane's, never the window's. Its
+   layout containment makes it the containing block of anything fixed inside
+   it, at every width: the panel's dialogs open modal, in the top layer, and
+   the link-failure toast is rendered into `body`, so neither is held here. */
+.pr-files-panel {
+    container-type: inline-size;
+    container-name: pr-files;
+}
+
+/* File stepping and the selected file's Viewed control, pinned to the pane's
+   bottom on a narrow pane (below); nothing on a wide one. */
+.pr-files-bar {
+    display: none;
+}
+
+/* Below 640px of pane width, Previous, the files left, Next and the selected
+   file's Viewed control leave the top of Files for a bar pinned to the pane's
+   bottom, in thumb reach (`pr-review-workspace`: *Narrow Panes Keep the Diff
+   in View*). The page declares no `viewport-fit=cover`, so the pane never
+   reaches under a phone's home indicator and the bar needs no inset of its
+   own. Files runs at least to the pane's bottom, so the bar sits there on a
+   short file too; the bar takes its own room in the flow, so the diff's last
+   line ends above it; and a control focused above it keeps the bar's height
+   (`--pr-files-bar-height`, measured by the view) clear below it. */
+@container pr-files (width < 640px) {
+    .pull-request-view-files {
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        min-height: calc(100dvh - var(--diff-sticky-top, 0px));
+        padding-bottom: 0;
+    }
+
+    .pull-request-view-files :is(a[href], button, input, select, textarea, summary, [tabindex]):not(.pr-files-bar *) {
+        scroll-margin-bottom: calc(var(--pr-files-bar-height, 0px) + var(--space-2));
+    }
+
+    .diff-toolbar .pr-file-navigation,
+    .diff-file-extra .pull-request-view-viewed {
+        display: none;
+    }
+
+    .pr-files-bar {
+        position: sticky;
+        bottom: 0;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-3);
+        margin: auto calc(-1 * var(--space-6)) 0;
+        padding: var(--space-2) var(--space-6);
+        border-top: var(--border-width) solid var(--border);
+        background: var(--surface);
+    }
+
+    .pr-files-bar .pull-request-view-viewed {
+        flex: none;
+        min-height: var(--diff-control-height);
+        padding: 0 var(--space-3);
+        font-size: var(--text-sm);
+    }
+}
+
+/* A small phone has no room for the bar's controls at the pane's own inset:
+   the bar keeps a narrower one, and past that the Viewed box takes a row of
+   its own rather than running off the pane. */
+@container pr-files (width < 400px) {
+    .pr-files-bar {
+        flex-wrap: wrap;
+        row-gap: var(--space-2);
+        padding-inline: var(--space-3);
+    }
+}
+
+@media (pointer: coarse) {
+    .pr-files-bar .pull-request-view-viewed {
+        min-height: 44px;
+    }
 }
 
 /* The toolbar raises its chosen and focused segments over their neighbours'

@@ -77,6 +77,49 @@ export function nowUnix(): number {
     return Math.floor(Date.now() / 1000)
 }
 
+/// How long ago the detail on screen was read, as the checks status says it
+/// (`pr-review-workspace`: *Actionable PR Status*): "read just now" under a
+/// minute, then whole minutes, hours and days, each rounded down. A read time
+/// ahead of the clock (a skewed clock, a reply stamped late) reads as just now.
+export function readAge(readAtUnix: number, nowUnix: number): string {
+    const seconds = Math.max(0, nowUnix - readAtUnix)
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 1) { return "read just now" }
+    if (minutes < 60) { return `read ${minutes} min ago` }
+    const hours = Math.floor(minutes / 60)
+    if (hours < 24) { return `read ${hours} h ago` }
+    return `read ${Math.floor(hours / 24)} d ago`
+}
+
+/// Which ends of a sideways scroller have content past them, so the header's
+/// folded line fades at that end (`pr-review-workspace`: *Narrow Panes Keep
+/// the Diff in View*). A pixel of slack absorbs the fractional scroll
+/// positions a zoomed or high-density screen reports; a scroller with no
+/// box (no width at all) has neither.
+export function scrollerEdges(
+    scrollLeft: number,
+    scrollWidth: number,
+    clientWidth: number,
+): { start: boolean; end: boolean } {
+    return {
+        start: scrollLeft > 1,
+        end: scrollLeft + clientWidth < scrollWidth - 1,
+    }
+}
+
+/// Of the controls that stand for one another (the same control drawn in two
+/// places, of which the stylesheet shows one), the shown one with `label`, or
+/// null. How focus follows a control whose copy the pane's width has hidden.
+export function shownCounterpart<T>(
+    label: string | null,
+    candidates: readonly T[],
+    labelOf: (candidate: T) => string | null,
+    shown: (candidate: T) => boolean,
+): T | null {
+    if (label === null || label === "") { return null }
+    return candidates.find((candidate) => labelOf(candidate) === label && shown(candidate)) ?? null
+}
+
 // ---- Reads -----------------------------------------------------------------
 
 /// What the freshness rule watches of a pull request's row: its updated time

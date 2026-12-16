@@ -40,6 +40,9 @@ import {
     popOutAddress,
     progressByPath,
     progressWords,
+    readAge,
+    scrollerEdges,
+    shownCounterpart,
     providerPage,
     readFor,
     referenceKey,
@@ -196,6 +199,67 @@ function readAfterAsking(asked: PullRequestSummary): ViewRead {
 }
 
 // ---- Freshness ---------------------------------------------------------
+
+describe("readAge", () => {
+    const READ = 1_000_000
+    test("under a minute, and a read stamped ahead of the clock, read as just now", () => {
+        expect(readAge(READ, READ)).toBe("read just now")
+        expect(readAge(READ, READ + 59)).toBe("read just now")
+        expect(readAge(READ, READ - 30)).toBe("read just now")
+    })
+    test("whole minutes, then whole hours, then whole days, each rounded down", () => {
+        expect(readAge(READ, READ + 60)).toBe("read 1 min ago")
+        expect(readAge(READ, READ + 4 * 60 + 59)).toBe("read 4 min ago")
+        expect(readAge(READ, READ + 59 * 60 + 59)).toBe("read 59 min ago")
+        expect(readAge(READ, READ + 3600)).toBe("read 1 h ago")
+        expect(readAge(READ, READ + 3 * 3600 + 3599)).toBe("read 3 h ago")
+        expect(readAge(READ, READ + 24 * 3600 - 1)).toBe("read 23 h ago")
+        expect(readAge(READ, READ + 24 * 3600)).toBe("read 1 d ago")
+        expect(readAge(READ, READ + 2 * 86400 + 86399)).toBe("read 2 d ago")
+    })
+    // *The status says how old it is*: a minute later, without a new read.
+    test("a minute on, the same read is a minute older", () => {
+        expect(readAge(READ, READ + 4 * 60)).toBe("read 4 min ago")
+        expect(readAge(READ, READ + 5 * 60)).toBe("read 5 min ago")
+    })
+})
+
+describe("scrollerEdges", () => {
+    test("a line at rest with more past its end fades at the end alone", () => {
+        expect(scrollerEdges(0, 1370, 390)).toEqual({ start: false, end: true })
+    })
+    test("scrolled part way it fades at both ends, and at its end at the start alone", () => {
+        expect(scrollerEdges(400, 1370, 390)).toEqual({ start: true, end: true })
+        expect(scrollerEdges(980, 1370, 390)).toEqual({ start: true, end: false })
+        expect(scrollerEdges(979.5, 1370, 390)).toEqual({ start: true, end: false })
+    })
+    test("a line that fits, or has no box, fades at neither end", () => {
+        expect(scrollerEdges(0, 390, 390)).toEqual({ start: false, end: false })
+        expect(scrollerEdges(0, 0, 0)).toEqual({ start: false, end: false })
+        expect(scrollerEdges(0.5, 391, 390)).toEqual({ start: false, end: false })
+    })
+})
+
+describe("shownCounterpart", () => {
+    const copies = [
+        { label: "Previous unreviewed", shown: false, at: "toolbar" },
+        { label: "Next unreviewed", shown: false, at: "toolbar" },
+        { label: "Previous unreviewed", shown: true, at: "bar" },
+        { label: "Next unreviewed", shown: true, at: "bar" },
+        { label: "Viewed: a.ts", shown: true, at: "bar" },
+    ]
+    const find = (label: string | null) =>
+        shownCounterpart(label, copies, (copy) => copy.label, (copy) => copy.shown)?.at ?? null
+    test("the shown copy of the same control", () => {
+        expect(find("Next unreviewed")).toBe("bar")
+        expect(find("Viewed: a.ts")).toBe("bar")
+    })
+    test("nothing for an unnamed control or one with no shown copy", () => {
+        expect(find(null)).toBeNull()
+        expect(find("")).toBeNull()
+        expect(find("Keys")).toBeNull()
+    })
+})
 
 describe("whether an announcement calls for a read", () => {
     test("a checks change calls for a read, and a title-only change does not", () => {

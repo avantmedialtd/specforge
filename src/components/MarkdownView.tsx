@@ -16,6 +16,7 @@ import {
     useState,
 } from "react"
 import type { ComponentProps, Ref, RefObject } from "react"
+import { createPortal } from "react-dom"
 import type { Element, ElementContent, Root as HastRoot } from "hast"
 import type { Root, RootContent } from "mdast"
 import type { VFile } from "vfile"
@@ -578,6 +579,10 @@ interface LinkFailureHandle {
 /// Keyed by a bump counter (not a boolean) so a second failure while the first
 /// toast is still showing restarts its timer, and its animation, instead of
 /// leaving a stale one racing to clear it early.
+///
+/// Rendered into `document.body`: it is fixed to the window, and an ancestor
+/// that is a query container (the diff view, the pull-request Files panel)
+/// would otherwise be its containing block and carry it off screen.
 function LinkFailureToast({ ref }: { ref: Ref<LinkFailureHandle> }) {
     const [failureCount, setFailureCount] = useState(0)
     const failureTimer = useRef<number | undefined>(undefined)
@@ -600,10 +605,11 @@ function LinkFailureToast({ ref }: { ref: Ref<LinkFailureHandle> }) {
     )
 
     if (failureCount === 0) { return null }
-    return (
+    return createPortal(
         <div key={failureCount} className="markdown-link-failure" role="status">
             Couldn’t open that link
-        </div>
+        </div>,
+        document.body,
     )
 }
 
