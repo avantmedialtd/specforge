@@ -6,6 +6,7 @@ import {
     awaitedTeamsText,
     isReviewEvent,
     omittedText,
+    pendingItemsText,
     reviewEventWords,
     stateChipText,
     announcementCallsForRead,
@@ -966,6 +967,17 @@ describe("omittedText", () => {
     })
 })
 
+// `pull-request-actions`: the Finish review sheet's heading and Start over's
+// question count a draft's items in one wording.
+describe("pendingItemsText", () => {
+    test("is singular for one item and plural for every other count", () => {
+        expect(pendingItemsText(1)).toBe("1 pending comment or reply")
+        expect(pendingItemsText(0)).toBe("0 pending comments and replies")
+        expect(pendingItemsText(2)).toBe("2 pending comments and replies")
+        expect(pendingItemsText(21)).toBe("21 pending comments and replies")
+    })
+})
+
 describe("threadPlace", () => {
     // `pull-request-viewer`: *A thread names its file, side and line*.
     test("a LEFT-side line 12 is old line 12", () => {
@@ -1496,6 +1508,7 @@ describe("fileSlotSignature", () => {
             linked: new Set(),
             inlineAffordances: false,
             composing: null,
+            selecting: null,
             inlineDrafts: new Map(),
             unplacedInline: new Map(),
             ...overrides,
@@ -1565,6 +1578,14 @@ describe("fileSlotSignature", () => {
         ],
         ["its linked image", (base) => ({ ...base, linked: new Set(["src/a.ts"]) })],
         [
+            "the comment open on it",
+            (base) => ({ ...base, composing: { path: "src/a.ts", side: "new", line: 22 } }),
+        ],
+        [
+            "a drag choosing its lines",
+            (base) => ({ ...base, selecting: { path: "src/a.ts", side: "new", startLine: 20, line: 22 } }),
+        ],
+        [
             "its placed draft comments",
             (base) => ({
                 ...base,
@@ -1591,6 +1612,13 @@ describe("fileSlotSignature", () => {
             expect(changed(B, base, after)).toBe(false)
         })
     }
+
+    test("widening the open comment's range changes its file's signature alone", () => {
+        const base = inputs({ composing: { path: "src/a.ts", side: "new", line: 22 } })
+        const after = { ...base, composing: { path: "src/a.ts", side: "new" as const, line: 22, startLine: 20 } }
+        expect(changed(A, base, after)).toBe(true)
+        expect(changed(B, base, after)).toBe(false)
+    })
 
     test("a draft reply changes only the signatures of the files whose threads it answers", () => {
         const base = {

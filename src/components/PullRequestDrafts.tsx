@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { useDraftItemsEditorContext } from "../hooks/useReviewDraftEditor"
 import { threadPlace } from "../pullRequestView"
 import { bodyBytes, MAX_BODY_BYTES, nearByteLimit } from "../reviewActions"
-import type { DraftAnchors } from "../reviewAnchors"
+import { SuggestionHost, useInSuggestionHost } from "../pullRequestMarkdown"
+import { anchorLines, type DraftAnchors } from "../reviewAnchors"
 import type {
+    DiffFile,
     DiffSide,
     DraftItem,
     PlacedInlineItem,
@@ -41,14 +43,31 @@ export function DraftItemCard({
     item,
     reference,
     anchor,
+    file,
 }: {
     item: DraftItem
     reference: PullRequestReference
     anchor?: string
+    /// The file a placed comment is on, as the diff shows it: a suggested
+    /// change in the comment is shown against its lines. Without it, or for
+    /// an unplaced comment, a suggestion shows its own lines alone; a reply
+    /// keeps its thread's.
+    file?: DiffFile
 }) {
     const editor = useDraftItemsEditorContext()
     const [editing, setEditing] = useState(false)
+    const inHost = useInSuggestionHost()
+    const replaced = useMemo(
+        () => item.kind === "placedInline"
+            ? anchorLines(file, item.side, item.startLine ?? item.line, item.line)
+            : null,
+        [item, file],
+    )
     if (!editor) { return null }
+    // A reply inside its thread keeps the thread's lines; anything else is a
+    // host of its own.
+    const hosted = (body: ReactNode) =>
+        isReplyItem(item) && inHost ? body : <SuggestionHost lines={replaced}>{body}</SuggestionHost>
     const unplaced = item.kind === "unplacedInline" || item.kind === "unplacedReply"
     const busy = editor.itemBusy === item.id
     const error = editor.itemError?.itemId === item.id ? editor.itemError.text : null
@@ -86,7 +105,7 @@ export function DraftItemCard({
                     onCancel={() => setEditing(false)}
                 />
             ) : (
-                <MarkdownView content={item.body} pullRequest={reference} pullRequestPublished={false} />
+                hosted(<MarkdownView content={item.body} pullRequest={reference} pullRequestPublished={false} />)
             )}
             {!editing && editor.editable && (
                 <div className="pull-request-comment-actions">
@@ -161,6 +180,7 @@ export function DraftItemEditor({
     submitLabel,
     errorId,
     tools,
+    onBodyChange,
     onSubmit,
     onCancel,
 }: {
@@ -171,13 +191,19 @@ export function DraftItemEditor({
     /// Extra controls beside Cancel, handed a function that appends text to
     /// the body as a paragraph of its own.
     tools?: (append: (text: string) => void) => ReactNode
+    /// Told the body after every change, typed or appended.
+    onBodyChange?: (body: string) => void
     onSubmit: (body: string) => Promise<boolean>
     onCancel: () => void
 }) {
     const editor = useDraftItemsEditorContext()
     const [body, setBody] = useState(initial)
+    const change = (next: string) => {
+        setBody(next)
+        onBodyChange?.(next)
+    }
     const append = (text: string) =>
-        setBody((current) => current.trim() === "" ? text : `${current.replace(/\s+$/, "")}\n\n${text}`)
+        change(body.trim() === "" ? text : `${body.replace(/\s+$/, "")}\n\n${text}`)
     const [working, setWorking] = useState(false)
     const bytes = bodyBytes(body)
     const tooLarge = bytes > MAX_BODY_BYTES
@@ -200,7 +226,7 @@ export function DraftItemEditor({
                 aria-label={label}
                 rows={3}
                 value={body}
-                onChange={(event) => setBody(event.currentTarget.value)}
+                onChange={(event) => change(event.currentTarget.value)}
             />
             {(nearByteLimit(bytes) || error) && (
                 <div className="pull-request-composer-item-meta">

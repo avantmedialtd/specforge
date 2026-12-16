@@ -18,6 +18,8 @@ import {
     REMARK_MATH_OPTIONS,
     remarkDropHtmlComments,
     sameMarkdownViewProps,
+    SuggestionHost,
+    suggestionBlocks,
     type FenceRenderer,
     type PullRequestLinkHost,
 } from "./pullRequestMarkdown"
@@ -161,6 +163,154 @@ describe("mermaid fences", () => {
         const html = render(`${fence}\n\n\`\`\`svg\n<svg/>\n\`\`\``, DESKTOP, HostFence)
         expect(count(html, 'data-fence="host"')).toBe(1)
         expect(html).toContain('<pre><code class="language-mermaid">')
+    })
+})
+
+describe("suggestion fences", () => {
+    const fence = "Try this:\n\n```suggestion\nconst limit = 10\nreturn limit\n```"
+
+    function hosted(markdown: string, lines: readonly string[] | null): string {
+        return renderToStaticMarkup(
+            <SuggestionHost lines={lines}>
+                <ReactMarkdown
+                    remarkPlugins={[remarkGfm, [remarkMath, REMARK_MATH_OPTIONS], remarkDropHtmlComments]}
+                    rehypePlugins={[rehypeHighlight, [rehypeKatex, KATEX_OPTIONS]]}
+                    components={pullRequestComponents(DESKTOP)}
+                >
+                    {markdown}
+                </ReactMarkdown>
+            </SuggestionHost>,
+        )
+    }
+
+    test("on current lines it shows them removed and its own lines added", () => {
+        const html = hosted(fence, ["const limit = 5", "return limit"])
+        expect(html).toContain("Suggested change")
+        expect(count(html, "pr-suggestion-line--removed")).toBe(2)
+        expect(count(html, "pr-suggestion-line--added")).toBe(2)
+        // Removed lines come first, in order, then the suggestion's.
+        const order = ["const limit = 5", "const limit = 10"].map((text) => html.indexOf(text))
+        expect(order[0]).toBeLessThan(order[1])
+        expect(html).not.toContain("language-suggestion")
+    })
+
+    test("with no lines known it shows its own lines added alone", () => {
+        const html = hosted(fence, null)
+        expect(html).toContain("Suggested change")
+        expect(count(html, "pr-suggestion-line--removed")).toBe(0)
+        expect(count(html, "pr-suggestion-line--added")).toBe(2)
+    })
+
+    test("an empty suggestion removes the lines", () => {
+        const html = hosted("```suggestion\n```", ["gone"])
+        expect(count(html, "pr-suggestion-line--removed")).toBe(1)
+        expect(count(html, "pr-suggestion-line--added")).toBe(0)
+        expect(hosted("```suggestion\n```", null)).toContain("Removes the lines it comments on.")
+    })
+
+    test("outside a host it is a fence like any other", () => {
+        const html = render(fence)
+        expect(html).not.toContain("Suggested change")
+        expect(html).toContain("language-suggestion")
+    })
+
+    test("its lines are text: markup in them stays escaped", () => {
+        const html = hosted(
+            '```suggestion\n<img src="https://tracker.example/p.gif" id="x"> <a href="javascript:alert(1)">x</a>\n```',
+            ['<script>alert("old")</script>'],
+        )
+        expect(html).not.toContain("<img")
+        expect(html).not.toContain("<script")
+        expect(html).not.toMatch(ANCHOR)
+        expect(html).not.toContain('id="x"')
+        expect(html).toContain("&lt;img src=")
+        expect(html).toContain("&lt;script&gt;")
+    })
+
+    test("a character that renders as nothing shows as its code point", () => {
+        const html = hosted("```suggestion\nlet a\u200b = 1\n```", null)
+        expect(html).toContain("U+200B")
+        expect(html).not.toContain("\u200b")
+    })
+
+    test("lone CR line endings separate its lines", () => {
+        const html = hosted("x\r```suggestion\ra\rb\r```\rafter", null)
+        expect(count(html, "pr-suggestion-line--added")).toBe(2)
+    })
+
+    // The Finish review sheet reads a body with `suggestionBlocks` and the
+    // thread renders it: the two must find the same suggestions.
+    test("finds the suggestions the excerpt's scanner finds", () => {
+        const bodies = [
+            "x\r```suggestion\ra\rb\r```\rafter",
+            "x\r\n```suggestion\r\na\r\n```",
+            "```suggestion\u2028x\na\n```",
+            "```suggestion\u00a0\na\n```",
+            "```suggestion\tfoo\na\n```",
+            "```\u00a0suggestion\na\n```",
+            "```suggestions\na\n```",
+            "```suggestion\na\n```\u00a0\nb\n```",
+            "````md\n```suggestion\nx\n```\n````",
+        ]
+        for (const body of bodies) {
+            const html = hosted(body, null)
+            const lines = suggestionBlocks(body).suggestions
+            expect([body, count(html, '"pr-suggestion"')]).toEqual([body, lines.length])
+            expect([body, count(html, "pr-suggestion-line--added")])
+                .toEqual([body, lines.reduce((sum, fence) => sum + fence.length, 0)])
+        }
+    })
+})
+
+describe("suggestionBlocks", () => {
+    test("takes each suggestion fence out of the prose", () => {
+        expect(suggestionBlocks("Use this:\n```suggestion\na\n  b\n```\nThanks")).toEqual({
+            prose: "Use this:\nThanks",
+            suggestions: [["a", "  b"]],
+        })
+    })
+
+    test("an empty fence suggests no lines, and an unclosed one runs to the end", () => {
+        expect(suggestionBlocks("```suggestion\n```").suggestions).toEqual([[]])
+        expect(suggestionBlocks("x\n~~~suggestion\na").suggestions).toEqual([["a"]])
+    })
+
+    test("closes only on a run of the same character at least as long", () => {
+        expect(suggestionBlocks("````suggestion\n```\n~~~~\n````").suggestions).toEqual([["```", "~~~~"]])
+    })
+
+    test("a suggestion quoted inside another fence is not one", () => {
+        const body = "````md\n```suggestion\nx\n```\n````"
+        expect(suggestionBlocks(body)).toEqual({ prose: body, suggestions: [] })
+    })
+
+    test("strips the opening fence's indent from its lines", () => {
+        expect(suggestionBlocks("  ```suggestion\n    a\n  ```").suggestions).toEqual([["  a"]])
+    })
+
+    test("splits lines as CommonMark does, lone CRs included", () => {
+        expect(suggestionBlocks("Use:\r```suggestion\ra\rb\r```\rafter")).toEqual({
+            prose: "Use:\nafter",
+            suggestions: [["a", "b"]],
+        })
+    })
+
+    test("reads the info string as the renderer does", () => {
+        // The code element's language is the first word of micromark's,
+        // split on any white space: U+2028 and a no-break space end it.
+        expect(suggestionBlocks("```suggestion\u2028x\na\n```").suggestions).toEqual([["a"]])
+        expect(suggestionBlocks("```suggestion\u00a0\na\n```").suggestions).toEqual([["a"]])
+        // Only spaces and tabs lead into it, so a no-break space first leaves
+        // the fence with no language.
+        expect(suggestionBlocks("```\u00a0suggestion\na\n```").suggestions).toEqual([])
+        // Only spaces and tabs may follow a closing fence.
+        expect(suggestionBlocks("```suggestion\na\n```\u00a0\nb\n```").suggestions)
+            .toEqual([["a", "```\u00a0", "b"]])
+    })
+
+    test("another info string, or a fence indented four spaces, is no suggestion", () => {
+        expect(suggestionBlocks("```suggestions\na\n```").suggestions).toEqual([])
+        expect(suggestionBlocks("    ```suggestion\n    a\n    ```").suggestions).toEqual([])
     })
 })
 

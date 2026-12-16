@@ -7,10 +7,12 @@ import {
     BITBUCKET_PULL_REQUEST,
     bitbucketDetail,
     closedDetail,
+    commentingDetail,
     DECISION_UNAVAILABLE,
     mergedDetail,
     mixedProgress,
     omittedDetail,
+    outdatedSuggestionDetail,
     pausedOperation,
     pullRequestCommands,
     type PullRequestWorld,
@@ -19,6 +21,8 @@ import {
     runningOperation,
     staleDraft,
     submittedOperation,
+    suggestionDetail,
+    suggestionDraft,
 } from "../.storybook/world/pullRequests"
 import { HOUR, NOW, PULL_REQUEST, pullRequestDetail, worldCommands } from "../.storybook/world/world"
 
@@ -251,6 +255,59 @@ export const RangedThreadAtItsLine: Story = {
     play: async ({ canvas, userEvent }) => {
         await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
         await userEvent.click(await canvas.findByRole("treeitem", { name: /client\.ts/ }))
+    },
+}
+
+// ---------------------------------------- ranges and suggestions ----
+
+/// Files, showing `src/sync/api.ts`: the file the range and suggestion
+/// stories are about.
+const API_FILE: Pick<Story, "play"> = {
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
+        await userEvent.click(await canvas.findByRole("treeitem", { name: /api\.ts/ }))
+    },
+}
+
+/// A thread on new lines 24–25 whose comment suggests a change: those lines
+/// removed, the suggestion's added (`pull-request-viewer`: *Suggested
+/// Changes Render as Changes*).
+export const SuggestionOnCurrentLines: Story = {
+    ...API_FILE,
+    parameters: inState({ detail: suggestionDetail }),
+}
+
+/// The same kind of suggestion on an outdated thread, in the file's
+/// preamble: its own lines alone.
+export const OutdatedSuggestion: Story = {
+    ...API_FILE,
+    parameters: inState({ detail: outdatedSuggestionDetail }),
+}
+
+/// A draft comment on new lines 24–27 that suggests a change, as the Finish
+/// review sheet lists it.
+export const SuggestionInFinishReview: Story = {
+    ...FINISH,
+    parameters: inState({ detail: commentingDetail, draft: suggestionDraft }),
+}
+
+/// The same draft comment as its card in the diff.
+export const SuggestionInDraft: Story = {
+    ...API_FILE,
+    parameters: inState({ detail: commentingDetail, draft: suggestionDraft }),
+}
+
+/// A new comment over new lines 24–27, the lines it covers highlighted in
+/// the diff and "From line" showing 24 (`pull-request-actions`: *A Range Is
+/// Chosen on Its Lines*). Dragging between line controls, or a shift-click
+/// on another line's control, chooses the same range with the pointer.
+export const ComposerOverRange: Story = {
+    parameters: inState({ detail: commentingDetail }),
+    play: async (context) => {
+        await API_FILE.play!(context)
+        const { canvas, userEvent } = context
+        await userEvent.click(await canvas.findByRole("button", { name: "Comment on new line 27 of src/sync/api.ts" }))
+        await userEvent.selectOptions(await canvas.findByRole("combobox", { name: /From line/ }), "24")
     },
 }
 

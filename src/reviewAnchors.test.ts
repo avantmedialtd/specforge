@@ -2,12 +2,17 @@ import { describe, expect, test } from "bun:test"
 import {
     anchorDraftItems,
     anchorInlineDrafts,
+    anchorLines,
     anchorThreads,
+    clampRange,
     commentableLines,
+    fileAtPath,
     fileKeysByPath,
+    MAX_RANGE_LINES,
     rangeLines,
     renderedLines,
     suggestionBlock,
+    threadReplacedLines,
 } from "./reviewAnchors"
 import type {
     DiffFile,
@@ -575,5 +580,139 @@ describe("suggestionBlock", () => {
 
     test("fences longer than any backtick run inside", () => {
         expect(suggestionBlock([{ text: "x ```` y" }])).toBe("`````suggestion\nx ```` y\n`````")
+    })
+})
+
+/// A new-side hunk of `count` lines from `start`, each its own text, and a
+/// removed run beside it: what the range tests choose on.
+function numbered(start: number, count: number, kind: Line["kind"] = "context"): Hunk {
+    const lines = Array.from({ length: count }, (_, index): Line => ({
+        kind,
+        oldNo: kind === "added" ? null : start + index,
+        newNo: kind === "removed" ? null : start + index,
+        text: `line ${start + index}`,
+    }))
+    return { oldStart: start, oldLines: count, newStart: start, newLines: count, section: null, lines }
+}
+
+describe("clampRange", () => {
+    // New lines 20–30 in one hunk, 40–45 in the next.
+    const two = file({ content: { kind: "hunks", hunks: [numbered(20, 11), numbered(40, 6)] } })
+
+    test("a range within one hunk runs from the earlier line to the later", () => {
+        expect(clampRange(two, "new", 24, 27)).toEqual({ line: 27, startLine: 24 })
+        // Dragged upwards, the comment still sits on the later line.
+        expect(clampRange(two, "new", 27, 24)).toEqual({ line: 27, startLine: 24 })
+    })
+
+    test("one line is no range", () => {
+        expect(clampRange(two, "new", 24, 24)).toEqual({ line: 24, startLine: null })
+    })
+
+    test("a line past the hunk's edge ends the range at that edge", () => {
+        expect(clampRange(two, "new", 24, 42)).toEqual({ line: 30, startLine: 24 })
+        expect(clampRange(two, "new", 42, 24)).toEqual({ line: 42, startLine: 40 })
+        expect(clampRange(two, "new", 24, 10)).toEqual({ line: 24, startLine: 20 })
+    })
+
+    test("a line between two of the run's lines ends at the nearer one", () => {
+        // `hunk()` holds new lines 20 and 22; 21 is a removed line's number.
+        expect(clampRange(file(), "new", 22, 21)).toEqual({ line: 22, startLine: 20 })
+    })
+
+    test("on the old side a range stays within its run of removed lines", () => {
+        const removedRun: Hunk = {
+            oldStart: 1, oldLines: 5, newStart: 1, newLines: 1, section: null,
+            lines: [
+                line("removed", 1, null),
+                line("context", 2, 2),
+                line("removed", 3, null),
+                line("removed", 4, null),
+                line("added", null, 3),
+                line("removed", 5, null),
+                line("context", 6, 4),
+                line("removed", 7, null),
+            ],
+        }
+        const removed = file({ content: { kind: "hunks", hunks: [removedRun] } })
+        expect(clampRange(removed, "old", 3, 5)).toEqual({ line: 5, startLine: 3 })
+        expect(clampRange(removed, "old", 4, 1)).toEqual({ line: 4, startLine: 3 })
+        expect(clampRange(removed, "old", 4, 7)).toEqual({ line: 5, startLine: 4 })
+        // A context line's old number is not one a comment may start on.
+        expect(clampRange(removed, "old", 2, 3)).toBeNull()
+    })
+
+    test("a range longer than the limit keeps the lines nearest its end", () => {
+        const long = file({ content: { kind: "hunks", hunks: [numbered(1, MAX_RANGE_LINES + 50)] } })
+        expect(clampRange(long, "new", 1, MAX_RANGE_LINES + 50)).toEqual({
+            line: MAX_RANGE_LINES + 50,
+            startLine: 51,
+        })
+    })
+
+    test("a line no hunk shows starts no range", () => {
+        expect(clampRange(two, "new", 35, 40)).toBeNull()
+        expect(clampRange(file({ content: { kind: "binary" } }), "new", 20, 22)).toBeNull()
+    })
+})
+
+describe("anchorLines", () => {
+    const two = file({ content: { kind: "hunks", hunks: [numbered(20, 11), numbered(40, 6)] } })
+
+    test("gives the text of every line of the range, in order", () => {
+        expect(anchorLines(two, "new", 24, 25)).toEqual(["line 24", "line 25"])
+        expect(anchorLines(two, "new", 42, 42)).toEqual(["line 42"])
+    })
+
+    test("reads the old side by old numbers, context lines included", () => {
+        expect(anchorLines(file(), "old", 20, 21)).toEqual(["context line", "removed line"])
+        expect(anchorLines(file(), "new", 22, 22)).toEqual(["added line"])
+    })
+
+    test("gives none unless every line is in the hunks", () => {
+        expect(anchorLines(two, "new", 29, 41)).toBeNull()
+        expect(anchorLines(two, "new", 44, 47)).toBeNull()
+        expect(anchorLines(two, "new", 25, 24)).toBeNull()
+        expect(anchorLines(file({ content: { kind: "withheld" } }), "new", 20, 20)).toBeNull()
+        expect(anchorLines(undefined, "new", 20, 20)).toBeNull()
+    })
+})
+
+describe("threadReplacedLines", () => {
+    const two = file({ content: { kind: "hunks", hunks: [numbered(20, 11)] } })
+    const replaced = (shape: Partial<ReviewThread>, ...at: [DiffFile | undefined] | []) =>
+        threadReplacedLines(thread(shape), at.length === 0 ? two : at[0], "github")
+
+    test("a current thread's range gives its lines", () => {
+        expect(replaced({ line: 25, startSide: "new", startLine: 24 }))
+            .toEqual(["line 24", "line 25"])
+        expect(replaced({ line: 25 })).toEqual(["line 25"])
+    })
+
+    test("an outdated thread, a file comment and a two-sided range give none", () => {
+        expect(replaced({ line: 25, outdated: true })).toBeNull()
+        expect(replaced({ line: null })).toBeNull()
+        expect(replaced({ line: 25, startSide: "old", startLine: 24 })).toBeNull()
+    })
+
+    test("a file whose lines are not at hand gives none", () => {
+        expect(replaced({ line: 25 }, undefined)).toBeNull()
+    })
+
+    test("on BitBucket, which never reports a thread outdated, gives none", () => {
+        expect(threadReplacedLines(thread({ line: 25 }), two, "bitbucket")).toBeNull()
+        expect(threadReplacedLines(thread({ line: 25, startSide: "new", startLine: 24 }), two, "bitbucket"))
+            .toBeNull()
+    })
+})
+
+describe("fileAtPath", () => {
+    test("finds a file by its new path, or by the path it was renamed from", () => {
+        const renamed = file({ oldPath: "src/old.ts", newPath: "src/new.ts", status: { kind: "renamed", similarity: 90 } })
+        const plain = file()
+        expect(fileAtPath([plain, renamed], "src/api.ts")).toBe(plain)
+        expect(fileAtPath([plain, renamed], "src/new.ts")).toBe(renamed)
+        expect(fileAtPath([plain, renamed], "src/old.ts")).toBe(renamed)
+        expect(fileAtPath([plain, renamed], "src/gone.ts")).toBeUndefined()
     })
 })

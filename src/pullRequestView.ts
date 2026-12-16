@@ -771,6 +771,13 @@ export function omittedText(count: number, noun: "comment" | "thread"): string |
         : `${count} ${noun}s are not shown.`
 }
 
+/// A draft's comments and replies, counted for the Finish review sheet's
+/// heading and Start over's question: "1 pending comment or reply", "3
+/// pending comments and replies", and so "0 pending comments and replies".
+export function pendingItemsText(count: number): string {
+    return count === 1 ? "1 pending comment or reply" : `${count} pending comments and replies`
+}
+
 /// Overview's count of the teams whose review is still awaited, after any
 /// awaited people: "and 1 team", or "2 teams" when no person is awaited.
 /// Teams are counted, never named, since naming one needs a token scope
@@ -1085,8 +1092,11 @@ export interface FileSlotInputs {
     /// editor offers inline comments and the draft has room for one.
     inlineAffordances: boolean
     /// The one line whose new-comment editor is open, if any, by file key,
-    /// side and line.
-    composing: { path: string; side: DiffSide; line: number } | null
+    /// side and line, with the first line of the range it covers.
+    composing: { path: string; side: DiffSide; line: number; startLine?: number | null } | null
+    /// The range a drag on one file's comment controls has chosen so far,
+    /// before it opens a comment over it; null while no drag is under way.
+    selecting: { path: string; side: DiffSide; startLine: number; line: number } | null
     /// Placed inline draft comments, by file key (`anchorDraftItems`).
     inlineDrafts: ReadonlyMap<string, readonly PlacedInlineItem[]>
     /// Unplaced inline draft comments whose former path belongs to a listed
@@ -1164,9 +1174,15 @@ export function fileSlotSignature(file: DiffFile, inputs: FileSlotInputs): reado
         replySignature(inputs, key),
         inputs.linked.has(key),
         inputs.inlineAffordances,
-        // Only the file holding the open editor rebuilds when it moves.
+        // Only the file holding the open editor rebuilds when it moves or
+        // its range changes, and only the file being dragged over while a
+        // drag chooses lines.
         inputs.composing?.path === key ? inputs.composing.side : null,
         inputs.composing?.path === key ? inputs.composing.line : null,
+        inputs.composing?.path === key ? (inputs.composing.startLine ?? null) : null,
+        inputs.selecting?.path === key ? inputs.selecting.side : null,
+        inputs.selecting?.path === key ? inputs.selecting.startLine : null,
+        inputs.selecting?.path === key ? inputs.selecting.line : null,
         inputs.inlineDrafts.get(key),
         inputs.unplacedInline.get(key),
         reference.provider,

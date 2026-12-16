@@ -1354,6 +1354,31 @@ describe("a host's line action sits in its line's gutter", () => {
         }
     })
 
+    // `pull-request-actions`: *A Range Is Chosen on Its Lines* reads lines
+    // off the number cells; commit detail, with no actions, names none.
+    test("only a host with line actions names its lines on their number cells", async () => {
+        const named = (root: FakeElement) => [...new Set(allElements(root)
+            .map((element) => element.getAttribute("data-line-number"))
+            .filter((value) => value !== null))]
+        for (const chosen of ["unified", "split"] as const) {
+            layout = chosen
+            const withActions = await mount([file()], actionsFor(() => true))
+            try {
+                expect([chosen, ...named(withActions.container)]).toEqual(chosen === "unified"
+                    ? [chosen, "new:20", "old:21", "new:22"]
+                    : [chosen, "old:20", "new:20", "old:21", "new:22"])
+            } finally {
+                await withActions.unmount()
+            }
+            const without = await mount([file()], undefined)
+            try {
+                expect([chosen, ...named(without.container)]).toEqual([chosen])
+            } finally {
+                await without.unmount()
+            }
+        }
+    })
+
     test("one-sided unified rows keep the number and action in a single gutter", async () => {
         for (const side of ["new", "old"] as const) {
             const added = side === "new"

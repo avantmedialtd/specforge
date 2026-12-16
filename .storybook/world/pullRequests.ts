@@ -28,6 +28,7 @@ import type {
     ReviewDraft,
     ReviewOperationState,
     ReviewProgress,
+    ReviewThread,
 } from "../../src/types"
 import { hunk, syncClient, syncDocs, syncFiles, syncQueue, syncTest } from "./diff"
 import { ICON_HEIGHT, ICON_WIDTH, iconAfter, iconBefore } from "./images"
@@ -289,6 +290,135 @@ export const rangedThreadDetail: PullRequestDetail = {
         },
     ],
     row: { ...pullRequestDetail.row, unresolvedThreads: 2 },
+}
+
+// --------------------------------------------- ranges and suggestions ----
+
+/// `src/sync/api.ts`: new lines 18–32 in one hunk (24–27 added, replacing
+/// two removed lines), then new lines 40–45 in a second, so a drag past the
+/// first hunk's edge has somewhere to go.
+export const syncApi: DiffFile = {
+    oldPath: "src/sync/api.ts",
+    newPath: "src/sync/api.ts",
+    oldMode: "100644",
+    newMode: "100644",
+    status: { kind: "modified" },
+    additions: 5,
+    deletions: 2,
+    content: {
+        kind: "hunks",
+        hunks: [
+            hunk(18, 18, "export async function pull(since: number) {", [
+                "     const url = new URL(\"/changes\", BASE)",
+                "     url.searchParams.set(\"since\", String(since))",
+                "     const response = await fetch(url)",
+                "     if (!response.ok) {",
+                "         throw new SyncError(response.status)",
+                "     }",
+                "-    const body = await response.json()",
+                "-    return body.changes",
+                "+    const body: unknown = await response.json()",
+                "+    if (!isChangeList(body)) {",
+                "+        throw new SyncError(422)",
+                "+    }",
+                "     return body.changes",
+                " }",
+                " ",
+                " export async function push(changes: Change[]) {",
+                "     const response = await fetch(new URL(\"/changes\", BASE), {",
+            ]),
+            hunk(38, 40, "export async function push(changes: Change[]) {", [
+                "         method: \"POST\",",
+                "         body: JSON.stringify(changes),",
+                "+        headers: { \"content-type\": \"application/json\" },",
+                "     })",
+                "     return response.ok",
+                " }",
+            ]),
+        ],
+    },
+}
+
+/// A thread on new lines 24–25 of `src/sync/api.ts` whose comment suggests a
+/// change: shown as those lines removed and its own added.
+const suggestingThread: ReviewThread = {
+    id: "t6",
+    path: "src/sync/api.ts",
+    side: "new",
+    line: 25,
+    startSide: "new",
+    startLine: 24,
+    originalLine: 25,
+    originalStartLine: 24,
+    resolved: false,
+    outdated: false,
+    replyable: true,
+    comments: [
+        comment(
+            "t6c1",
+            "sam-okoro",
+            "One guard reads better:\n\n```suggestion\n    const body = parseChangeList(await response.json())\n```",
+            2 * HOUR,
+        ),
+    ],
+}
+
+/// The same suggestion on a thread the provider reports outdated: its lines
+/// alone, since the lines it was on are not the ones shown.
+const outdatedSuggestingThread: ReviewThread = {
+    ...suggestingThread,
+    id: "t7",
+    line: null,
+    startLine: null,
+    startSide: null,
+    outdated: true,
+    comments: [
+        comment(
+            "t7c1",
+            "sam-okoro",
+            "Before the guard landed:\n\n```suggestion\n    return (await response.json()).changes ?? []\n```",
+            DAY,
+        ),
+    ],
+}
+
+/// The world's pull request with `src/sync/api.ts` among its files.
+function withApi(threads: PullRequestDetail["threads"]): PullRequestDetail {
+    return {
+        ...pullRequestDetail,
+        files: [...pullRequestDetail.files, syncApi],
+        threads: [...pullRequestDetail.threads, ...threads],
+        row: { ...pullRequestDetail.row, unresolvedThreads: pullRequestDetail.row.unresolvedThreads + threads.length },
+    }
+}
+
+/// A suggestion on current lines of `src/sync/api.ts`.
+export const suggestionDetail: PullRequestDetail = withApi([suggestingThread])
+
+/// A suggestion on an outdated thread of `src/sync/api.ts`.
+export const outdatedSuggestionDetail: PullRequestDetail = withApi([outdatedSuggestingThread])
+
+/// `src/sync/api.ts` with no thread of its own: the file the range gestures
+/// are tried on.
+export const commentingDetail: PullRequestDetail = withApi([])
+
+/// A review whose comment on new lines 24–27 of `src/sync/api.ts` suggests a
+/// change, as the draft card and the Finish review sheet show it.
+export const suggestionDraft: ReviewDraft = {
+    ...reviewDraft,
+    decision: "comment",
+    summary: "One suggestion on the response check.",
+    items: [
+        {
+            kind: "placedInline",
+            id: "d4",
+            body: "Narrow it in one place:\n\n```suggestion\n    const body = parseChangeList(await response.json())\n```",
+            path: "src/sync/api.ts",
+            side: "new",
+            line: 27,
+            startLine: 24,
+        },
+    ],
 }
 
 /// A busy pull request: the read kept the newest entries and counted the

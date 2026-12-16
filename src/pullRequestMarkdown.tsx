@@ -16,11 +16,12 @@
 // so `bun test` can render these pieces through react-markdown, which is the
 // only coverage they get: a frontend-only diff skips the mutation gate.
 
-import { Fragment, createContext, useCallback, useContext, useState } from "react"
+import { Fragment, createContext, useCallback, useContext, useMemo, useState } from "react"
 import type { ComponentProps, ComponentType, ReactElement, ReactNode } from "react"
 import type { Element, ElementContent } from "hast"
 import type { Root, RootContent } from "mdast"
 import type { Components, ExtraProps } from "react-markdown"
+import { escapeText } from "./hiddenChars"
 import { hrefScheme } from "./links"
 import type { PullRequestReference } from "./types"
 import { PullRequestContentImage } from "./components/PullRequestContentImage"
@@ -165,6 +166,166 @@ export function fenceSource(node: Element | undefined, language: string): string
     return code.children.map(textOf).join("").trimEnd()
 }
 
+// ---- Suggested changes -----------------------------------------------------
+
+/// A line ending as CommonMark reads one: CRLF, a lone CR or a lone LF. A
+/// fence's text keeps the body's own, so a body written with lone CRs still
+/// has lines.
+const LINE_ENDING = /\r\n|\r|\n/
+const LAST_LINE_ENDING = /(?:\r\n|\r|\n)$/
+
+/// The lines of a `suggestion` fence, or null if this <pre> isn't one. The
+/// fence's one closing newline is not a line; an empty fence, which suggests
+/// removing the lines, has none.
+export function suggestionFenceLines(node: Element | undefined): string[] | null {
+    const code = node?.children.find(
+        (child): child is Element => child.type === "element",
+    )
+    if (code?.tagName !== "code") { return null }
+    const className = code.properties?.className
+    if (!Array.isArray(className) || !className.includes("language-suggestion")) { return null }
+    const text = code.children.map(textOf).join("").replace(LAST_LINE_ENDING, "")
+    return text === "" ? [] : text.split(LINE_ENDING)
+}
+
+/// What a comment's host knows about the lines a suggested change in it would
+/// replace (`pull-request-viewer`: *Suggested Changes Render as Changes*;
+/// design D4). Outside any host, a `suggestion` fence is a fence like any
+/// other.
+interface SuggestionHostValue {
+    /// The lines the comment is on, or null when they are not known: an
+    /// outdated thread, a file not loaded, a comment on no line.
+    replaced: readonly string[] | null
+}
+
+const SuggestionHostContext = createContext<SuggestionHostValue | null>(null)
+
+/// Makes `children` a host of suggested changes against `lines`: a review
+/// thread, a draft comment, or a Finish review entry. `lines` null still
+/// makes it one, whose suggestions show their own lines alone.
+export function SuggestionHost({
+    lines,
+    children,
+}: {
+    lines: readonly string[] | null
+    children: ReactNode
+}) {
+    const value = useMemo(() => ({ replaced: lines }), [lines])
+    return <SuggestionHostContext.Provider value={value}>{children}</SuggestionHostContext.Provider>
+}
+
+/// Whether `children` are already inside a suggestion host, so a reply in a
+/// thread keeps its thread's lines rather than providing its own.
+export function useInSuggestionHost(): boolean {
+    return useContext(SuggestionHostContext) !== null
+}
+
+/// A suggested change as a small diff under "Suggested change": the lines it
+/// replaces as removed, when its host knows them, then its own as added.
+/// Every line is text: escaped by React, with any character that renders as
+/// nothing shown as its code point, and nothing in it becomes markup.
+export function SuggestionChange({
+    added,
+    replaced,
+}: {
+    added: readonly string[]
+    replaced: readonly string[] | null
+}) {
+    return (
+        <figure className="pr-suggestion">
+            <figcaption className="pr-suggestion-heading">Suggested change</figcaption>
+            {added.length === 0 && replaced === null ? (
+                <p className="pr-suggestion-note">Removes the lines it comments on.</p>
+            ) : (
+                <pre className="pr-suggestion-lines">
+                    <code>
+                        {replaced?.map((text, index) => (
+                            <SuggestionLine key={`old-${index}`} kind="removed" text={text} />
+                        ))}
+                        {added.map((text, index) => (
+                            <SuggestionLine key={`new-${index}`} kind="added" text={text} />
+                        ))}
+                    </code>
+                </pre>
+            )}
+        </figure>
+    )
+}
+
+function SuggestionLine({ kind, text }: { kind: "removed" | "added"; text: string }) {
+    return (
+        <span className={`pr-suggestion-line pr-suggestion-line--${kind}`}>
+            <span className="pr-suggestion-marker" aria-hidden="true">{kind === "removed" ? "-" : "+"}</span>
+            <span className="sr-only pr-suggestion-said">{kind === "removed" ? "Removed: " : "Added: "}</span>
+            {escapeText(text).segments.map((segment, index) =>
+                segment.kind === "text" ? (
+                    <Fragment key={index}>{segment.text}</Fragment>
+                ) : (
+                    <span key={index} className="diff-escape diff-escape--warns">{segment.label}</span>
+                ),
+            )}
+        </span>
+    )
+}
+
+/// A `suggestion` fence: inside a suggestion host, its change against the
+/// host's lines; anywhere else, the fence the host would draw for any other.
+function SuggestionFence({ lines, fallback }: { lines: readonly string[]; fallback: ReactNode }) {
+    const host = useContext(SuggestionHostContext)
+    if (host === null) { return fallback }
+    return <SuggestionChange added={lines} replaced={host.replaced} />
+}
+
+/// One fenced block of a comment's Markdown, as `suggestionBlocks` reads it.
+interface OpenFence {
+    marker: string
+    indent: number
+    suggestion: boolean
+    lines: string[]
+}
+
+/// A comment's `suggestion` fences, each as its lines, and its text with them
+/// taken out, for a place that shows a comment as an excerpt rather than
+/// rendered, as the Finish review sheet does. It reads fences as CommonMark
+/// does at the top level of a body (up to three spaces of indent, three or
+/// more backticks or tildes, closed by a run of the same character at least
+/// as long, or by the end of the body), so a `suggestion` fence quoted inside
+/// another fence is not one. Its info string is the renderer's: micromark
+/// ends the language at the first space or tab, and the code element takes
+/// the first word of that, split on any white space (U+2028 included).
+export function suggestionBlocks(body: string): { prose: string; suggestions: string[][] } {
+    const prose: string[] = []
+    const suggestions: string[][] = []
+    let open: OpenFence | null = null
+    for (const line of body.split(LINE_ENDING)) {
+        if (open === null) {
+            const start = /^( {0,3})(`{3,}|~{3,})([^]*)$/.exec(line)
+            if (start && !(start[2][0] === "`" && start[3].includes("`"))) {
+                const language = /^[ \t]*([^ \t]*)/.exec(start[3])?.[1] ?? ""
+                const info = language.split(/\s+/)[0] ?? ""
+                open = { marker: start[2], indent: start[1].length, suggestion: info === "suggestion", lines: [] }
+                if (!open.suggestion) { prose.push(line) }
+                continue
+            }
+            prose.push(line)
+            continue
+        }
+        const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+        if (close && close[1][0] === open.marker[0] && close[1].length >= open.marker.length) {
+            if (open.suggestion) { suggestions.push(open.lines) } else { prose.push(line) }
+            open = null
+            continue
+        }
+        if (open.suggestion) {
+            open.lines.push(line.replace(new RegExp(`^ {0,${open.indent}}`), ""))
+        } else {
+            prose.push(line)
+        }
+    }
+    if (open?.suggestion) { suggestions.push(open.lines) }
+    return { prose: prose.join("\n").trim(), suggestions }
+}
+
 // ---- Component overrides -------------------------------------------------
 
 /// Where an openable link goes, per host.
@@ -289,8 +450,9 @@ function PlainFence({ node: _node, children, ...props }: ComponentProps<"pre"> &
 }
 
 /// The pull-request mode's overrides for react-markdown's `components`: links
-/// by the rule above, images that never become `<img>`, and every `mermaid`
-/// fence shown as its plain, unhighlighted source. A diagram is never drawn,
+/// by the rule above, images that never become `<img>`, every `mermaid`
+/// fence shown as its plain, unhighlighted source, and a `suggestion` fence
+/// shown as a change inside a suggestion host. A diagram is never drawn,
 /// because the diagram engine fetches any remote image a diagram declares
 /// while laying it out, whatever its security level. Every other fence goes to
 /// `Fence`, a plain `<pre>` unless the host gives its own.
@@ -305,6 +467,10 @@ export function pullRequestComponents(
             <ContentImage src={typeof src === "string" ? src : ""} alt={alt ?? ""} host={host} />
         ),
         pre: (props: ComponentProps<"pre"> & ExtraProps) => {
+            const suggestion = suggestionFenceLines(props.node)
+            if (suggestion !== null) {
+                return <SuggestionFence lines={suggestion} fallback={<Fence {...props} />} />
+            }
             const mermaid = fenceSource(props.node, "mermaid")
             if (mermaid === null) { return <Fence {...props} /> }
             return (

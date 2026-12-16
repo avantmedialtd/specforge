@@ -1,7 +1,8 @@
 import { useMemo, type ReactNode } from "react"
 import { useDraftItemsEditorContext } from "../hooks/useReviewDraftEditor"
 import { threadPlace } from "../pullRequestView"
-import { anchorDraftItems } from "../reviewAnchors"
+import { SuggestionHost } from "../pullRequestMarkdown"
+import { anchorDraftItems, fileAtPath, threadReplacedLines } from "../reviewAnchors"
 import type { DiffFile, DraftItem, PlacedReplyItem, PullRequestReference, ReviewThread } from "../types"
 import { EscapedText } from "./DiffView"
 import { CommentBlock } from "./PullRequestComment"
@@ -82,6 +83,7 @@ export function PullRequestDiscussion({
             <ol className="pr-thread-index pr-thread-index--cards">
                 {shown.map(({ thread }) =>
                     <ThreadIndexEntry key={thread.id} thread={thread} reference={reference} onJump={onJump}
+                        file={fileAtPath(files, thread.path)}
                         replies={anchors.repliesByThread.get(thread.id) ?? NO_REPLIES} />)}
             </ol>
             <ThreadlessReplyDrafts anchors={anchors} reference={reference} />
@@ -95,12 +97,15 @@ const NO_REPLIES: readonly PlacedReplyItem[] = []
 /// One entry: its heading, then the whole conversation, the reader's draft
 /// replies, and Reply and Resolve conversation after the last comment, as in
 /// Files; folded away while resolved unless it holds a draft reply.
-function ThreadIndexEntry({ thread, reference, onJump, replies }: {
+function ThreadIndexEntry({ thread, reference, onJump, replies, file }: {
     thread: ReviewThread
     reference: PullRequestReference
     onJump: (thread: ReviewThread) => void
     replies: readonly PlacedReplyItem[]
+    file: DiffFile | undefined
 }) {
+    const replaced = useMemo(() => threadReplacedLines(thread, file, reference.provider),
+        [thread, file, reference.provider])
     const fold = useThreadFold(thread, replies.length > 0)
     const replyCount = Math.max(0, thread.comments.length - 1)
     const state = thread.resolved ? "resolved" : "unresolved"
@@ -123,14 +128,16 @@ function ThreadIndexEntry({ thread, reference, onJump, replies }: {
         </div>
         <div className="pr-thread-body" {...fold.body}>
             {thread.comments.length === 0 && <p className="pull-request-view-empty">This comment was deleted.</p>}
-            {(thread.comments.length > 0 || replies.length > 0) && <ol className="pull-request-view-entries">
-                {thread.comments.map((comment) => <li key={comment.id}>
-                    <CommentBlock comment={comment} review={null} reference={reference} />
-                </li>)}
-                {replies.map((reply) => <li key={reply.id}>
-                    <DraftItemCard item={reply} reference={reference} anchor="Your reply" />
-                </li>)}
-            </ol>}
+            {(thread.comments.length > 0 || replies.length > 0) && <SuggestionHost lines={replaced}>
+                <ol className="pull-request-view-entries">
+                    {thread.comments.map((comment) => <li key={comment.id}>
+                        <CommentBlock comment={comment} review={null} reference={reference} />
+                    </li>)}
+                    {replies.map((reply) => <li key={reply.id}>
+                        <DraftItemCard item={reply} reference={reference} anchor="Your reply" />
+                    </li>)}
+                </ol>
+            </SuggestionHost>}
             <div className="pull-request-thread-actions">
                 <ThreadReply thread={thread} />
                 <ThreadResolution thread={thread} />
