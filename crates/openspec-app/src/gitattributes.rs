@@ -632,7 +632,7 @@ fn path_matches(segments: &[Segment], path: &[&[u8]], steps: &mut u64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     /// Whether `text` marks `path` generated.
     fn generated(text: &str, path: &str) -> bool {
@@ -1024,17 +1024,13 @@ mod tests {
 
     /// A class of 2000 items tests a byte in one step: matching a file of
     /// 2000 such lines takes exactly the steps a one-item class takes, and
-    /// a file of them against 3000 paths ends within the step budget. The
-    /// file parses in time linear in its length, and the match is bounded
-    /// in time too.
+    /// a file of them against 3000 paths ends within the step budget.
     #[test]
     fn a_long_class_is_one_step() {
         let text = |members: usize| {
             format!("*[!{}]x linguist-generated\n", "b".repeat(members)).repeat(2000)
         };
-        let started = Instant::now();
         let long = GitAttributes::parse(text(2000));
-        let parsed = started.elapsed();
         let short = GitAttributes::parse(text(1));
         let spent = |attributes: &GitAttributes| {
             let mut steps = MATCH_STEPS_LIMIT;
@@ -1048,17 +1044,12 @@ mod tests {
         assert!(spent(&long) > 0);
 
         let paths: Vec<String> = (0..3000).map(|n| format!("src/file{n}.ts")).collect();
-        let started = Instant::now();
         assert!(long.generated(paths.iter().map(String::as_str)).is_empty());
-        let matched = started.elapsed();
 
         let mut steps = 3;
         let class = glob(&lex(b"[!bbbb]").unwrap());
         assert_eq!(glob_matches(&class, b"a", &mut steps), Ok(true));
         assert_eq!(steps, 2, "one step for the class, whatever it holds");
-        assert!(parsed < Duration::from_secs(10), "parsed in {parsed:?}");
-        assert!(matched < Duration::from_secs(30), "matched in {matched:?}");
-        println!("2000-item class: parse {parsed:?}, 3000 files {matched:?}");
     }
 
     /// `[:` scans for its `]` once: a line of nothing but `[[:[:…` parses in
@@ -1086,7 +1077,9 @@ mod tests {
         for (path, held) in [("x", true), ("[", true), (":", true), ("a", false)] {
             assert_eq!(attributes.generated([path]).contains(path), held, "{path}");
         }
-        assert!(parsed < Duration::from_secs(10), "parsed in {parsed:?}");
+        // Relative, not absolute, so a slow or instrumented runner slows
+        // both alike: rescanning at every `[:` measured about 30 times the
+        // plain class, linear parsing about twice.
         assert!(
             parsed < baseline * 10,
             "parsed in {parsed:?}, a plain class of that length in {baseline:?}"
@@ -1188,11 +1181,11 @@ mod tests {
         }
     }
 
-    /// Adversarial patterns finish fast: stars that would make a
-    /// backtracking matcher exponential, against long names and deep paths.
+    /// Adversarial patterns end within the step budget, every step counted:
+    /// stars that would make a backtracking matcher exponential, against
+    /// long names and deep paths, still answer, each match found.
     #[test]
-    fn adversarial_patterns_match_in_bounded_time() {
-        let started = Instant::now();
+    fn adversarial_patterns_match_within_the_step_budget() {
         let stars = format!("{}b linguist-generated", "*a".repeat(500));
         let long = "a".repeat(4000);
         assert!(!generated(&stars, &long));
@@ -1206,18 +1199,13 @@ mod tests {
         let mixed = format!("{}/z linguist-generated", "**/a*a*a*".repeat(100));
         let deep = vec!["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; 500].join("/");
         assert!(!generated(&mixed, &deep));
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "{:?}",
-            started.elapsed()
-        );
+        assert!(generated(&mixed, &format!("{deep}/z")));
     }
 
     /// A file whose matching would take past the step limit marks nothing
     /// generated, every path alike, and stops at once.
     #[test]
     fn a_file_past_the_step_limit_marks_nothing() {
-        let started = Instant::now();
         // Each line costs a greedy walk about a million steps against the
         // long name: a star, then a literal run that fails only at its end.
         let line = format!("*{}b linguist-generated\n", "a".repeat(1000));
@@ -1227,10 +1215,10 @@ mod tests {
         assert!(attributes
             .generated(["generated.js", long.as_str()])
             .is_empty());
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "{:?}",
-            started.elapsed()
+        let mut steps = MATCH_STEPS_LIMIT;
+        assert_eq!(
+            attributes.is_generated(long.as_str(), &mut steps),
+            Err(Exhausted)
         );
         // Within the limit, the same first line marks its file.
         let attributes = GitAttributes::parse(format!("generated.js linguist-generated\n{line}"));
