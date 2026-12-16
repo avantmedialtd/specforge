@@ -1,13 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type RefObject } from "react"
 import type { UnlistenFn } from "@tauri-apps/api/event"
 import { getIdentityConfig, onChangeArchived } from "../api"
 import { useCommitGarden } from "../hooks/useCommitGarden"
 import { useMediaQuery } from "../hooks/useMediaQuery"
 import { useDashboard } from "../hooks/useDashboard"
+import { usePullRequestUpdates } from "../hooks/usePullRequestUpdates"
+import { pullRequestAddressFor } from "../pullRequestOpen"
+import type { PullRequestSnapshot } from "../pullRequestSnapshot"
+import { pullRequestRowTitle, type TreePullRequest } from "../pullRequestTree"
+import { PROVIDER_NAMES } from "../pullRequestView"
+import { REVIEW_QUEUE_TITLE, queueRowKey, reviewQueue } from "../reviewQueue"
+import type { PullRequestAddress } from "../routing/address"
+import type { PullRequestProviderFlags } from "../routing/resolve"
 import { CommitGarden } from "./CommitGarden"
 import type { ShipRowState } from "../workspaceRows"
 import type { HeatmapCell, IdentityConfig, ShipEntry, TodayProgress } from "../types"
 import { EmptyState } from "./EmptyState"
+import { EscapedText } from "./EscapedText"
+import { PullRequest as PullRequestGlyph } from "./icons"
+import { PullRequestControl } from "./PullRequestControl"
+import { PullRequestUpdateBadge } from "./PullRequestUpdateBadge"
 import { RelativeTime } from "./RelativeTime"
 
 /// `YYYY-MM-DD` for a Date in the viewer's local time zone, matching the
@@ -413,6 +425,194 @@ function Celebration() {
     )
 }
 
+// ----------------------------------------------------------------------------
+// Waiting on you — the pull requests that need the reader
+// ----------------------------------------------------------------------------
+
+/// One pull request of the card: its title (through the hidden-character
+/// escapes, being a stranger's text), its Updated badge, and its number,
+/// draft marker, repository and provider. It opens as its tree row does,
+/// through `PullRequestControl`: a click, Enter or Space shows it in the
+/// center pane, the new-window gesture opens its own window, and in the
+/// browser skin it is a link to its SpecForge address. A row no address can
+/// name is listed but opens nothing, as in the tree; its tooltip says why.
+function WaitingRow({
+    pr,
+    onOpen,
+}: {
+    pr: TreePullRequest
+    onOpen: (address: PullRequestAddress) => void
+}) {
+    const { row } = pr
+    const address = pullRequestAddressFor(pr.provider, row)
+    const content = (
+        <>
+            <span className="dashboard-queue-line">
+                <PullRequestGlyph className="dashboard-queue-glyph" width={13} height={13} />
+                <span className="dashboard-queue-title">
+                    <EscapedText text={row.title} />
+                </span>{" "}
+                {pr.update && <PullRequestUpdateBadge reason={pr.update} />}
+            </span>{" "}
+            {/* The spaces keep the parts apart in the row's accessible name;
+                a flex line draws none of them. */}
+            <span className="dashboard-queue-meta">
+                <span className="dashboard-queue-number">#{row.id}</span>{" "}
+                {row.draft && <span className="pull-request-draft">Draft</span>}{" "}
+                <span className="dashboard-queue-repo">{row.repoFullName}</span>{" "}
+                <span className="dashboard-queue-provider">{PROVIDER_NAMES[pr.provider]}</span>
+            </span>
+        </>
+    )
+    return (
+        <li
+            className={`dashboard-queue-item${pr.stale ? " dashboard-queue-item--stale" : ""}`}
+            title={pullRequestRowTitle(pr)}
+            data-queue-key={queueRowKey(pr)}
+        >
+            {address ? (
+                <PullRequestControl
+                    address={address}
+                    title={row.title}
+                    onOpen={onOpen}
+                    className="dashboard-queue-row"
+                >
+                    {content}
+                </PullRequestControl>
+            ) : (
+                <div className="dashboard-queue-row dashboard-queue-row--inert">{content}</div>
+            )}
+        </li>
+    )
+}
+
+/// Keeps keyboard focus on a row while a poll moves it: within its group, or
+/// to another group, which remounts it. The focused row is remembered by its
+/// key (`data-queue-key` on its item) while focus is in the card. A blur on a
+/// row still in the page is the reader leaving it; a row React moved or
+/// remounted loses focus without one reaching the card, and the layout effect
+/// after the render puts focus back on the row with that key, before paint,
+/// but only while focus has fallen to the page, so it never takes focus the
+/// reader put elsewhere.
+function useQueueFocus(panel: RefObject<HTMLElement | null>, rendered: unknown) {
+    const focusedKey = useRef<string | null>(null)
+    useLayoutEffect(() => {
+        const key = focusedKey.current
+        const root = panel.current
+        if (!key || !root) { return }
+        const item = [...root.querySelectorAll<HTMLElement>("[data-queue-key]")].find(
+            (element) => element.dataset.queueKey === key,
+        )
+        const control = item?.firstElementChild
+        if (!(control instanceof HTMLElement)) {
+            focusedKey.current = null
+            return
+        }
+        const active = document.activeElement
+        if (active !== control && (active === null || active === document.body)) {
+            control.focus({ preventScroll: true })
+        }
+    }, [panel, rendered])
+    const onFocus = (event: FocusEvent<HTMLElement>) => {
+        const item = (event.target as Element).closest("[data-queue-key]")
+        focusedKey.current = item?.getAttribute("data-queue-key") ?? null
+    }
+    const onBlur = (event: FocusEvent<HTMLElement>) => {
+        if ((event.target as Element).isConnected) { focusedKey.current = null }
+    }
+    return { onFocus, onBlur }
+}
+
+/// The "Waiting on you" card (`dashboard`: *Waiting on You*): the pull
+/// requests awaiting the reader's review, then their own with requested
+/// changes, then their own with failing checks, from the snapshots `App`
+/// already holds, and a line for each enabled provider not listed in full:
+/// still checking, signed out (with the tree's way to Settings ›
+/// Integrations), unavailable, stale or partial. `reviewQueue` decides it
+/// all. Absent while no provider's flag is on. It only navigates.
+function WaitingOnYouCard({
+    flags,
+    bitbucket,
+    github,
+    onOpenPullRequest,
+    onOpenSettings,
+}: {
+    flags: PullRequestProviderFlags
+    bitbucket: PullRequestSnapshot | null
+    github: PullRequestSnapshot | null
+    onOpenPullRequest: (address: PullRequestAddress) => void
+    onOpenSettings: () => void
+}) {
+    // The tree's baselines, read and seeded through the same hook: one
+    // baseline per pull request, wherever its badge shows.
+    const seen = usePullRequestUpdates(bitbucket, github)
+    const queue = useMemo(
+        () => reviewQueue(flags, bitbucket, github, seen),
+        [flags, bitbucket, github, seen],
+    )
+    const panel = useRef<HTMLElement>(null)
+    const focus = useQueueFocus(panel, queue)
+    if (!queue) { return null }
+    return (
+        <section
+            ref={panel}
+            className="dashboard-panel dashboard-queue-panel"
+            aria-labelledby="dashboard-queue-title"
+            {...focus}
+        >
+            <h2 className="dashboard-panel-title" id="dashboard-queue-title">
+                {REVIEW_QUEUE_TITLE}
+            </h2>
+            {queue.empty && <p className="dashboard-empty-note">{queue.empty}</p>}
+            {queue.groups.map((group) => (
+                <section
+                    key={group.kind}
+                    className="dashboard-queue-group"
+                    aria-labelledby={`dashboard-queue-${group.kind}`}
+                >
+                    {/* Named "Review requested, 3": read from its parts, the
+                        count's own box would be heard as " , 3". */}
+                    <h3
+                        className="dashboard-queue-heading"
+                        id={`dashboard-queue-${group.kind}`}
+                        aria-label={`${group.heading}, ${group.pullRequests.length}`}
+                    >
+                        {group.heading}
+                        <span className="dashboard-queue-count">{group.pullRequests.length}</span>
+                    </h3>
+                    {/* `role="list"`: a list styled without markers loses its
+                        list semantics in WebKit. */}
+                    <ul className="dashboard-queue" role="list">
+                        {group.pullRequests.map((pr) => (
+                            <WaitingRow key={queueRowKey(pr)} pr={pr} onOpen={onOpenPullRequest} />
+                        ))}
+                    </ul>
+                </section>
+            ))}
+            {queue.lines.length > 0 && (
+                <ul className="dashboard-queue-notices" role="list" aria-label="Providers">
+                    {queue.lines.map((line) => (
+                        <li
+                            key={line.key}
+                            // The kind is a hook for tests and themes, as on
+                            // the tree's notices.
+                            className={`dashboard-queue-notice dashboard-queue-notice--${line.kind}`}
+                            title={line.title ?? undefined}
+                        >
+                            <span>{line.text}</span>
+                            {line.opensSettings && (
+                                <button type="button" className="tree-notice-action" onClick={onOpenSettings}>
+                                    Open Settings
+                                </button>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </section>
+    )
+}
+
 interface DashboardViewProps {
     /// Act on a today's-ships entry: open it in the Archive browser when its
     /// repository is reachable, else take the user to where it can be brought
@@ -430,9 +630,31 @@ interface DashboardViewProps {
     /// when this is non-zero the footnote says so, and the gap between the two
     /// surfaces reads as intent rather than as a bug.
     disabledCount: number
+    /// Each provider's enabled flag (`usePullRequestProviderFlags`): whether
+    /// the "Waiting on you" card is there, and which providers it waits on.
+    pullRequestFlags: PullRequestProviderFlags
+    /// Each provider's pull-request snapshot, as `App` holds it for the tree;
+    /// `null` until read. The card's rows and provider lines come from them.
+    bitbucket: PullRequestSnapshot | null
+    github: PullRequestSnapshot | null
+    /// App's `openPullRequest`, as the tree's rows have it: shows a pull
+    /// request in the center pane.
+    onOpenPullRequest: (address: PullRequestAddress) => void
+    /// Settings › Integrations, where a signed-out provider's line leads, as
+    /// the tree's notice does.
+    onOpenSettings: () => void
 }
 
-export function DashboardView({ onOpenShip, shipState, disabledCount }: DashboardViewProps) {
+export function DashboardView({
+    onOpenShip,
+    shipState,
+    disabledCount,
+    pullRequestFlags,
+    bitbucket,
+    github,
+    onOpenPullRequest,
+    onOpenSettings,
+}: DashboardViewProps) {
     const { data, error } = useDashboard()
 
     // The garden refreshes on its own cadence (today-scoped + midnight tick), so
@@ -474,12 +696,30 @@ export function DashboardView({ onOpenShip, shipState, disabledCount }: Dashboar
         }
     }, [todayTasks, reduced])
 
+    // The card is the snapshots', not the dashboard read's: it shows above an
+    // empty or failed Dashboard too.
+    const waiting = (
+        <WaitingOnYouCard
+            flags={pullRequestFlags}
+            bitbucket={bitbucket}
+            github={github}
+            onOpenPullRequest={onOpenPullRequest}
+            onOpenSettings={onOpenSettings}
+        />
+    )
+    // Above an empty state: the card in the Dashboard's padding, the wrapper
+    // drawing nothing while the card is absent (`:empty`).
+    const waitingAlone = <div className="dashboard dashboard-queue-alone">{waiting}</div>
+
     if (error && !data) {
         return (
-            <EmptyState
-                title="Couldn't load the dashboard"
-                body={<code className="detail-pane-error">{error}</code>}
-            />
+            <>
+                {waitingAlone}
+                <EmptyState
+                    title="Couldn't load the dashboard"
+                    body={<code className="detail-pane-error">{error}</code>}
+                />
+            </>
         )
     }
 
@@ -497,10 +737,13 @@ export function DashboardView({ onOpenShip, shipState, disabledCount }: Dashboar
 
     if (noWorkspaces) {
         return (
-            <EmptyState
-                title="No workspaces yet"
-                body="Register an OpenSpec workspace or a git repository from Settings to see your progress here."
-            />
+            <>
+                {waitingAlone}
+                <EmptyState
+                    title="No workspaces yet"
+                    body="Register an OpenSpec workspace or a git repository from Settings to see your progress here."
+                />
+            </>
         )
     }
 
@@ -547,6 +790,12 @@ export function DashboardView({ onOpenShip, shipState, disabledCount }: Dashboar
                 activeChanges={progress.inFlight}
                 glowTasks={glowTasks}
             />
+
+            {/* What needs the reader, below the day's counts and above the
+                record of it. Present whenever a provider is enabled, quiet
+                state included, so nothing below it moves as pull requests
+                come and go (`dashboard`: *Waiting on You*). */}
+            {waiting}
 
             {/* Ships sits directly under the haul, above the heatmap: the feed
                 answering "what did I finish today" leads the slower-moving

@@ -75,6 +75,20 @@ function snapshotRows(tagged: PullRequestSnapshot | null): TreePullRequest[] {
     ]
 }
 
+/// Give each row the update badge's reason when its baseline (`seen`, kept by
+/// `usePullRequestUpdates`) says it changed since the reader last saw it. The
+/// rows are `treePullRequests`' own, fresh per call, so they are set in place.
+/// Every surface that badges a pull request goes through this, so the tree and
+/// the Dashboard's card never disagree about one (`spec-browser`:
+/// *Pull-Request Update Badges*).
+export function markUpdates(rows: TreePullRequest[], seen: ReadonlyMap<string, string>): void {
+    for (const pr of rows) {
+        const key = updateKey(pr.provider, pr.row)
+        const reason = key && updateReason(seen.get(key), pr.row)
+        if (reason) { pr.update = reason }
+    }
+}
+
 /// How a row awaiting the viewer's review names its author: GitHub's login
 /// as a mention, BitBucket's display name as it is, since a display name is
 /// no handle. `null` when the row names no author.
@@ -514,7 +528,10 @@ export function treeNotices(
     return [...providerNotices(bitbucket), ...providerNotices(github)]
 }
 
-function providerNotices(tagged: PullRequestSnapshot | null): TreeNotice[] {
+/// One provider's lines, as `treeNotices` lists them: what the Dashboard's
+/// "Waiting on you" card says about a provider it could not list in full, in
+/// the tree's words.
+export function providerNotices(tagged: PullRequestSnapshot | null): TreeNotice[] {
     if (!tagged) { return [] }
     const { provider } = tagged
     const notice = (
@@ -612,13 +629,7 @@ export function pullRequestTreeModel(
     seen?: ReadonlyMap<string, string>,
 ): PullRequestTreeModel {
     const rows = treePullRequests(bitbucket, github)
-    if (seen) {
-        for (const pr of rows) {
-            const key = updateKey(pr.provider, pr.row)
-            const reason = key && updateReason(seen.get(key), pr.row)
-            if (reason) { pr.update = reason }
-        }
-    }
+    if (seen) { markUpdates(rows, seen) }
     const placement = placePullRequests(views, rows, links)
     return {
         repositories: placement.repositories,

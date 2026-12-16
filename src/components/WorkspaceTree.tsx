@@ -55,6 +55,7 @@ import { shareStructure } from "../structuralShare"
 import { changeRowId, flatWorkspaceId, logicalChangeId, repoId } from "../treeNodeIds"
 import { EmptyState } from "./EmptyState"
 import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals"
+import { PullRequestUpdateBadge } from "./PullRequestUpdateBadge"
 import { RelativeTime } from "./RelativeTime"
 import {
     ChevronDown,
@@ -1370,15 +1371,6 @@ function PullRequestRowSignals({
     )
 }
 
-function UpdateBadge({ reason }: { reason: string }) {
-    return (
-        <span className="row-pr-update" title={reason}>
-            <span aria-hidden="true">Updated</span>
-            <span className="sr-only">{reason}</span>
-        </span>
-    )
-}
-
 /// A row's time, relative to now. An unknown time is `0`: a dash, and no
 /// tooltip. Without that guard a row reading "—" reveals
 /// `1970-01-01T00:00:00.000Z` on hover — the application stating a fabricated
@@ -1466,7 +1458,7 @@ const PullRequestRow = memo(function PullRequestRow({
                 )
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
-            meta={pr.update && <UpdateBadge reason={pr.update} />}
+            meta={pr.update && <PullRequestUpdateBadge reason={pr.update} />}
             title={pullRequestRowTitle(pr)}
             primarySwatch={color}
             detail={detail}
@@ -1697,7 +1689,7 @@ const MergedRow = memo(function MergedRow({
                 )
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
-            meta={pr.update && <UpdateBadge reason={pr.update} />}
+            meta={pr.update && <PullRequestUpdateBadge reason={pr.update} />}
             title={mergedRowTitle(pr, branchLabel, logical.name)}
             primarySwatch={color}
             complete={complete}

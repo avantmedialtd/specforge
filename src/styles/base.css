@@ -9441,6 +9441,197 @@ body[data-surface="image"] #root {
     font-style: italic;
 }
 
+/* "Waiting on you" — the pull requests that need the reader, grouped under
+   small section labels. A row is the ships row's control (a button, or in the
+   browser skin a link to the pull request's address): its title and Updated
+   badge on line 1, its number, repository and provider beneath. A wide pane
+   puts the three beside the title (the `dashboard-queue` container below);
+   the pane's width, never the window's, decides. */
+.dashboard-queue-panel {
+    container: dashboard-queue / inline-size;
+}
+
+.dashboard-queue-group + .dashboard-queue-group {
+    margin-top: var(--space-3);
+}
+
+.dashboard-queue-heading {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0 var(--space-2) var(--space-1);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    letter-spacing: var(--label-tracking-wider);
+    text-transform: var(--label-transform);
+    color: var(--text-muted);
+}
+
+.dashboard-queue-count {
+    font-family: var(--font-mono);
+    font-weight: 400;
+    color: var(--text-faint);
+}
+
+.dashboard-queue {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dashboard-queue-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: var(--space-2);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--text-sm);
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.dashboard-queue-row:hover {
+    background: var(--accent-tint);
+}
+
+.dashboard-queue-row:focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus);
+}
+
+/* A pull request no address can name: listed, opening nothing. */
+.dashboard-queue-row--inert {
+    cursor: default;
+}
+
+.dashboard-queue-row--inert:hover {
+    background: transparent;
+}
+
+.dashboard-queue-line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.dashboard-queue-glyph {
+    flex-shrink: 0;
+    color: var(--text-muted);
+}
+
+.dashboard-queue-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dashboard-queue-line .row-pr-update {
+    flex-shrink: 0;
+}
+
+/* Beneath the title, not the glyph: the glyph's width and the line's gap. */
+.dashboard-queue-meta {
+    display: flex;
+    gap: var(--space-2);
+    min-width: 0;
+    padding-left: calc(13px + var(--space-2));
+    font-size: var(--text-2xs);
+    color: var(--text-faint);
+}
+
+.dashboard-queue-number {
+    font-family: var(--font-mono);
+    flex-shrink: 0;
+}
+
+.dashboard-queue-repo {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dashboard-queue-provider {
+    flex-shrink: 0;
+    margin-left: auto;
+}
+
+/* A row listed from a snapshot kept after a failed refresh, as the tree's:
+   the content recedes, the hover and focus washes keep their strength. */
+.dashboard-queue-item--stale :is(.dashboard-queue-line, .dashboard-queue-meta) {
+    opacity: 0.6;
+}
+
+/* What the card says about a provider it could not list in full: the tree's
+   notices, in the card's type. Beneath the groups, set off by a rule; alone
+   or under the quiet note, just lines. */
+.dashboard-queue-notices {
+    display: grid;
+    gap: var(--space-1);
+    margin: var(--space-2) 0 0;
+    padding: 0 var(--space-2);
+    list-style: none;
+    font-size: var(--text-2xs);
+    color: var(--text-muted);
+}
+
+.dashboard-panel-title + .dashboard-queue-notices {
+    margin-top: 0;
+}
+
+.dashboard-queue-group + .dashboard-queue-notices {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: var(--border-width) solid var(--border);
+}
+
+.dashboard-queue-notice {
+    overflow-wrap: anywhere;
+}
+
+.dashboard-queue-meta .pull-request-draft {
+    font-size: var(--text-2xs);
+}
+
+/* The card above an empty or failed Dashboard: in the Dashboard's padding,
+   and nothing at all while the card is absent. */
+.dashboard-queue-alone {
+    padding-bottom: 0;
+}
+
+.dashboard-queue-alone:empty {
+    display: none;
+}
+
+@container dashboard-queue (min-width: 640px) {
+    .dashboard-queue-row {
+        flex-direction: row;
+        align-items: center;
+        gap: var(--space-4);
+    }
+
+    .dashboard-queue-line {
+        flex: 1 1 auto;
+    }
+
+    .dashboard-queue-meta {
+        flex-shrink: 0;
+        max-width: 50%;
+        padding-left: 0;
+    }
+}
+
 /* =====================================================================
    Dashboard — progress layer (energize-dashboard). Reuses the Elevated
    Indigo tokens:
