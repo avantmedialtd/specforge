@@ -64,6 +64,9 @@ function summary(overrides: Partial<PullRequestSummary> = {}): PullRequestSummar
         checks: null,
         conflicting: false,
         unresolvedThreads: 0,
+        headCommit: null,
+        commits: null,
+        comments: null,
         ...overrides,
     }
 }

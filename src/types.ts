@@ -959,6 +959,14 @@ export interface PullRequestSummary {
     conflicting: boolean
     /** Unresolved GitHub review conversations. */
     unresolvedThreads: number
+    /** The head commit's id; `null` when the listing carries none. */
+    headCommit: string | null
+    /** The number of commits (GitHub); `null` on BitBucket rows, whose
+     *  listing carries no count, and whenever the provider reports none. */
+    commits: number | null
+    /** The number of comments, conversation and review alike; `null` when
+     *  the provider reports none, never `0`. */
+    comments: number | null
 }
 
 /** Why a refresh left a snapshot unavailable or stale: a closed set matched on

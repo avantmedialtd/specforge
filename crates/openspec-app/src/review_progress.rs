@@ -912,6 +912,9 @@ mod tests {
             conflicting: false,
             unresolved_threads: 0,
             source_repo_full_name: "acme/api".to_string(),
+            head_commit: None,
+            commits: None,
+            comments: None,
         }
     }
 

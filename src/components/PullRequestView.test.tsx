@@ -268,6 +268,9 @@ function row(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
         checks: null,
         conflicting: false,
         unresolvedThreads: 0,
+        headCommit: null,
+        commits: null,
+        comments: null,
         ...overrides,
     }
 }
@@ -1917,6 +1920,126 @@ describe("review threads render where their line is", () => {
                 await mounted.rerender(detail, progress)
                 expect(shown(mounted).filter).toBe("unreviewed")
                 expect(shown(mounted).matches).toBe("1 matching file")
+            } finally { await mounted.unmount() }
+        })
+    })
+
+    describe("files changed since viewed", () => {
+        // src/a.ts and src/b.ts both changed since they were viewed; src/a.ts
+        // is in a group, so the navigator lists src/b.ts, of no group, first.
+        // A dismissal lasts the session, so each test reads its own commits.
+        const at = (head: string) => {
+            const detail = { ...detailWith([thread("one")]), headCommit: head }
+            const progress: ReviewProgress = {
+                ...progressFor(detail.files.map((file) => ({
+                    ...viewedHunk(file.newPath!),
+                    state: "changedSinceViewed" as const,
+                    hunks: [false],
+                    group: file.newPath === "src/a.ts" ? "Tests" : null,
+                }))),
+                changedSinceViewed: 2,
+                groups: ["Tests"],
+                headCommit: head,
+            }
+            return { detail, progress }
+        }
+        const notice = (mounted: { container: FakeElement }) =>
+            byClass(mounted.container, "pr-changed-notice")[0] ?? null
+        const controls = (mounted: { container: FakeElement }) => byClass(mounted.container, "pr-file-controls")[0]
+        const filter = (mounted: { container: FakeElement }) => reactProps(controls(mounted).findAll("select")[0]).value
+        const search = (mounted: { container: FakeElement }) => reactProps(controls(mounted).findAll("input")[0]).value
+        const shownSection = (mounted: { container: FakeElement }) =>
+            byClass(mounted.container, "diff-file").filter((section) => section.getAttribute("hidden") === null)
+                .map((section) => section.getAttribute("data-file-key"))
+        const control = (mounted: { container: FakeElement }, text: string) =>
+            notice(mounted)!.findAll("button").find((button) => button.textContent === text)!
+        const heading = (mounted: { container: FakeElement }, key: string) =>
+            allElements(sectionOf(mounted.container, key)).find((element) => element.hasAttribute("data-file-heading"))!
+        /// The toolbar's first enabled control (every element counts as
+        /// shown here; the stylesheet hides the narrow pane's disclosure on
+        /// a wide one).
+        const firstToolbarControl = (mounted: { container: FakeElement }) =>
+            byClass(mounted.container, "diff-toolbar")[0].findAll("button")
+                .find((button) => !button.hasAttribute("disabled"))!
+        const proto = FakeElement.prototype as FakeElement & { getClientRects?: () => unknown[] }
+        beforeEach(() => { proto.getClientRects = () => [{}] })
+        afterEach(() => { delete proto.getClientRects; dom.document.activeElement = null })
+
+        test("a notice names them, and opening moves neither the filter nor the selection", async () => {
+            const { detail, progress } = at("head-open")
+            const mounted = await mountFiles(detail, progress, null, () => {}, { initialPath: "src/a.ts" })
+            try {
+                expect(notice(mounted)?.textContent).toBe("2 files changed since you viewed them Show them Dismiss")
+                expect(control(mounted, "Dismiss").getAttribute("aria-label")).toBe("Dismiss this notice")
+                expect(filter(mounted)).toBe("all")
+                expect(shownSection(mounted)).toEqual(["src/a.ts"])
+            } finally { await mounted.unmount() }
+        })
+
+        test("Show them clears the search, filters to them, selects and focuses the first", async () => {
+            const { detail, progress } = at("head-show")
+            const mounted = await mountFiles(detail, progress, null, () => {}, { initialPath: "src/a.ts" })
+            try {
+                await act(async () => {
+                    ;(reactProps(controls(mounted).findAll("input")[0]).onChange as (event: unknown) => void)(
+                        { currentTarget: { value: "a.ts" } })
+                })
+                const show = control(mounted, "Show them")
+                show.focus()
+                await press(show)
+                expect(filter(mounted)).toBe("changed")
+                expect(search(mounted)).toBe("")
+                expect(shownSection(mounted)).toEqual(["src/b.ts"])
+                expect(notice(mounted)).toBeNull()
+                expect(dom.document.activeElement).toBe(heading(mounted, "src/b.ts"))
+            } finally { await mounted.unmount() }
+        })
+
+        test("Show them on the file already shown focuses the toolbar", async () => {
+            const { detail, progress } = at("head-same")
+            const mounted = await mountFiles(detail, progress, null, () => {}, { initialPath: "src/b.ts" })
+            try {
+                const show = control(mounted, "Show them")
+                show.focus()
+                await press(show)
+                expect(shownSection(mounted)).toEqual(["src/b.ts"])
+                expect(dom.document.activeElement).toBe(firstToolbarControl(mounted))
+            } finally { await mounted.unmount() }
+        })
+
+        test("Dismiss focuses the toolbar, and the notice stays away on reopening at these commits", async () => {
+            const { detail, progress } = at("head-dismiss")
+            const mounted = await mountFiles(detail, progress)
+            try {
+                const dismiss = control(mounted, "Dismiss")
+                dismiss.focus()
+                await press(dismiss)
+                expect(notice(mounted)).toBeNull()
+                expect(filter(mounted)).toBe("all")
+                expect(dom.document.activeElement).toBe(firstToolbarControl(mounted))
+                await mounted.rerender(detail, { ...progress })
+                expect(notice(mounted)).toBeNull()
+            } finally { await mounted.unmount() }
+            // The same pull request opened again at the same commits.
+            const reopened = await mountFiles(detail, progress)
+            try {
+                expect(notice(reopened)).toBeNull()
+                // A push brings it back.
+                const pushed = at("head-dismiss-pushed")
+                await reopened.rerender(pushed.detail, pushed.progress)
+                expect(notice(reopened)?.textContent).toContain("2 files changed since you viewed them")
+            } finally { await reopened.unmount() }
+        })
+
+        test("no notice while progress is unknown, for other commits, or with nothing changed", async () => {
+            const { detail, progress } = at("head-none")
+            const mounted = await mountFiles(detail, null)
+            try {
+                expect(notice(mounted)).toBeNull()
+                await mounted.rerender(detail, { ...progress, headCommit: "old-head" })
+                expect(notice(mounted)).toBeNull()
+                await mounted.rerender(detail, { ...progress, changedSinceViewed: 0 })
+                expect(notice(mounted)).toBeNull()
             } finally { await mounted.unmount() }
         })
     })

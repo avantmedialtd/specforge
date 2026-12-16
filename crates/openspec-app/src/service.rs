@@ -10341,6 +10341,9 @@ mod tests {
                 conflicting: false,
                 unresolved_threads: 0,
                 source_repo_full_name: "acme/app".to_string(),
+                head_commit: None,
+                commits: None,
+                comments: None,
             })
             .collect()
     }
@@ -11112,6 +11115,9 @@ mod tests {
             conflicting: false,
             unresolved_threads: 0,
             source_repo_full_name: repo_full_name.to_string(),
+            head_commit: None,
+            commits: None,
+            comments: None,
         }
     }
 
@@ -15519,6 +15525,9 @@ mod tests {
                 conflicting: false,
                 unresolved_threads: 0,
                 source_repo_full_name: "acme/api".to_string(),
+                head_commit: None,
+                commits: None,
+                comments: None,
             }
         }
 
@@ -15854,6 +15863,9 @@ mod tests {
                 conflicting: false,
                 unresolved_threads: 0,
                 source_repo_full_name: "acme/api".to_string(),
+                head_commit: None,
+                commits: None,
+                comments: None,
             }
         }
 

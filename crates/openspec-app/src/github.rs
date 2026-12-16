@@ -95,7 +95,14 @@ const ENV_GITHUB_TOKEN: &str = "GITHUB_TOKEN";
 /// and no archived qualifier (archived repositories are filtered in the
 /// parser); review requests come from search, where `review-requested:@me`
 /// includes requests to the viewer's teams and `archived:false` filters
-/// server-side. It costs 4 of the 5,000 hourly GraphQL points. The stable ids
+/// server-side. It costs 4 of the 5,000 hourly GraphQL points. The update
+/// signals add no connection: the head commit and the pull request's total
+/// comment count (`totalCommentsCount`, conversation and review comments) are
+/// scalars, and the commit count is the `totalCount` of the `commits`
+/// connection the checks already read. Counting each review thread's comments
+/// instead would add a connection per thread, 100 per row: 10,000 more
+/// requests, about 100 more points, per refresh (`github-pull-requests`:
+/// *GitHub Rows Carry Commit and Comment Signals*). The stable ids
 /// the viewer and each row carry feed review-action authorisation only; none
 /// is a credential-derived value.
 pub(crate) const QUERY: &str = r#"fragment Row on PullRequest {
@@ -103,11 +110,11 @@ pub(crate) const QUERY: &str = r#"fragment Row on PullRequest {
   author { login ... on Node { id } }
   repository { nameWithOwner isArchived }
   headRepository { nameWithOwner }
-  headRefName baseRefName mergeable
+  headRefName headRefOid baseRefName mergeable totalCommentsCount
   reviewRequests(first: 20) { totalCount }
   latestOpinionatedReviews(first: 20) { nodes { state author { login } } }
   reviewThreads(first: 100) { nodes { isResolved } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state } } } }
 }
 query SpecForgePullRequests {
   viewer {
@@ -773,7 +780,27 @@ fn row_from_node(node: &Value) -> Option<PullRequestSummary> {
         conflicting: node.get("mergeable").and_then(Value::as_str) == Some("CONFLICTING"),
         unresolved_threads: unresolved_threads(node),
         author,
+        head_commit: head_commit(node),
+        commits: count(node, "/commits/totalCount"),
+        comments: count(node, "/totalCommentsCount"),
     })
+}
+
+/// The head commit's id, or `None` when the node carries none (or an empty
+/// one).
+fn head_commit(node: &Value) -> Option<String> {
+    node.get("headRefOid")
+        .and_then(Value::as_str)
+        .filter(|oid| !oid.is_empty())
+        .map(str::to_string)
+}
+
+/// A count GitHub reports at `pointer`, clamped to `u32`; `None` when it
+/// reports none, so an unknown count is never read as zero.
+fn count(node: &Value, pointer: &str) -> Option<u32> {
+    node.pointer(pointer)
+        .and_then(Value::as_u64)
+        .map(saturating_u32)
 }
 
 /// `url`, kept only when it is on `https://github.com/`; anything else leaves
@@ -1268,8 +1295,10 @@ mod tests {
             "repository": { "nameWithOwner": "acme/specforge", "isArchived": false },
             "headRepository": { "nameWithOwner": "ada/specforge" },
             "headRefName": "feature/github",
+            "headRefOid": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
             "baseRefName": "main",
             "mergeable": "CONFLICTING",
+            "totalCommentsCount": 11,
             "reviewRequests": { "totalCount": 2 },
             "latestOpinionatedReviews": { "nodes": [
                 { "state": "APPROVED", "author": { "login": "grace" } },
@@ -1281,7 +1310,10 @@ mod tests {
                 { "isResolved": true },
                 { "isResolved": false }
             ] },
-            "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "FAILURE" } } } ] }
+            "commits": {
+                "totalCount": 6,
+                "nodes": [ { "commit": { "statusCheckRollup": { "state": "FAILURE" } } } ]
+            }
         })
     }
 
@@ -1456,9 +1488,38 @@ mod tests {
             "latestOpinionatedReviews(first: 20)",
             "reviewThreads(first: 100)",
             "statusCheckRollup { state }",
+            "headRefOid",
+            "totalCommentsCount",
+            "commits(last: 1) { totalCount nodes {",
         ] {
             assert!(QUERY.contains(field), "{field}");
         }
+    }
+
+    /// The update signals cost no connection of their own
+    /// (`github-pull-requests`: *GitHub Rows Carry Commit and Comment
+    /// Signals*): the threads are read for their resolution alone, with no
+    /// nested `comments` connection per thread, and the commit count shares
+    /// the one `commits` connection the checks read.
+    #[test]
+    fn the_update_signals_add_no_connection() {
+        assert!(QUERY.contains("reviewThreads(first: 100) { nodes { isResolved } }"));
+        assert_eq!(
+            QUERY.matches("comments").count(),
+            0,
+            "no comments connection"
+        );
+        assert_eq!(
+            QUERY.matches("commits(").count(),
+            1,
+            "one commits connection"
+        );
+        // Every connection in the query, counted by its page argument: two
+        // lists and four per row, as before the signals.
+        assert_eq!(
+            QUERY.matches("first: ").count() + QUERY.matches("last: ").count(),
+            6
+        );
     }
 
     #[test]
@@ -1762,7 +1823,73 @@ mod tests {
                 conflicting: true,
                 unresolved_threads: 2,
                 source_repo_full_name: "ada/specforge".to_string(),
+                head_commit: Some("4b825dc642cb6eb9a060e54bf8d69288fbee4904".to_string()),
+                commits: Some(6),
+                comments: Some(11),
             })
+        );
+    }
+
+    /// `github-pull-requests`: *A push moves the head*. Two commits move the
+    /// head and raise the count by two; a reply raises the comment count.
+    #[test]
+    fn a_push_moves_the_head_and_raises_the_counts() {
+        let before = row_from_node(&full_node()).unwrap();
+        let mut n = full_node();
+        n["headRefOid"] = json!("8d2ae6c0f2b9b8d1f2fb5c0f3e4a5b6c7d8e9f00");
+        n["commits"]["totalCount"] = json!(8);
+        n["totalCommentsCount"] = json!(12);
+        let after = row_from_node(&n).unwrap();
+        assert_ne!(after.head_commit, before.head_commit);
+        assert_eq!(
+            after.head_commit.as_deref(),
+            Some("8d2ae6c0f2b9b8d1f2fb5c0f3e4a5b6c7d8e9f00")
+        );
+        assert_eq!((after.commits, after.comments), (Some(8), Some(12)));
+    }
+
+    /// A count GitHub does not report is absent, never zero; an empty or
+    /// non-string head is no head.
+    #[test]
+    fn unreported_signals_stay_absent() {
+        let bare = row(7);
+        assert_eq!(
+            (bare.head_commit, bare.commits, bare.comments),
+            (None, None, None)
+        );
+        let mut n = full_node();
+        n["headRefOid"] = json!("");
+        n["totalCommentsCount"] = Value::Null;
+        n["commits"] = json!({ "nodes": [] });
+        let empty = row_from_node(&n).unwrap();
+        assert_eq!(
+            (empty.head_commit, empty.commits, empty.comments),
+            (None, None, None)
+        );
+        n["headRefOid"] = json!(42);
+        n["totalCommentsCount"] = json!("11");
+        n["commits"]["totalCount"] = json!(-1);
+        let odd = row_from_node(&n).unwrap();
+        assert_eq!(
+            (odd.head_commit, odd.commits, odd.comments),
+            (None, None, None)
+        );
+        // Zero is a value GitHub reports, so it is kept.
+        n["totalCommentsCount"] = json!(0);
+        n["commits"]["totalCount"] = json!(0);
+        let zero = row_from_node(&n).unwrap();
+        assert_eq!((zero.commits, zero.comments), (Some(0), Some(0)));
+    }
+
+    #[test]
+    fn signal_counts_beyond_u32_saturate() {
+        let mut n = full_node();
+        n["totalCommentsCount"] = json!(u64::from(u32::MAX) + 3);
+        n["commits"]["totalCount"] = json!(u64::from(u32::MAX) + 9);
+        let row = row_from_node(&n).unwrap();
+        assert_eq!(
+            (row.commits, row.comments),
+            (Some(u32::MAX), Some(u32::MAX))
         );
     }
 

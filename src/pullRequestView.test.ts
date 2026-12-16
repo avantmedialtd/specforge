@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
     authorHue,
+    changedSinceViewedWords,
     authorInitials,
     commentExcerpt,
     awaitedTeamsText,
@@ -105,6 +106,9 @@ function row(overrides: Partial<PullRequestSummary> = {}): PullRequestSummary {
         checks: "pending",
         conflicting: false,
         unresolvedThreads: 1,
+        headCommit: null,
+        commits: null,
+        comments: null,
         ...overrides,
     }
 }
@@ -657,6 +661,23 @@ describe("progressWords", () => {
         const read = progress(overrides)
         return progressWords(fileCounts(listing(read.total), read))
     }
+
+    // `pr-review-workspace`: *Files Offers What Changed Since Viewed*.
+    test("the changed-since-viewed notice counts the files and names its control", () => {
+        const notice = (overrides: Partial<ReviewProgress>) => {
+            const read = progress({ total: 10, ...overrides })
+            return changedSinceViewedWords(fileCounts(listing(read.total), read))
+        }
+        expect(notice({ changedSinceViewed: 3 }))
+            .toEqual({ text: "3 files changed since you viewed them", show: "Show them" })
+        expect(notice({ changedSinceViewed: 1 }))
+            .toEqual({ text: "1 file changed since you viewed it", show: "Show it" })
+        expect(notice({ changedSinceViewed: 0 })).toBeNull()
+        // Progress for other commits, or none, offers nothing.
+        expect(notice({ changedSinceViewed: 3, headCommit: "old" })).toBeNull()
+        expect(changedSinceViewedWords(fileCounts(listing(10), null))).toBeNull()
+        expect(changedSinceViewedWords(null)).toBeNull()
+    })
 
     // `pull-request-viewer`: *The header counts progress*.
     test("ten files with four viewed and one changed", () => {

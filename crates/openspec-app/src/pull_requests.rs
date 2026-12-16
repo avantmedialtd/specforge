@@ -98,6 +98,16 @@ pub struct PullRequestSummary {
     /// (`pull-request-worktree-links`: *Pull-Request Rows Carry Their Head
     /// Repository*).
     pub source_repo_full_name: String,
+    /// The head (source) commit's id, so a push is news even when nothing
+    /// else on the row moves. `None` when the listing carries none.
+    pub head_commit: Option<String>,
+    /// The number of commits (GitHub). `None` on every BitBucket row, whose
+    /// listing carries no commit count, and when GitHub reports none.
+    pub commits: Option<u32>,
+    /// The number of comments: on GitHub the pull request's total comment
+    /// count (conversation and review comments), on BitBucket the listing's
+    /// `comment_count`. `None` when the provider reports none, never `0`.
+    pub comments: Option<u32>,
 }
 
 /// Several lists of rows as one, most recently updated first. The sort is
@@ -135,6 +145,9 @@ mod tests {
             conflicting: false,
             unresolved_threads: 0,
             source_repo_full_name: "ws/repo".to_string(),
+            head_commit: None,
+            commits: None,
+            comments: None,
         }
     }
 

@@ -202,6 +202,9 @@ describe("pullRequestAddressFor", () => {
             checks: "passing",
             conflicting: false,
             unresolvedThreads: 0,
+            headCommit: null,
+            commits: null,
+            comments: null,
         }
         const address = pullRequestAddressFor("github", fullRow)!
         expect(Object.keys(address).sort()).toEqual(["kind", "number", "owner", "provider", "repo"])

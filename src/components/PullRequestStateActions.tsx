@@ -54,7 +54,7 @@ export const PullRequestOpsContext = createContext<PullRequestOps | null>(null)
 export function usePullRequestOps(
     reference: PullRequestReference,
     state: ReviewActionState | null,
-    after: () => void,
+    after: (action: PullRequestAction) => void,
 ): PullRequestOps {
     const [busy, setBusy] = useState<string | null>(null)
     const [failure, setFailure] = useState<{ key: string; text: string } | null>(null)
@@ -66,11 +66,11 @@ export function usePullRequestOps(
         setFailure(null)
         try {
             await actOnPullRequest(reference, action)
-            after()
+            after(action)
             return true
         } catch (err) {
             setFailure({ key, text: actionFailureText(err, reference.provider) })
-            if ((err as { kind?: unknown } | null)?.kind === "uncertain") { after() }
+            if ((err as { kind?: unknown } | null)?.kind === "uncertain") { after(action) }
             return false
         } finally {
             busyRef.current = false

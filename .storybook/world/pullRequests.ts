@@ -708,6 +708,19 @@ export const mixedProgress: Pick<PullRequestWorld, "progress" | "groups"> = {
     },
 }
 
+/// The world's pull request after a push: three of its four files were
+/// viewed and have changed since; the first, which Files opens on, is still
+/// viewed. Files offers the three, "3 files changed since you viewed them"
+/// (`pr-review-workspace`: *Files Offers What Changed Since Viewed*).
+export const changedSincePush: Pick<PullRequestWorld, "progress"> = {
+    progress: {
+        [syncQueue.newPath!]: { state: "viewed" },
+        [syncClient.newPath!]: { state: "changedSinceViewed" },
+        [syncTest.newPath!]: { state: "changedSinceViewed" },
+        [syncDocs.newPath!]: { state: "changedSinceViewed" },
+    },
+}
+
 /// The awkward pull request's seven listed files with one viewed and two
 /// skipped by a pattern, beside its 37 unlisted ones: every count of files to
 /// view reads one denominator, five (`pr-review-workspace`: *Every count

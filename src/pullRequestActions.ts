@@ -82,6 +82,27 @@ export function actionsAvailable(state: ReviewActionState | null): boolean {
 }
 
 /// The thread control's label and the action it sends.
+/// Whether `action`, once it took effect, changes what a row's comment count
+/// or feedback says: comments, their edits and deletions, and a thread's
+/// resolution do; merging, closing and reopening do not. The view then
+/// acknowledges those signals as unknown, so the next poll does not report
+/// the reader's own action as news (`spec-browser`: *Pull-Request Update
+/// Badges*).
+export function actionChangesFeedback(action: PullRequestAction): boolean {
+    switch (action.kind) {
+        case "addComment":
+        case "editComment":
+        case "deleteComment":
+        case "resolveThread":
+        case "unresolveThread":
+            return true
+        case "merge":
+        case "close":
+        case "reopen":
+            return false
+    }
+}
+
 export function threadResolution(threadId: string, resolved: boolean): { label: string; action: PullRequestAction } {
     return resolved
         ? { label: "Unresolve conversation", action: { kind: "unresolveThread", threadId } }

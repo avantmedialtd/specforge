@@ -734,6 +734,19 @@ fn parse_pull_request(pr: &Value) -> Option<PullRequestSummary> {
         checks: None,
         conflicting: false,
         unresolved_threads: 0,
+        // The update signals, from what the listing returns by default; it
+        // carries no commit count (`bitbucket-pull-requests`: *BitBucket Rows
+        // Carry Commit and Comment Signals*).
+        head_commit: pr
+            .pointer("/source/commit/hash")
+            .and_then(Value::as_str)
+            .filter(|hash| !hash.is_empty())
+            .map(str::to_string),
+        commits: None,
+        comments: pr
+            .get("comment_count")
+            .and_then(Value::as_u64)
+            .map(saturating_u32),
     })
 }
 
@@ -1844,6 +1857,9 @@ mod tests {
             conflicting: false,
             unresolved_threads: 0,
             source_repo_full_name: "ws/repo".to_string(),
+            head_commit: None,
+            commits: None,
+            comments: None,
         }
     }
 
@@ -2123,6 +2139,7 @@ mod tests {
             "author": author,
             "source": {
                 "branch": { "name": "feature/panel" },
+                "commit": { "hash": "e3b0c44298fc" },
                 "repository": { "full_name": "ada/specforge" }
             },
             "destination": {
@@ -2134,6 +2151,7 @@ mod tests {
             ],
             "reviewers": [user("rev-1", "{r1}"), user("rev-2", "{r2}")],
             "task_count": 3,
+            "comment_count": 5,
             "updated_on": "2026-09-01T12:00:00.123456+00:00",
             "links": { "html": { "href": "https://bitbucket.org/acme/specforge/pull-requests/42" } }
         })
@@ -2166,7 +2184,52 @@ mod tests {
                 conflicting: false,
                 unresolved_threads: 0,
                 source_repo_full_name: "ada/specforge".to_string(),
+                head_commit: Some("e3b0c44298fc".to_string()),
+                commits: None,
+                comments: Some(5),
             }]
+        );
+    }
+
+    /// `bitbucket-pull-requests`: *A reply raises the count*. The same entry
+    /// with one more comment and a new head reads as such.
+    #[test]
+    fn a_reply_raises_the_comment_count_and_a_push_moves_the_head() {
+        let mut pr = full_pull_request();
+        pr["comment_count"] = json!(6);
+        pr["source"]["commit"]["hash"] = json!("9f86d081884c");
+        let rows = rows_of(&json!({ "values": [pr] }).to_string()).expect("a page");
+        assert_eq!(rows[0].comments, Some(6));
+        assert_eq!(rows[0].head_commit.as_deref(), Some("9f86d081884c"));
+        assert_eq!(rows[0].commits, None, "BitBucket carries no commit count");
+    }
+
+    /// A value the listing does not carry is absent, never zero; a zero
+    /// count it does carry is kept.
+    #[test]
+    fn absent_signals_stay_absent() {
+        let body = json!({ "values": [
+            { "id": 1 },
+            { "id": 2, "source": { "commit": { "hash": "" } }, "comment_count": null },
+            { "id": 3, "source": { "commit": { "hash": 7 } }, "comment_count": "4" },
+            { "id": 4, "comment_count": 0 },
+            { "id": 5, "comment_count": 5_000_000_000u64 },
+        ] })
+        .to_string();
+        let rows = rows_of(&body).expect("a page");
+        let signals: Vec<_> = rows
+            .iter()
+            .map(|r| (r.head_commit.clone(), r.commits, r.comments))
+            .collect();
+        assert_eq!(
+            signals,
+            vec![
+                (None, None, None),
+                (None, None, None),
+                (None, None, None),
+                (None, None, Some(0)),
+                (None, None, Some(u32::MAX)),
+            ]
         );
     }
 

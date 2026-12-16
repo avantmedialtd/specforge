@@ -4,6 +4,7 @@ import {
     useId,
     useLayoutEffect,
     useMemo,
+    useReducer,
     useRef,
     useState,
     type MouseEvent as ReactMouseEvent,
@@ -41,6 +42,7 @@ import {
     fileCounts,
     fileFailureText,
     fileHunkStates,
+    changedSinceViewedWords,
     filesLeftWords,
     fileSlotSignature,
     fileViewedIn,
@@ -124,6 +126,7 @@ import type {
     ImageVersions,
     PlacedInlineItem,
     PlacedReplyItem,
+    PullRequestAction,
     PullRequestCheck,
     PullRequestDetail,
     PullRequestDetailOutcome,
@@ -137,12 +140,13 @@ import type {
     WorkspaceView,
 } from "../types"
 import { useLatest } from "../hooks/useLatest"
+import { actionChangesFeedback } from "../pullRequestActions"
 import { useDefaultFileFilter } from "../hooks/useDefaultFileFilter"
 import { useSeenPullRequest } from "../hooks/usePullRequestUpdates"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import {
     WORKSPACE_TABS, FILE_FILTERS, progressFilter, reviewFileList,
-    fileTabStatus, groupedChecks, openingFile, checkSummary, focusFollowsSelection, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
+    fileTabStatus, firstChangedSinceViewed, changedNoticeKey, changedNoticeDismissed, dismissChangedNotice, groupedChecks, openingFile, checkSummary, focusFollowsSelection, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
 } from "../pullRequestWorkspace"
 import { PullRequestActionsContext, usePullRequestActions } from "../hooks/usePullRequestActions"
 import {
@@ -311,9 +315,11 @@ export function PullRequestView({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [address.provider, address.owner, address.repo, address.number],
     )
-    useSeenPullRequest(reference, row)
     const { read, reading, refresh, fileRefused, submitted } = usePullRequestRead(reference, row)
     const { detail, notice } = read
+    // Acknowledged against what the view read, which may be newer than the
+    // row: a push the detail shows, or the reader's own action below.
+    const actedHere = useSeenPullRequest(reference, row, detail?.headCommit ?? null)
     const publishedBodies = useMemo(() => new Set(detail ? [
         detail.description,
         ...detail.conversation.filter(entry => !entry.comment.deleted).map(entry => entry.comment.body),
@@ -328,7 +334,11 @@ export function PullRequestView({
     // Resolving a thread, merging, closing and reopening act at once and
     // read the pull request again after (`pull-request-actions`:
     // *Immediate Pull-Request Actions*).
-    const ops = usePullRequestOps(reference, actions.state, refresh)
+    const afterAction = useCallback((action: PullRequestAction) => {
+        if (actionChangesFeedback(action)) { actedHere() }
+        refresh()
+    }, [actedHere, refresh])
+    const ops = usePullRequestOps(reference, actions.state, afterAction)
 
     // The action state answers from the service's cached detail, which every
     // detail read replaces: on opening the action read can beat the detail
@@ -351,8 +361,11 @@ export function PullRequestView({
     useEffect(() => {
         const previous = actionStateRef.current
         actionStateRef.current = actions.state
-        if (reviewNewlySubmitted(previous, actions.state)) { submitted() }
-    }, [actions.state, submitted])
+        if (reviewNewlySubmitted(previous, actions.state)) {
+            actedHere()
+            submitted()
+        }
+    }, [actions.state, submitted, actedHere])
 
     const headed = shownRow(row, detail)
     const title = headed?.title ?? null
@@ -1668,13 +1681,16 @@ export function PullRequestFiles({
     // are: a file the reader set aside is not where a review starts. Taken
     // in the sections' order whatever is searched for, so typing a query
     // into an untouched view does not change the file it shows.
-    const openingPath = useMemo(() => {
+    const sectionOrder = useMemo(() => {
         const keys = detail.files.map(fileKey)
-        const order = currentProgress
+        return currentProgress
             ? groupedFileOrder(keys, (key) => navigation.badges.get(key)?.group ?? null, currentProgress.groups)
             : keys
-        return openingFile(order, (key) => navigation.badges.get(key)?.reviewState === "skipped")
     }, [detail.files, currentProgress, navigation.badges])
+    const openingPath = useMemo(
+        () => openingFile(sectionOrder, (key) => navigation.badges.get(key)?.reviewState === "skipped"),
+        [sectionOrder, navigation.badges],
+    )
     const selectedPath = selectedListed && selected !== null ? selected : openingPath
     const selectedIndex = Math.max(0, detail.files.findIndex((file) => fileKey(file) === selectedPath))
     const previousFile = nextCandidate(fileOrder, navigation.remaining, selectedPath, -1)
@@ -1682,7 +1698,44 @@ export function PullRequestFiles({
     advance.current = (path) => {
         if (path === selectedPath && nextFile !== null) { chooseFile(nextFile) }
     }
-    const left = filesLeftWords(fileCounts(detail, progress))
+    const counts = fileCounts(detail, progress)
+    const left = filesLeftWords(counts)
+    // Files changed since the reader viewed them, offered above the diff
+    // until dismissed for these commits; opening never applies it
+    // (`pr-review-workspace`: *Files Offers What Changed Since Viewed*).
+    // Show them filters to them and selects the first in the sections'
+    // order, which is the offer taken.
+    // Dismissal lasts the session, for these commits (`changedNoticeKey`).
+    // Focus never falls to the page as the notice goes: Show them focuses
+    // the heading of the file it selects (the toolbar when the selection
+    // stays), Dismiss the toolbar's first control.
+    const noticeKey = changedNoticeKey(reference, head, base)
+    const [, noticeDismissed] = useReducer((n: number) => n + 1, 0)
+    const changedWords = changedNoticeDismissed(noticeKey) ? null : changedSinceViewedWords(counts)
+    const focusAfterNotice = useRef<{ heading: string } | "toolbar" | null>(null)
+    const dismissChanged = () => {
+        focusAfterNotice.current ??= "toolbar"
+        dismissChangedNotice(noticeKey)
+        noticeDismissed()
+    }
+    const showChanged = () => {
+        setFileQuery("")
+        setFileFilter("changed")
+        const first = firstChangedSinceViewed(sectionOrder, (key) => navigation.badges.get(key)?.reviewState)
+        focusAfterNotice.current = first !== null && first !== selectedPath ? { heading: first } : "toolbar"
+        if (first !== null) { chooseFile(first) }
+        dismissChanged()
+    }
+    useLayoutEffect(() => {
+        const target = focusAfterNotice.current
+        if (target === null) { return }
+        focusAfterNotice.current = null
+        if (target !== "toolbar" && diffRef.current?.section(target.heading)) {
+            diffRef.current.focusHeading(target.heading)
+            return
+        }
+        toolbarControl(filesRoot.current)?.focus()
+    })
     // The key sheet, `?` or the toolbar's Keys control: open while true.
     const [keysOpen, setKeysOpen] = useState(false)
     let navigationHint: string | null = null
@@ -1947,6 +2000,14 @@ export function PullRequestFiles({
             <h2 className="sr-only">Files changed {total}</h2>
             {unlisted && <p className="pull-request-view-note">{unlisted}</p>}
             {notice}
+            {changedWords && <p className="pull-request-view-note pr-changed-notice">
+                {changedWords.text}{" "}
+                <button type="button" className="pr-notice-action" onClick={showChanged}>
+                    {changedWords.show}
+                </button>{" "}
+                <button type="button" className="pr-notice-action" aria-label="Dismiss this notice"
+                    onClick={dismissChanged}>Dismiss</button>
+            </p>}
             {detail.files.length === 0 ? (
                 <>
                     {actions && <div className="diff-toolbar">
@@ -2009,6 +2070,21 @@ export function PullRequestFiles({
 /// one copy shown by the pane's width: the stepping buttons and the Viewed
 /// boxes (*Narrow Panes Keep the Diff in View*).
 const STANDING_COPIES = ".pr-file-navigation button, .pull-request-view-viewed input"
+
+/// The Files toolbar's first control the reader can reach: enabled, and
+/// shown (on a narrow pane the stepping controls' toolbar copy is not).
+function toolbarControl(root: Element | null): HTMLElement | null {
+    const elements = (node: Node): Element[] => Array.from(node.childNodes)
+        .filter((child): child is Element => child.nodeType === 1)
+        .flatMap((child) => [child, ...elements(child)])
+    const toolbar = root && elements(root)
+        .find((element) => (element.getAttribute("class") ?? "").split(/\s+/).includes("diff-toolbar"))
+    if (!toolbar) { return null }
+    const control = elements(toolbar).find((element) =>
+        ["button", "input", "select"].includes(element.localName) && !element.hasAttribute("disabled") &&
+        element.getClientRects().length > 0)
+    return (control as HTMLElement | undefined) ?? null
+}
 
 /// What a file's slots do, read at the time they do it.
 interface SlotHandlers {
