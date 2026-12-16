@@ -560,3 +560,15 @@ export const mixedProgress: Pick<PullRequestWorld, "progress" | "groups"> = {
         "src/sync/schema.generated.ts": { state: "skipped", matched: "**/*.generated.ts", included: false },
     },
 }
+
+/// The awkward pull request's seven listed files with one viewed and two
+/// skipped by a pattern, beside its 37 unlisted ones: every count of files to
+/// view reads one denominator, five (`pr-review-workspace`: *Every count
+/// agrees*).
+export const agreeingProgress: Pick<PullRequestWorld, "progress"> = {
+    progress: {
+        [syncQueue.newPath!]: { state: "viewed" },
+        "bun.lock": { state: "skipped", matched: "*.lock", included: false },
+        "src/sync/schema.generated.ts": { state: "skipped", matched: "**/*.generated.ts", included: false },
+    },
+}

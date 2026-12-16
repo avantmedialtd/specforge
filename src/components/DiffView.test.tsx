@@ -1391,6 +1391,199 @@ describe("a host's line action sits in its line's gutter", () => {
         }
     })
 
+    // `diff-view`: *Line Actions Are One Tab Stop per File*.
+    function actionsIn(root: FakeElement): FakeElement[] {
+        return allElements(root).filter((element) => classesOf(element).includes("host-action"))
+    }
+    function stops(root: FakeElement): (string | null)[] {
+        return actionsIn(root).map((element) => element.getAttribute("tabindex"))
+    }
+    function sectionAround(element: FakeElement): FakeElement {
+        return closestWithAttribute(element, "data-file-key")!
+    }
+    /// A key pressed on `element`, as the section's handler receives it, then
+    /// the focus event a browser fires when that moved the focus (the fake
+    /// `focus()` fires none); returns whether the view took the key.
+    async function keyOn(element: FakeElement, key: string, modifiers: { shiftKey?: boolean } = {}) {
+        let prevented = false
+        const section = sectionAround(element)
+        const before = dom.document.activeElement
+        await act(async () => {
+            ;(reactProps(section).onKeyDown as (event: unknown) => void)({
+                key, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...modifiers,
+                target: element, currentTarget: section, preventDefault: () => { prevented = true },
+            })
+        })
+        const after = dom.document.activeElement
+        if (after && after !== before) {
+            await act(async () => {
+                ;(reactProps(section).onFocus as (event: unknown) => void)({ target: after, currentTarget: section })
+            })
+        }
+        return prevented
+    }
+    async function focusOn(element: FakeElement) {
+        element.focus()
+        const section = sectionAround(element)
+        await act(async () => {
+            ;(reactProps(section).onFocus as (event: unknown) => void)({ target: element, currentTarget: section })
+        })
+    }
+
+    test("a file's actions are one Tab stop, the arrows, Home and End moving between them", async () => {
+        const mounted = await mount([file()], actionsFor(() => true))
+        try {
+            // *A file costs one Tab*: the first action alone is in the order.
+            expect(stops(mounted.container)).toEqual(["0", "-1", "-1"])
+            const [first, second, third] = actionsIn(mounted.container)
+            expect(await keyOn(first!, "ArrowDown")).toBe(true)
+            expect(dom.document.activeElement).toBe(second!)
+            expect(stops(mounted.container)).toEqual(["-1", "0", "-1"])
+            await keyOn(second!, "End")
+            expect(dom.document.activeElement).toBe(third!)
+            // At the end, Down stops there, and is still the lines' key.
+            expect(await keyOn(third!, "ArrowDown")).toBe(true)
+            expect(dom.document.activeElement).toBe(third!)
+            await keyOn(third!, "Home")
+            expect(dom.document.activeElement).toBe(first!)
+            await keyOn(first!, "ArrowUp")
+            expect(dom.document.activeElement).toBe(first!)
+            // Unified has no other half: Left and Right stay the code's.
+            expect(await keyOn(first!, "ArrowRight")).toBe(false)
+            // Modified, or not a line key, the key is not the lines'.
+            expect(await keyOn(first!, "ArrowDown", { shiftKey: true })).toBe(false)
+            expect(await keyOn(first!, "Enter")).toBe(false)
+            expect(dom.document.activeElement).toBe(first!)
+        } finally {
+            await mounted.unmount()
+            dom.document.activeElement = null
+        }
+    })
+
+    // *The last focused line is remembered*.
+    test("the action last focused keeps the Tab stop through renders; gone, its nearest neighbour does", async () => {
+        const slots = actionsFor(() => true)
+        const mounted = await mount([file()], slots)
+        try {
+            await focusOn(actionsIn(mounted.container)[2]!)
+            expect(stops(mounted.container)).toEqual(["-1", "-1", "0"])
+            await mounted.rerender([file()], actionsFor(() => true))
+            expect(stops(mounted.container)).toEqual(["-1", "-1", "0"])
+            // Its line offers no action any more: the one before it in reading
+            // order takes the stop, not the file's first.
+            await mounted.rerender([file()], actionsFor((side, line) => !(side === "new" && line === 22)))
+            expect(stops(mounted.container)).toEqual(["-1", "0"])
+        } finally {
+            await mounted.unmount()
+            dom.document.activeElement = null
+        }
+    })
+
+    test("a disabled action is never the Tab stop, nor a stop on the way", async () => {
+        const lineAction = (side: "old" | "new", line: number) => (
+            <button type="button" className="host-action" aria-label={`${side} ${line}`}
+                disabled={side === "new" && line === 20} />
+        )
+        const mounted = await mount([file()], () => ({ lineAction }))
+        try {
+            expect(stops(mounted.container)).toEqual(["-1", "0", "-1"])
+            const [, second] = actionsIn(mounted.container)
+            await keyOn(second!, "ArrowUp")
+            expect(dom.document.activeElement).not.toBe(actionsIn(mounted.container)[0]!)
+        } finally {
+            await mounted.unmount()
+            dom.document.activeElement = null
+        }
+    })
+
+    // A host flips `disabled` in place, with no render of the section: the
+    // observer must see it, or a file whose actions all turned disabled and
+    // then enabled again is left with no Tab stop.
+    test("actions disabled and enabled again in place leave exactly one Tab stop", async () => {
+        const observers: { callback: () => void; options: MutationObserverInit }[] = []
+        const saved = (globalThis as { MutationObserver?: unknown }).MutationObserver
+        ;(globalThis as { MutationObserver?: unknown }).MutationObserver = class {
+            constructor(private callback: () => void) {}
+            observe(_target: unknown, options: MutationObserverInit) { observers.push({ callback: this.callback, options }) }
+            disconnect() {}
+        }
+        const mounted = await mount([file()], actionsFor(() => true))
+        const notify = async () => { await act(async () => { for (const { callback } of observers) { callback() } }) }
+        try {
+            expect(observers).toHaveLength(1)
+            expect(observers[0]!.options).toEqual({
+                childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"],
+            })
+            await focusOn(actionsIn(mounted.container)[1]!)
+            expect(stops(mounted.container)).toEqual(["-1", "0", "-1"])
+            for (const action of actionsIn(mounted.container)) { action.setAttribute("disabled", "") }
+            await notify()
+            // Nothing is usable: the stop stays on the remembered action.
+            expect(stops(mounted.container)).toEqual(["-1", "0", "-1"])
+            for (const action of actionsIn(mounted.container)) { action.removeAttribute("disabled") }
+            await notify()
+            expect(stops(mounted.container).filter((stop) => stop === "0")).toHaveLength(1)
+            expect(stops(mounted.container)).toEqual(["-1", "0", "-1"])
+            // The remembered one disabled alone: its nearest enabled neighbour.
+            actionsIn(mounted.container)[1]!.setAttribute("disabled", "")
+            await notify()
+            expect(stops(mounted.container)).toEqual(["-1", "-1", "0"])
+        } finally {
+            await mounted.unmount()
+            ;(globalThis as { MutationObserver?: unknown }).MutationObserver = saved
+            dom.document.activeElement = null
+        }
+    })
+
+    // *Crossing halves side by side*.
+    test("side by side, Left and Right cross to the other half of the row", async () => {
+        layout = "split"
+        const mounted = await mount([file()], actionsFor(() => true))
+        try {
+            const [old20, new20, old21, new22] = actionsIn(mounted.container)
+            expect(stops(mounted.container)).toEqual(["0", "-1", "-1", "-1"])
+            expect(await keyOn(old21!, "ArrowRight")).toBe(true)
+            expect(dom.document.activeElement).toBe(new22!)
+            await keyOn(new22!, "ArrowLeft")
+            expect(dom.document.activeElement).toBe(old21!)
+            await keyOn(old20!, "ArrowRight")
+            expect(dom.document.activeElement).toBe(new20!)
+            // Already on the side the key points to: the key stays the code's.
+            expect(await keyOn(new20!, "ArrowRight")).toBe(false)
+            // Up and Down stay on the focused half.
+            await keyOn(new20!, "ArrowDown")
+            expect(dom.document.activeElement).toBe(new22!)
+            await keyOn(new22!, "ArrowUp")
+            expect(dom.document.activeElement).toBe(new20!)
+            await keyOn(old20!, "ArrowDown")
+            expect(dom.document.activeElement).toBe(old21!)
+            // The old half ends there; Down is still the lines' key.
+            expect(await keyOn(old21!, "ArrowDown")).toBe(true)
+            expect(dom.document.activeElement).toBe(old21!)
+        } finally {
+            await mounted.unmount()
+            dom.document.activeElement = null
+        }
+    })
+
+    // *Hosts without line actions are untouched*.
+    test("a file whose host gives no action takes no key or focus handling", async () => {
+        const mounted = await mount([file()], undefined)
+        try {
+            const section = byClass(mounted.container, "diff-file")[0]!
+            expect(reactProps(section).onKeyDown).toBeUndefined()
+            expect(reactProps(section).onFocus).toBeUndefined()
+            expect(allElements(mounted.container).filter((element) => element.hasAttribute("data-line-action")))
+                .toHaveLength(0)
+            // A host that selects no file gives its headings no focus.
+            const heading = mounted.container.findAll("h2")[0]!
+            expect(heading.getAttribute("tabindex")).toBeNull()
+            expect(heading.hasAttribute("data-file-heading")).toBe(false)
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
     test("an action changes no copied text", async () => {
         const plain = await mount([file()], undefined)
         const copiedPlain = rowSnapshot(plain.container)

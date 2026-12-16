@@ -45,6 +45,15 @@ import {
 } from "../diffFiles"
 import { REVIEW_LABELS } from "../pullRequestWorkspace"
 import {
+    lineActionKey,
+    lineActionMove,
+    revealDelta,
+    lineActionStop,
+    type LineActionPlace,
+    type LineActionSide,
+    type RememberedLineAction,
+} from "../lineActionFocus"
+import {
     drawTokens,
     hunkTokens,
     languageFor,
@@ -220,6 +229,13 @@ export interface DiffViewHandle {
     /// collapse is the view's state, and the toggle reverses it.
     collapse: (file: DiffFile) => void
     reveal: (path: string) => void
+    /// The section of the file `path` names, hidden or not; null when the
+    /// view has none.
+    section: (path: string) => HTMLElement | null
+    /// Moves focus to the heading of the file `path` names, without
+    /// scrolling: a host that selects files gives each heading a focus of
+    /// its own, named by its path.
+    focusHeading: (path: string) => void
 }
 
 export interface DiffNavigation {
@@ -808,6 +824,14 @@ export function DiffView({
                 for (const index of slotsByKey.get(path)?.folded ?? []) { show(path, index, true) }
                 setRevealPath(path)
             },
+            section(path: string) {
+                return sectionOf(sectionsRef.current, path)
+            },
+            focusHeading(path: string) {
+                sectionOf(sectionsRef.current, path)
+                    ?.querySelector<HTMLElement>("[data-file-heading]")
+                    ?.focus({ preventScroll: true })
+            },
         }),
         [actOn, slotsByKey, show, selectFile],
     )
@@ -1018,6 +1042,7 @@ export function DiffView({
                                     file={file}
                                     index={index}
                                     hidden={selectedPath !== undefined && selectedPath !== key}
+                                    headingFocusable={selectedPath !== undefined}
                                     content={contentOf(file, loads)}
                                     load={loads.get(key)}
                                     collapsed={collapsed.has(key)}
@@ -2060,6 +2085,10 @@ interface FileSectionProps {
     file: DiffFile
     index: number
     hidden: boolean
+    /// Whether the heading takes focus (`tabIndex` -1): while the host
+    /// selects files, focus that would be lost with a hidden section moves
+    /// to the newly selected file's heading.
+    headingFocusable: boolean
     /// What the file shows now: its loaded content in place of a withheld one.
     content: DiffContent
     load: FileLoad | undefined
@@ -2123,6 +2152,7 @@ const FileSection = memo(function FileSection({
     file,
     index,
     hidden,
+    headingFocusable,
     content,
     load,
     collapsed,
@@ -2173,6 +2203,7 @@ const FileSection = memo(function FileSection({
     const refocusRef = useRef(false)
     const loading = load?.status === "loading"
     const horizontal = useDiffHorizontalScroll(layout, content, collapsed, slots, shown)
+    const lineActions = useLineActionStop(horizontal.sectionRef, lineAction !== undefined, layout === "split")
     useLayoutEffect(() => {
         if (load?.status !== "loaded" || !refocusRef.current) { return }
         refocusRef.current = false
@@ -2246,7 +2277,8 @@ const FileSection = memo(function FileSection({
     }
     return (
         <section className="diff-file" data-file-index={index} data-file-key={key} style={style} hidden={hidden}
-            ref={horizontal.sectionRef} onScrollCapture={horizontal.onScrollCapture}>
+            ref={horizontal.sectionRef} onScrollCapture={horizontal.onScrollCapture}
+            onFocus={lineActions.onFocus} onKeyDown={lineActions.onKeyDown}>
             <div className="diff-file-header" data-copy-line="">
                 <button
                     ref={toggleRef}
@@ -2259,7 +2291,8 @@ const FileSection = memo(function FileSection({
                 >
                     {collapsed ? <ChevronRight /> : <ChevronDown />}
                 </button>{" "}
-                <h2 className="diff-file-path" id={pathId}>
+                <h2 className="diff-file-path" id={pathId} tabIndex={headingFocusable ? -1 : undefined}
+                    data-file-heading={headingFocusable ? "" : undefined}>
                     <EscapedText text={headerPath(file)} />
                 </h2>{" "}
                 <span className={`diff-chip diff-status diff-status--${file.status.kind}`}>
@@ -2299,6 +2332,143 @@ const FileSection = memo(function FileSection({
     )
 })
 
+/// One rendered line action of a section: its box, the control in it, the
+/// row it sits on, and its place for `lineActionFocus`.
+interface RenderedLineAction {
+    box: HTMLElement
+    control: HTMLElement
+    row: HTMLElement
+    place: LineActionPlace
+}
+
+/// The section's line actions in reading order, each with the first control
+/// its host rendered in it, disabled or not. A box the host left empty is no
+/// action.
+function renderedLineActions(section: HTMLElement): RenderedLineAction[] {
+    const rows = new Map<HTMLElement, number>()
+    const actions: RenderedLineAction[] = []
+    for (const box of Array.from(section.querySelectorAll<HTMLElement>("[data-line-action]"))) {
+        const control = firstControl(box)
+        const row = lineRowOf(box)
+        if (!control || !row) { continue }
+        if (!rows.has(row)) { rows.set(row, rows.size) }
+        const key = box.getAttribute("data-line-action") ?? ""
+        const side: LineActionSide = key.startsWith("old:") ? "old" : "new"
+        const disabled = control.hasAttribute("disabled")
+        actions.push({ box, control, row, place: { key, row: rows.get(row)!, side, disabled } })
+    }
+    return actions
+}
+
+/// The first element in `box` that takes focus: what the host rendered there.
+function firstControl(box: HTMLElement): HTMLElement | null {
+    for (const child of Array.from(box.children) as HTMLElement[]) {
+        const name = child.localName
+        if (name === "button" || name === "a" || name === "input" || name === "select" ||
+            name === "textarea" || child.hasAttribute("tabindex")) { return child }
+        const nested = firstControl(child)
+        if (nested) { return nested }
+    }
+    return null
+}
+
+/// The diff row a line action sits on: unified's line, or side by side's
+/// paired row, either carrying its line numbers.
+function lineRowOf(element: HTMLElement): HTMLElement | null {
+    for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+        if (node.hasAttribute("data-old-line") || node.hasAttribute("data-new-line")) { return node }
+    }
+    return null
+}
+
+/// The line-action box holding `target`, within `section`.
+function lineActionBoxOf(target: EventTarget | null, section: HTMLElement): HTMLElement | null {
+    for (let node = target as HTMLElement | null; node && node !== section; node = node.parentElement) {
+        if (node.hasAttribute("data-line-action")) { return node }
+    }
+    return null
+}
+
+/// A file's line actions as one Tab stop (`diff-view`: *Line Actions Are One
+/// Tab Stop per File*). After every render of the section, and whenever its
+/// host's content changes beneath it, exactly one action is in the Tab order,
+/// the one last focused, else the first; the arrows, Home and End move the
+/// focus among them (`lineActionFocus.ts` decides where) and scroll its line
+/// into view below the pinned heading. A section whose host supplies no line
+/// action gets no handler and is never touched.
+function useLineActionStop(sectionRef: RefObject<HTMLElement | null>, enabled: boolean, sideBySide: boolean) {
+    const remembered = useRef<RememberedLineAction | null>(null)
+    const apply = useCallback(() => {
+        const section = sectionRef.current
+        if (!section) { return }
+        const actions = renderedLineActions(section)
+        const places = actions.map((action) => action.place)
+        // While its line is rendered, keep where it stands, so a line that
+        // goes later falls to its neighbours of the moment.
+        const held = remembered.current
+        const at = held === null ? -1 : places.findIndex((place) => place.key === held.key)
+        if (held !== null && at >= 0) { held.index = at }
+        const stop = actions[lineActionStop(places, held)]?.control
+        for (const { control } of actions) {
+            const value = control === stop ? "0" : "-1"
+            if (control.getAttribute("tabindex") !== value) { control.setAttribute("tabindex", value) }
+        }
+    }, [sectionRef])
+    useLayoutEffect(() => {
+        if (enabled) { apply() }
+    })
+    // A host's action can change without this section rendering, as one that
+    // reads a context does: a new control would join the Tab order unasked,
+    // and one that turns enabled again must be able to take the stop back.
+    // Only `disabled` is watched among attributes, so the `tabindex` writes
+    // above never wake the observer.
+    useEffect(() => {
+        const section = sectionRef.current
+        if (!enabled || !section || typeof MutationObserver === "undefined") { return }
+        const observer = new MutationObserver(apply)
+        observer.observe(section, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] })
+        return () => observer.disconnect()
+    }, [enabled, apply, sectionRef])
+    const onFocus = useCallback((event: FocusEvent<HTMLElement>) => {
+        const box = lineActionBoxOf(event.target, event.currentTarget)
+        if (!box) { return }
+        const actions = renderedLineActions(event.currentTarget)
+        remembered.current = {
+            key: box.getAttribute("data-line-action") ?? "",
+            index: Math.max(0, actions.findIndex((action) => action.box === box)),
+        }
+        apply()
+    }, [apply])
+    // Moving focus fires `onFocus`, which records the line and moves the stop.
+    const onKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
+        const key = lineActionKey(event)
+        const section = event.currentTarget
+        const box = key === null ? null : lineActionBoxOf(event.target, section)
+        if (key === null || !box) { return }
+        const actions = renderedLineActions(section)
+        const target = lineActionMove(actions.map((action) => action.place),
+            actions.findIndex((action) => action.box === box), key, sideBySide)
+        // Up, Down, Home and End are the lines' while one is focused, even at
+        // an end; Left and Right only when they cross, so the code scrolls.
+        if (target !== null || (key !== "ArrowLeft" && key !== "ArrowRight")) { event.preventDefault() }
+        const next = target === null ? undefined : actions[target]
+        if (!next) { return }
+        next.control.focus({ preventScroll: true })
+        revealLine(section, next.row)
+    }, [sideBySide])
+    return enabled ? { onFocus, onKeyDown } : { onFocus: undefined, onKeyDown: undefined }
+}
+
+/// Scrolls `row` of `section` into view below the file's pinned heading.
+function revealLine(section: HTMLElement, row: HTMLElement) {
+    const port = scrollPortOf(section)
+    if (!port) { return }
+    const area = port.getBoundingClientRect()
+    const heading = section.children[0]?.getBoundingClientRect()
+    const line = row.getBoundingClientRect()
+    port.scrollTop += revealDelta(line.top, line.bottom, Math.max(area.top, heading?.bottom ?? area.top), area.bottom)
+}
+
 /// Whether a slot rendered anything: React draws nothing for these.
 function hasContent(node: ReactNode): boolean {
     return node !== undefined && node !== null && node !== false && node !== true && node !== ""
@@ -2334,7 +2504,7 @@ function lineActionBox(
     if (!lookup || line === null) { return null }
     const content = lookup(side, line)
     return hasContent(content) ? (
-        <span className="diff-line-action" data-copy="skip">
+        <span className="diff-line-action" data-copy="skip" data-line-action={`${side}:${line}`}>
             {content}
         </span>
     ) : null

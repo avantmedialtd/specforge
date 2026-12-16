@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
-    reviewShortcut, checkSummary, groupedChecks, nextCandidate, openingFile, orderedReviewThreads, progressFilter,
+    reviewShortcut, REVIEW_KEYS, focusFollowsSelection, checkSummary, groupedChecks, nextCandidate, openingFile, orderedReviewThreads, progressFilter,
     fileTabStatus, readWorkspace, restoredOffset, reviewFileList, workspaceKey, workspaceScrollPort, writeWorkspace, WORKSPACE_TABS,
     FILE_FILTERS, normalizeFileFilter,
 } from "./pullRequestWorkspace"
@@ -111,7 +111,7 @@ describe("workspace presentation records", () => {
 describe("review-aware file candidates", () => {
     const detail = { files, unlistedFiles: 0, headCommit: "head", baseCommit: "base" }
 
-    test("the Files tab keeps its total count and measures viewed non-skipped files", () => {
+    test("the Files tab keeps its total count for its name and measures viewed non-skipped files", () => {
         const status = fileTabStatus(detail, progress)!
         expect(status.count).toBe(4)
         expect(status.review).toEqual({ completed: 1, total: 3, complete: false })
@@ -321,13 +321,66 @@ describe("the Files view's shortcuts", () => {
         expect(reviewShortcut({ ...plain, key: "k" }, false)).toBe("previousFile")
         expect(reviewShortcut({ ...plain, key: "v" }, false)).toBe("toggleViewed")
         expect(reviewShortcut({ ...plain, key: "n" }, false)).toBe("nextThread")
+        expect(reviewShortcut({ ...plain, key: "p" }, false)).toBe("previousThread")
+        expect(reviewShortcut({ ...plain, key: "?" }, false)).toBe("keys")
         expect(reviewShortcut({ ...plain, key: "x" }, false)).toBeNull()
     })
 
     test("typing in a field, or a held modifier, leaves the key alone", () => {
         expect(reviewShortcut({ ...plain, key: "j" }, true)).toBeNull()
+        expect(reviewShortcut({ ...plain, key: "?", shiftKey: true }, true)).toBeNull()
         for (const modifier of ["altKey", "ctrlKey", "metaKey", "shiftKey"] as const) {
             expect(reviewShortcut({ ...plain, key: "v", [modifier]: true }, false)).toBeNull()
+            expect(reviewShortcut({ ...plain, key: "p", [modifier]: true }, false)).toBeNull()
         }
+    })
+
+    // `?` is typed with Shift on most layouts: that Shift is allowed, and no
+    // other modifier.
+    test("the Shift that types ? opens the key sheet, and no other modifier does", () => {
+        expect(reviewShortcut({ ...plain, key: "?", shiftKey: true }, false)).toBe("keys")
+        for (const modifier of ["altKey", "ctrlKey", "metaKey"] as const) {
+            expect(reviewShortcut({ ...plain, key: "?", shiftKey: true, [modifier]: true }, false)).toBeNull()
+        }
+        // A capital letter is a shifted key, never a shortcut.
+        expect(reviewShortcut({ ...plain, key: "J", shiftKey: true }, false)).toBeNull()
+    })
+
+    // *The key sheet*: it lists every key the view answers, and the diff's
+    // line keys.
+    test("the key sheet lists j, k, v, n, p and ?, then the line keys, each named", () => {
+        expect(REVIEW_KEYS.files.map((key) => key.keys.join(""))).toEqual(["j", "k", "v", "n", "p", "?"])
+        for (const key of REVIEW_KEYS.files) {
+            expect(reviewShortcut({ ...plain, key: key.keys[0]!, shiftKey: key.keys[0] === "?" }, false)).not.toBeNull()
+        }
+        expect(REVIEW_KEYS.lines.flatMap((key) => key.names)).toEqual([
+            "Tab", "Up arrow", "Down arrow", "Home", "End", "Left arrow", "Right arrow", "Enter",
+        ])
+        for (const key of [...REVIEW_KEYS.files, ...REVIEW_KEYS.lines]) {
+            expect(key.names).toHaveLength(key.keys.length)
+            expect(key.does).not.toBe("")
+        }
+    })
+})
+
+// `pr-review-workspace`: *Single-File Review Presentation*, *Focus follows
+// the selection*.
+describe("focus follows the selection", () => {
+    const body = { name: "body" } as unknown as Element
+    const inside = { name: "viewed box" } as unknown as Element
+    const elsewhere = { name: "tree row" } as unknown as Element
+    const leaving = { contains: (node: Node | null) => node === (inside as unknown as Node) }
+
+    test("from nowhere or from the section being hidden, to the new heading", () => {
+        expect(focusFollowsSelection(null, body, leaving)).toBe(true)
+        expect(focusFollowsSelection(body, body, leaving)).toBe(true)
+        expect(focusFollowsSelection(inside, body, leaving)).toBe(true)
+        // Nothing hidden, as when the view first shows a file.
+        expect(focusFollowsSelection(null, body, null)).toBe(true)
+    })
+
+    test("anywhere else, it stays", () => {
+        expect(focusFollowsSelection(elsewhere, body, leaving)).toBe(false)
+        expect(focusFollowsSelection(inside, body, null)).toBe(false)
     })
 })

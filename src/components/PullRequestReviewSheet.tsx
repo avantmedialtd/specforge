@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useReviewDraftEditorContext } from "../hooks/useReviewDraftEditor"
+import { fileCounts, sheetProgressText } from "../pullRequestView"
 import type { ReviewJump } from "../pullRequestWorkspace"
 import { submittedReviewText } from "../reviewActions"
 import type { PullRequestDetail, PullRequestReference, ReviewProgress } from "../types"
@@ -51,8 +52,8 @@ export function PullRequestReviewSheet({
         setOpen(false)
     }
     const items = editor.draft?.items ?? []
-    const knownProgress = detail && progress?.headCommit === detail.headCommit &&
-        progress.baseCommit === detail.baseCommit ? progress : null
+    // Worded from the one count model every surface shares.
+    const progressText = sheetProgressText(detail ? fileCounts(detail, progress) : null)
     const failed = editor.notice?.failed === true
     const operation = editor.state?.operation ?? null
     // Said only while the sheet is closed; open, the sheet says it itself.
@@ -81,7 +82,10 @@ export function PullRequestReviewSheet({
                 event.currentTarget.focus({ preventScroll: true })
             }}
             title={failed ? editor.notice?.text : undefined}>
-            Finish review ({items.length}){saveNote}
+            {/* The count in a badge, read as "(n)". */}
+            Finish review<span className="pr-finish-review-count">
+                <span className="sr-only"> (</span>{items.length}<span className="sr-only">)</span>
+            </span>{saveNote && <span className="pr-finish-review-note">{saveNote}</span>}
         </button>
         {/* Mounted throughout, so a message that appears in it is announced. */}
         <span className="sr-only" role="status">{announcement}</span>
@@ -112,11 +116,7 @@ export function PullRequestReviewSheet({
                     <h2 id="pr-review-sheet-title">Finish review</h2>
                     <button type="button" className="pull-request-view-action" onClick={close}>Close</button>
                 </div>
-                <p className="pull-request-view-note">
-                    {knownProgress
-                        ? `${knownProgress.viewed} reviewed · ${knownProgress.total - knownProgress.viewed - knownProgress.skipped} remaining · ${knownProgress.skipped} skipped`
-                        : "Review progress unavailable."}
-                </p>
+                <p className="pull-request-view-note">{progressText}</p>
                 <h3 className="pull-request-view-heading">{items.length} pending comments and replies</h3>
                 <ol className="pr-thread-index">
                     {items.map((item) => {

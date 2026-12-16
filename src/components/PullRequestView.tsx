@@ -35,8 +35,10 @@ import {
     checkLink,
     checkStateLabel,
     FILE_CHANGED_TEXT,
+    fileCounts,
     fileFailureText,
     fileHunkStates,
+    filesLeftWords,
     fileSlotSignature,
     fileViewedIn,
     endRowFor,
@@ -69,6 +71,7 @@ import {
     splitThreads,
     threadPlace,
     unlistedFilesText,
+    unresolvedThreadStep,
     viewedMark,
     type FileSlotInputs,
     type LinkedChange,
@@ -121,7 +124,7 @@ import { useSeenPullRequest } from "../hooks/usePullRequestUpdates"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import {
     WORKSPACE_TABS, FILE_FILTERS, progressFilter, reviewFileList,
-    fileTabStatus, groupedChecks, openingFile, checkSummary, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
+    fileTabStatus, groupedChecks, openingFile, checkSummary, focusFollowsSelection, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
 } from "../pullRequestWorkspace"
 import { PullRequestActionsContext, usePullRequestActions } from "../hooks/usePullRequestActions"
 import {
@@ -149,6 +152,7 @@ import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
 import { PullRequestDiscussion, type ThreadFilter } from "./PullRequestDiscussion"
 import { PullRequestReviewBlocked } from "./PullRequestReviewBlocked"
 import { PullRequestReviewSheet } from "./PullRequestReviewSheet"
+import { ReviewKeysSheet } from "./ReviewKeysSheet"
 import {
     PullRequestOpsContext,
     PullRequestStateActions,
@@ -454,15 +458,15 @@ export function PullRequestView({
 
     const page = providerPage(row, detail)
     const popOut = pane ? popOutAddress(provider, row, detail) : null
-    const reviewed = progressWords(progress)
+    const reviewed = detail ? progressWords(fileCounts(detail, progress)) : null
     const fileTab = fileTabStatus(detail, progress)
     const head = detail?.headBranch ?? headed.sourceBranch
     const base = detail?.baseBranch ?? headed.destinationBranch
     const author = detail?.author ?? headed.author
     const checks = groupedChecks(detail?.checks ?? [])
     const threadOrder = detail ? orderedReviewThreads(detail.threads, detail.files) : []
-    const nextThread = nextCandidate(threadOrder.map((thread) => thread.id),
-        new Set(threadOrder.filter((thread) => !thread.resolved).map((thread) => thread.id)), lastThread.current)
+    const nextThread = unresolvedThreadStep(threadOrder, lastThread.current)
+    const previousThread = unresolvedThreadStep(threadOrder, lastThread.current, -1)
 
     const checkState = detail
         ? (["failing", "pending", "passing"] as const).find((state) =>
@@ -481,15 +485,17 @@ export function PullRequestView({
         files: fileTab ? `Files; ${fileTab.label}` : undefined,
         overview: undefined,
     }
-    const goNextThread = () => {
-        const thread = detail?.threads.find((item) => item.id === nextThread)
+    const goThread = (id: string | null) => {
+        const thread = detail?.threads.find((item) => item.id === id)
         if (thread) { jumpThread(thread) }
     }
+    const goNextThread = () => goThread(nextThread)
+    const goPreviousThread = () => goThread(previousThread)
     // Offered only while a thread is unresolved, so a pull request with none
     // keeps its toolbar to file navigation and layout.
     const nextThreadControl = detail && unresolvedCount > 0 && (
         <button type="button" className="pull-request-view-action" disabled={!nextThread}
-            title="Next unresolved thread (N)" onClick={goNextThread}>Next unresolved thread →</button>
+            title="Next unresolved thread (N); P goes back" onClick={goNextThread}>Next unresolved thread →</button>
     )
     const reviewers = detail?.reviewers ?? []
     const awaited = detail?.awaitedReviewers ?? []
@@ -509,12 +515,6 @@ export function PullRequestView({
                         <EscapedText text={headed.title} />
                     </h1>
                     <IdentityTrailing>
-                        <PullRequestReviewSheet reference={reference} detail={detail}
-                            progress={progress} onJump={(target) => {
-                                workspace.choose("files", "jump")
-                                setJumpNotice(null)
-                                setJump(target)
-                            }} />
                         <button
                             type="button"
                             className="pull-request-view-action pull-request-view-action--icon"
@@ -630,18 +630,22 @@ export function PullRequestView({
                                 else { return }
                                 event.preventDefault()
                                 workspace.choose(WORKSPACE_TABS[next])
-                                event.currentTarget.parentElement
-                                    ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus({ preventScroll: true })
+                                const target = event.currentTarget.parentElement
+                                    ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]
+                                target?.focus({ preventScroll: true })
+                                // A narrow bar scrolls its tabs sideways: bring
+                                // the focused one in, moving nothing else.
+                                target?.scrollIntoView?.({ inline: "nearest", block: "nearest" })
                             }}
                         >
                             {tabLabels[tab]}
                             {tab === "discussion" && unresolvedCount > 0 && (
                                 <span className="pr-workspace-tab-count">{unresolvedCount}</span>
                             )}
-                            {detail && tab === "files" && (
-                                <span className="pr-workspace-tab-count">
-                                    {detail.files.length + detail.unlistedFiles}
-                                </span>
+                            {/* The total, only while no figures stand in its
+                                place; the name and tooltip keep it. */}
+                            {tab === "files" && fileTab && !fileTab.review && (
+                                <span className="pr-workspace-tab-count">{fileTab.count}</span>
                             )}
                             {tab === "files" && fileTab?.review && (
                                 <span className="pr-workspace-tab-progress" aria-hidden="true">
@@ -661,6 +665,14 @@ export function PullRequestView({
                     <span className="pull-request-view-number">#{reference.number}</span>{" "}
                     <EscapedText text={headed.title} />
                 </span>
+                {/* At the bar's trailing edge, which pins, so it is in
+                    reach at any depth (*Persistent Finish-Review Sheet*). */}
+                <PullRequestReviewSheet reference={reference} detail={detail}
+                    progress={progress} onJump={(target) => {
+                        workspace.choose("files", "jump")
+                        setJumpNotice(null)
+                        setJump(target)
+                    }} />
                 </div>
             </div>
 
@@ -763,6 +775,7 @@ export function PullRequestView({
                         defaultFilter={defaultFileFilter}
                         actions={nextThreadControl || null}
                         onNextThread={goNextThread}
+                        onPreviousThread={goPreviousThread}
                         notice={<OmittedNotice count={detail.omittedThreads} noun="thread"
                             page={page} reference={reference} />}
                     />}
@@ -1289,6 +1302,7 @@ export function PullRequestFiles({
     defaultFilter = "all",
     actions = null,
     onNextThread,
+    onPreviousThread,
     notice = null,
 }: {
     detail: PullRequestDetail
@@ -1308,6 +1322,8 @@ export function PullRequestFiles({
     actions?: ReactNode
     /// Goes to the next unresolved thread, for the `n` shortcut.
     onNextThread?: () => void
+    /// Goes to the previous unresolved thread, for the `p` shortcut.
+    onPreviousThread?: () => void
     /// What the host says above the files, such as the review threads the
     /// read left out.
     notice?: ReactNode
@@ -1548,6 +1564,9 @@ export function PullRequestFiles({
     advance.current = (path) => {
         if (path === selectedPath && nextFile !== null) { chooseFile(nextFile) }
     }
+    const left = filesLeftWords(fileCounts(detail, progress))
+    // The key sheet, `?` or the toolbar's Keys control: open while true.
+    const [keysOpen, setKeysOpen] = useState(false)
     let navigationHint: string | null = null
     if (!currentProgress) {
         navigationHint = "Review progress unavailable."
@@ -1565,7 +1584,11 @@ export function PullRequestFiles({
                 onClick={() => { if (previousFile !== null) { chooseFile(previousFile) } }}>
                 ← Previous
             </button>
-            <span className="pr-file-position" role="status">File {Math.max(0, fileOrder.indexOf(selectedPath)) + 1} of {detail.files.length}</span>
+            {/* How far the reader has to go, in the terms of every other
+                count; mounted throughout, so a change is announced. */}
+            <span className="pr-files-left" role="status">
+                {left && <><span aria-hidden="true">{left.text}</span><span className="sr-only">{left.label}</span></>}
+            </span>
             <button type="button" className="pull-request-view-action"
                 aria-label="Next unreviewed" disabled={nextFile === null}
                 title={navigationHint ?? "Next unreviewed file, skipping viewed and skipped files (J)"}
@@ -1575,7 +1598,11 @@ export function PullRequestFiles({
             </button>
             {navigationHint && <span id={fileNavigationHintId} className="sr-only">{navigationHint}</span>}
         </nav>,
-        trailing: actions,
+        trailing: <>
+            {actions}
+            <button type="button" className="pull-request-view-action pr-keys-control" aria-haspopup="dialog"
+                title="Keyboard shortcuts (?)" onClick={() => setKeysOpen(true)}>Keys</button>
+        </>,
     }
     useLayoutEffect(() => {
         if (!visible || !jump) { return }
@@ -1596,8 +1623,8 @@ export function PullRequestFiles({
     }, [visible, jump, onJumpFinished, detail.files])
     // Single-key review: `j`/`k` step through unreviewed files, `v` marks the
     // current file viewed and moves on (or unmarks it and stays), as its
-    // Viewed box and its mark in the tree do, and `n` goes to the next
-    // unresolved thread. Only while Files shows, never while the reader types
+    // Viewed box and its mark in the tree do, `n`/`p` go to the next and
+    // previous unresolved thread, and `?` opens the key sheet. Only while Files shows, never while the reader types
     // or a dialog is open, and only for a key pressed within the pull-request
     // view or with nothing focused.
     const shortcuts = useLatest({
@@ -1612,6 +1639,8 @@ export function PullRequestFiles({
             markFile(file, state !== "viewed")
         },
         nextThread: () => onNextThread?.(),
+        previousThread: () => onPreviousThread?.(),
+        keys: () => setKeysOpen(true),
     })
     useEffect(() => {
         if (!visible || typeof document === "undefined" || !document.addEventListener) { return }
@@ -1621,18 +1650,39 @@ export function PullRequestFiles({
             const view = filesRoot.current?.closest(".pull-request-view")
             const within = !target || target === document.body || view?.contains(target)
             if (!within || document.querySelector("dialog[open]")) { return }
-            const typing = Boolean(target?.closest?.("input, textarea, select, [contenteditable]"))
+            // A checkbox or radio takes no text: `v` on the Viewed box marks.
+            const typing = Boolean(target?.closest?.(
+                "input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]"))
             const action = reviewShortcut(event, typing)
             if (action === null) { return }
             event.preventDefault()
             if (action === "nextFile") { shortcuts.current.step(1) }
             else if (action === "previousFile") { shortcuts.current.step(-1) }
             else if (action === "toggleViewed") { shortcuts.current.toggleViewed() }
-            else { shortcuts.current.nextThread() }
+            else if (action === "nextThread") { shortcuts.current.nextThread() }
+            else if (action === "previousThread") { shortcuts.current.previousThread() }
+            else { shortcuts.current.keys() }
         }
         document.addEventListener("keydown", onKey)
         return () => document.removeEventListener("keydown", onKey)
     }, [visible, shortcuts])
+
+    // Focus follows the selection when it would otherwise be lost: from the
+    // section a change hides (the Viewed box just ticked, a line's control)
+    // or from nowhere (`v`, `j` with nothing focused), it moves to the new
+    // file's heading, without scrolling past what the selection did. In the
+    // tree or the toolbar it stays (*Single-File Review Presentation*).
+    const shownPath = useRef(selectedPath)
+    useLayoutEffect(() => {
+        const previous = shownPath.current
+        if (previous === selectedPath) { return }
+        shownPath.current = selectedPath
+        if (!visible || typeof document === "undefined") { return }
+        const leaving = diffRef.current?.section(previous) ?? null
+        if (focusFollowsSelection(document.activeElement, document.body, leaving)) {
+            diffRef.current?.focusHeading(selectedPath)
+        }
+    }, [visible, selectedPath])
 
     // Each file a progress read shows skipped that the read before it did not
     // collapses, once, before it paints (`review-skip-patterns` design D10):
@@ -1763,6 +1813,7 @@ export function PullRequestFiles({
                 </section>
             )}
             <DetachedDrafts anchors={draftAnchors} reference={reference} />
+            {keysOpen && <ReviewKeysSheet onClose={() => setKeysOpen(false)} />}
         </section>
     )
 }
