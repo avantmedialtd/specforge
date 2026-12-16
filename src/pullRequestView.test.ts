@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import {
+    ageText,
+    commitAge,
+    commitMarks,
+    commitPage,
+    commitsFailureText,
+    commitsShownText,
+    freshCommitsText,
+    HISTORY_CHANGED_TEXT,
+    sameCommit,
+    shortCommit,
     authorHue,
     changedSinceViewedWords,
     authorInitials,
@@ -1922,3 +1932,119 @@ describe("an author's initials and hue", () => {
         }
     })
 })
+
+describe("the rail's commits", () => {
+    const full = (digit: string) => digit.repeat(40)
+    const commits = ["d", "c", "b", "a"].map((digit) => ({ id: full(digit) }))
+
+    test("a commit is the same by its full id or a prefix of at least seven, ignoring case", () => {
+        expect(sameCommit(full("a"), full("a"))).toBe(true)
+        expect(sameCommit(full("a"), "aaaaaaa")).toBe(true)
+        expect(sameCommit("AAAAAAAAAAAA", full("a"))).toBe(true)
+        expect(sameCommit(full("a"), "aaaaaa")).toBe(false)
+        expect(sameCommit(full("a"), "aaaaaab")).toBe(false)
+        expect(sameCommit("", full("a"))).toBe(false)
+    })
+
+    test("every commit after the last mark is new", () => {
+        const marks = commitMarks(commits, full("b"), 4)
+        expect([...marks.fresh]).toEqual([full("d"), full("c")])
+        expect(marks.historyChanged).toBe(false)
+    })
+
+    test("a BitBucket mark's short hash finds its commit", () => {
+        expect([...commitMarks(commits, "cccccccccccc", 4).fresh]).toEqual([full("d")])
+    })
+
+    test("a mark at the newest commit marks none", () => {
+        expect(commitMarks(commits, full("d"), 4)).toEqual({ fresh: new Set(), historyChanged: false, pastTheList: false })
+    })
+
+    test("a mark at the oldest listed commit marks all the others", () => {
+        expect(commitMarks(commits, full("a"), 4).fresh.size).toBe(3)
+    })
+
+    test("no mark marks none and says nothing", () => {
+        expect(commitMarks(commits, null, null)).toEqual({ fresh: new Set(), historyChanged: false, pastTheList: false })
+    })
+
+    test("a mark the list does not hold marks none and says the history changed", () => {
+        expect(commitMarks(commits, full("e"), 4)).toEqual({ fresh: new Set(), historyChanged: true, pastTheList: false })
+        expect(commitMarks(commits, full("e"), 3)).toEqual({ fresh: new Set(), historyChanged: true, pastTheList: false })
+        expect(commitMarks([], full("e"), 0).historyChanged).toBe(true)
+        expect(HISTORY_CHANGED_TEXT).toContain("history changed")
+    })
+
+    test("a mark past a truncated list marks every listed commit new", () => {
+        for (const total of [5, 240, null]) {
+            const marks = commitMarks(commits, full("e"), total)
+            expect([...marks.fresh]).toEqual(commits.map((commit) => commit.id))
+            expect(marks.historyChanged).toBe(false)
+            expect(marks.pastTheList).toBe(true)
+        }
+        expect(commitMarks(commits, full("b"), 240).pastTheList).toBe(false)
+        expect(freshCommitsText(4, true)).toBe("More than 4 new commits since your last mark")
+        expect(freshCommitsText(1, true)).toBe("More than 1 new commit since your last mark")
+        expect(freshCommitsText(0, true)).toBeNull()
+    })
+
+    test("the new commits are counted once", () => {
+        expect(freshCommitsText(0)).toBeNull()
+        expect(freshCommitsText(1)).toBe("1 new commit since your last mark")
+        expect(freshCommitsText(2)).toBe("2 new commits since your last mark")
+    })
+
+    test("the notice says how many are shown of the total, only when more exist", () => {
+        expect(commitsShownText(100, 240)).toBe("Showing the newest 100 of 240 commits.")
+        expect(commitsShownText(50, null)).toBe("Showing the newest 50 commits.")
+        expect(commitsShownText(1, null)).toBe("Showing the newest 1 commit.")
+        expect(commitsShownText(12, 12)).toBeNull()
+        expect(commitsShownText(12, 11)).toBeNull()
+        expect(commitsShownText(12, 13)).toBe("Showing the newest 12 of 13 commits.")
+    })
+
+    test("a commit's age is the header's, and absent with no time", () => {
+        const now = 1_800_000_000
+        expect(ageText(now, now)).toBe("just now")
+        expect(ageText(now - 59, now)).toBe("just now")
+        expect(ageText(now - 60, now)).toBe("1 min ago")
+        expect(ageText(now - 3600, now)).toBe("1 h ago")
+        expect(ageText(now - 86_400 * 3, now)).toBe("3 d ago")
+        expect(ageText(now + 600, now)).toBe("just now")
+        expect(commitAge(now - 120, now)).toBe("2 min ago")
+        expect(commitAge(0, now)).toBeNull()
+    })
+
+    test("a commit is named by seven characters", () => {
+        expect(shortCommit(full("a"))).toBe("aaaaaaa")
+        expect(shortCommit("abc")).toBe("abc")
+    })
+
+    test("a commit links only to its own provider's site", () => {
+        expect(commitPage("github", "https://github.com/acme/api/commit/a")).toBe("https://github.com/acme/api/commit/a")
+        expect(commitPage("github", "https://bitbucket.org/acme/api/commits/a")).toBeNull()
+        expect(commitPage("bitbucket", "https://bitbucket.org/acme/api/commits/a")).toBe("https://bitbucket.org/acme/api/commits/a")
+        expect(commitPage("bitbucket", "https://bitbucket.org.evil.example/x")).toBeNull()
+        expect(commitPage("github", "https://github.com.evil.example/x")).toBeNull()
+        expect(commitPage("github", "javascript:alert(1)")).toBeNull()
+        expect(commitPage("github", null)).toBeNull()
+    })
+
+    test("the placeholder says why there are no commits", () => {
+        const clock = (unix: number) => `@${unix}`
+        expect(commitsFailureText("github", "deferred", 1_800, clock))
+            .toBe("GitHub's rate limit holds until @1800. Its commits show after then.")
+        expect(commitsFailureText("github", "deferred", null, clock))
+            .toBe("GitHub's rate limit holds. Show the pull request again later.")
+        expect(commitsFailureText("bitbucket", "unauthenticated", null, clock))
+            .toBe("BitBucket refused the credential. Check Settings › Integrations.")
+        expect(commitsFailureText("bitbucket", "unavailable", null, clock))
+            .toBe("BitBucket did not give this pull request's commits.")
+        expect(commitsFailureText("bitbucket", "redirected", null, clock))
+            .toBe("BitBucket did not give this pull request's commits.")
+        expect(commitsFailureText("github", "refused", null, clock)).toBe("GitHub is switched off.")
+        expect(commitsFailureText("github", "transient", null, clock))
+            .toBe("GitHub did not answer. Show the pull request again to retry.")
+    })
+})
+

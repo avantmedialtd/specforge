@@ -64,9 +64,10 @@ pub use proxy::ProxyConfigView;
 pub use pull_request_content_images::{ContentImageFailure, PullRequestContentImageOutcome};
 pub use pull_request_detail::{
     ConversationEntry, DiffSide, FileLines, FileReadFailure, FileTextOutcome, ImageSide,
-    ImageVersions, PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestDetail,
-    PullRequestDetailOutcome, PullRequestFileOutcome, PullRequestFileTextOutcome,
-    PullRequestImageOutcome, PullRequestKey, PullRequestReference, ReviewState, ReviewThread,
+    ImageVersions, PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestCommit,
+    PullRequestCommitsOutcome, PullRequestDetail, PullRequestDetailOutcome, PullRequestFileOutcome,
+    PullRequestFileTextOutcome, PullRequestImageOutcome, PullRequestKey, PullRequestReference,
+    ReviewState, ReviewThread,
 };
 pub use pull_request_links::{
     LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,

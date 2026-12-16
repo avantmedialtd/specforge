@@ -16,6 +16,10 @@
 //!    pages;
 //! 5. its build statuses, `…/statuses?pagelen=100`, one page.
 //!
+//! It keeps the payload's `links.commits` when it may be followed, and never
+//! requests it: a commits read, asked for by the rail, sends that one GET
+//! (`pull-request-viewer`: *Pull-Request Commit Reads*).
+//!
 //! It never requests the pull-request-scoped `/diff` or `/diffstat`, which
 //! answer with a redirect: the payload's own links name their destinations.
 //! A link taken from a payload, a page's `next` included, is followed only
@@ -51,12 +55,12 @@ use crate::bitbucket::{
     DETAIL_MAX_PAGES, USER_AGENT,
 };
 use crate::github_detail::{is_commit, VERSION_READ_LIMIT};
-use crate::pull_request_cache::{ImageFetch, TextFetch};
+use crate::pull_request_cache::{CommitsFetch, ImageFetch, TextFetch};
 use crate::pull_request_detail::{
     file_path, hunk_digests, ConversationEntry, DetailReviewer, DiffSide, PatchDigest,
-    PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestReference,
-    PullRequestState, ReadEnd, ReadFile, ReadFiles, ReadLinks, ReadParts, ReusedFiles, ReviewState,
-    ReviewThread, Versions,
+    PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestCommit,
+    PullRequestReference, PullRequestState, ReadCommits, ReadEnd, ReadFile, ReadFiles, ReadLinks,
+    ReadParts, ReusedFiles, ReviewState, ReviewThread, Versions,
 };
 use crate::pull_request_limits::Deadlines;
 use crate::pull_requests::saturating_u32;
@@ -71,6 +75,9 @@ pub const DIFF_LIMIT: usize = 8 * 1024 * 1024;
 const JSON_LIMIT: usize = 10 * 1024 * 1024;
 /// Comments and statuses asked for per page: BitBucket's largest.
 const PAGE_LEN: u32 = 100;
+/// The commits a commits read asks for, on its one page, and the most it
+/// keeps (`pull-request-viewer`: *Pull-Request Commit Reads*).
+pub const COMMITS_PAGE_LEN: usize = 50;
 /// Where a link from a payload may lead: the API itself, over `https`, with
 /// no user information and no explicit port, beneath `/2.0/`.
 const FOLLOWABLE_ROOT: &str = "https://api.bitbucket.org/2.0/";
@@ -325,7 +332,11 @@ fn read_parts(
     ) else {
         return Err(ReadEnd::Unavailable);
     };
-    let links = ReadLinks { diff, diffstat };
+    let links = ReadLinks {
+        diff,
+        diffstat,
+        commits: followable_link(&read, "/links/commits/href"),
+    };
     let head_commit = text(&read, "/source/commit/hash");
     let base_commit = text(&read, "/destination/commit/hash");
     let reused = [&links.diff, &links.diffstat]
@@ -568,6 +579,122 @@ pub(crate) fn read_text_with(
     clear()?;
     let url = src_url(pull_request, &fetch.head, &fetch.new_path);
     image_verdict(get(&url, Body::Raw), limits, now())
+}
+
+/// The commits link a payload named, asking for one page of
+/// [`COMMITS_PAGE_LEN`]: `pagelen` joins the link's own query, and a fragment,
+/// which no request carries, is dropped.
+fn commits_url(link: &str) -> String {
+    let link = link.split('#').next().unwrap_or_default();
+    let (path, query) = link.split_once('?').unwrap_or((link, ""));
+    let mut pairs: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty() && pair.split('=').next() != Some("pagelen"))
+        .collect();
+    let pagelen = format!("pagelen={COMMITS_PAGE_LEN}");
+    pairs.push(&pagelen);
+    format!("{path}?{}", pairs.join("&"))
+}
+
+/// Whether `link`, a payload's `links.commits`, is the commits listing of
+/// `pull_request` itself: its path is `/2.0/repositories/{workspace}/{repo}/
+/// pullrequests/{id}/commits` as the matched row spells them, the workspace
+/// and repository compared case-insensitively. Any other listing, however
+/// [`followable`], is not this pull request's commits.
+fn lists_commits_of(link: &str, pull_request: &PullRequestReference) -> bool {
+    let path = link.split(['?', '#']).next().unwrap_or_default();
+    path.eq_ignore_ascii_case(&format!("{}/commits", pull_request_url(pull_request)))
+}
+
+/// One commits read of a pull request (`pull-request-viewer`: *Pull-Request
+/// Commit Reads*; `bitbucket-pull-requests`: *Privacy and Safety*), over an
+/// injected transport: exactly one GET of the `links.commits` its cached
+/// detail's payload named, for one page of [`COMMITS_PAGE_LEN`], following no
+/// `next` link, classified as a detail read's requests are, so a redirect is
+/// unavailable and never followed. A detail that named no such link, one
+/// [`followable`] refuses, or one that is not `pull_request`'s own commits
+/// listing ([`lists_commits_of`]) is unavailable before anything is sent. `clear` is
+/// asked before the request and ends the read when it may not be sent.
+pub(crate) fn read_commits_with(
+    pull_request: &PullRequestReference,
+    fetch: &CommitsFetch,
+    mut get: impl FnMut(&str, Body) -> Result<Reply, TransportFailure>,
+    clear: impl Fn() -> Result<(), ReadEnd>,
+    limits: &BitbucketLimits,
+    now: impl Fn() -> u64,
+) -> Result<ReadCommits, ReadEnd> {
+    let Some(link) = fetch
+        .link
+        .as_deref()
+        .filter(|link| followable(link) && lists_commits_of(link, pull_request))
+    else {
+        return Err(ReadEnd::Unavailable);
+    };
+    clear()?;
+    let body = verdict(get(&commits_url(link), Body::Json), limits, now())?;
+    commits_in(&json(&body)?)
+}
+
+/// A commits page: its commits, newest first as BitBucket lists them, at most
+/// [`COMMITS_PAGE_LEN`], and the total: the page's `size` when it gives one,
+/// none when it names a `next` page without one, and otherwise the commits it
+/// lists. A page without a `values` list is transient.
+fn commits_in(page: &Value) -> Result<ReadCommits, ReadEnd> {
+    let values = page
+        .get("values")
+        .and_then(Value::as_array)
+        .ok_or(ReadEnd::Transient)?;
+    let total = match page.get("size").and_then(Value::as_u64) {
+        Some(size) => Some(saturating_u32(size)),
+        None if page.get("next").and_then(Value::as_str).is_some() => None,
+        None => Some(saturating_u32(values.len() as u64)),
+    };
+    Ok(ReadCommits {
+        commits: values
+            .iter()
+            .take(COMMITS_PAGE_LEN)
+            .filter_map(listed_commit)
+            .collect(),
+        total,
+    })
+}
+
+/// One commit of a commits page: its `hash`, the first line of its
+/// `message`, its author's account name or, failing that, the name its
+/// `author.raw` carries before any address, its `date`, and its
+/// `links.html.href` while that is on BitBucket's own site. An entry with no
+/// hash is skipped.
+fn listed_commit(value: &Value) -> Option<PullRequestCommit> {
+    let id = value
+        .get("hash")
+        .and_then(Value::as_str)
+        .filter(|hash| !hash.is_empty())?;
+    let message = text(value, "/message");
+    let account = value
+        .pointer("/author/user/display_name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty());
+    let raw = value
+        .pointer("/author/raw")
+        .and_then(Value::as_str)
+        .and_then(|raw| raw.split('<').next())
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    Some(PullRequestCommit {
+        id: id.to_string(),
+        headline: message.lines().next().unwrap_or_default().to_string(),
+        author: account.or(raw).map(str::to_string),
+        committed_at_unix: value
+            .get("date")
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339_to_unix)
+            .unwrap_or(0),
+        url: value
+            .pointer("/links/html/href")
+            .and_then(Value::as_str)
+            .filter(|url| url.starts_with(WEB_URL_PREFIX))
+            .map(str::to_string),
+    })
 }
 
 // ---- replies ----
@@ -1326,6 +1453,7 @@ mod tests {
         ReadLinks {
             diff: DIFF.to_string(),
             diffstat: DIFFSTAT.to_string(),
+            commits: None,
         }
     }
 
@@ -3100,5 +3228,327 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    // ------------------------------------------------------------ commits
+
+    const COMMITS: &str =
+        "https://api.bitbucket.org/2.0/repositories/acme/api/pullrequests/7/commits";
+
+    fn commits_fetch(link: Option<&str>) -> CommitsFetch {
+        CommitsFetch {
+            head: "abc123def456".to_string(),
+            base: "0123456789ab".to_string(),
+            link: link.map(str::to_string),
+            credential_fingerprint: crate::credential_store::test_fingerprint("fixture"),
+        }
+    }
+
+    /// `pull-request-viewer`: *Detail reads are unchanged*: the payload's
+    /// `links.commits` is kept when it may be followed and dropped when it
+    /// may not, and the read sends its five GETs either way, none of them to
+    /// it.
+    #[test]
+    fn a_detail_read_keeps_a_followable_commits_link_and_never_requests_it() {
+        for (link, kept) in [
+            (COMMITS, Some(COMMITS)),
+            (
+                "https://bitbucket.org/acme/api/pull-requests/7/commits",
+                None,
+            ),
+            (
+                "https://api.bitbucket.org:443/2.0/repositories/acme/api/pullrequests/7/commits",
+                None,
+            ),
+        ] {
+            let mut api = Api::new();
+            api.payload["links"]["commits"] = json!({ "href": link });
+            let parts = parts_of(&api);
+            assert_eq!(
+                parts.links.and_then(|links| links.commits).as_deref(),
+                kept,
+                "{link}"
+            );
+            assert_eq!(api.urls().len(), 5, "{link}");
+            assert!(
+                api.urls().iter().all(|url| !url.contains("/commits")),
+                "{link}"
+            );
+        }
+        assert_eq!(
+            parts_of(&Api::new()).links.and_then(|links| links.commits),
+            None
+        );
+    }
+
+    /// `bitbucket-pull-requests`: *Privacy and Safety*, for a commits read:
+    /// exactly one GET, of the payload's link with `pagelen=50` joined to its
+    /// query, read as JSON, and no `next` page followed however one is named.
+    #[test]
+    fn a_commits_read_sends_one_get_of_the_payload_link() {
+        let limits = BitbucketLimits::new();
+        for (link, asked) in [
+            (COMMITS.to_string(), format!("{COMMITS}?pagelen=50")),
+            (
+                format!("{COMMITS}?topic=true"),
+                format!("{COMMITS}?topic=true&pagelen=50"),
+            ),
+            (format!("{COMMITS}#top"), format!("{COMMITS}?pagelen=50")),
+        ] {
+            let sent = RefCell::new(Vec::new());
+            let cleared = RefCell::new(0);
+            let page = json!({
+                "values": [{ "hash": "a".repeat(40), "message": "Newest" }],
+                "next": format!("{COMMITS}?page=2"),
+            });
+            let read = read_commits_with(
+                &acme(),
+                &commits_fetch(Some(&link)),
+                |url: &str, body: Body| {
+                    sent.borrow_mut().push((url.to_string(), body));
+                    ok(page.to_string())
+                },
+                || {
+                    *cleared.borrow_mut() += 1;
+                    Ok(())
+                },
+                &limits,
+                || NOW,
+            )
+            .expect("the read succeeds");
+            assert_eq!(sent.take(), [(asked, Body::Json)], "{link}");
+            assert_eq!(cleared.take(), 1);
+            assert_eq!(read.commits.len(), 1);
+            assert_eq!(read.total, None, "a next page with no size counts nothing");
+        }
+    }
+
+    /// `bitbucket-pull-requests`: *A commits read follows only a checked
+    /// payload link*: none, or one off the API, sends nothing.
+    #[test]
+    fn a_commits_read_without_a_followable_link_sends_nothing() {
+        let limits = BitbucketLimits::new();
+        let sent = RefCell::new(0);
+        for link in [
+            None,
+            Some("https://bitbucket.org/acme/api/pull-requests/7/commits"),
+            Some("https://evil.example/2.0/repositories/acme/api/pullrequests/7/commits"),
+            Some(
+                "https://api.bitbucket.org/2.0/repositories/acme/api/pullrequests/7/../../../user",
+            ),
+        ] {
+            let read = read_commits_with(
+                &acme(),
+                &commits_fetch(link),
+                |_: &str, _: Body| {
+                    *sent.borrow_mut() += 1;
+                    ok("{}")
+                },
+                || Ok(()),
+                &limits,
+                || NOW,
+            );
+            assert_eq!(read, Err(ReadEnd::Unavailable), "{link:?}");
+        }
+        assert_eq!(sent.take(), 0);
+    }
+
+    /// A commits read's reply is classified as a detail read's: a redirect
+    /// is unavailable and never followed, and a read that may not send sends
+    /// nothing; a page with no `values` list is transient.
+    #[test]
+    fn a_commits_read_ends_as_its_reply_or_its_clearance_says() {
+        let limits = BitbucketLimits::new();
+        let fetch = commits_fetch(Some(COMMITS));
+        let read = |reply: Result<Reply, TransportFailure>| {
+            read_commits_with(
+                &acme(),
+                &fetch,
+                |_: &str, _: Body| reply.clone(),
+                || Ok(()),
+                &limits,
+                || NOW,
+            )
+        };
+        assert_eq!(read(status(302)), Err(ReadEnd::Unavailable));
+        assert_eq!(read(status(404)), Err(ReadEnd::Unavailable));
+        assert_eq!(read(status(401)), Err(ReadEnd::Unauthenticated));
+        assert_eq!(read(status(500)), Err(ReadEnd::Transient));
+        assert_eq!(read(ok("{}")), Err(ReadEnd::Transient));
+        assert_eq!(read(ok("not json")), Err(ReadEnd::Transient));
+
+        let sent = RefCell::new(0);
+        let held = read_commits_with(
+            &acme(),
+            &fetch,
+            |_: &str, _: Body| {
+                *sent.borrow_mut() += 1;
+                ok("")
+            },
+            || Err(ReadEnd::Abandoned),
+            &limits,
+            || NOW,
+        );
+        assert_eq!(held, Err(ReadEnd::Abandoned));
+        assert_eq!(sent.take(), 0);
+    }
+
+    /// `pull-request-viewer`: *Pull-Request Commit Reads*: each commit's
+    /// hash, the first line of its message, its account's name or else the
+    /// name its raw author carries, its date, and its page only on
+    /// BitBucket's site; an entry with no hash is skipped, and the page's
+    /// `size`, else its count when no page follows, is the total. At most 50
+    /// are kept.
+    #[test]
+    fn a_commits_page_reads_each_commit_and_its_total() {
+        let page = json!({
+            "size": 75,
+            "values": [
+                {
+                    "hash": "a".repeat(40),
+                    "message": "Persist the queue\r\n\nWith a body.",
+                    "date": "2026-12-01T10:00:00+00:00",
+                    "author": { "raw": "Ada Lovelace <ada@example.com>", "user": { "display_name": "Ada" } },
+                    "links": { "html": { "href": "https://bitbucket.org/acme/api/commits/aaa" } },
+                },
+                {
+                    "hash": "b".repeat(40),
+                    "message": "",
+                    "author": { "raw": "Grace Hopper <grace@example.com>", "user": { "display_name": "" } },
+                    "links": { "html": { "href": "https://evil.example/acme/api/commits/bbb" } },
+                },
+                { "hash": "c".repeat(40), "author": { "raw": "<nobody@example.com>" } },
+                { "hash": "", "message": "No hash" },
+                { "message": "No hash at all" },
+            ],
+        });
+        let read = commits_in(&page).unwrap();
+        assert_eq!(read.total, Some(75));
+        assert_eq!(
+            read.commits,
+            [
+                PullRequestCommit {
+                    id: "a".repeat(40),
+                    headline: "Persist the queue".to_string(),
+                    author: Some("Ada".to_string()),
+                    committed_at_unix: parse_rfc3339_to_unix("2026-12-01T10:00:00+00:00").unwrap(),
+                    url: Some("https://bitbucket.org/acme/api/commits/aaa".to_string()),
+                },
+                PullRequestCommit {
+                    id: "b".repeat(40),
+                    headline: String::new(),
+                    author: Some("Grace Hopper".to_string()),
+                    committed_at_unix: 0,
+                    url: None,
+                },
+                PullRequestCommit {
+                    id: "c".repeat(40),
+                    headline: String::new(),
+                    author: None,
+                    committed_at_unix: 0,
+                    url: None,
+                },
+            ]
+        );
+
+        let counted = |values: usize, next: bool| {
+            let entries: Vec<Value> = (0..values)
+                .map(|n| json!({ "hash": format!("{n:040}") }))
+                .collect();
+            let mut page = json!({ "values": entries });
+            if next {
+                page["next"] = json!(format!("{COMMITS}?page=2"));
+            }
+            commits_in(&page).unwrap()
+        };
+        let three = counted(3, false);
+        assert_eq!((three.commits.len(), three.total), (3, Some(3)));
+        let more = counted(60, false);
+        assert_eq!(
+            (more.commits.len(), more.total),
+            (COMMITS_PAGE_LEN, Some(60))
+        );
+        let next = counted(50, true);
+        assert_eq!((next.commits.len(), next.total), (50, None));
+        let mut null_next = json!({ "values": [], "next": null });
+        assert_eq!(commits_in(&null_next).unwrap().total, Some(0));
+        null_next["size"] = json!(u64::MAX);
+        assert_eq!(commits_in(&null_next).unwrap().total, Some(u32::MAX));
+    }
+
+    /// The page length is the read's own: one the link already names is
+    /// replaced, never doubled, and the link's other parameters stay.
+    #[test]
+    fn a_commits_url_asks_for_its_own_page_length() {
+        for (link, asked) in [
+            (COMMITS.to_string(), format!("{COMMITS}?pagelen=50")),
+            (
+                format!("{COMMITS}?pagelen=10"),
+                format!("{COMMITS}?pagelen=50"),
+            ),
+            (
+                format!("{COMMITS}?pagelen"),
+                format!("{COMMITS}?pagelen=50"),
+            ),
+            (
+                format!("{COMMITS}?a=1&pagelen=100&b=2"),
+                format!("{COMMITS}?a=1&b=2&pagelen=50"),
+            ),
+            (
+                format!("{COMMITS}?pagelength=3"),
+                format!("{COMMITS}?pagelength=3&pagelen=50"),
+            ),
+            (format!("{COMMITS}?&&"), format!("{COMMITS}?pagelen=50")),
+            (
+                format!("{COMMITS}?pagelen=10#x"),
+                format!("{COMMITS}?pagelen=50"),
+            ),
+        ] {
+            assert_eq!(commits_url(&link), asked, "{link}");
+        }
+    }
+
+    /// `bitbucket-pull-requests`: *A commits read follows only a checked
+    /// payload link*: the link must be the listed pull request's own commits
+    /// listing, its workspace and repository in any case; another pull
+    /// request's, another repository's, or another listing of this one sends
+    /// nothing.
+    #[test]
+    fn a_commits_read_follows_only_the_pull_requests_own_listing() {
+        let limits = BitbucketLimits::new();
+        let api = "https://api.bitbucket.org/2.0/repositories";
+        let sent = RefCell::new(0);
+        let read = |link: &str| {
+            read_commits_with(
+                &acme(),
+                &commits_fetch(Some(link)),
+                |_: &str, _: Body| {
+                    *sent.borrow_mut() += 1;
+                    ok(json!({ "values": [] }).to_string())
+                },
+                || Ok(()),
+                &limits,
+                || NOW,
+            )
+        };
+        for link in [
+            format!("{api}/acme/api/pullrequests/8/commits"),
+            format!("{api}/other/api/pullrequests/7/commits"),
+            format!("{api}/acme/web/pullrequests/7/commits"),
+            format!("{api}/acme/api/pullrequests/7/statuses"),
+            format!("{api}/acme/api/pullrequests/7/commits/extra"),
+            format!("{api}/acme/api/pullrequests/7"),
+            format!("{api}/acme/api/commits"),
+        ] {
+            assert_eq!(read(&link), Err(ReadEnd::Unavailable), "{link}");
+        }
+        assert_eq!(sent.take(), 0);
+        for link in [
+            format!("{api}/ACME/Api/pullrequests/7/commits"),
+            format!("{api}/acme/api/pullrequests/7/commits?ctx=1"),
+        ] {
+            assert!(read(&link).is_ok(), "{link}");
+        }
+        assert_eq!(sent.take(), 2);
     }
 }

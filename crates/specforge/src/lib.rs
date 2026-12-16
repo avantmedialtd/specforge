@@ -364,6 +364,7 @@ pub fn run() {
             commands::get_pull_request_file,
             commands::get_pull_request_file_image,
             commands::get_pull_request_file_text,
+            commands::get_pull_request_commits,
             commands::get_pull_request_content_image,
             commands::get_pr_content_loading,
             commands::set_pr_content_loading,

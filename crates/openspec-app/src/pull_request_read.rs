@@ -34,12 +34,13 @@ use crate::events::PullRequestProvider;
 use crate::github::{self, GithubLimits};
 use crate::github_detail;
 use crate::pull_request_cache::{
-    FileFetch, ImageFetch, PullRequestDetails, ReadDetail, RowSignature, TextFetch,
+    CommitsFetch, FileFetch, ImageFetch, PullRequestDetails, ReadDetail, RowSignature, TextFetch,
 };
 use crate::pull_request_detail::{
-    assemble, Assembled, Fetched, FileLines, FileReadFailure, ImageSide, PullRequestDetailOutcome,
-    PullRequestFileOutcome, PullRequestFileTextOutcome, PullRequestImageOutcome,
-    PullRequestReference, ReadEnd, ReadFiles, ReadLinks, ReadParts, ReusedFiles, Versions,
+    assemble, Assembled, Fetched, FileLines, FileReadFailure, ImageSide, PullRequestCommitsOutcome,
+    PullRequestDetailOutcome, PullRequestFileOutcome, PullRequestFileTextOutcome,
+    PullRequestImageOutcome, PullRequestReference, ReadCommits, ReadEnd, ReadFiles, ReadLinks,
+    ReadParts, ReusedFiles, Versions,
 };
 use crate::pull_request_limits::{Admission, Deadlines, DetailPermit};
 use crate::pull_requests::PullRequestSummary;
@@ -58,7 +59,7 @@ pub(crate) trait DetailIo: Send + Sync {
     /// The credential pair a BitBucket read authenticates with, resolved as
     /// the BitBucket poller resolves it.
     fn bitbucket_credential(&self, settings: &SettingsStore) -> Option<BitbucketCredential>;
-    /// One POST of GitHub's detail query.
+    /// One POST of GitHub's detail query or its commits query.
     fn github_post(&self, token: &str, url: &str, body: String) -> Option<github::Reply>;
     /// One GET of a page of GitHub's changed files, or of a file read's
     /// compare.
@@ -593,6 +594,90 @@ pub(crate) fn read_pull_request_text(
     text_failure(end, context.enabled(provider))
 }
 
+/// The blocking commits read of a pull request (`pull-request-viewer`:
+/// *Pull-Request Commit Reads*), of `pull_request` as its matched row spells
+/// it, by what the cache said it needs: one request, governed as a detail
+/// read's are — the credential resolved as the poller resolves it, admitted by
+/// the provider's limits, and the request cleared by the provider's flag, its
+/// credential generation and the permit, which counts it against the detail
+/// budget. On GitHub it sends the constant commits query; on BitBucket the
+/// GET of the payload's own `links.commits`. Commits that do not list the
+/// head the view rendered answer `Changed` and are kept nowhere; the others
+/// are kept, and returned, only under the same check.
+pub(crate) fn read_pull_request_commits(
+    context: &ReadContext,
+    pull_request: &PullRequestReference,
+    fetch: CommitsFetch,
+    io: &dyn DetailIo,
+) -> PullRequestCommitsOutcome {
+    let provider = pull_request.provider;
+    let generation = context.details.generation(provider);
+    let current = || context.still_current(provider, generation);
+    let enabled = || context.enabled(provider);
+    let read = || -> Result<ReadCommits, ReadEnd> {
+        match provider {
+            PullRequestProvider::Github => {
+                let credential = io
+                    .github_credential(&context.settings)
+                    .ok_or(ReadEnd::Unauthenticated)?;
+                let limits = &context.github_limits;
+                let permit = admitted(limits.admit(enabled, || io.now()))?;
+                github_detail::read_commits_with(
+                    pull_request,
+                    |url, body| io.github_post(credential.token(), url, body),
+                    || clear_to_send(&current, &permit, io.now()),
+                    limits,
+                    || io.now(),
+                )
+            }
+            PullRequestProvider::Bitbucket => {
+                let credential = io
+                    .bitbucket_credential(&context.settings)
+                    .ok_or(ReadEnd::Unauthenticated)?;
+                let limits = &context.bitbucket_limits;
+                let permit = admitted(limits.admit(enabled, || io.now()))?;
+                bitbucket_detail::read_commits_with(
+                    pull_request,
+                    &fetch,
+                    |url, body| {
+                        io.bitbucket_get(credential.username(), credential.api_token(), url, body)
+                    },
+                    || clear_to_send(&current, &permit, io.now()),
+                    limits,
+                    || io.now(),
+                )
+            }
+        }
+    };
+    let end = match read() {
+        // Read after a push the view has not read: the commits are not the
+        // rendered head's, so they are neither kept nor shown.
+        Ok(commits) if !commits.lists(&fetch.head) => return PullRequestCommitsOutcome::Changed,
+        Ok(commits) => {
+            let kept = context.details.keep_commits(
+                &pull_request.key(),
+                &fetch,
+                commits.clone(),
+                generation,
+                enabled,
+            );
+            if kept {
+                return PullRequestCommitsOutcome::of(commits);
+            }
+            ReadEnd::Abandoned
+        }
+        Err(end) => end,
+    };
+    commits_failure(end, context.enabled(provider))
+}
+
+/// How a commits read that ended without its commits is answered, as
+/// [`file_failure`] answers a file read.
+pub(crate) fn commits_failure(end: ReadEnd, enabled: bool) -> PullRequestCommitsOutcome {
+    let (reason, until_unix) = failure(end, enabled);
+    PullRequestCommitsOutcome::Failed { reason, until_unix }
+}
+
 /// A file text read refused for what the file is: deleted, or its new
 /// version past the per-file ceiling, holding a NUL byte or not valid UTF-8.
 pub(crate) fn text_refused() -> PullRequestFileTextOutcome {
@@ -675,7 +760,22 @@ pub(crate) mod fake {
         pub(crate) versions: Vec<(String, String, Vec<u8>)>,
         /// The status every contents GET answers; 200 serves the versions.
         pub(crate) contents_status: u16,
+        /// The pull request's commits, oldest first, each as its id and
+        /// headline: what a commits read lists.
+        pub(crate) commits: Vec<(String, String)>,
+        /// The `links.commits` BitBucket's payload names, if any.
+        pub(crate) bitbucket_commits_link: Option<String>,
+        /// The status every BitBucket commits GET answers; 200 serves the
+        /// commits.
+        pub(crate) commits_status: u16,
     }
+
+    /// The commit every scripted pull request starts from, before its head.
+    pub(crate) const FIRST_COMMIT: &str = "3333333333333333333333333333333333333333";
+    /// The `links.commits` every scripted BitBucket payload names until a
+    /// test changes it.
+    pub(crate) const COMMITS_LINK: &str =
+        "https://api.bitbucket.org/2.0/repositories/acme/api/pullrequests/42/commits";
 
     /// The merge base every scripted compare answers.
     pub(crate) const MERGE_BASE: &str = "4444444444444444444444444444444444444444";
@@ -757,6 +857,12 @@ pub(crate) mod fake {
                 merge_base: MERGE_BASE.to_string(),
                 versions: Vec::new(),
                 contents_status: 200,
+                commits: vec![
+                    (FIRST_COMMIT.to_string(), "Start the queue".to_string()),
+                    (HEAD.to_string(), "Persist the queue".to_string()),
+                ],
+                bitbucket_commits_link: Some(COMMITS_LINK.to_string()),
+                commits_status: 200,
             }
         }
     }
@@ -892,13 +998,32 @@ pub(crate) mod fake {
             })
         }
 
-        /// The detail query of any pull request, at the pushed head.
+        /// The detail query of any pull request, at the pushed head, or its
+        /// commits query, listing the pushed commits oldest first as GitHub
+        /// does.
         fn github_post(&self, _: &str, url: &str, body: String) -> Option<github::Reply> {
             self.record(format!("POST {url} {body}"));
             if self.github_gone.load(Ordering::SeqCst) {
                 return ok(json!({ "data": { "repository": { "pullRequest": null } } }));
             }
             let pushed = self.pushed();
+            if body.contains("SpecForgePullRequestCommits") {
+                let nodes: Vec<Value> = pushed
+                    .commits
+                    .iter()
+                    .map(|(oid, headline)| {
+                        json!({ "commit": {
+                            "oid": oid, "messageHeadline": headline,
+                            "committedDate": "2026-12-01T10:00:00Z",
+                            "url": format!("https://github.com/acme/api/commit/{oid}"),
+                            "author": { "name": "Ada", "user": { "login": "ada" } },
+                        } })
+                    })
+                    .collect();
+                return ok(json!({ "data": { "repository": { "pullRequest": {
+                    "commits": { "totalCount": nodes.len(), "nodes": nodes },
+                } } } }));
+            }
             let total = pushed.github_files.as_array().map_or(0, Vec::len);
             ok(json!({ "data": { "repository": { "pullRequest": {
                 "body": "Adds rate limits.",
@@ -978,6 +1103,28 @@ pub(crate) mod fake {
                     body,
                 });
             }
+            if url.contains("/commits") {
+                let values: Vec<Value> = pushed
+                    .commits
+                    .iter()
+                    .rev()
+                    .map(|(hash, headline)| {
+                        json!({
+                            "hash": hash, "message": format!("{headline}\n\nThe body."),
+                            "date": "2026-12-01T10:00:00+00:00",
+                            "author": { "raw": "Ada <ada@example.com>", "user": { "display_name": "Ada" } },
+                            "links": { "html": { "href": format!("https://bitbucket.org/acme/api/commits/{hash}") } },
+                        })
+                    })
+                    .collect();
+                return Ok(bitbucket_detail::Reply {
+                    status: pushed.commits_status,
+                    retry_after: None,
+                    body: json!({ "pagelen": 50, "values": values })
+                        .to_string()
+                        .into_bytes(),
+                });
+            }
             if url.contains("/diffstat/") {
                 bitbucket_ok(
                     json!({ "values": [{
@@ -991,7 +1138,7 @@ pub(crate) mod fake {
             } else if url.contains("/comments") || url.contains("/statuses") {
                 bitbucket_ok(json!({ "values": [] }).to_string())
             } else {
-                bitbucket_ok(json!({
+                let mut payload = json!({
                     "description": "Adds rate limits.",
                     "source": { "branch": { "name": "feature" }, "commit": { "hash": pushed.head } },
                     "destination": { "branch": { "name": "main" }, "commit": { "hash": BASE } },
@@ -999,7 +1146,11 @@ pub(crate) mod fake {
                         "diff": { "href": format!("{api}/acme/api/diff/acme/api:{}%0D{BASE}?topic=true", pushed.head) },
                         "diffstat": { "href": format!("{api}/acme/api/diffstat/acme/api:{}%0D{BASE}?topic=true", pushed.head) },
                     },
-                }).to_string())
+                });
+                if let Some(link) = pushed.bitbucket_commits_link {
+                    payload["links"]["commits"] = json!({ "href": link });
+                }
+                bitbucket_ok(payload.to_string())
             }
         }
 

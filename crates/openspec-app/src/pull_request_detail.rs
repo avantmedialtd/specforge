@@ -595,6 +595,97 @@ pub enum PullRequestFileTextOutcome {
     },
 }
 
+/// One commit of a pull request, as the rail lists it (`pull-request-viewer`:
+/// *Pull-Request Commit Reads*). Its headline is untrusted text, which the
+/// rail renders as text; its page on the provider is kept only when it is on
+/// the provider's own site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestCommit {
+    /// The commit's full id.
+    pub id: String,
+    /// The first line of its message.
+    pub headline: String,
+    /// Its author's name: their account's when the provider knows it, else
+    /// the name the commit carries; `None` when it carries neither.
+    pub author: Option<String>,
+    /// When it was committed, as Unix epoch seconds; `0` when the provider
+    /// gave no time this version can read.
+    pub committed_at_unix: u64,
+    /// Its page on `https://github.com/` or `https://bitbucket.org/`, and on
+    /// no other host.
+    pub url: Option<String>,
+}
+
+/// What a commits read found: the commits, newest first, and how many the
+/// pull request has as its provider reports it. `total` is `None` only when
+/// BitBucket says more lie past its page without saying how many.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadCommits {
+    pub(crate) commits: Vec<PullRequestCommit>,
+    pub(crate) total: Option<u32>,
+}
+
+impl ReadCommits {
+    /// Whether the commits list `head`, the head commit the view rendered:
+    /// some commit's id and `head` name one commit, the shorter a prefix of
+    /// the longer of at least seven characters, ignoring case, since
+    /// BitBucket's payload names a head by 12. Both providers list a pull
+    /// request's commits as they are now, so a list without the rendered head
+    /// was read after a push the view has not read.
+    pub(crate) fn lists(&self, head: &str) -> bool {
+        self.commits
+            .iter()
+            .any(|commit| same_commit(&commit.id, head))
+    }
+}
+
+/// Whether two names of a commit name one commit, as [`ReadCommits::lists`]
+/// compares them.
+fn same_commit(a: &str, b: &str) -> bool {
+    let (shorter, longer) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    shorter.len() >= 7
+        && longer
+            .get(..shorter.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(shorter))
+}
+
+/// What `get_pull_request_commits` answers (`pull-request-viewer`:
+/// *Pull-Request Commit Reads*): the pull request's commits, or why there are
+/// none. `Changed` is answered as a file text read answers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PullRequestCommitsOutcome {
+    /// Its commits, newest first, and the total its provider reports:
+    /// `None` when BitBucket names more without counting them.
+    Commits {
+        commits: Vec<PullRequestCommit>,
+        total: Option<u32>,
+    },
+    /// Nothing cached, or a commit that differs from the cached detail's.
+    Changed,
+    /// The commits could not be read. `until_unix` is set only for
+    /// `Deferred`.
+    Failed {
+        reason: FileReadFailure,
+        until_unix: Option<u64>,
+    },
+}
+
+impl PullRequestCommitsOutcome {
+    /// The answer of what a read found, or what one kept.
+    pub(crate) fn of(read: ReadCommits) -> Self {
+        PullRequestCommitsOutcome::Commits {
+            commits: read.commits,
+            total: read.total,
+        }
+    }
+}
+
 // ---- what a read builds ----
 
 /// The path a file goes by, as the view keys it: its new path, or its old one
@@ -739,11 +830,23 @@ pub(crate) struct Versions {
 /// The links a BitBucket payload named for its diff and its diffstat, as a
 /// read found them: a cached detail keeps the ones it was read by, and a
 /// re-read reuses its files only while its payload names the same
-/// (`pull-request-viewer`: *Detail Re-reads Reuse Unchanged Files*).
+/// (`pull-request-viewer`: *Detail Re-reads Reuse Unchanged Files*). It also
+/// keeps the payload's `links.commits` when that may be followed, which a
+/// commits read requests and a detail read never does (`pull-request-viewer`:
+/// *Pull-Request Commit Reads*).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadLinks {
     pub(crate) diff: String,
     pub(crate) diffstat: String,
+    pub(crate) commits: Option<String>,
+}
+
+impl ReadLinks {
+    /// The links the files were read by, which alone decide reuse: the
+    /// commits link names no file.
+    pub(crate) fn files(&self) -> (&str, &str) {
+        (&self.diff, &self.diffstat)
+    }
 }
 
 /// A cached detail's files, as a re-read of the same commits reuses them:
@@ -1808,5 +1911,49 @@ mod tests {
             );
             assert!(!paths(None, Some(walks)).addressable(), "{walks:?}");
         }
+    }
+
+    /// A commits read lists the rendered head when one commit names it: in
+    /// full or by a prefix of at least seven characters, either way round and
+    /// in any case, anywhere in the list.
+    #[test]
+    fn commits_list_the_head_by_id_or_prefix_ignoring_case() {
+        let commit = |id: &str| PullRequestCommit {
+            id: id.to_string(),
+            headline: String::new(),
+            author: None,
+            committed_at_unix: 0,
+            url: None,
+        };
+        let read = ReadCommits {
+            commits: vec![commit(&"b".repeat(40)), commit(&"a".repeat(40))],
+            total: Some(2),
+        };
+        assert!(read.lists(&"a".repeat(40)));
+        assert!(read.lists("AAAAAAAAAAAA"), "BitBucket's 12-character head");
+        assert!(read.lists("aaaaaaa"));
+        assert!(!read.lists("aaaaaa"), "six characters name no commit");
+        assert!(!read.lists(""));
+        assert!(!read.lists(&"c".repeat(40)));
+        assert!(!read.lists("aaaaaab"));
+        let short = ReadCommits {
+            commits: vec![commit("abcdef1")],
+            total: Some(1),
+        };
+        assert!(short.lists(&format!("ABCDEF1{}", "0".repeat(33))));
+        assert!(!short.lists("abcdef2"));
+        let tiny = ReadCommits {
+            commits: vec![commit("abc")],
+            total: Some(1),
+        };
+        assert!(
+            !tiny.lists("abc"),
+            "an id under seven characters names nothing"
+        );
+        assert!(!ReadCommits {
+            commits: Vec::new(),
+            total: Some(0)
+        }
+        .lists("aaaaaaa"));
     }
 }

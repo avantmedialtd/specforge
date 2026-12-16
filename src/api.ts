@@ -43,6 +43,7 @@ import type {
     PullRequestDetailOutcome,
     PullRequestFileOutcome,
     PullRequestFileTextOutcome,
+    PullRequestCommitsOutcome,
     PullRequestImageOutcome,
     PullRequestAction,
     PullRequestLinks,
@@ -209,7 +210,7 @@ export function apiDiagnostic(command: string, part: "args" | "result" | "error"
     if (command === "get_pull_request_content_image") { return "<private content image>" }
     if (part !== "args" && [
         "get_pull_request_detail", "get_pull_request_file", "get_pull_request_file_image",
-        "get_pull_request_file_text",
+        "get_pull_request_file_text", "get_pull_request_commits",
     ].includes(command)) { return "<private PR content>" }
     if (part === "args") {
         if (command === "edit_review_draft") { return "<review draft>" }
@@ -708,6 +709,21 @@ export async function getPullRequestFileText(
     return invokeLogged<PullRequestFileTextOutcome>("get_pull_request_file_text", {
         reference,
         path,
+        head,
+        base,
+    })
+}
+
+/// A pull request's commits, newest first, for the rail beside its view
+/// (`pull-request-viewer`: *Pull-Request Commit Reads*). `head` and `base` are
+/// the commits the view rendered.
+export async function getPullRequestCommits(
+    reference: PullRequestReference,
+    head: string,
+    base: string,
+): Promise<PullRequestCommitsOutcome> {
+    return invokeLogged<PullRequestCommitsOutcome>("get_pull_request_commits", {
+        reference,
         head,
         base,
     })

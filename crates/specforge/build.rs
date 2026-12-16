@@ -92,6 +92,7 @@ const APP_COMMANDS: &[&str] = &[
     "get_pull_request_file",
     "get_pull_request_file_image",
     "get_pull_request_file_text",
+    "get_pull_request_commits",
     "get_pull_request_content_image",
     "get_pr_content_loading",
     "set_pr_content_loading",

@@ -4455,6 +4455,117 @@ body[data-platform="mac"] .split-pane-far {
     color: var(--text);
 }
 
+/* A pull request's commits in the rail (`commit-graph`: *Commit-Graph Rail
+   Pane*): newest first, the ones after the reader's last mark marked new. */
+.pr-commits-rail {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: var(--space-2) 0;
+}
+
+.pr-commits-heading {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    padding: 0 var(--space-3) var(--space-1);
+}
+
+.pr-commits-title {
+    font-size: var(--text-3xs);
+    font-weight: 600;
+    letter-spacing: var(--label-tracking-tight);
+    text-transform: var(--label-transform);
+    color: var(--text-faint);
+}
+
+.pr-commits-count {
+    font-size: var(--text-3xs);
+    color: var(--text-faint);
+}
+
+.pr-commits-notice,
+.pr-commits-more {
+    margin: 0;
+    padding: var(--space-1) var(--space-3);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+}
+
+.pr-commits-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.pr-commit {
+    padding: var(--space-1) var(--space-3);
+    border-bottom: var(--border-width) solid var(--border);
+    font-size: var(--text-xs);
+    color: var(--text);
+}
+
+.pr-commit--new {
+    box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.pr-commit-line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.pr-commit-id {
+    font-size: var(--text-3xs);
+    color: var(--text-muted);
+}
+
+.pr-commit-new {
+    padding: 0 4px;
+    border-radius: var(--radius-sm);
+    border: var(--border-width) solid var(--accent);
+    font-size: var(--text-3xs);
+    line-height: 1.5;
+    color: var(--accent);
+}
+
+.pr-commit-headline {
+    overflow-wrap: anywhere;
+}
+
+.pr-commit-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+.pr-commit-link:hover {
+    text-decoration: underline;
+}
+
+.pr-commit-link:focus-visible,
+.pr-commits-page:focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus);
+}
+
+.pr-commit-meta {
+    font-size: var(--text-3xs);
+    color: var(--text-faint);
+    overflow-wrap: anywhere;
+}
+
+.pr-commits-page {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
 .commit-detail {
     padding: var(--space-5);
     height: 100%;

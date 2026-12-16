@@ -6,6 +6,7 @@ import {
     awkwardDetail,
     bareApprovalDetail,
     BITBUCKET_PULL_REQUEST,
+    bitbucketCommits,
     bitbucketDetail,
     changedSincePush,
     closedDetail,
@@ -27,7 +28,14 @@ import {
     suggestionDetail,
     suggestionDraft,
 } from "../.storybook/world/pullRequests"
-import { HOUR, NOW, PULL_REQUEST, pullRequestDetail, worldCommands } from "../.storybook/world/world"
+import {
+    HOUR,
+    NOW,
+    PULL_REQUEST,
+    pullRequestCommitList,
+    pullRequestDetail,
+    worldCommands,
+} from "../.storybook/world/world"
 
 /// One pull request in the window, in every state it can be in. Each story is
 /// the world (`.storybook/world/world.ts`) with the pull request's own
@@ -486,6 +494,49 @@ export const ImageRefused: Story = {
     }),
 }
 
+// ------------------------------------------------------------ commits ----
+
+/// The rail lists the pull request's commits, newest first, in place of the
+/// repository's graph; two were pushed after the reader's last mark and are
+/// marked new (`pull-request-viewer`: *Pull-Request Commit Reads*).
+export const CommitsSinceLastMark: Story = {
+    parameters: inState({ lastMarkedHead: pullRequestCommitList[2]!.id }),
+}
+
+/// The last mark was made at a commit a force-push rewrote away: none is
+/// marked new, and the rail says the history changed.
+export const CommitsAfterARewrite: Story = {
+    parameters: inState({ lastMarkedHead: "0badc0de".padEnd(40, "0") }),
+}
+
+/// More commits than the provider lists: the rail says how many it shows,
+/// with the way to the pull request's page.
+export const CommitsPastTheList: Story = {
+    parameters: inState({
+        lastMarkedHead: pullRequestCommitList[1]!.id,
+        commits: { kind: "commits", commits: pullRequestCommitList, total: 240 },
+    }),
+}
+
+/// The last mark lies past a truncated list: every listed commit is new,
+/// and the rail says more than that many are.
+export const CommitsMarkPastTheList: Story = {
+    parameters: inState({
+        lastMarkedHead: "0badc0de".padEnd(40, "0"),
+        commits: { kind: "commits", commits: pullRequestCommitList, total: 240 },
+    }),
+}
+
+/// The commits read failed: the rail's placeholder says why.
+export const CommitsUnavailable: Story = {
+    parameters: inState({ commits: { kind: "failed", reason: "unavailable", untilUnix: null } }),
+}
+
+/// The commits read waits out the provider's rate limit.
+export const CommitsRateLimited: Story = {
+    parameters: inState({ commits: { kind: "failed", reason: "deferred", untilUnix: NOW + 20 * 60 } }),
+}
+
 // ---------------------------------------------------------- bitbucket ----
 
 const bitbucket = inState({ detail: bitbucketDetail })
@@ -493,6 +544,17 @@ const bitbucket = inState({ detail: bitbucketDetail })
 export const BitbucketOverview: Story = { args: { at: BITBUCKET }, parameters: bitbucket }
 export const BitbucketDiscussion: Story = { ...DISCUSSION, args: { at: BITBUCKET }, parameters: bitbucket }
 export const BitbucketFiles: Story = { ...FILES, args: { at: BITBUCKET }, parameters: bitbucket }
+
+/// BitBucket's commits, the last mark named by the 12-character hash its
+/// payload carries: the commit after it is new.
+export const BitbucketCommitsSinceLastMark: Story = {
+    args: { at: BITBUCKET },
+    parameters: inState({
+        detail: bitbucketDetail,
+        commits: bitbucketCommits,
+        lastMarkedHead: "a7b6c5d4".padEnd(12, "1"),
+    }),
+}
 
 // ------------------------------------------------- other views of it ----
 

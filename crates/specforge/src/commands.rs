@@ -19,10 +19,10 @@ use openspec_app::{
     AppService, Appearance, ArtifactRead, BitbucketConfigView, BitbucketPullRequestsState,
     ChatGptQuotaState, ClaudeQuotaState, DocumentWidth, FileFilter, FileTextOutcome,
     GithubConfigView, GithubPullRequestsState, IdentityInfo, ImageVersions, LinkResolution,
-    PrContentLoading, PrContentPreference, PullRequestContentImageOutcome,
-    PullRequestDetailOutcome, PullRequestFileOutcome, PullRequestFileTextOutcome,
-    PullRequestImageOutcome, PullRequestLinks, PullRequestReference, ReviewProgress,
-    ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
+    PrContentLoading, PrContentPreference, PullRequestCommitsOutcome,
+    PullRequestContentImageOutcome, PullRequestDetailOutcome, PullRequestFileOutcome,
+    PullRequestFileTextOutcome, PullRequestImageOutcome, PullRequestLinks, PullRequestReference,
+    ReviewProgress, ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
 };
 use openspec_app::{FileGroupsOutcome, ReviewFileGroup, ReviewFileGroups};
 use openspec_core::{
@@ -877,6 +877,19 @@ pub async fn get_pull_request_file_text(
     Ok(svc
         .pull_request_file_text(&reference, &path, &head, &base)
         .await)
+}
+
+/// A pull request's commits, newest first, for the rail beside its view.
+/// `head` and `base` are the commits the view rendered. Delegates to
+/// [`openspec_app::AppService::pull_request_commits`].
+#[tauri::command]
+pub async fn get_pull_request_commits(
+    reference: PullRequestReference,
+    head: String,
+    base: String,
+    svc: State<'_, AppService>,
+) -> Result<PullRequestCommitsOutcome, String> {
+    Ok(svc.pull_request_commits(&reference, &head, &base).await)
 }
 
 #[tauri::command]

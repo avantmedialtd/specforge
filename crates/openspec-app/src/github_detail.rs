@@ -24,6 +24,10 @@
 //! whether it may still send: the provider enabled under the credential the
 //! read started with, no deadline holding, and the request counted against
 //! the hourly budget (`crate::pull_request_read`).
+//!
+//! The rail's commits read is one POST of a second constant query,
+//! [`COMMITS_QUERY`], with the same variables, classified as the detail
+//! query's reply is (`pull-request-viewer`: *Pull-Request Commit Reads*).
 
 use std::io::Read;
 
@@ -41,9 +45,9 @@ use crate::github::{
 use crate::pull_request_cache::{FileFetch, ImageFetch, TextFetch};
 use crate::pull_request_detail::{
     hunk_digests, ConversationEntry, DetailReviewer, DiffSide, FetchPaths, Fetched, PatchDigest,
-    PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestReference,
-    PullRequestState, ReadEnd, ReadFile, ReadFiles, ReadParts, ReusedFiles, ReviewState,
-    ReviewThread, Versions,
+    PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestCommit,
+    PullRequestReference, PullRequestState, ReadCommits, ReadEnd, ReadFile, ReadFiles, ReadParts,
+    ReusedFiles, ReviewState, ReviewThread, Versions,
 };
 use crate::pull_request_limits::Deadlines;
 use crate::pull_requests::saturating_u32;
@@ -103,11 +107,34 @@ pub(crate) const DETAIL_QUERY: &str = r#"query SpecForgePullRequestDetail($owner
 }
 "#;
 
-/// The query's request body: the constant text, and the matched row's owner,
-/// name and number as its only variables.
+/// The one query a commits read sends, fixed at build time
+/// (`pull-request-viewer`: *Pull-Request Commit Reads*; design D2): the
+/// newest 100 commits and their total. Its variables are a detail query's.
+pub(crate) const COMMITS_QUERY: &str = r#"query SpecForgePullRequestCommits($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      commits(last: 100) { totalCount nodes { commit {
+        oid messageHeadline committedDate url author { name user { login } }
+      } } }
+    }
+  }
+}
+"#;
+
+/// The detail query's request body: the constant text, and the matched row's
+/// owner, name and number as its only variables.
 pub(crate) fn query_body(owner: &str, name: &str, number: u64) -> String {
+    request_body(DETAIL_QUERY, owner, name, number)
+}
+
+/// The commits query's request body, with the detail query's variables.
+pub(crate) fn commits_query_body(owner: &str, name: &str, number: u64) -> String {
+    request_body(COMMITS_QUERY, owner, name, number)
+}
+
+fn request_body(query: &str, owner: &str, name: &str, number: u64) -> String {
     json!({
-        "query": DETAIL_QUERY,
+        "query": query,
         "variables": { "owner": owner, "name": name, "number": number },
     })
     .to_string()
@@ -400,6 +427,81 @@ pub(crate) fn read_text_with(
     } = pull_request;
     let url = contents_url(owner, name, &fetch.new_path, &fetch.head);
     contents_verdict(get_raw(&url), limits, now())
+}
+
+/// One commits read of `pull_request` (`pull-request-viewer`: *Pull-Request
+/// Commit Reads*; `github-pull-requests`: *GitHub Privacy and Safety*), spelt
+/// as its matched row spells it, over an injected transport: exactly one POST
+/// of [`COMMITS_QUERY`] through `post`, its reply classified as the detail
+/// query's is. `clear` is asked before the request and ends the read when it
+/// may not be sent.
+pub(crate) fn read_commits_with(
+    pull_request: &PullRequestReference,
+    mut post: impl FnMut(&str, String) -> Option<Reply>,
+    clear: impl Fn() -> Result<(), ReadEnd>,
+    limits: &GithubLimits,
+    now: impl Fn() -> u64,
+) -> Result<ReadCommits, ReadEnd> {
+    let PullRequestReference {
+        owner,
+        repo: name,
+        number,
+        ..
+    } = pull_request;
+    clear()?;
+    let reply = post(API_URL, commits_query_body(owner, name, *number));
+    let read = query_verdict(reply, limits, now())?;
+    Ok(commits(&read))
+}
+
+/// The commits the query read, newest first, though GitHub lists the newest
+/// 100 oldest first, and their `totalCount`, or how many it listed when it
+/// reports none. A node with no commit or no `oid` is skipped.
+fn commits(pull_request: &Value) -> ReadCommits {
+    let mut commits: Vec<PullRequestCommit> = nodes(pull_request, "/commits/nodes")
+        .filter_map(|node| node.get("commit"))
+        .filter_map(listed_commit)
+        .collect();
+    commits.reverse();
+    let total = pull_request
+        .pointer("/commits/totalCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(commits.len() as u64);
+    ReadCommits {
+        commits,
+        total: Some(saturating_u32(total)),
+    }
+}
+
+/// One commit as the query reads it: its `oid`, its `messageHeadline`, its
+/// author's login when the commit's address belongs to an account, else the
+/// name it carries, its `committedDate`, and its `url` while that is on
+/// GitHub's own site.
+fn listed_commit(commit: &Value) -> Option<PullRequestCommit> {
+    let id = commit
+        .get("oid")
+        .and_then(Value::as_str)
+        .filter(|oid| !oid.is_empty())?;
+    let author = ["/author/user/login", "/author/name"]
+        .iter()
+        .find_map(|pointer| {
+            commit
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+        })
+        .map(str::to_string);
+    Some(PullRequestCommit {
+        id: id.to_string(),
+        headline: text(commit, "/messageHeadline"),
+        author,
+        committed_at_unix: posted_at(commit, "committedDate"),
+        url: commit
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|url| url.starts_with(WEB_URL_PREFIX))
+            .map(str::to_string),
+    })
 }
 
 /// What a read of a file's two versions asks for, all from the cached
@@ -3189,5 +3291,205 @@ mod tests {
             .body(ureq::Body::builder().reader(Stalled))
             .unwrap();
         assert_eq!(RawReply::read(cut_short), None);
+    }
+
+    // ------------------------------------------------------------ commits
+
+    /// The commits query reads only, asks for the newest 100 commits and
+    /// their total, and nothing else.
+    #[test]
+    fn the_commits_query_is_a_read_only_constant() {
+        let lowered = COMMITS_QUERY.to_ascii_lowercase();
+        assert!(!lowered.contains("mutation"), "no mutation");
+        assert!(!lowered.contains("subscription"), "no subscription");
+        assert!(COMMITS_QUERY.starts_with(
+            "query SpecForgePullRequestCommits($owner: String!, $name: String!, $number: Int!) {"
+        ));
+        for field in [
+            "repository(owner: $owner, name: $name)",
+            "pullRequest(number: $number)",
+            "commits(last: 100) { totalCount nodes { commit {",
+            "oid messageHeadline committedDate url author { name user { login } }",
+        ] {
+            assert!(COMMITS_QUERY.contains(field), "{field}");
+        }
+        assert!(!COMMITS_QUERY.contains("(first: "));
+        assert_eq!(
+            COMMITS_QUERY.matches('$').count(),
+            6,
+            "three variables, each declared and used"
+        );
+    }
+
+    fn read_commits_as(
+        pull_request: &PullRequestReference,
+        reply: Option<Reply>,
+    ) -> (Result<ReadCommits, ReadEnd>, Vec<(String, String)>) {
+        let posts = RefCell::new(Vec::new());
+        let read = read_commits_with(
+            pull_request,
+            |url: &str, body: String| {
+                posts.borrow_mut().push((url.to_string(), body));
+                reply.clone()
+            },
+            || Ok(()),
+            &GithubLimits::new(),
+            || NOW,
+        );
+        (read, posts.take())
+    }
+
+    fn commits_reply(nodes: Value, total: Option<u64>) -> Option<Reply> {
+        let mut commits = json!({ "nodes": nodes });
+        if let Some(total) = total {
+            commits["totalCount"] = json!(total);
+        }
+        query_reply(json!({ "commits": commits }))
+    }
+
+    /// `github-pull-requests`: *A commits read stays on the API host*: one
+    /// POST to the GraphQL endpoint carrying the constant commits query, the
+    /// row's spelling in its variables alone, so two pull requests' texts are
+    /// byte-identical.
+    #[test]
+    fn a_commits_read_posts_the_constant_query_with_the_rows_variables() {
+        let mut bodies = Vec::new();
+        for (reference, variables) in [
+            (
+                pr("acme", "api", 42),
+                json!({ "owner": "acme", "name": "api", "number": 42 }),
+            ),
+            (
+                pr("Acme", "Web", 7),
+                json!({ "owner": "Acme", "name": "Web", "number": 7 }),
+            ),
+        ] {
+            let (read, posts) = read_commits_as(&reference, commits_reply(json!([]), Some(0)));
+            assert!(read.is_ok());
+            assert_eq!(posts.len(), 1);
+            assert_eq!(posts[0].0, "https://api.github.com/graphql");
+            let body: Value = serde_json::from_str(&posts[0].1).unwrap();
+            assert_eq!(body["query"], COMMITS_QUERY);
+            assert_eq!(body["variables"], variables);
+            assert_eq!(
+                body.as_object().unwrap().keys().collect::<Vec<_>>(),
+                ["query", "variables"]
+            );
+            bodies.push(body["query"].clone());
+        }
+        assert_eq!(bodies[0], bodies[1]);
+    }
+
+    /// A commits read's reply is classified as the detail query's: a rate
+    /// limit defers and sets the query's deadline, a null pull request is
+    /// unavailable, a 401 unauthenticated, anything else transient; and a
+    /// read that may not send sends nothing.
+    #[test]
+    fn a_commits_read_ends_as_the_detail_query_would() {
+        let acme = pr("acme", "api", 42);
+        let limits = GithubLimits::new();
+        let read = |reply: Option<Reply>| {
+            read_commits_with(
+                &acme,
+                |_: &str, _: String| reply.clone(),
+                || Ok(()),
+                &limits,
+                || NOW,
+            )
+        };
+        assert_eq!(read(status(401)), Err(ReadEnd::Unauthenticated));
+        assert_eq!(read(status(302)), Err(ReadEnd::Transient));
+        assert_eq!(read(None), Err(ReadEnd::Transient));
+        assert_eq!(
+            read(ok(
+                json!({ "data": { "repository": { "pullRequest": null } } })
+            )),
+            Err(ReadEnd::Unavailable)
+        );
+        let limited = read(ok(json!({ "errors": [{ "type": "RATE_LIMITED" }] })));
+        assert!(
+            matches!(limited, Err(ReadEnd::Deferred { .. })),
+            "{limited:?}"
+        );
+        assert!(limits.deadlines().held_until() > NOW);
+
+        let sent = RefCell::new(0);
+        let held = read_commits_with(
+            &acme,
+            |_: &str, _: String| {
+                *sent.borrow_mut() += 1;
+                ok(json!({}))
+            },
+            || Err(ReadEnd::Abandoned),
+            &GithubLimits::new(),
+            || NOW,
+        );
+        assert_eq!(held, Err(ReadEnd::Abandoned));
+        assert_eq!(sent.take(), 0);
+    }
+
+    /// `pull-request-viewer`: *Pull-Request Commit Reads*: newest first, each
+    /// commit's oid, headline, its author's login or else its name, its time,
+    /// and its page only on GitHub's site; a node with no commit or no oid is
+    /// skipped; the total is `totalCount`, or the count listed when there is
+    /// none.
+    #[test]
+    fn the_commits_read_lists_newest_first_with_their_total() {
+        let nodes = json!([
+            { "commit": {
+                "oid": "1".repeat(40), "messageHeadline": "Start the queue",
+                "committedDate": "2026-12-01T10:00:00Z",
+                "url": "https://github.com/acme/api/commit/111",
+                "author": { "name": "Ada Lovelace", "user": { "login": "ada" } },
+            } },
+            { "commit": {
+                "oid": "2".repeat(40), "messageHeadline": "Persist it",
+                "url": "https://evil.example/acme/api/commit/222",
+                "author": { "name": "Grace Hopper", "user": null },
+            } },
+            { "commit": { "oid": "3".repeat(40), "author": { "name": "", "user": { "login": "" } } } },
+            { "commit": { "oid": "" } },
+            { "commit": null },
+            null,
+        ]);
+        let (read, _) = read_commits_as(
+            &pr("acme", "api", 42),
+            commits_reply(nodes.clone(), Some(240)),
+        );
+        let read = read.unwrap();
+        assert_eq!(read.total, Some(240));
+        assert_eq!(
+            read.commits,
+            [
+                PullRequestCommit {
+                    id: "3".repeat(40),
+                    headline: String::new(),
+                    author: None,
+                    committed_at_unix: 0,
+                    url: None,
+                },
+                PullRequestCommit {
+                    id: "2".repeat(40),
+                    headline: "Persist it".to_string(),
+                    author: Some("Grace Hopper".to_string()),
+                    committed_at_unix: 0,
+                    url: None,
+                },
+                PullRequestCommit {
+                    id: "1".repeat(40),
+                    headline: "Start the queue".to_string(),
+                    author: Some("ada".to_string()),
+                    committed_at_unix: parse_rfc3339_to_unix("2026-12-01T10:00:00Z").unwrap(),
+                    url: Some("https://github.com/acme/api/commit/111".to_string()),
+                },
+            ]
+        );
+        let (uncounted, _) = read_commits_as(&pr("acme", "api", 42), commits_reply(nodes, None));
+        assert_eq!(uncounted.unwrap().total, Some(3));
+        let (huge, _) = read_commits_as(
+            &pr("acme", "api", 42),
+            commits_reply(json!([]), Some(u64::MAX)),
+        );
+        assert_eq!(huge.unwrap().total, Some(u32::MAX));
     }
 }
