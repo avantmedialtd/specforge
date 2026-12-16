@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "
 import {
     readWorkspace,
     restoredOffset,
+    shownTab,
     workspaceKey,
     workspaceScrollPort,
     writeWorkspace,
@@ -11,17 +12,24 @@ import {
 } from "../pullRequestWorkspace"
 import type { PullRequestDetail, PullRequestReference } from "../types"
 
-/** The caller keys the owner by PR. No storage listener moves another window. */
+/** The caller keys the owner by PR. No storage listener moves another window.
+ * `tabs` are the tabs the pull request shows: a chosen tab it does not show
+ * (a saved Change tab of one that touches no change) shows Overview, while
+ * the choice stays saved. */
 export function usePullRequestWorkspace(
     reference: PullRequestReference,
     surface: WorkspaceSurface,
     root: RefObject<HTMLDivElement | null>,
     detail: PullRequestDetail | null,
+    tabs: readonly WorkspaceTab[],
 ) {
     const key = workspaceKey(reference, surface)
     const [initial] = useState(() => readWorkspace(key))
-    const [tab, setTab] = useState(initial.tab)
+    const [chosen, setTab] = useState(initial.tab)
+    const tab = shownTab(chosen, tabs)
     const [filesMounted, setFilesMounted] = useState(initial.tab === "files")
+    // The Change tab reads its artifacts when it first shows, and keeps them.
+    const [changeMounted, setChangeMounted] = useState(initial.tab === "change")
     const presentation = useRef({ ...initial })
     const scrolls = useRef<Partial<Record<WorkspaceTab, number>>>({})
     const latest = useRef({ tab, detail, key })
@@ -64,8 +72,20 @@ export function usePullRequestWorkspace(
         presentation.current = { ...presentation.current, tab: next }
         writeWorkspace(latest.current.key, presentation.current)
         if (next === "files") { setFilesMounted(true) }
+        if (next === "change") { setChangeMounted(true) }
         setTab(next)
     }, [capture, filesMounted, initial.place])
+
+    // Once a detail has landed that does not offer the chosen tab, Overview is
+    // the choice, saved as such: a later read that offers the tab again (a
+    // push that re-adds a change) does not switch to it by itself.
+    const offered = tabs.includes(chosen)
+    useLayoutEffect(() => {
+        if (!hasDetail || offered) { return }
+        presentation.current = { ...presentation.current, tab: "overview" }
+        writeWorkspace(latest.current.key, presentation.current)
+        setTab("overview")
+    }, [hasDetail, offered])
 
     useLayoutEffect(() => {
         const port = workspaceScrollPort(root.current)
@@ -115,7 +135,7 @@ export function usePullRequestWorkspace(
         }
     }, [capture, root, hasDetail])
 
-    return { tab, choose, filesMounted, initialPath: initial.place?.path ?? null }
+    return { tab, choose, filesMounted, changeMounted, initialPath: initial.place?.path ?? null }
 }
 
 /// What stays pinned above the page: the view publishes it as

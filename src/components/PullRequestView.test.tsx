@@ -6,7 +6,7 @@ import { minimisedText } from "../pullRequestView"
 import { publishShownPullRequest, shownPullRequest } from "../pullRequestShown"
 import { installFakeTransport, settle } from "../testing/fakeTransport"
 import { prProgressReconciler } from "../prContentLoading"
-import { readWorkspace, workspaceKey, writeWorkspace, type ReviewJump } from "../pullRequestWorkspace"
+import { readWorkspace, workspaceKey, workspaceTabs, writeWorkspace, type ReviewJump } from "../pullRequestWorkspace"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import { MAX_BODY_BYTES } from "../reviewActions"
 import {
@@ -1092,6 +1092,177 @@ describe("review threads render where their line is", () => {
         }
     })
 
+    // `pr-review-workspace`: *The Change Tab*.
+    test("a pull request touching a change offers Change, renders from the diff and reads a modified artifact once", async () => {
+        const change = "openspec/changes/add-rate-limits"
+        const proposalLines = ["# Rate limits", "", "<script>window.hit = 1</script>", "", "```mermaid", "graph LR; A-->B", "```"]
+        const proposal = changedFile(`${change}/proposal.md`, {
+            oldPath: null, status: { kind: "added" }, additions: proposalLines.length, deletions: 0,
+            content: { kind: "hunks", hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: proposalLines.length,
+                section: null, lines: proposalLines.map((text, index) => ({ kind: "added" as const, oldNo: null, newNo: index + 1, text })) }] },
+        })
+        const detail = detailWith([], [changedFile("src/a.ts"), proposal, changedFile(`${change}/tasks.md`)])
+        const reads: Record<string, unknown>[] = []
+        const transport = installFakeTransport((command, args) => {
+            if (command === "get_pull_request_detail") { return { kind: "detail", detail } }
+            if (command === "get_pull_request_file_text") {
+                reads.push(args)
+                return { kind: "text", lines: ["## 1. Work", "- [x] 1.1 Done", "- [ ] 1.2 Open"] }
+            }
+            return null
+        })
+        const savedFrame = g.requestAnimationFrame
+        const savedCancel = g.cancelAnimationFrame
+        g.requestAnimationFrame = () => 0
+        g.cancelAnimationFrame = () => {}
+        const container = dom.document.createElement("div")
+        const root = createRoot(container as unknown as Element)
+        const tabs = () => container.findAll("button").filter(button => button.getAttribute("role") === "tab")
+        const tab = (name: string) => tabs().find(button => button.getAttribute("id") === `pr-tab-${name}`)!
+        try {
+            await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
+                views={[]} links={null} pane={PANE} />))
+            await settle()
+            expect(tabs().map(button => button.getAttribute("id")))
+                .toEqual(["pr-tab-overview", "pr-tab-change", "pr-tab-discussion", "pr-tab-files"])
+            // Nothing is read before the tab shows.
+            expect(reads).toEqual([])
+            await press(tab("change"))
+            await settle()
+            expect(tab("change").getAttribute("aria-selected")).toBe("true")
+            const panel = container.findAll("div").find(item => item.getAttribute("id") === "pr-panel-change")!
+            expect(reads).toEqual([{ reference: REFERENCE, path: `${change}/tasks.md`, head: "head1", base: "base1" }])
+            expect(panel.textContent).toContain("Rate limits")
+            expect(panel.textContent).toContain("1 of 2 tasks done")
+            // The artifact's raw HTML is text, and its diagram its source.
+            expect(panel.findAll("script")).toEqual([])
+            expect(panel.textContent).toContain("<script>window.hit = 1</script>")
+            expect(panel.textContent).toContain("graph LR; A-->B")
+            await press(tab("overview"))
+            await press(tab("change"))
+            await settle()
+            expect(reads).toHaveLength(1)
+            // Diff opens the file in Files.
+            const diff = panel.findAll("button").find(button => button.getAttribute("aria-label") === `Diff: ${change}/tasks.md`)!
+            await press(diff)
+            await settle()
+            expect(tab("files").getAttribute("aria-selected")).toBe("true")
+            const shown = byClass(container, "diff-file").filter(section => !section.hidden)
+                .map(section => section.getAttribute("data-file-key"))
+            expect(shown).toEqual([`${change}/tasks.md`])
+        } finally {
+            await act(async () => root.unmount())
+            g.requestAnimationFrame = savedFrame
+            g.cancelAnimationFrame = savedCancel
+            transport.uninstall()
+        }
+    })
+
+    test("every read's text shows, however many the session cache has let go", async () => {
+        const change = "openspec/changes/many"
+        const specs = Array.from({ length: 70 }, (_, index) => changedFile(`${change}/specs/cap-${String(index).padStart(2, "0")}/spec.md`))
+        const detail = { ...detailWith([], specs), headCommit: "many-head" }
+        let reads = 0
+        const transport = installFakeTransport((command, args) => {
+            if (command === "get_pull_request_detail") { return { kind: "detail", detail } }
+            if (command === "get_pull_request_file_text") {
+                reads++
+                return { kind: "text", lines: [`Text of ${String(args.path)}`] }
+            }
+            return null
+        })
+        const container = dom.document.createElement("div")
+        const root = createRoot(container as unknown as Element)
+        try {
+            await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
+                views={[]} links={null} pane={PANE} />))
+            await settle()
+            await press(container.findAll("button").find(button => button.getAttribute("id") === "pr-tab-change")!)
+            await settle()
+            const panel = container.findAll("div").find(item => item.getAttribute("id") === "pr-panel-change")!
+            expect(reads).toBe(70)
+            expect(panel.textContent).not.toContain("Loading…")
+            expect(panel.textContent).toContain(`Text of ${change}/specs/cap-00/spec.md`)
+            expect(panel.textContent).toContain(`Text of ${change}/specs/cap-69/spec.md`)
+        } finally {
+            await act(async () => root.unmount())
+            transport.uninstall()
+        }
+    })
+
+    test("a read the provider did not answer can be tried again; one that cannot be, cannot", async () => {
+        const change = "openspec/changes/retry"
+        const detail = { ...detailWith([], [changedFile(`${change}/tasks.md`), changedFile(`${change}/design.md`)]), headCommit: "retry-head" }
+        const answers = new Map<string, unknown[]>([
+            [`${change}/tasks.md`, [{ kind: "failed", reason: "transient", untilUnix: null }, { kind: "text", lines: ["- [x] 1.1 Done"] }]],
+            [`${change}/design.md`, [{ kind: "failed", reason: "unavailable", untilUnix: null }]],
+        ])
+        const reads: string[] = []
+        const transport = installFakeTransport((command, args) => {
+            if (command === "get_pull_request_detail") { return { kind: "detail", detail } }
+            if (command === "get_pull_request_file_text") {
+                reads.push(String(args.path))
+                return answers.get(String(args.path))!.shift()
+            }
+            return null
+        })
+        const container = dom.document.createElement("div")
+        const root = createRoot(container as unknown as Element)
+        const retries = () => container.findAll("button").filter(button => button.textContent === "Try again")
+        try {
+            await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
+                views={[]} links={null} pane={PANE} />))
+            await settle()
+            await press(container.findAll("button").find(button => button.getAttribute("id") === "pr-tab-change")!)
+            await settle()
+            expect(container.textContent).toContain("GitHub did not answer. Try again.")
+            expect(container.textContent).toContain("GitHub no longer has this file at these commits.")
+            // Only the transient failure offers it.
+            expect(retries()).toHaveLength(1)
+            await press(retries()[0])
+            await settle()
+            expect(reads.filter(path => path === `${change}/tasks.md`)).toHaveLength(2)
+            expect(reads.filter(path => path === `${change}/design.md`)).toHaveLength(1)
+            expect(container.textContent).toContain("1 of 1 task done")
+            expect(retries()).toHaveLength(0)
+        } finally {
+            await act(async () => root.unmount())
+            transport.uninstall()
+        }
+    })
+
+    test("a saved Change tab reopens at Overview when no change is touched, and stays there", async () => {
+        const key = workspaceKey(REFERENCE, "main")
+        writeWorkspace(key, { tab: "change", place: null })
+        const plain = detailWith([])
+        let detail = plain
+        const transport = installFakeTransport(command =>
+            command === "get_pull_request_detail" ? { kind: "detail", detail } : null)
+        const container = dom.document.createElement("div")
+        const root = createRoot(container as unknown as Element)
+        try {
+            await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
+                views={[]} links={null} pane={PANE} />))
+            await settle()
+            const tabs = container.findAll("button").filter(button => button.getAttribute("role") === "tab")
+            expect(tabs.map(button => button.getAttribute("id"))).toEqual(["pr-tab-overview", "pr-tab-discussion", "pr-tab-files"])
+            expect(tabs[0].getAttribute("aria-selected")).toBe("true")
+            expect(container.findAll("div").some(item => item.getAttribute("id") === "pr-panel-change")).toBe(false)
+            expect(readWorkspace(key).tab).toBe("overview")
+            // A push that adds a change back offers the tab without opening it.
+            detail = { ...plain, headCommit: "head2", files: [...plain.files, changedFile("openspec/changes/back/tasks.md")] }
+            await press(container.findAll("button").find(button => button.getAttribute("aria-label") === "Refresh")!)
+            await settle()
+            const after = container.findAll("button").filter(button => button.getAttribute("role") === "tab")
+            expect(after.map(button => button.getAttribute("id"))).toContain("pr-tab-change")
+            expect(after.find(button => button.getAttribute("id") === "pr-tab-overview")!.getAttribute("aria-selected")).toBe("true")
+        } finally {
+            await act(async () => root.unmount())
+            transport.uninstall()
+            writeWorkspace(workspaceKey(REFERENCE, "main"), { tab: "overview", place: null })
+        }
+    })
+
     test("Previous and Next show one file and skip viewed and skipped files in both directions", async () => {
         const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"].map(path => changedFile(path))
         const detail = detailWith([], files)
@@ -1763,7 +1934,7 @@ describe("review threads render where their line is", () => {
         writeWorkspace(key, { tab: "overview", place: null })
         function Workspace() {
             const ref = useRef<HTMLDivElement>(null)
-            usePullRequestWorkspace(REFERENCE, "main", ref, detailWith([]))
+            usePullRequestWorkspace(REFERENCE, "main", ref, detailWith([]), workspaceTabs(false))
             return <div ref={ref} style={{ overflowY: "auto" }}>
                 <section data-file-key="src/a.ts" hidden />
                 <section data-file-key="src/b.ts" />

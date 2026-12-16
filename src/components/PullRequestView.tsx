@@ -145,8 +145,9 @@ import { useDefaultFileFilter } from "../hooks/useDefaultFileFilter"
 import { useSeenPullRequest } from "../hooks/usePullRequestUpdates"
 import { publishShownPullRequest, withdrawShownPullRequest, type ShownPullRequest } from "../pullRequestShown"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
+import { touchedChanges } from "../pullRequestChange"
 import {
-    WORKSPACE_TABS, FILE_FILTERS, progressFilter, reviewFileList,
+    FILE_FILTERS, progressFilter, reviewFileList, restingScroll, tabByKey, workspaceTabs,
     fileTabStatus, firstChangedSinceViewed, changedNoticeKey, changedNoticeDismissed, dismissChangedNotice, groupedChecks, openingFile, checkSummary, focusFollowsSelection, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
 } from "../pullRequestWorkspace"
 import { PullRequestActionsContext, usePullRequestActions } from "../hooks/usePullRequestActions"
@@ -175,6 +176,7 @@ import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals
 import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
 import { PullRequestDiscussion, type ThreadFilter } from "./PullRequestDiscussion"
 import { PullRequestReviewBlocked } from "./PullRequestReviewBlocked"
+import { PullRequestChangeTab } from "./PullRequestChangeTab"
 import { PullRequestReviewSheet } from "./PullRequestReviewSheet"
 import { ReviewKeysSheet } from "./ReviewKeysSheet"
 import {
@@ -387,7 +389,14 @@ export function PullRequestView({
     const headerRef = useRef<HTMLDivElement>(null)
     const barRef = useRef<HTMLDivElement>(null)
     const lineRef = useRef<HTMLDivElement>(null)
-    const workspace = usePullRequestWorkspace(reference, pane ? "main" : "detached", rootRef, detail)
+    const tabsRef = useRef<HTMLDivElement>(null)
+    // The OpenSpec changes the pull request's listed files touch, which
+    // offer the Change tab (`pr-review-workspace`: *The Change Tab*).
+    const detailFiles = detail?.files
+    const changes = useMemo(() => touchedChanges(detailFiles ?? []), [detailFiles])
+    const tabs = workspaceTabs(changes.length > 0)
+    const shownTabCount = tabs.length
+    const workspace = usePullRequestWorkspace(reference, pane ? "main" : "detached", rootRef, detail, tabs)
     // Read with the view rather than in Files, which mounts on its first
     // visit: by then the default has landed, so Files starts on it.
     const defaultFileFilter = useDefaultFileFilter().filter ?? "all"
@@ -407,16 +416,30 @@ export function PullRequestView({
         target?.focus({ preventScroll: true })
         setSectionJump(null)
     }, [sectionJump, workspace.tab])
+    // What the jump under way moves to, which words a jump that finds nothing.
+    const jumpKind = useRef<ReviewJump["kind"] | null>(null)
     const jumpThread = (thread: ReviewThread) => {
         lastThread.current = thread.id
         workspace.choose("files", "jump")
         setJumpNotice(null)
+        jumpKind.current = "thread"
         setJump({ kind: "thread", id: thread.id, path: thread.path })
     }
     const chooseTab = workspace.choose
+    // The Change tab's Diff control: the file itself, selected in Files.
+    const jumpFile = useCallback((path: string) => {
+        chooseTab("files", "jump")
+        setJumpNotice(null)
+        jumpKind.current = "file"
+        setJump({ kind: "file", path })
+    }, [chooseTab])
     const jumpFinished = useCallback((found: boolean) => {
         setJump(null)
-        if (!found) {
+        if (!found && jumpKind.current === "file") {
+            // The file left the pull request since the tab listed it: Files
+            // stays, saying so, as the reread brings the tab up to date.
+            setJumpNotice("That file is no longer in this pull request.")
+        } else if (!found) {
             setJumpNotice("This review item is no longer available. Check the review threads in Discussion.")
             chooseTab("discussion")
             setSectionJump("pr-thread-index")
@@ -483,6 +506,43 @@ export function PullRequestView({
             observer?.disconnect()
         }
     }, [hasHeader])
+
+    // A bar too narrow for every tab scrolls them sideways, fading at
+    // whichever end has more past it, as the folded header line does. The
+    // strip rests with the chosen tab whole and its neighbours peeking past
+    // the fades, otherwise as far toward its end as it goes (`restingScroll`).
+    useLayoutEffect(() => {
+        const strip = tabsRef.current
+        if (!strip) { return }
+        const mark = () => {
+            const edges = scrollerEdges(strip.scrollLeft, strip.scrollWidth, strip.clientWidth)
+            for (const [name, on] of [["data-more-start", edges.start], ["data-more-end", edges.end]] as const) {
+                if (on) { strip.setAttribute(name, "") } else { strip.removeAttribute(name) }
+            }
+        }
+        mark()
+        strip.addEventListener("scroll", mark, { passive: true })
+        // The strip, and its tabs, whose counts change their widths.
+        const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(mark) : null
+        for (const element of [strip, ...Array.from(strip.children)]) { observer?.observe(element) }
+        return () => {
+            strip.removeEventListener("scroll", mark)
+            observer?.disconnect()
+        }
+    }, [hasHeader, shownTabCount])
+    useLayoutEffect(() => {
+        const strip = tabsRef.current
+        if (!strip || !(strip.scrollWidth > strip.clientWidth)) { return }
+        const children = Array.from(strip.children)
+        const chosen = children.findIndex((tab) => tab.getAttribute("aria-selected") === "true")
+        if (chosen < 0) { return }
+        const origin = strip.getBoundingClientRect().left - strip.scrollLeft
+        const boxes = children.map((tab) => {
+            const box = tab.getBoundingClientRect()
+            return { left: box.left - origin, width: box.width }
+        })
+        strip.scrollLeft = restingScroll(boxes, chosen, strip.clientWidth, strip.scrollWidth)
+    }, [hasHeader, workspace.tab, shownTabCount])
 
     const words = notice
         ? noticeWords(provider, notice, { kept: detail !== null, nowUnix: nowUnix() })
@@ -568,8 +628,9 @@ export function PullRequestView({
     }
     const unresolvedCount = detail
         ? detail.threads.filter((thread) => !thread.resolved).length : headed.unresolvedThreads
-    const tabLabels = { overview: "Overview", discussion: "Discussion", files: "Files" }
+    const tabLabels = { overview: "Overview", change: "Change", discussion: "Discussion", files: "Files" }
     const tabDescriptions = {
+        change: changes.length > 1 ? `Change; ${changes.length} OpenSpec changes` : undefined,
         discussion: unresolvedCount > 0 ? `Discussion; ${unresolvedCount} unresolved ${unresolvedCount === 1 ? "thread" : "threads"}` : undefined,
         files: fileTab ? `Files; ${fileTab.label}` : undefined,
         overview: undefined,
@@ -701,8 +762,8 @@ export function PullRequestView({
                 </div>
                 </div>
                 <div className="pr-workspace-bar" ref={barRef}>
-                <div className="pr-workspace-tabs" role="tablist" aria-label="Pull request views">
-                    {WORKSPACE_TABS.map((tab, index) => (
+                <div className="pr-workspace-tabs" role="tablist" aria-label="Pull request views" ref={tabsRef}>
+                    {tabs.map((tab) => (
                         <button
                             key={tab}
                             id={`pr-tab-${tab}`}
@@ -721,17 +782,12 @@ export function PullRequestView({
                             }}
                             onClick={() => workspace.choose(tab)}
                             onKeyDown={(event) => {
-                                let next: number
-                                const count = WORKSPACE_TABS.length
-                                if (event.key === "ArrowRight") { next = (index + 1) % count }
-                                else if (event.key === "ArrowLeft") { next = (index + count - 1) % count }
-                                else if (event.key === "Home") { next = 0 }
-                                else if (event.key === "End") { next = count - 1 }
-                                else { return }
+                                const next = tabByKey(tabs, tab, event.key)
+                                if (next === null) { return }
                                 event.preventDefault()
-                                workspace.choose(WORKSPACE_TABS[next])
+                                workspace.choose(next)
                                 const target = event.currentTarget.parentElement
-                                    ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]
+                                    ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[tabs.indexOf(next)]
                                 target?.focus({ preventScroll: true })
                                 // A narrow bar scrolls its tabs sideways: bring
                                 // the focused one in, moving nothing else.
@@ -771,6 +827,7 @@ export function PullRequestView({
                     progress={progress} onJump={(target) => {
                         workspace.choose("files", "jump")
                         setJumpNotice(null)
+                        jumpKind.current = target.kind
                         setJump(target)
                     }} />
                 </div>
@@ -847,6 +904,14 @@ export function PullRequestView({
                     </div>
                     </div>
                     </PullRequestLoadingScope>
+                    {changes.length > 0 && <PullRequestLoadingScope visible={workspace.tab === "change"}>
+                    <div id="pr-panel-change" role="tabpanel" aria-labelledby="pr-tab-change"
+                        hidden={workspace.tab !== "change"} className="pull-request-view-body">
+                        {workspace.changeMounted && <PullRequestChangeTab changes={changes} reference={reference}
+                            head={detail.headCommit} base={detail.baseCommit} fork={fromFork(detail.row)}
+                            visible={workspace.tab === "change"} onDiff={jumpFile} onChanged={fileRefused} />}
+                    </div>
+                    </PullRequestLoadingScope>}
                     <PullRequestLoadingScope visible={workspace.tab === "discussion"}>
                     <div id="pr-panel-discussion" role="tabpanel" aria-labelledby="pr-tab-discussion"
                         hidden={workspace.tab !== "discussion"} className="pull-request-view-body">
@@ -1816,7 +1881,22 @@ export function PullRequestFiles({
     }
     useLayoutEffect(() => {
         if (!visible || !jump) { return }
-        diffRef.current?.reveal(fileKeysByPath(detail.files).get(jump.path) ?? jump.path)
+        const key = fileKeysByPath(detail.files).get(jump.path) ?? jump.path
+        diffRef.current?.reveal(key)
+        if (jump.kind === "file") {
+            // The file itself: its section at the top, its heading focused.
+            const frame = requestAnimationFrame(() => {
+                const section = diffRef.current?.section(key)
+                const port = section ? workspaceScrollPort(section) : null
+                if (section && port) {
+                    port.scrollTop += section.getBoundingClientRect().top - port.getBoundingClientRect().top -
+                        (parseFloat(getComputedStyle(section).getPropertyValue("--diff-sticky-top")) || 0)
+                }
+                if (section) { diffRef.current?.focusHeading(key) }
+                onJumpFinished?.(section !== null && section !== undefined)
+            })
+            return () => cancelAnimationFrame(frame)
+        }
         const frame = requestAnimationFrame(() => {
             const attribute = jump.kind === "thread" ? "data-review-thread" : "data-review-draft"
             const target = Array.from(filesRoot.current?.querySelectorAll<HTMLElement>(`[${attribute}]`) ?? [])

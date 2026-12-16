@@ -577,6 +577,9 @@ export interface PullRequestWorld {
     /// The head commit at the reader's last mark; the detail's head by
     /// default, so no commit is new.
     lastMarkedHead?: string | null
+    /// What a file text read answers, by path, in place of the version the
+    /// file's hunks suggest: a modified OpenSpec artifact's whole text.
+    fileTexts?: Record<string, string[]>
 }
 
 /// The service's own sentence for a decision the provider does not offer the
@@ -665,6 +668,8 @@ export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands
         // A file's new version for expanding its context: what its hunks
         // show, around plain unchanged lines; a deleted file has none.
         get_pull_request_file_text: ({ path }): PullRequestFileTextOutcome => {
+            const text = world.fileTexts?.[path as string]
+            if (text) { return { kind: "text", lines: text } }
             const file = detail.files.find((candidate) => candidate.newPath === path)
             return file === undefined
                 ? { kind: "failed", reason: "refused", untilUnix: null }
@@ -758,4 +763,191 @@ export const agreeingProgress: Pick<PullRequestWorld, "progress"> = {
         "bun.lock": { state: "skipped", matched: "*.lock", included: false },
         "src/sync/schema.generated.ts": { state: "skipped", matched: "**/*.generated.ts", included: false },
     },
+}
+
+// ------------------------------------------------------ OpenSpec change ----
+
+const CHANGE = "openspec/changes/queue-offline-mutations"
+
+/// A file the pull request adds, every line of it in the diff.
+function addedFile(path: string, lines: string[]): DiffFile {
+    return {
+        oldPath: null,
+        newPath: path,
+        oldMode: null,
+        newMode: "100644",
+        status: { kind: "added" },
+        additions: lines.length,
+        deletions: 0,
+        content: { kind: "hunks", hunks: [hunk(0, 1, null, lines.map((line) => `+${line}`))] },
+    }
+}
+
+/// A file the pull request changes, with one hunk.
+function changedFile(path: string, start: number, patch: string[], oldPath = path): DiffFile {
+    const lines = hunk(start, start, null, patch)
+    return {
+        oldPath,
+        newPath: path,
+        oldMode: "100644",
+        newMode: "100644",
+        status: oldPath === path ? { kind: "modified" } : { kind: "renamed", similarity: 96 },
+        additions: patch.filter((line) => line.startsWith("+")).length,
+        deletions: patch.filter((line) => line.startsWith("-")).length,
+        content: { kind: "hunks", hunks: [lines] },
+    }
+}
+
+const proposalLines = [
+    "# Queue Offline Mutations",
+    "",
+    "## Why",
+    "",
+    "Edits made while the connection is down are dropped today. A reader who works on a train loses",
+    "everything they typed since the last tunnel.",
+    "",
+    "## What Changes",
+    "",
+    "- **A persisted queue.** Mutations made offline are queued, with their counter, and replayed",
+    "  oldest first when the connection returns.",
+    "- **Conflicts surface.** A mutation the server refuses on replay is shown as a conflict; the",
+    "  rest of the queue still drains.",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "    E[Edit] --> Q{Online?}",
+    "    Q -->|no| P[Queue]",
+    "    Q -->|yes| S[Send]",
+    "    P -->|reconnect| S",
+    "```",
+    "",
+    "## Impact",
+    "",
+    "- `src/sync/queue.ts` (new), `src/sync/client.ts`.",
+    "- No server change.",
+]
+
+const tasksLines = [
+    "## 1. Queue",
+    "",
+    "- [x] 1.1 `src/sync/queue.ts`: a persisted queue with its counter.",
+    "- [x] 1.2 Replay oldest first when the connection returns.",
+    "- [ ] 1.3 Surface a refused replay as a conflict.",
+    "",
+    "## 2. Verification",
+    "",
+    "- [x] 2.1 `queue.test.ts`: a restart between two edits keeps both.",
+    "- [ ] 2.2 Manual check on a throttled connection.",
+]
+
+const specLines = [
+    "## ADDED Requirements",
+    "",
+    "### Requirement: Offline Mutations Are Queued",
+    "",
+    "A mutation made while offline SHALL be queued and replayed, oldest first, when the connection",
+    "returns. A mutation the server refuses on replay SHALL surface as a conflict, and the rest of the",
+    "queue SHALL still drain.",
+    "",
+    "#### Scenario: Two edits on a train",
+    "- **WHEN** a reader makes two edits offline and the connection returns",
+    "- **THEN** both are sent, the first edit first",
+]
+
+/// The world's pull request adding an OpenSpec change: proposal, tasks and
+/// a spec delta, each whole in the diff, so the Change tab renders them
+/// from the hunks and reads nothing.
+export const changeAddedDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    files: [
+        ...pullRequestDetail.files,
+        addedFile(`${CHANGE}/proposal.md`, proposalLines),
+        addedFile(`${CHANGE}/tasks.md`, tasksLines),
+        addedFile(`${CHANGE}/specs/sync/spec.md`, specLines),
+    ],
+}
+
+/// The tasks file after a push that ticks two tasks: its whole text, which
+/// the Change tab reads once.
+const tasksAfter = tasksLines.map((line) => line
+    .replace("- [ ] 1.3", "- [x] 1.3")
+    .replace("- [ ] 2.2", "- [x] 2.2"))
+
+/// The world's pull request modifying an OpenSpec change's `tasks.md`: the
+/// Change tab answers it with a file text read.
+export const changeTasksDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    files: [
+        ...pullRequestDetail.files,
+        changedFile(`${CHANGE}/tasks.md`, 5, [
+            "-- [ ] 1.3 Surface a refused replay as a conflict.",
+            "+- [x] 1.3 Surface a refused replay as a conflict.",
+            " ",
+            " ## 2. Verification",
+            " ",
+            " - [x] 2.1 `queue.test.ts`: a restart between two edits keeps both.",
+            "-- [ ] 2.2 Manual check on a throttled connection.",
+            "+- [x] 2.2 Manual check on a throttled connection.",
+        ]),
+    ],
+}
+
+export const changeTasksTexts: Record<string, string[]> = { [`${CHANGE}/tasks.md`]: tasksAfter }
+
+const ARCHIVED = "openspec/changes/archive/2026-12-14-retry-with-backoff"
+
+/// The world's pull request touching two changes: it adds one and archives
+/// another, whose moved artifacts are read.
+export const twoChangesDetail: PullRequestDetail = {
+    ...changeAddedDetail,
+    files: [
+        ...changeAddedDetail.files,
+        changedFile(`${ARCHIVED}/proposal.md`, 1, [" # Retry With Backoff"], "openspec/changes/retry-with-backoff/proposal.md"),
+        changedFile(`${ARCHIVED}/tasks.md`, 1, [" ## 1. Retry"], "openspec/changes/retry-with-backoff/tasks.md"),
+    ],
+}
+
+export const twoChangesTexts: Record<string, string[]> = {
+    [`${ARCHIVED}/proposal.md`]: [
+        "# Retry With Backoff",
+        "",
+        "## Why",
+        "",
+        "A failed send is retried at once, and again, until the server falls over a second time.",
+        "",
+        "## What Changes",
+        "",
+        "- Retries wait 400 ms, doubling, up to eight attempts.",
+    ],
+    [`${ARCHIVED}/tasks.md`]: [
+        "## 1. Retry",
+        "",
+        "- [x] 1.1 `src/sync/retry.ts`: the backoff.",
+        "- [x] 1.2 Tests.",
+    ],
+}
+
+/// A change whose proposal holds raw HTML and a diagram: the HTML stays
+/// text, the diagram its source, and no image is read.
+export const changeUntrustedDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    files: [
+        ...pullRequestDetail.files,
+        addedFile(`${CHANGE}/proposal.md`, [
+            "# Hostile Proposal",
+            "",
+            "<script>window.__changeTabScript = true</script>",
+            "",
+            "<img src=\"x\" onerror=\"window.__changeTabImage = true\">",
+            "",
+            "Inline <b>bold</b> stays text.",
+            "",
+            "```mermaid",
+            "flowchart LR",
+            "    A --> B",
+            "```",
+            "",
+            "![remote](https://images.example/tracker.png)",
+        ]),
+    ],
 }
