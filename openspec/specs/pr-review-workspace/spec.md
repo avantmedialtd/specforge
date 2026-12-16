@@ -8,7 +8,7 @@ Defines the pull-request review workspace across main and detached presentations
 
 ### Requirement: PR Working Views and Resumption
 
-The PR workspace SHALL provide exactly three tabs in order: Overview, Discussion and Files, in both main and detached presentations. Overview SHALL contain the description, reviews and checks, with no discussion link or count in its panel. Discussion SHALL contain general conversation followed by the review thread index. Files SHALL retain the shared diff with inline review threads. The Discussion tab SHALL show the number of unresolved review threads, counting each thread once regardless of replies or active filters. General comments and resolved threads SHALL contribute nothing. Its accessible name SHALL identify a positive count as unresolved threads; at zero the tab SHALL read only “Discussion”. While it shows no progress figures, Files SHALL show the total changed-file count including explicitly unlisted files. The Overview tab SHALL carry no count. Within Discussion, the conversation heading SHALL show the number of general conversation entries and the thread-index heading SHALL show the number of thread roots, not replies, with the unresolved count labelled separately; a zero count SHALL be omitted rather than shown.
+The PR workspace SHALL provide three tabs in order: Overview, Discussion and Files, in both main and detached presentations, and, between Overview and Discussion, a Change tab whenever the pull request touches an OpenSpec change (see *The Change Tab*). A saved Change tab for a pull request that no longer touches a change SHALL reopen at Overview. Overview SHALL contain the description, reviews and checks, with no discussion link or count in its panel. Discussion SHALL contain general conversation followed by the review thread index. Files SHALL retain the shared diff with inline review threads. The Discussion tab SHALL show the number of unresolved review threads, counting each thread once regardless of replies or active filters. General comments and resolved threads SHALL contribute nothing. Its accessible name SHALL identify a positive count as unresolved threads; at zero the tab SHALL read only “Discussion”. While it shows no progress figures, Files SHALL show the total changed-file count including explicitly unlisted files. The Overview tab SHALL carry no count. Within Discussion, the conversation heading SHALL show the number of general conversation entries and the thread-index heading SHALL show the number of thread roots, not replies, with the unresolved count labelled separately; a zero count SHALL be omitted rather than shown.
 
 In place of its total count, the Files tab SHALL show local viewed-file progress as the viewed and eligible counts in figures, as in "4/7", replaced by the Tasks tab's completion mark once the review is complete. Its denominator SHALL exclude skipped files. Every count of files to view in the workspace (the tab's figures, the header's progress, the Files toolbar's count of files left and the Finish review sheet's progress) SHALL use that one denominator, the listed files not skipped, and SHALL call a file in it viewed, never reviewed:
 
@@ -781,3 +781,37 @@ When the displayed review progress, for the displayed commits, counts files chan
 #### Scenario: Opening moves nothing
 - **WHEN** a PR with changed-since-viewed files opens at its saved Overview tab
 - **THEN** it opens at Overview with its saved filter and file
+
+### Requirement: The Change Tab
+
+A pull request **touches** an OpenSpec change when one of its listed files has a path under `openspec/changes/<id>/` with `<id>` not `archive`, or under `openspec/changes/archive/<date>-<id>/`; the change is named `<id>`. When it touches one or more, the Change tab SHALL show one at a time, chosen by a selector when there are several, ordered by name.
+
+For the shown change, the tab SHALL list the change's artifacts the pull request adds or modifies (`proposal.md`, `design.md`, `tasks.md` and each `specs/<capability>/spec.md`, in that order) and render each as of the head commit:
+
+- through the pull-request Markdown mode, under every rule of the *Pull-Request Content Is Untrusted* requirement in the `pull-request-viewer` capability;
+- `tasks.md` with its checkboxes read-only and its completion count ("12 of 20 tasks done");
+- each with a Diff control that selects that file in Files.
+
+An added artifact whose every line arrived in the diff SHALL be rendered from those lines, sending nothing. Any other SHALL be read through the file text read (see the *Pull-Request File Text Reads* requirement in the `pull-request-viewer` capability) when the tab first shows it, once per commits, and a failed read SHALL say why beside a link to the file's diff. An added artifact arrived whole only when every hunk adds lines alone and carries as many lines as its header counts; an empty or binary-reported one is read. A failed read that may pass (no answer, a deferral, a transport failure) SHALL offer Try again, which the reader alone starts. A deleted artifact SHALL be listed as deleted, unrendered; an artifact renamed within its change lists its old path as deleted, and one renamed without a changed line is listed as moved. A saved Change choice SHALL fall back to Overview once a detail without the tab lands, so a later push never switches tabs by itself. Nothing in the tab SHALL write, and no artifact outside the pull request's listed files SHALL be read.
+
+#### Scenario: A pull request that adds a change
+- **WHEN** a pull request adds `openspec/changes/add-rate-limits/proposal.md`, `tasks.md` and `specs/api/spec.md`
+- **THEN** a Change tab sits between Overview and Discussion and renders the three artifacts from the diff, sending nothing
+- **AND** tasks.md shows its completion count
+
+#### Scenario: A modified artifact is read once
+- **WHEN** a pull request modifies `openspec/changes/add-rate-limits/tasks.md` and the reviewer opens the Change tab twice
+- **THEN** one file text read is sent for it
+
+#### Scenario: A failed read is retried only on request
+- **WHEN** the file text read for a modified artifact fails because the provider did not answer
+- **THEN** the artifact says why beside a link to its diff and offers Try again
+- **AND** nothing is sent again until the reader activates it
+
+#### Scenario: No change, no tab
+- **WHEN** a pull request touches no path under `openspec/changes/`
+- **THEN** the workspace shows Overview, Discussion and Files only
+
+#### Scenario: Untrusted content stays inert
+- **WHEN** an artifact in the Change tab holds raw HTML and a `mermaid` fence
+- **THEN** the HTML stays unrendered and the fence shows its source
