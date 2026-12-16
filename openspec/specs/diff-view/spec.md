@@ -450,7 +450,7 @@ The layout SHALL never reach the service: the budgets, the payload, the per-file
 
 ### Requirement: The Layout Choice Is Per Surface
 
-The diff view SHALL offer the choice between its layouts as a two-option radio group, labelled "Unified" and "Side by side", in the view's toolbar. The view SHALL own the control, so every host offers the same choice. The control SHALL have text labels and SHALL always be visible, never revealed on hover (see the *Essential Controls Are Discoverable Without Hover* requirement in the `touch-input` capability). No keyboard shortcut, menu item or Settings row SHALL choose the layout.
+The diff view SHALL offer the choice between its layouts as a two-option radio group, labelled "Unified" and "Side by side", in the view's toolbar. The view SHALL own the control, so every host offers the same choice. The control SHALL have text labels and SHALL be visible at rest, never revealed on hover, except where *Narrow Views Fall Back to Unified* hides it on a touch device (see the *Essential Controls Are Discoverable Without Hover* requirement in the `touch-input` capability). No keyboard shortcut, menu item or Settings row SHALL choose the layout.
 
 The choice SHALL be per-surface view state and never an application setting. It SHALL be stored under `specforge.diffLayout` in the surface's own `localStorage`: every desktop window shares one origin and so one choice, each browser that opens a served instance keeps its own, and a choice made on one surface never changes another's. Side by side SHALL be stored as exactly `split`; any other stored value, and no value, SHALL read as unified, the default.
 
@@ -525,7 +525,7 @@ The gap between the two thresholds keeps a scrollbar that appears after a switch
 
 The width SHALL be known before the rows first paint, so a diff never paints in one layout and then flips to the other as it opens, and SHALL be kept current as the column or the code font's size changes.
 
-While the fallback holds, the control SHALL keep "Side by side" checked and SHALL say "Too narrow — showing unified", as visible text that is also the control's accessible description. The stored choice SHALL NOT be rewritten, so widening the view brings side by side back.
+While the fallback holds, the control SHALL keep "Side by side" checked and SHALL say "Too narrow — showing unified", as visible text that is also the control's accessible description; on a device whose primary pointer is coarse, where the view cannot be widened by the reader, the control SHALL instead be hidden while side by side could not apply, judged by the width side by side would get (with any navigator folded away), whichever layout is chosen, and SHALL show again, with the stored choice, once the view is wide enough. The stored choice SHALL NOT be rewritten, so widening the view brings side by side back.
 
 While side by side is chosen, the navigator SHALL also fold above the sections wherever keeping it beside them would leave the sections column under 104 ch, so widening the view never turns side by side off. That SHALL be decided from the view's width less the navigator's and the gap beside it, measured in the code font's `ch` like the thresholds, never in the view's own font.
 
@@ -573,6 +573,10 @@ While side by side is chosen, the navigator SHALL also fold above the sections w
 
 - **WHEN** unified is chosen and the view is wide enough for the navigator beside the sections, though the sections beside it are under 104 ch
 - **THEN** the navigator sits beside the sections
+
+#### Scenario: A phone shows no layout choice
+- **WHEN** a diff is shown on a phone, where the sections column is under 96 ch
+- **THEN** no layout control is shown, the diff is unified, and the stored choice is unchanged
 
 ### Requirement: Selection and Copying
 
