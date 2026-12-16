@@ -14,7 +14,7 @@ Beside its total count, the Files tab SHALL show local viewed-file progress as t
 
 First visit SHALL open Overview. Tab choice SHALL persist per canonical PR identity and viewer surface in a bounded record of 50 recent PRs, with memory fallback if storage is unavailable. A record saved while Discussion was a tab of its own SHALL reopen at Discussion and SHALL keep its saved file location. Switching tabs SHALL preserve mounted diff loading, folding, editor and per-tab reading state. Reopening SHALL restore the selected tab and file location when available, falling back to the file header or Files start when the saved anchor cannot be used. Changed head/base commits SHALL invalidate saved line-level positions. Tabs SHALL NOT create application history entries or additional provider reads. Explicit jumps SHALL override tab resumption. Window-local tab/filter/scroll changes SHALL NOT move another window.
 
-Reviews SHALL show the review-count summary and, beneath it, each person who submitted a review with where they stand: their latest approval, request for changes or dismissal, else that they commented. The pull request's author and deleted accounts SHALL name no reviewer, and reviewers who have submitted nothing SHALL appear in the summary's pending count alone. The list SHALL derive from the displayed detail's conversation and add no provider read.
+Reviews SHALL show the review-count summary and, beneath it, each person who submitted a review with where they stand: their latest approval, request for changes or dismissal, else that they commented; then, by name, the reviewers still awaited. The pull request's author and deleted accounts SHALL name no reviewer. The list SHALL derive from the displayed detail (see the *Pull-Request State and Reviewers* requirement in the `pull-request-viewer` capability) and add no provider request.
 
 On a pane at least 1080 pixels wide, Overview SHALL place reviews and checks in a side column beside the description, pinned below the tab bar while the main column scrolls and scrolling within itself when taller than the pane. Below that width the sections SHALL keep their one-column order. The threshold SHALL follow the pane's width, never the window's, and the reading and focus order SHALL be the one-column order at every width.
 
@@ -70,6 +70,11 @@ On a pane at least 1080 pixels wide, Overview SHALL place reviews and checks in 
 - **WHEN** Overview is shown in a pane 1080 pixels wide or wider
 - **THEN** reviews and checks sit in a side column that stays in view while the description scrolls
 - **AND** narrowing the pane below that width returns them to the single column after the description
+
+#### Scenario: Awaited reviewers are named beneath
+- **WHEN** a review is requested from two people and one of them has approved since
+- **THEN** Reviews lists the approver as approved
+- **AND** names the other as awaited
 
 ### Requirement: Review-Aware File Navigation
 
@@ -215,7 +220,7 @@ Checks SHALL retain all states and safe provider links, order failure and pendin
 
 Discussion SHALL show general conversation newest submission first and provide, below the conversation, a separate thread index filtered by All, Unresolved or Outdated. Under each filter, threads SHALL be ordered by the time of their latest posted comment, including replies, newest first. Each entry SHALL identify path, available location, reply count and resolved/outdated state, and SHALL show the thread's whole conversation (see *The Thread Index Shows Whole Conversations*). Thread filtering SHALL NOT filter general conversation.
 
-Thread jumps SHALL switch to Files and reveal the existing side-qualified anchor, expanding the necessary file/hunk. Outdated, ranged or unavailable line locations SHALL use the existing file preamble; unlisted paths SHALL use the unlisted-thread section. Jumps SHALL reveal out-of-filter targets without changing filter settings. If a refresh removes the target, the UI SHALL explain its absence and reveal the thread index in Discussion. Next unresolved SHALL follow file order then unlisted-thread order and wrap once. Its control SHALL sit at the trailing edge of the Files toolbar and SHALL be offered only while at least one thread is unresolved.
+Thread jumps SHALL switch to Files and reveal the existing side-qualified anchor, expanding the necessary file/hunk. Outdated or unavailable line locations, and ranges whose last line is not rendered, SHALL use the existing file preamble, and a current range SHALL reveal its last line; unlisted paths SHALL use the unlisted-thread section. Jumps SHALL reveal out-of-filter targets without changing filter settings. If a refresh removes the target, the UI SHALL explain its absence and reveal the thread index in Discussion. Next unresolved SHALL follow file order then unlisted-thread order and wrap once. Its control SHALL sit at the trailing edge of the Files toolbar and SHALL be offered only while at least one thread is unresolved.
 
 #### Scenario: A reply brings an older thread to the top
 - **WHEN** two unresolved threads start at 10:00 and 10:05 and the first gets a reply at 10:10
@@ -234,6 +239,10 @@ Thread jumps SHALL switch to Files and reveal the existing side-qualified anchor
 - **WHEN** a thread's initial comment is minimized by the provider
 - **THEN** its index entry shows the minimized reason with the body collapsed behind it, as Files does
 - **AND** the thread's other comments show in full
+
+#### Scenario: Jump to a ranged thread
+- **WHEN** the selected thread is current and spans new lines 10–12
+- **THEN** its jump reveals the thread at new line 12
 
 ### Requirement: Accessible and Responsive Review Workspace
 

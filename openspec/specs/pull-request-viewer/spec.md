@@ -15,9 +15,9 @@ The **pull-request view** SHALL render one pull request from the detail the appl
 
 **Content.** The view SHALL show:
 
-- **a header** naming the pull request by its number, title and repository, with its head and base branch names, and carrying the signals its row shows in the workspace tree (see the *GitHub Pull Requests in the Workspace Tree* requirement in the `github-pull-requests` capability and the *BitBucket Pull Requests in the Workspace Tree* requirement in the `bitbucket-pull-requests` capability), expressed as readable actionable summaries under the *Actionable PR Status* requirement in the `pr-review-workspace` capability;
+- **a header** naming the pull request by its number, title and repository, with its head and base branch names, and carrying the signals its row shows in the workspace tree (see the *GitHub Pull Requests in the Workspace Tree* requirement in the `github-pull-requests` capability and the *BitBucket Pull Requests in the Workspace Tree* requirement in the `bitbucket-pull-requests` capability), expressed as readable actionable summaries under the *Actionable PR Status* requirement in the `pr-review-workspace` capability, and naming a pull request whose last read says it was merged or closed as such (see *Pull-Request State and Reviewers*);
 - **the description**, rendered as untrusted content (see *Pull-Request Content Is Untrusted*), in Overview;
-- **the conversation**, in Discussion before the review thread index: the pull request's own comments and every submitted review summary that has a body, as one list ordered by submission time, newest first. A review without a body SHALL add no entry. A comment or review that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason;
+- **the conversation**, in Discussion before the review thread index: the pull request's own comments, every submitted review that has a body, and every approval, request for changes or dismissal without one, as one list ordered by submission time, newest first. A review with a body SHALL render as a comment carrying its decision. An approval, request for changes or dismissal without a body SHALL render as a single line naming the reviewer, their decision and its time, with no comment body and no Reply, Edit or Delete control. A commented review without a body SHALL add no entry: GitHub records one for each inline comment and reply, whose content its thread already shows. When the detail omits conversation entries, Discussion SHALL say so (see *Detail Lists Keep the Newest Entries*). A comment or review that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason;
 - **the checks**, in Overview, each listed by its name and its state, with a link out to its page when its provider gives one. On either host a check SHALL offer a link only for an absolute `http` or `https` URL with a host; a check whose URL is anything else SHALL show no link. The link SHALL open as a link in pull-request content does (see *Desktop Link Opener*): in the desktop application only through `open_pull_request_link`, and in the browser skin in a new opener-isolated tab;
 - **the changed files**, in Files (see *Changed Files in the Pull-Request View*).
 
@@ -32,7 +32,7 @@ The working views, counts and resumption SHALL follow the *PR Working Views and 
 
 **Clearance.** In the native desktop main window on macOS, the header SHALL keep its controls clear of the titlebar drag region at every scroll position, leaving the region itself draggable, as the change header does (see the *Change Identity Header in the Detail Pane* requirement in the `spec-browser` capability). The pull-request window has a native titlebar and SHALL take no such inset, and neither SHALL the served web UI.
 
-**Review actions.** In the native desktop application, both presentations SHALL offer the same draft and explicitly confirmed review controls when current capabilities allow them, and the view in the browser skin SHALL offer them too (see the *Pull-Request Reviews in the Desktop App and the Browser Skin* requirement in the `pull-request-actions` capability). A persistent Finish review control SHALL open the review sheet holding pending drafts, summary, decision and Submit, as specified by the *Persistent Finish-Review Sheet* requirement in the `pr-review-workspace` capability, rather than placing the composer above changed files. In the browser skin of a server that refuses review actions (see the *Browser Review Actions Hold to the Trusted Boundary* requirement in the `pull-request-actions` capability), the view SHALL say that the review state could not be read, with the server's reason, and SHALL offer no draft control. No presentation SHALL offer a merge, decline, close, thread-resolution or thread-reopening control. Marking a file or hunk viewed SHALL remain local to this machine (see *Review Progress*).
+**Review actions.** In the native desktop application, both presentations SHALL offer the same draft and explicitly confirmed review controls when current capabilities allow them, and the view in the browser skin SHALL offer them too (see the *Pull-Request Reviews in the Desktop App and the Browser Skin* requirement in the `pull-request-actions` capability). A persistent Finish review control SHALL open the review sheet holding pending drafts, summary, decision and Submit, as specified by the *Persistent Finish-Review Sheet* requirement in the `pr-review-workspace` capability, rather than placing the composer above changed files. In the browser skin of a server that refuses review actions (see the *Browser Review Actions Hold to the Trusted Boundary* requirement in the `pull-request-actions` capability), the view SHALL say that the review state could not be read, with the server's reason, and SHALL offer no draft control. Merge, close (BitBucket: decline), reopen and thread resolution SHALL be offered only as the *Immediate Pull-Request Actions* requirement in the `pull-request-actions` capability provides, and never in the browser skin of a server that refuses review actions. Marking a file or hunk viewed SHALL remain local to this machine (see *Review Progress*).
 
 #### Scenario: One view in both presentations
 
@@ -52,7 +52,8 @@ The working views, counts and resumption SHALL follow the *PR Working Views and 
 #### Scenario: A review without a body adds nothing to the conversation
 
 - **WHEN** a reviewer approves the pull request without writing a body
-- **THEN** no entry for that review appears in the conversation
+- **THEN** no comment for that review appears in the conversation
+- **AND** a single line names the reviewer and the approval, with no Reply, Edit or Delete control
 
 #### Scenario: A minimised comment stays collapsed
 
@@ -114,19 +115,19 @@ The working views, counts and resumption SHALL follow the *PR Working Views and 
 
 - **WHEN** the same actionable pull request is shown in the native desktop, in the browser skin of a server bound to loopback, and in the browser skin of a server bound to a non-loopback address
 - **THEN** the first two offer Finish review and its composer sheet, and the third says the review state could not be read and offers no draft control
-- **AND** no view offers merge, decline, close, thread-resolution or thread-reopening controls
+- **AND** the third offers no merge, decline, close, reopen or thread-resolution control
 
 #### Scenario: Nothing can be posted
 
 - **WHEN** the view shows a pull request in the native desktop or the browser skin
-- **THEN** it offers no control that merges or marks anything on either host
-- **AND** nothing is posted to either host except a review action the reviewer explicitly confirms, and marking a file or hunk viewed stays local to this machine
+- **THEN** nothing is posted to either host except a review the reviewer explicitly confirms or an immediate action the reviewer explicitly takes
+- **AND** marking a file or hunk viewed stays local to this machine
 
 ### Requirement: Changed Files in the Pull-Request View
 
 The pull-request view SHALL render the pull request's changed files through the `diff-view` capability, as one of its hosts (see the *Diff View Hosts* requirement in the `diff-view` capability), from the model the detail reads build (see *GitHub Detail Reads* and *BitBucket Detail Reads*), with the per-file line and byte limits applied and no cumulative budget, so a file is withheld only for its own size (see the *Line and Byte Budgets With On-Request Loading* requirement in the `diff-view` capability). The files SHALL read as commit detail's do, unified or side by side, under the per-surface layout choice that commit detail and pull requests share and that is not an application setting (see the *The Layout Choice Is Per Surface* requirement in the `diff-view` capability). The view SHALL pass the pull request's base and head branch names as the names of the diff's old and new sides.
 
-**Review threads.** A current, non-outdated review thread anchored to exactly one line of a listed file SHALL render in that file's matching old/new line slot, immediately with the line in either layout; its replies SHALL render with it. On GitHub, `diffSide` SHALL map `LEFT` to old and `RIGHT` to new. On BitBucket, `inline.from` SHALL map to old and `inline.to` to new. A thread SHALL instead render in its listed file's preamble, across the section's full width and naming its original anchor, when it is outdated, spans a range, has no usable side/line, or its matching line is not rendered. A thread whose file is not among the listed files, such as one on a file past GitHub's thousandth or a file the pull request no longer changes, SHALL render below the diff view, after its files. A thread comment that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason, wherever its thread renders.
+**Review threads.** A current, non-outdated review thread anchored to exactly one line of a listed file SHALL render in that file's matching old/new line slot, immediately with the line in either layout; its replies SHALL render with it. On GitHub, `diffSide` SHALL map `LEFT` to old and `RIGHT` to new. On BitBucket, `inline.from` SHALL map to old and `inline.to` to new. A current thread that spans a range SHALL render in the line slot of the range's last line, its own `line` on its own `side`, when that line is rendered, its heading naming the range, as a draft on a range does. A thread SHALL instead render in its listed file's preamble, across the section's full width and naming its original anchor, when it is outdated, has no usable side/line, or the line it would render with is not rendered. A thread whose file is not among the listed files, such as one on a file past GitHub's thousandth or a file the pull request no longer changes, SHALL render below the diff view, after its files. A thread comment that GitHub reports as minimised SHALL render collapsed behind GitHub's stated reason, wherever its thread renders.
 
 **Draft comments and replies.** In the native desktop and the browser skin, a placed draft SHALL render in the line slot of its line, the last of a range, naming the range when it has one, and the current line's review affordance — a comment action in the line's gutter, shown while the line is hovered or focused — SHALL create or move a draft only through the action service. A line SHALL gain a line slot only for content: a thread, a draft, or the one new-comment editor the reviewer opened on it (see the *Draft Items and Decisions Are Explicit and Valid* requirement in the `pull-request-actions` capability). A draft reply SHALL render with its target thread. An unplaced inline draft SHALL render in the former file's preamble when that file is listed, otherwise below the files, retaining its former path, side and line. An unplaced former reply SHALL retain and name its former target beside the files. Either kind SHALL offer explicit conversion onto a current line or current replyable thread and SHALL remain ineligible for submission until converted. No draft control SHALL render in the browser skin of a server that refuses review actions.
 
@@ -197,7 +198,7 @@ The view SHALL apply hunk states only to the detail whose head and base commits 
 
 #### Scenario: A ranged or outdated thread stays in the preamble
 
-- **WHEN** a thread spans more than one line or the provider reports it outdated
+- **WHEN** the provider reports a thread outdated, or a thread spans lines whose last line the diff does not render
 - **THEN** it renders in its listed file's preamble across the section's full width
 - **AND** it names its original path, side and line or range
 
@@ -378,6 +379,12 @@ The view SHALL apply hunk states only to the detail whose head and base commits 
 - **WHEN** the large-diff preference is on and eligible withheld files load automatically
 - **THEN** their original counts and all editor identities remain intact
 - **AND** progress is reconciled for the final discovered hunk set without a read storm
+
+#### Scenario: A ranged thread renders at its last line
+
+- **WHEN** a current thread spans new lines 10–12 and new line 12 is rendered
+- **THEN** it renders in new line 12's slot, in either layout
+- **AND** its heading names new lines 10–12
 
 ### Requirement: Linked Change in the Pull-Request View
 
@@ -2113,3 +2120,86 @@ In Settings, while a repository's block of *Review File Groups* holds more than 
 
 - **WHEN** the reader moves a group and the list cannot be stored
 - **THEN** the groups keep their order and the failure is reported on that group
+
+### Requirement: Pull-Request State and Reviewers
+
+The detail SHALL carry the pull request's **state** as its read saw it: `open`, `closed` or `merged`. GitHub's `OPEN`, `CLOSED` and `MERGED` SHALL map to those three. BitBucket's `OPEN` and `MERGED` SHALL map to open and merged, and its `DECLINED` and `SUPERSEDED` to closed. An absent or unknown value SHALL read as open. A pull request that has left its provider's list is never read again (see *Detail Reads Are Scoped to the Snapshot*), so its state SHALL stay what its last read saw. The header SHALL name a pull request whose state is merged as "Merged", and one whose state is closed as "Closed" on GitHub and "Declined" on BitBucket.
+
+The detail SHALL also carry the pull request's **reviewers**, each a name with where they stand, its **awaited reviewers**, by name, and how many **awaited teams** it has. Both SHALL derive from what the detail read already receives, and SHALL add no request:
+
+- **GitHub.** For each person other than the pull request's author, their latest approval or request for changes as GitHub's latest opinionated reviews report it, read in the same query for up to 100 reviewers; otherwise, over the submitted reviews the read received in submission order, their latest dismissal, else that they commented. A deleted account SHALL name no reviewer. Awaited reviewers SHALL be the pull request's outstanding review requests for a person, a bot or a mannequin, by login. A request for a team, for any reviewer kind this version does not know, or one the token may not see (answered as null), and any request past the 20 the query lists (from its total), SHALL be counted, never named: the query SHALL read no field of a team, since naming one needs a token scope the documented token does not carry (see the *The GitHub Token Is Stored Write-Only* requirement in the `github-pull-requests` capability), and a query that asks for it would fail as unauthenticated for every pull request.
+- **BitBucket.** Each participant other than the author who approved or requested changes, as having done so. Awaited reviewers SHALL be the pull request's reviewers who have done neither.
+
+A reviewer whose review was requested again after they responded SHALL appear both with where they stand and as awaited, as the provider's pending count counts them. Overview SHALL list the reviewers with where they stand, then the awaited reviewers and the count of awaited teams (see the *PR Working Views and Resumption* requirement in the `pr-review-workspace` capability).
+
+#### Scenario: A merged pull request says so
+
+- **WHEN** the reviewer merges a listed pull request from SpecForge and the view reads it again while it is still listed
+- **THEN** the header names it merged
+- **AND** neither Merge nor Close is offered
+
+#### Scenario: A bare approval names its reviewer
+
+- **WHEN** a GitHub reviewer approves without writing a body
+- **THEN** Overview lists them as approved
+- **AND** the conversation shows a single line for that approval
+
+#### Scenario: A later bare approval replaces a request for changes
+
+- **WHEN** a GitHub reviewer requested changes with a comment and later approved without one
+- **THEN** Overview lists them as approved
+
+#### Scenario: Awaited reviewers are named
+
+- **WHEN** a GitHub pull request has outstanding review requests for the user `sam-okoro` and the team `acme/platform`
+- **THEN** Overview names `sam-okoro` as awaited and counts one awaited team
+- **AND** the detail query reads no field of the team, and no request beyond the detail read is sent
+
+#### Scenario: BitBucket names its reviewers
+
+- **WHEN** a BitBucket pull request's participants include one approval and one request for changes, and one of its reviewers has done neither
+- **THEN** Overview lists the first two with where they stand
+- **AND** names the third as awaited
+
+#### Scenario: The author names no reviewer
+
+- **WHEN** a GitHub pull request's author submits a review on it
+- **THEN** Overview does not list the author as a reviewer
+
+#### Scenario: A pull request that left the list keeps its last-read state
+
+- **WHEN** a pull request last read as open leaves its provider's list
+- **THEN** no request is sent to learn its state
+- **AND** its header names neither merged nor closed
+
+### Requirement: Detail Lists Keep the Newest Entries
+
+A GitHub detail read's query SHALL ask for the newest entries of each list it reads, never the oldest: the newest 100 conversation comments, the newest 50 submitted reviews and the newest 100 review threads, each with its total count; and, of each review thread, its first comment and its newest 49 further comments, with the thread's total count. The detail SHALL carry how many conversation entries (comments, reviews and thread comments) and how many review threads the read could not include, each counted from what the query received before the account's own pending comments are dropped:
+
+$$\text{omitted} = \max(0,\ \text{total} - \text{received})$$
+
+A BitBucket detail read SHALL count, from its comment listing's reported size, the comments its page cap left out, as omitted conversation entries.
+
+When the detail omits conversation entries, Discussion SHALL say, above the conversation, how many are not shown, without calling them older or newer, since providers order what they leave out differently. When it omits review threads, Discussion's thread index and Files SHALL each say how many are not shown. Each notice SHALL point to the pull request's page on its provider. When nothing is omitted, nothing SHALL be said.
+
+#### Scenario: A busy pull request keeps its newest comments
+
+- **WHEN** a GitHub pull request has 140 conversation comments
+- **THEN** the detail holds the newest 100
+- **AND** Discussion says 40 comments are not shown, pointing to the pull request's page on GitHub
+
+#### Scenario: A long thread keeps its first comment
+
+- **WHEN** a review thread has 60 comments
+- **THEN** the detail holds its first comment and its newest 49
+- **AND** the 10 between them are counted as not shown
+
+#### Scenario: Nothing omitted says nothing
+
+- **WHEN** every list a detail read asks for fits its window
+- **THEN** neither Discussion nor Files shows a notice of entries not shown
+
+#### Scenario: BitBucket counts what its page cap left
+
+- **WHEN** a BitBucket pull request's comment listing reports 1,200 comments and the read stops at its page cap
+- **THEN** the 200 comments it did not read are counted as not shown
