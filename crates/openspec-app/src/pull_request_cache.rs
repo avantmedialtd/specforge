@@ -1450,6 +1450,7 @@ mod tests {
             awaited_teams: 0,
             omitted_comments: 0,
             omitted_threads: 0,
+            provider_viewed: Vec::new(),
         }
     }
 

@@ -9,7 +9,7 @@
 // or starting over all work, and are announced as the service announces them.
 
 import { emitServerEvent, type StoryCommands } from "../transport"
-import { EVENT_REVIEW_ACTION_CHANGED } from "../../src/types"
+import { EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED } from "../../src/types"
 import type {
     BlockedReason,
     DiffFile,
@@ -438,6 +438,7 @@ export const omittedDetail: PullRequestDetail = {
     ...pullRequestDetail,
     omittedComments: 40,
     omittedThreads: 3,
+    providerViewed: [],
 }
 
 // ---------------------------------------------------------- bitbucket ----
@@ -547,6 +548,7 @@ export const bitbucketDetail: PullRequestDetail = {
     awaitedTeams: 0,
     omittedComments: 0,
     omittedThreads: 0,
+    providerViewed: [],
 }
 
 // ----------------------------------------------------------- commands ----
@@ -638,11 +640,18 @@ export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands
         operation: world.operation ?? null,
         staleBasis: world.staleBasis ?? false,
     })
+    // Whole-file marks the reader makes in the story, by path, over
+    // `world.progress`. A story's commands are built once per page, so a
+    // mark sticks across revisits to the story until a page reload.
+    const marked = new Map<string, boolean>()
     const progress = (): ReviewProgress => {
-        const files = detail.files.map((file) => ({
-            ...progressOf(file, "unviewed"),
-            ...world.progress?.[file.newPath ?? file.oldPath ?? ""],
-        }))
+        const files = detail.files.map((file): FileReviewProgress => {
+            const path = file.newPath ?? file.oldPath ?? ""
+            const given = { ...progressOf(file, "unviewed"), ...world.progress?.[path] }
+            const mark = marked.get(path)
+            if (mark === undefined) { return given }
+            return { ...given, state: mark ? "viewed" : "unviewed", hunks: given.hunks?.map(() => mark) ?? null }
+        })
         const count = (state: FileReviewProgress["state"]) => files.filter((file) => file.state === state).length
         return {
             files,
@@ -685,6 +694,11 @@ export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands
         get_pull_request_content_image: (): PullRequestContentImageOutcome =>
             world.contentImage ?? { ...image, data: iconAfter, finalHost: "images.example" },
         get_review_progress: progress,
+        set_file_viewed: ({ path, viewed }) => {
+            marked.set(path as string, viewed as boolean)
+            emitServerEvent(EVENT_REVIEW_PROGRESS_CHANGED, reference)
+            return null
+        },
         get_review_action_state: actionState,
         create_review_draft: () => {
             draft ??= emptyDraft(1)
@@ -749,6 +763,22 @@ export const changedSincePush: Pick<PullRequestWorld, "progress"> = {
         [syncQueue.newPath!]: { state: "viewed" },
         [syncClient.newPath!]: { state: "changedSinceViewed" },
         [syncTest.newPath!]: { state: "changedSinceViewed" },
+        [syncDocs.newPath!]: { state: "changedSinceViewed" },
+    },
+}
+
+/// The world's pull request begun on GitHub: GitHub reports all four files
+/// viewed; here the first is viewed already, the client partly and its test
+/// not at all, and the docs changed since they were viewed, which a local
+/// mark keeps. Files offers the two, "2 files you marked viewed on GitHub
+/// aren't viewed here" (`pull-request-viewer`: *GitHub Viewed Marks Can Be
+/// Imported*).
+export const viewedOnGithub: Pick<PullRequestWorld, "detail" | "progress"> = {
+    detail: { ...pullRequestDetail, providerViewed: syncFiles.map((file) => file.newPath!) },
+    progress: {
+        [syncQueue.newPath!]: { state: "viewed" },
+        [syncClient.newPath!]: { state: "partlyViewed", hunks: [true, false] },
+        [syncTest.newPath!]: { state: "unviewed" },
         [syncDocs.newPath!]: { state: "changedSinceViewed" },
     },
 }

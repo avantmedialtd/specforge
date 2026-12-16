@@ -81,6 +81,12 @@ const WEB_URL_PREFIX: &str = "https://github.com/";
 /// person, a bot or a mannequin by login and reads nothing of a team but its
 /// `__typename`: any field of a team needs a token scope the documented token
 /// lacks, and GitHub fails the whole query for it (design D7).
+///
+/// The files connection reads its first 100 paths with the viewer's own
+/// `viewerViewedState`, so the reader can bring GitHub's viewed marks over
+/// (`pull-request-viewer`: *GitHub Viewed Marks Can Be Imported*). Its nodes
+/// add no connection: the query's cost and node count are what its
+/// `totalCount` alone already asked for.
 pub(crate) const DETAIL_QUERY: &str = r#"query SpecForgePullRequestDetail($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -102,7 +108,7 @@ pub(crate) const DETAIL_QUERY: &str = r#"query SpecForgePullRequestDetail($owner
         root: comments(first: 1) { nodes { id author { login } body createdAt url state isMinimized minimizedReason } }
         latest: comments(last: 49) { totalCount nodes { id author { login } body createdAt url state isMinimized minimizedReason } }
       } }
-      files(first: 100) { totalCount }
+      files(first: 100) { totalCount nodes { path viewerViewedState } }
     }
   }
 }
@@ -825,7 +831,21 @@ fn parts(pull_request: &Value, files: ReadFiles) -> ReadParts {
         awaited_teams,
         omitted_comments: saturating_u32(omitted_comments),
         omitted_threads: saturating_u32(omitted(pull_request, "/reviewThreads")),
+        provider_viewed: provider_viewed(pull_request),
     }
+}
+
+/// The paths of the files the query returned that GitHub reports the viewer
+/// marked viewed, in its order: `VIEWED` only, never `DISMISSED` (viewed,
+/// then changed) nor `UNVIEWED`. Only the first 100 files are asked for, so
+/// a larger pull request carries the viewed marks of those alone. The paths
+/// are GitHub's, untrusted: the detail keeps only those it lists.
+fn provider_viewed(pull_request: &Value) -> Vec<String> {
+    nodes(pull_request, "/files/nodes")
+        .filter(|node| node.get("viewerViewedState").and_then(Value::as_str) == Some("VIEWED"))
+        .filter_map(|node| node.get("path").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect()
 }
 
 /// How many entries of the list at `pointer` the query did not return: its
@@ -1430,7 +1450,7 @@ mod tests {
             "isMinimized minimizedReason",
             "... on CheckRun { name status conclusion detailsUrl }",
             "... on StatusContext { context state targetUrl }",
-            "files(first: 100) { totalCount }",
+            "files(first: 100) { totalCount nodes { path viewerViewedState } }",
             "baseRefName headRefName baseRefOid headRefOid",
         ] {
             assert!(DETAIL_QUERY.contains(field), "{field}");
@@ -1447,6 +1467,11 @@ mod tests {
         assert!(!DETAIL_QUERY.contains("on Team"));
         assert!(!DETAIL_QUERY.contains("Team {"));
         assert!(!DETAIL_QUERY.contains("combinedSlug"));
+        // The viewed marks ride the files connection the total already
+        // asked for: one files list, and no write of a viewed state.
+        assert_eq!(DETAIL_QUERY.matches("files(").count(), 1);
+        assert_eq!(DETAIL_QUERY.matches("viewerViewedState").count(), 1);
+        assert!(!DETAIL_QUERY.contains("markFileAsViewed"));
     }
 
     /// `github-pull-requests`: *The detail query cannot write and does not
@@ -2956,6 +2981,35 @@ mod tests {
         ));
         assert_eq!(parts.omitted_comments, 40 + 51 + 5);
         assert_eq!(parts.omitted_threads, 103);
+    }
+
+    /// `pull-request-viewer`: *GitHub Viewed Marks Can Be Imported*: the
+    /// detail carries the paths GitHub reports `VIEWED`, in its order, and
+    /// nothing of a file it reports unviewed, dismissed (viewed, then
+    /// changed) or with no state, nor of a node with no path. Reading them
+    /// sends nothing beyond the query and the files page.
+    #[test]
+    fn the_files_github_reports_viewed_are_carried_by_path() {
+        let read = read(
+            query_reply(pull_request(json!({
+                "files": { "totalCount": 5, "nodes": [
+                    { "path": "src/a.rs", "viewerViewedState": "VIEWED" },
+                    { "path": "src/b.rs", "viewerViewedState": "UNVIEWED" },
+                    { "path": "src/c.rs", "viewerViewedState": "DISMISSED" },
+                    null,
+                    { "viewerViewedState": "VIEWED" },
+                    { "path": 7, "viewerViewedState": "VIEWED" },
+                    { "path": "src/d.rs" },
+                    { "path": "src/e.rs", "viewerViewedState": "viewed" },
+                    { "path": "src/f.rs", "viewerViewedState": "VIEWED" },
+                ] },
+            }))),
+            |page| page_of(5, page),
+        );
+        assert_eq!((read.posts.len(), read.gets.len()), (1, 1));
+        assert_eq!(parts_of(read).provider_viewed, ["src/a.rs", "src/f.rs"]);
+        let none = parts_of(files(5, 5));
+        assert!(none.provider_viewed.is_empty(), "no nodes, nothing viewed");
     }
 
     /// `pull-request-viewer`: *Nothing omitted says nothing*: a list with

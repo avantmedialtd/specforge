@@ -35,6 +35,7 @@ import {
     suggestionDraft,
     twoChangesDetail,
     twoChangesTexts,
+    viewedOnGithub,
 } from "../.storybook/world/pullRequests"
 import {
     HOUR,
@@ -198,6 +199,38 @@ export const ChangedSinceViewedShown: Story = {
         await FILES.play!(context)
         const { canvas, userEvent } = context
         await userEvent.click(await canvas.findByRole("button", { name: "Show them" }))
+    },
+}
+
+/// A review begun on GitHub: Files says above the diff that 2 files marked
+/// viewed there aren't viewed here, with Mark them viewed and Dismiss; the
+/// file already viewed here is not counted, nor is the one changed since
+/// viewed, whose own notice shows above it (`pull-request-viewer`: *GitHub
+/// Viewed Marks Can Be Imported*).
+export const ViewedOnGithub: Story = {
+    ...FILES,
+    parameters: inState(viewedOnGithub),
+}
+
+/// Mark them viewed taken: both files marked viewed here, one write after
+/// the other, the file shown still selected and open and the notice gone,
+/// focus on the toolbar. Its pull request sits at a head of its own, so the
+/// files it takes leave `ViewedOnGithub`'s notice alone. The marks and the
+/// taken files last until a page reload, so a revisit opens on the state
+/// the play leaves, and the play then has nothing to click.
+export const ViewedOnGithubImported: Story = {
+    parameters: inState({
+        ...viewedOnGithub,
+        detail: { ...viewedOnGithub.detail!, headCommit: "1a2b3c4d".padEnd(40, "e") },
+    }),
+    play: async (context) => {
+        await FILES.play!(context)
+        const { canvas, userEvent } = context
+        // The tab names its progress once the progress read lands, which is
+        // when the notice can show.
+        await canvas.findByRole("tab", { name: /files viewed/ })
+        const mark = canvas.queryByRole("button", { name: "Mark them viewed" })
+        if (mark) { await userEvent.click(mark) }
     },
 }
 
@@ -659,6 +692,18 @@ export const PhoneFiles: Story = {
     ...PHONE,
     ...FILES,
     parameters: inState({ draft: reviewDraft }),
+}
+
+/// A phone with the import notice: its words wrap above the diff, and its
+/// controls stay in reach (`pull-request-viewer`: *GitHub Viewed Marks Can
+/// Be Imported*). At a head of its own, as `ViewedOnGithubImported` is.
+export const PhoneViewedOnGithub: Story = {
+    ...PHONE,
+    ...FILES,
+    parameters: inState({
+        ...viewedOnGithub,
+        detail: { ...viewedOnGithub.detail!, headCommit: "9f8e7d6c".padEnd(40, "a") },
+    }),
 }
 
 /// A phone with Wrap lines on: the Markdown file's long lines wrap at the

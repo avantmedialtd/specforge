@@ -12473,6 +12473,7 @@ mod tests {
                 awaited_teams: 0,
                 omitted_comments: 0,
                 omitted_threads: 0,
+                provider_viewed: Vec::new(),
             };
             assert!(svc.pull_request_details.store(
                 ReadDetail {
@@ -16589,6 +16590,7 @@ mod tests {
                     awaited_teams: 0,
                     omitted_comments: 0,
                     omitted_threads: 0,
+                    provider_viewed: Vec::new(),
                 },
                 files: Vec::new(),
                 signature: RowSignature::of(&row(key.number)),
@@ -17008,6 +17010,7 @@ mod tests {
                     awaited_teams: 0,
                     omitted_comments: 0,
                     omitted_threads: 0,
+                    provider_viewed: Vec::new(),
                 },
                 files: Vec::new(),
                 signature: RowSignature::of(&row(key.number)),

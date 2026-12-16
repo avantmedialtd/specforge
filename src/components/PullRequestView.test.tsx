@@ -762,6 +762,7 @@ function detailWith(
         awaitedTeams: 0,
         omittedComments: 0,
         omittedThreads: 0,
+        providerViewed: [],
     }
 }
 
@@ -2179,7 +2180,10 @@ describe("review threads render where their line is", () => {
             const mounted = await mountFiles(detail, progress, null, () => {}, { initialPath: "src/a.ts" })
             try {
                 expect(notice(mounted)?.textContent).toBe("2 files changed since you viewed them Show them Dismiss")
-                expect(control(mounted, "Dismiss").getAttribute("aria-label")).toBe("Dismiss this notice")
+                expect(control(mounted, "Dismiss").getAttribute("aria-label")).toBe("Dismiss the changed files notice")
+                const sentence = notice(mounted)!.findAll("span")[0]
+                expect(control(mounted, "Show them").getAttribute("aria-describedby")).toBe(sentence.getAttribute("id"))
+                expect(sentence.textContent).toBe("2 files changed since you viewed them")
                 expect(filter(mounted)).toBe("all")
                 expect(shownSection(mounted)).toEqual(["src/a.ts"])
             } finally { await mounted.unmount() }
@@ -2249,6 +2253,215 @@ describe("review threads render where their line is", () => {
                 expect(notice(mounted)).toBeNull()
                 await mounted.rerender(detail, { ...progress, changedSinceViewed: 0 })
                 expect(notice(mounted)).toBeNull()
+            } finally { await mounted.unmount() }
+        })
+    })
+
+    // `pull-request-viewer`: *GitHub Viewed Marks Can Be Imported*.
+    describe("viewed marks brought over from GitHub", () => {
+        // GitHub reports four of five files viewed, and one it does not list;
+        // here a.ts is unviewed, b.ts partly viewed, c.ts viewed, d.ts changed
+        // since viewed, and e.ts unviewed and not reported. The session set
+        // outlives a mount, so each test reads its own commits.
+        const PATHS = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"]
+        const STATES = ["unviewed", "partlyViewed", "viewed", "changedSinceViewed", "unviewed"] as const
+        const files = PATHS.map((path) => changedFile(path))
+        const progressAt = (head: string, viewed: readonly string[] = []): ReviewProgress => {
+            const states = PATHS.map((path, index) => viewed.includes(path) ? "viewed" as const : STATES[index])
+            return {
+                ...progressFor(files.map((file, index) => ({
+                    ...viewedHunk(file.newPath!),
+                    state: states[index],
+                    hunks: [states[index] === "viewed"],
+                }))),
+                viewed: states.filter((state) => state === "viewed").length,
+                changedSinceViewed: 1,
+                headCommit: head,
+            }
+        }
+        const at = (head: string) => ({
+            detail: {
+                ...detailWith([], files),
+                headCommit: head,
+                providerViewed: ["a.ts", "b.ts", "c.ts", "d.ts", "../x.ts"],
+            },
+            progress: progressAt(head),
+        })
+        const notice = (mounted: { container: FakeElement }) =>
+            byClass(mounted.container, "pr-import-notice")[0] ?? null
+        const control = (mounted: { container: FakeElement }, text: string) =>
+            notice(mounted)!.findAll("button").find((button) => button.textContent === text)!
+        const shownSection = (mounted: { container: FakeElement }) =>
+            byClass(mounted.container, "diff-file").filter((section) => section.getAttribute("hidden") === null)
+                .map((section) => section.getAttribute("data-file-key"))
+        const expanded = (mounted: { container: FakeElement }, key: string) =>
+            byClass(sectionOf(mounted.container, key), "diff-file-toggle")[0].getAttribute("aria-expanded")
+        const firstToolbarControl = (mounted: { container: FakeElement }) =>
+            byClass(mounted.container, "diff-toolbar")[0].findAll("button")
+                .find((button) => !button.hasAttribute("disabled"))!
+        /// Records each command and each progress read in one list, in the
+        /// order they happen; a write of a path in `refuse` is refused.
+        const recording = (refuse: readonly string[] = []) => {
+            const calls: unknown[] = []
+            const transport = installFakeTransport((command, args) => {
+                calls.push([command, args.path, args.viewed, args.head, args.base])
+                if (command !== "set_file_viewed") { throw Error(command) }
+                if (refuse.includes(args.path as string)) { throw Error("the store is read-only") }
+                return null
+            })
+            return { calls, transport }
+        }
+        /// Lets every write and progress read of a sequence of marks land.
+        const settled = () => act(async () => {
+            for (let turn = 0; turn < 20; turn++) { await new Promise((resolve) => { setTimeout(resolve, 0) }) }
+        })
+        const proto = FakeElement.prototype as FakeElement & { getClientRects?: () => unknown[] }
+        beforeEach(() => { proto.getClientRects = () => [{}] })
+        afterEach(() => { delete proto.getClientRects; dom.document.activeElement = null })
+
+        test("a notice counts the files unviewed or partly viewed here, and marks nothing by itself", async () => {
+            const { detail, progress } = at("head-import-open")
+            const { calls, transport } = recording()
+            const mounted = await mountFiles(detail, progress)
+            try {
+                expect(notice(mounted)?.textContent)
+                    .toBe("2 files you marked viewed on GitHub aren't viewed here Mark them viewed Dismiss")
+                expect(control(mounted, "Dismiss").getAttribute("aria-label"))
+                    .toBe("Dismiss the GitHub viewed marks notice")
+                const sentence = notice(mounted)!.findAll("span")[0]
+                expect(sentence.textContent).toBe("2 files you marked viewed on GitHub aren't viewed here")
+                expect(control(mounted, "Mark them viewed").getAttribute("aria-describedby"))
+                    .toBe(sentence.getAttribute("id"))
+                await mounted.rerender(detail, { ...progress })
+                await settled()
+                expect(calls).toEqual([])
+            } finally { await mounted.unmount(); transport.uninstall() }
+        })
+
+        test("Mark them viewed writes each in turn, quietly: the file shown stays selected and open", async () => {
+            const head = "head-import-mark"
+            const { detail, progress } = at(head)
+            const { calls, transport } = recording()
+            const reloads: ReviewProgress[] = [progressAt(head, ["a.ts"]), progressAt(head, ["a.ts", "b.ts"])]
+            const mounted = await mountFiles(detail, progress, null, () => {}, {
+                initialPath: "a.ts",
+                reloadProgress: () => {
+                    calls.push("reload")
+                    return Promise.resolve(reloads.shift() ?? null)
+                },
+            })
+            try {
+                expect(expanded(mounted, "a.ts")).toBe("true")
+                const mark = control(mounted, "Mark them viewed")
+                mark.focus()
+                await press(mark)
+                // Every file offered is taken at once: the notice leaves,
+                // and focus goes to the toolbar.
+                expect(notice(mounted)).toBeNull()
+                expect(dom.document.activeElement).toBe(firstToolbarControl(mounted))
+                await settled()
+                expect(calls).toEqual([
+                    ["set_file_viewed", "a.ts", true, head, "base1"],
+                    "reload",
+                    ["set_file_viewed", "b.ts", true, head, "base1"],
+                    "reload",
+                ])
+                // The progress after the first write shows a.ts viewed, and
+                // an import neither moves on nor collapses it.
+                expect(shownSection(mounted)).toEqual(["a.ts"])
+                expect(expanded(mounted, "a.ts")).toBe("true")
+                expect(notice(mounted)).toBeNull()
+                expect(byClass(mounted.container, "pr-changed-notice")).toHaveLength(1)
+            } finally { await mounted.unmount(); transport.uninstall() }
+        })
+
+        test("a file whose write is refused is offered again", async () => {
+            const head = "head-import-refused"
+            const { detail, progress } = at(head)
+            const { calls, transport } = recording(["a.ts"])
+            // b.ts's write lands; a.ts's is refused.
+            const mounted = await mountFiles(detail, progress, null, () => {}, {
+                reloadProgress: () => Promise.resolve(progressAt(head, ["b.ts"])),
+            })
+            try {
+                await press(control(mounted, "Mark them viewed"))
+                await settled()
+                expect(calls.map((call) => (call as unknown[])[1])).toEqual(["a.ts", "b.ts"])
+                // The progress after the writes, as the view's next read brings it.
+                await mounted.rerender(detail, progressAt(head, ["b.ts"]))
+                expect(notice(mounted)?.textContent)
+                    .toBe("1 file you marked viewed on GitHub isn't viewed here Mark it viewed Dismiss")
+            } finally { await mounted.unmount(); transport.uninstall() }
+        })
+
+        test("a taken file stays taken when unmarked here; a later GitHub mark is offered", async () => {
+            const head = "head-import-later"
+            const { detail, progress } = at(head)
+            const { transport } = recording()
+            const mounted = await mountFiles(detail, progress, null, () => {}, {
+                reloadProgress: () => Promise.resolve(progressAt(head, ["a.ts", "b.ts"])),
+            })
+            try {
+                await press(control(mounted, "Mark them viewed"))
+                await settled()
+                // The reader unmarks a.ts here: it is not offered again.
+                await mounted.rerender(detail, progressAt(head, ["b.ts"]))
+                expect(notice(mounted)).toBeNull()
+                // A re-read at the same head reports e.ts viewed on GitHub.
+                await mounted.rerender({ ...detail, providerViewed: [...detail.providerViewed, "e.ts"] },
+                    progressAt(head, ["b.ts"]))
+                expect(notice(mounted)?.textContent)
+                    .toBe("1 file you marked viewed on GitHub isn't viewed here Mark it viewed Dismiss")
+            } finally { await mounted.unmount(); transport.uninstall() }
+        })
+
+        test("Dismiss leaves the other notice, and holds for these commits only", async () => {
+            const { detail, progress } = at("head-import-dismiss")
+            const { calls, transport } = recording()
+            const mounted = await mountFiles(detail, progress)
+            try {
+                const dismiss = control(mounted, "Dismiss")
+                dismiss.focus()
+                await press(dismiss)
+                expect(notice(mounted)).toBeNull()
+                expect(byClass(mounted.container, "pr-changed-notice")).toHaveLength(1)
+                expect(dom.document.activeElement).toBe(firstToolbarControl(mounted))
+                expect(calls).toEqual([])
+            } finally { await mounted.unmount(); transport.uninstall() }
+            const reopened = await mountFiles(detail, progress)
+            try {
+                expect(notice(reopened)).toBeNull()
+                const pushed = at("head-import-pushed")
+                await reopened.rerender(pushed.detail, pushed.progress)
+                expect(notice(reopened)?.textContent).toContain("2 files you marked viewed on GitHub")
+            } finally { await reopened.unmount() }
+        })
+
+        test("past the first 100 files the notice says its count is of those", async () => {
+            const many = Array.from({ length: 101 }, (_, index) => changedFile(`f${index}.ts`))
+            const detail = { ...detailWith([], many), headCommit: "head-import-many", providerViewed: ["f3.ts"] }
+            const progress = {
+                ...progressFor(many.map((file) => ({ ...viewedHunk(file.newPath!), state: "unviewed" as const, hunks: [false] }))),
+                headCommit: "head-import-many",
+            }
+            const mounted = await mountFiles(detail, progress)
+            try {
+                expect(notice(mounted)?.textContent).toBe(
+                    "1 file you marked viewed on GitHub isn't viewed here (of the first 100 files) Mark it viewed Dismiss")
+            } finally { await mounted.unmount() }
+        })
+
+        test("no notice with nothing reported, nothing left to import, or progress unknown", async () => {
+            const { detail, progress } = at("head-import-none")
+            const mounted = await mountFiles({ ...detail, providerViewed: [] }, progress)
+            try {
+                expect(notice(mounted)).toBeNull()
+                await mounted.rerender({ ...detail, providerViewed: ["c.ts", "d.ts"] }, progress)
+                expect(notice(mounted)).toBeNull()
+                await mounted.rerender(detail, null)
+                expect(notice(mounted)).toBeNull()
+                await mounted.rerender(detail, progress)
+                expect(notice(mounted)?.textContent).toContain("2 files")
             } finally { await mounted.unmount() }
         })
     })
