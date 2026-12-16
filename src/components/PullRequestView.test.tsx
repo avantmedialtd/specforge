@@ -786,6 +786,7 @@ function viewedHunk(path: string): FileReviewProgress {
         keyedByHead: false,
         hunks: [true],
         matched: null,
+        reason: null,
         included: false, group: null,
     }
 }
@@ -2287,7 +2288,7 @@ describe("review threads render where their line is", () => {
         const progress: ReviewProgress = {
             files: detail.files.map((file) => ({
                 path: file.newPath ?? file.oldPath ?? "", state: "unviewed",
-                keyedByHead: false, hunks: [false], matched: null, included: false, group: null,
+                keyedByHead: false, hunks: [false], matched: null, reason: null, included: false, group: null,
             })),
             viewed: 0, changedSinceViewed: 0, skipped: 0, total: detail.files.length,
             lastMarkedHead: null, headCommit: detail.headCommit, baseCommit: detail.baseCommit,

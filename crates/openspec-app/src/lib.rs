@@ -18,6 +18,7 @@ pub mod config;
 pub mod credential_store;
 pub mod events;
 pub mod file_lock;
+pub(crate) mod gitattributes;
 pub mod github;
 pub(crate) mod github_detail;
 pub mod github_review;
@@ -87,7 +88,7 @@ pub use review_actions::{
 pub use review_groups::{
     FileGroupsOutcome, GroupError, RepositoryFileGroups, ReviewFileGroup, ReviewFileGroups,
 };
-pub use review_progress::{FileReviewProgress, FileReviewState, ReviewProgress};
+pub use review_progress::{FileReviewProgress, FileReviewState, ReviewProgress, SkipReason};
 pub use review_skip::{PatternError, ReviewSkipPatterns, SkipPatternsOutcome};
 pub use service::{
     row_key_for_workspace, AppService, ArtifactRead, IdentityInfo, LinkResolution,

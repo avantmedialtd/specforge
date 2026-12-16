@@ -2920,8 +2920,9 @@ function HunkToggle({
 /// is viewed and mixed while some of its hunks are; and beside it how many
 /// hunks are viewed, or that the file changed since viewed with how many to
 /// review, and why when the reason is not its patch. For a file a skip
-/// pattern matches, the pattern, with Review to include a skipped file or
-/// Skip to exclude an included one. Left out of a copy, as the header's own
+/// pattern matches, the pattern (or, for a generated file no pattern
+/// matches, "Generated (.gitattributes)"), with Review to include a skipped
+/// file or Skip to exclude an included one. Left out of a copy, as the header's own
 /// controls are.
 function ViewedToggle({
     path,
@@ -3023,8 +3024,10 @@ function ViewedBox({
     )
 }
 
-/// What a file's header says of the skip pattern that matches it, and the
-/// control that goes with it: "skipped · matches `<pattern>`" and Review,
+/// What a file's header says of the skip pattern that matches it, or of the
+/// generated attribute ("skipped · Generated (.gitattributes)" when no
+/// pattern does), and the control that goes with it: "skipped · matches
+/// `<pattern>`" and Review,
 /// which includes the file in the review without expanding its section, or
 /// "matches `<pattern>`" and Skip, which excludes it again
 /// (`pull-request-viewer`: *Changed Files in the Pull-Request View*). The
@@ -3045,12 +3048,18 @@ function SkipControl({
     const label = skip.control === "review" ? "Review" : "Skip"
     return (
         <>
-            <span className="pull-request-view-skip">
-                {skip.words}{" "}
-                <code className="pull-request-view-skip-pattern">
-                    <EscapedText text={skip.pattern} />
-                </code>
-            </span>
+            {"pattern" in skip ? (
+                <span className="pull-request-view-skip">
+                    {skip.words}{" "}
+                    <code className="pull-request-view-skip-pattern">
+                        <EscapedText text={skip.pattern} />
+                    </code>
+                </span>
+            ) : (
+                <span className="pull-request-view-skip">
+                    {skip.words === null ? skip.reason : `${skip.words} ${skip.reason}`}
+                </span>
+            )}
             <button
                 type="button"
                 className="diff-hunk-action pull-request-view-include"

@@ -735,8 +735,8 @@ export const mixedProgress: Pick<PullRequestWorld, "progress" | "groups"> = {
         [syncClient.newPath!]: { state: "partlyViewed", hunks: [true, false] },
         [syncTest.newPath!]: { state: "changedSinceViewed", group: "Tests" },
         [syncDocs.newPath!]: { state: "unviewed", group: "Docs" },
-        "bun.lock": { state: "skipped", matched: "*.lock", included: false },
-        "src/sync/schema.generated.ts": { state: "skipped", matched: "**/*.generated.ts", included: false },
+        "bun.lock": { state: "skipped", matched: "*.lock", reason: "pattern", included: false },
+        "src/sync/schema.generated.ts": { state: "skipped", matched: "**/*.generated.ts", reason: "pattern", included: false },
     },
 }
 
@@ -760,8 +760,31 @@ export const changedSincePush: Pick<PullRequestWorld, "progress"> = {
 export const agreeingProgress: Pick<PullRequestWorld, "progress"> = {
     progress: {
         [syncQueue.newPath!]: { state: "viewed" },
-        "bun.lock": { state: "skipped", matched: "*.lock", included: false },
-        "src/sync/schema.generated.ts": { state: "skipped", matched: "**/*.generated.ts", included: false },
+        "bun.lock": { state: "skipped", matched: "*.lock", reason: "pattern", included: false },
+        "src/sync/schema.generated.ts": { state: "skipped", matched: "**/*.generated.ts", reason: "pattern", included: false },
+    },
+}
+
+/// A file the build writes into `dist/`, which the head commit's root
+/// `.gitattributes` marks `linguist-generated`.
+function builtFile(path: string, additions: number): DiffFile {
+    return { ...generatedFile, oldPath: null, newPath: path, oldMode: null, status: { kind: "added" }, additions, deletions: 0 }
+}
+
+/// The world's pull request with the two bundles its build wrote, which
+/// `.gitattributes` marks generated (`pull-request-viewer`: *Generated Files
+/// Are Skipped*).
+export const generatedFilesDetail: PullRequestDetail = {
+    ...pullRequestDetail,
+    files: [...pullRequestDetail.files, builtFile("dist/sync.js", 1840), builtFile("dist/sync.js.map", 1)],
+}
+
+/// Its progress: one bundle skipped for the attribute alone, the other
+/// matched by a skip pattern as well, which is named instead.
+export const generatedProgress: Pick<PullRequestWorld, "progress"> = {
+    progress: {
+        "dist/sync.js": { state: "skipped", reason: "generated", included: false },
+        "dist/sync.js.map": { state: "skipped", matched: "*.map", reason: "pattern", included: false },
     },
 }
 

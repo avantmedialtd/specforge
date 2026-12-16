@@ -62,6 +62,7 @@ import {
     reviewStateLabel,
     sheetProgressText,
     shownRow,
+    GENERATED_REASON,
     skipMark,
     splitThreads,
     threadPlace,
@@ -1183,13 +1184,14 @@ describe("viewedMark", () => {
         keyedByHead,
         hunks,
         matched: null,
+        reason: null,
         included: false, group: null,
     })
 
     // *A skipped file opens collapsed*: its box unchecked, so activating it
     // marks the file as for any unviewed file.
     test("a skipped file's box is unchecked, with nothing beside it", () => {
-        expect(viewedMark({ ...file("skipped", false, [false, false]), matched: "**/tests/**" })).toEqual({
+        expect(viewedMark({ ...file("skipped", false, [false, false]), matched: "**/tests/**", reason: "pattern" })).toEqual({
             box: "unchecked",
             note: null,
             changed: false,
@@ -1272,6 +1274,7 @@ describe("viewedMark", () => {
                     keyedByHead: false,
                     hunks: null,
                     matched: null,
+                    reason: null,
                     included: false, group: null,
                 },
                 {
@@ -1280,6 +1283,7 @@ describe("viewedMark", () => {
                     keyedByHead: false,
                     hunks: null,
                     matched: null,
+                    reason: null,
                     included: false, group: null,
                 },
             ],
@@ -1307,6 +1311,7 @@ describe("hunk marks", () => {
                 keyedByHead: false,
                 hunks: [true, false],
                 matched: null,
+                reason: null,
                 included: false, group: null,
             },
             {
@@ -1315,6 +1320,7 @@ describe("hunk marks", () => {
                 keyedByHead: false,
                 hunks: null,
                 matched: null,
+                reason: null,
                 included: false, group: null,
             },
         ],
@@ -1386,8 +1392,9 @@ function fileProgress(
     state: FileReviewProgress["state"],
     matched: string | null = null,
     included = false,
+    reason: FileReviewProgress["reason"] = matched === null ? null : "pattern",
 ): FileReviewProgress {
-    return { path, state, keyedByHead: false, hunks: null, matched, included, group: null }
+    return { path, state, keyedByHead: false, hunks: null, matched, reason, included, group: null }
 }
 
 /// Progress of `files` read for the detail at `head`.
@@ -1435,6 +1442,33 @@ describe("skipMark", () => {
         expect(skipMark(fileProgress("src/a.rs", "unviewed", null, true))).toBeNull()
         expect(skipMark(fileProgress("src/a.test.ts", "viewed", "*.test.ts"))).toBeNull()
         expect(skipMark(undefined)).toBeNull()
+    })
+
+    // *Generated Files Are Skipped*: a file the head commit's
+    // `.gitattributes` marks generated says why in the pattern's place.
+    test("a generated file names the attribute in the pattern's place, with the same controls", () => {
+        expect(skipMark(fileProgress("dist/app.js", "skipped", null, false, "generated"))).toEqual({
+            words: "skipped ·",
+            reason: "Generated (.gitattributes)",
+            control: "review",
+        })
+        for (const state of ["unviewed", "viewed", "partlyViewed", "changedSinceViewed"] as const) {
+            expect(skipMark(fileProgress("dist/app.js", state, null, true, "generated"))).toEqual({
+                words: null,
+                reason: GENERATED_REASON,
+                control: "skip",
+            })
+        }
+        expect(skipMark(fileProgress("dist/app.js", "viewed", null, false, "generated"))).toBeNull()
+    })
+
+    // *A skip pattern is named first*.
+    test("a pattern that matches a generated file is named instead", () => {
+        expect(skipMark(fileProgress("dist/app.js", "skipped", "dist/**", false, "pattern"))).toEqual({
+            words: "skipped · matches",
+            pattern: "dist/**",
+            control: "review",
+        })
     })
 })
 

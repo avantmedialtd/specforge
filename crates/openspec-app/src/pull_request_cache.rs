@@ -23,17 +23,18 @@
 //! its provider's current generation. Every time is Unix epoch seconds,
 //! passed in.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use openspec_core::diff::REQUESTED_FILE_BYTES_LIMIT;
 use openspec_core::pr_content_image::{canonical_source, image_sources};
-use openspec_core::{DiffContent, DiffFile};
+use openspec_core::{DiffContent, DiffFile, FileStatus, LineKind};
 use tokio::sync::watch;
 
 use crate::credential_store::CredentialFingerprint;
 use crate::events::PullRequestProvider;
+use crate::gitattributes::{GitAttributes, ATTRIBUTES_PATH};
 use crate::pull_request_content_images::{
     published_bodies, ContentImageAuthority, PublishedBodies,
 };
@@ -114,11 +115,108 @@ pub(crate) struct CachedDetail {
     /// A new read of the pull request keeps them while that read reports the
     /// same head and base commits, and drops them otherwise.
     commits: Option<ReadCommits>,
+    /// What is known of the head commit's root `.gitattributes`
+    /// (`pull-request-viewer`: *Generated Files Are Skipped*). A new read of
+    /// the pull request keeps attributes it learnt while that read reports
+    /// the same head commit, and drops them otherwise; a failed read is
+    /// forgotten by any new read, so each detail read allows one retry.
+    attributes: Attributes,
+    /// The paths of `files` the attributes mark generated, matched once,
+    /// outside the cache lock, after they are learnt. Dropped by every new
+    /// read, since a retarget keeps the attributes but changes the files.
+    generated: Option<Arc<BTreeSet<String>>>,
     /// Stable fingerprint of the credential that read this detail. Private to
     /// the service; it is never copied into [`PullRequestDetail`].
     credential_fingerprint: CredentialFingerprint,
     /// Source authority for embedded images, indexed outside the cache lock.
     published_bodies: PublishedBodies,
+}
+
+/// What a cached detail knows of its head commit's root `.gitattributes`
+/// (`pull-request-viewer`: *Generated Files Are Skipped*).
+#[derive(Debug, Clone, Default)]
+pub(crate) enum Attributes {
+    /// Not learnt yet: the first progress read at this head reads it.
+    #[default]
+    Unread,
+    /// The read failed: nothing is generated, and nothing is read again until
+    /// the next detail read, of the same commits or not.
+    Failed,
+    /// Learnt, from the diff or from an attributes read; empty when the
+    /// head has no `.gitattributes`.
+    Read(Arc<GitAttributes>),
+}
+
+/// What an attributes read needs, all from the cached detail: the commits it
+/// is read at, the head's alone in its request, and the credential the
+/// detail was read under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AttributesFetch {
+    pub(crate) head: String,
+    pub(crate) base: String,
+    pub(crate) credential_fingerprint: CredentialFingerprint,
+}
+
+impl AttributesFetch {
+    /// Whether `detail` is of these commits.
+    pub(crate) fn matches(&self, detail: &PullRequestDetail) -> bool {
+        detail.head_commit == self.head && detail.base_commit == self.base
+    }
+
+    /// Whether `entry` is the cached detail these commits and credential
+    /// were taken from.
+    fn names(&self, entry: &CachedDetail) -> bool {
+        entry.detail.head_commit == self.head
+            && entry.detail.base_commit == self.base
+            && entry.credential_fingerprint == self.credential_fingerprint
+    }
+}
+
+/// What the generated paths of a cached detail take (`pull-request-viewer`:
+/// *Generated Files Are Skipped*), all to be done outside the cache lock.
+#[derive(Debug, Clone)]
+pub(crate) enum GeneratedStep {
+    /// Matched already.
+    Known(Arc<BTreeSet<String>>),
+    /// The attributes are learnt: match `paths` against them, then keep the
+    /// result with [`PullRequestDetails::keep_generated`].
+    Match {
+        attributes: Arc<GitAttributes>,
+        paths: Vec<String>,
+    },
+    /// The diff holds the whole file, `text`: parse it and match `paths`,
+    /// then keep both with [`PullRequestDetails::keep_learnt`].
+    Parse { text: String, paths: Vec<String> },
+    /// Nothing is generated yet; `read` says whether an attributes read is
+    /// still to learn the file, rather than having failed.
+    Unknown { read: bool },
+}
+
+/// The head commit's root `.gitattributes` when the diff holds its whole new
+/// version: the pull request adds it and its hunks arrived, shown or
+/// withheld. `None` when an attributes read must learn it. The text alone:
+/// it is parsed outside the cache lock.
+fn attributes_in_diff(entry: &CachedDetail) -> Option<String> {
+    let (file, cached) = entry
+        .detail
+        .files
+        .iter()
+        .zip(&entry.files)
+        .find(|(file, _)| file.new_path.as_deref() == Some(ATTRIBUTES_PATH))?;
+    if file.status != FileStatus::Added {
+        return None;
+    }
+    let hunks = match &file.content {
+        DiffContent::Hunks { hunks } => hunks,
+        _ => cached.withheld.as_ref()?,
+    };
+    let text: Vec<&str> = hunks
+        .iter()
+        .flat_map(|hunk| &hunk.lines)
+        .filter(|line| line.kind == LineKind::Added)
+        .map(|line| line.text.as_str())
+        .collect();
+    Some(text.join("\n"))
 }
 
 /// A file of the cached detail, as `get_pull_request_file` asks for it.
@@ -374,6 +472,10 @@ pub(crate) struct PullRequestDetails {
     /// The commits reads in flight (`pull-request-viewer`: *Pull-Request
     /// Commit Reads*).
     commit_reads: InFlight<CommitsReadKey, PullRequestCommitsOutcome>,
+    /// The attributes reads in flight (`pull-request-viewer`: *Generated
+    /// Files Are Skipped*), each answering whether it learnt attributes that
+    /// could change the reader's progress.
+    attribute_reads: InFlight<CommitsReadKey, bool>,
 }
 
 impl PullRequestDetails {
@@ -558,6 +660,19 @@ impl PullRequestDetails {
         let mut files = read.files;
         let mut merge_base = read.merge_base;
         let mut commits = None;
+        // The attributes are the head's alone, so a retarget keeps them; a
+        // failure is forgotten, so this read allows one retry.
+        let attributes = live
+            .as_ref()
+            .filter(|entry| {
+                entry.detail.head_commit == detail.head_commit
+                    && entry.credential_fingerprint == read.credential_fingerprint
+            })
+            .and_then(|entry| match &entry.attributes {
+                Attributes::Read(attributes) => Some(Attributes::Read(attributes.clone())),
+                Attributes::Unread | Attributes::Failed => None,
+            })
+            .unwrap_or_default();
         // Only an entry read under the same credential gives anything up: a
         // merge base or commits read under another are not this read's.
         let same_commits = live.filter(|entry| {
@@ -582,6 +697,8 @@ impl PullRequestDetails {
             merge_base,
             links: read.links,
             commits,
+            attributes,
+            generated: None,
             credential_fingerprint: read.credential_fingerprint,
             published_bodies,
         };
@@ -947,6 +1064,142 @@ impl PullRequestDetails {
         let mut cache = self.lock();
         let entry = cache.touch(key)?;
         Some(read(&entry.detail, &entry.files))
+    }
+
+    /// What the generated paths of `key`'s cached detail take, and the
+    /// commits and credential they are of (`pull-request-viewer`: *Generated
+    /// Files Are Skipped*): the matched paths once kept, else the attributes
+    /// or the diff's text with the paths to match, outside the lock. `None`
+    /// when nothing is cached.
+    pub(crate) fn generated_step(
+        &self,
+        key: &PullRequestKey,
+    ) -> Option<(GeneratedStep, AttributesFetch)> {
+        let mut cache = self.lock();
+        let entry = cache.touch(key)?;
+        let at = AttributesFetch {
+            head: entry.detail.head_commit.clone(),
+            base: entry.detail.base_commit.clone(),
+            credential_fingerprint: entry.credential_fingerprint,
+        };
+        let paths = || {
+            entry
+                .detail
+                .files
+                .iter()
+                .filter_map(file_path)
+                .map(str::to_string)
+                .collect()
+        };
+        let step = match (&entry.attributes, &entry.generated) {
+            (_, Some(generated)) => GeneratedStep::Known(generated.clone()),
+            (Attributes::Read(attributes), None) => GeneratedStep::Match {
+                attributes: attributes.clone(),
+                paths: paths(),
+            },
+            (Attributes::Unread, None) => match attributes_in_diff(entry) {
+                Some(text) => GeneratedStep::Parse {
+                    text,
+                    paths: paths(),
+                },
+                None => GeneratedStep::Unknown { read: true },
+            },
+            (Attributes::Failed, None) => GeneratedStep::Unknown { read: false },
+        };
+        Some((step, at))
+    }
+
+    /// Keeps `generated`, the paths matched against `attributes`, while the
+    /// cached detail is still the one `at` names and still holds those
+    /// attributes.
+    pub(crate) fn keep_generated(
+        &self,
+        key: &PullRequestKey,
+        at: &AttributesFetch,
+        attributes: &Arc<GitAttributes>,
+        generated: Arc<BTreeSet<String>>,
+    ) {
+        let mut cache = self.lock();
+        if let Some(entry) = cache.get_mut(key).filter(|entry| at.names(entry)) {
+            if matches!(&entry.attributes, Attributes::Read(held) if Arc::ptr_eq(held, attributes))
+            {
+                entry.generated = Some(generated);
+            }
+        }
+    }
+
+    /// Keeps `attributes`, parsed from the cached detail's own diff, and
+    /// `generated`, the paths they mark, while that detail is still the one
+    /// `at` names and still has not learnt its attributes.
+    pub(crate) fn keep_learnt(
+        &self,
+        key: &PullRequestKey,
+        at: &AttributesFetch,
+        attributes: GitAttributes,
+        generated: Arc<BTreeSet<String>>,
+    ) {
+        let mut cache = self.lock();
+        if let Some(entry) = cache.get_mut(key).filter(|entry| at.names(entry)) {
+            if matches!(entry.attributes, Attributes::Unread) {
+                entry.attributes = Attributes::Read(Arc::new(attributes));
+                entry.generated = Some(generated);
+            }
+        }
+    }
+
+    /// Whether the cached detail of `key` is still the one `fetch` was taken
+    /// from and still has not learnt its attributes: an attributes read
+    /// asks just before it sends, so one that starts after another has
+    /// landed sends nothing.
+    pub(crate) fn attributes_unread(&self, key: &PullRequestKey, fetch: &AttributesFetch) -> bool {
+        self.lock().get(key).is_some_and(|entry| {
+            fetch.names(entry) && matches!(entry.attributes, Attributes::Unread)
+        })
+    }
+
+    /// Keeps what an attributes read learnt, `None` for a read that failed,
+    /// on the terms [`Self::keep_commits`] keeps a commits read's. Returns
+    /// whether attributes that could mark a file generated were kept, which
+    /// is when the reader's progress may have changed.
+    pub(crate) fn keep_attributes(
+        &self,
+        key: &PullRequestKey,
+        fetch: &AttributesFetch,
+        attributes: Option<GitAttributes>,
+        generation: u64,
+        enabled: impl Fn() -> bool,
+    ) -> bool {
+        let mut cache = self.lock();
+        let Some(entry) = cache.keepable(
+            key,
+            &fetch.head,
+            &fetch.base,
+            generation,
+            fetch.credential_fingerprint,
+            enabled,
+        ) else {
+            return false;
+        };
+        let Some(attributes) = attributes else {
+            entry.attributes = Attributes::Failed;
+            return false;
+        };
+        let changes = !attributes.is_empty();
+        entry.attributes = Attributes::Read(Arc::new(attributes));
+        entry.generated = None;
+        changes
+    }
+
+    /// The outcome of the attributes read of `key` already in flight, or of
+    /// `read`, started now, as [`Self::read_commits_once`] shares a commits
+    /// read: at most one per pull request and commits at a time. A read that
+    /// panicked answers that nothing was learnt.
+    pub(crate) async fn read_attributes_once(
+        &self,
+        key: CommitsReadKey,
+        read: impl FnOnce() -> bool + Send + 'static,
+    ) -> bool {
+        once(&self.attribute_reads, key, read, false).await
     }
 
     /// The outcome of the read of `key` already in flight, or of `read`,
@@ -2880,6 +3133,524 @@ mod tests {
                 reason: crate::pull_request_detail::FileReadFailure::Transient,
                 until_unix: None,
             }
+        );
+    }
+
+    // ------------------------------------------------------------ attributes
+
+    /// A detail of `pr` at `head` and `base` holding `files`, each with its
+    /// cached part.
+    fn holding_files(
+        pr: &PullRequestKey,
+        head: &str,
+        base: &str,
+        files: Vec<(DiffFile, CachedFile)>,
+    ) -> ReadDetail {
+        let (files, cached): (Vec<_>, Vec<_>) = files.into_iter().unzip();
+        ReadDetail {
+            detail: PullRequestDetail {
+                head_commit: head.to_string(),
+                base_commit: base.to_string(),
+                files,
+                ..detail(pr, NOW)
+            },
+            files: cached,
+            ..read(pr, NOW)
+        }
+    }
+
+    /// What `pr`'s generated paths take, done as the service does it:
+    /// whether the attributes are learnt, which paths of `paths` they mark
+    /// (the kept set once one is kept), and what an attributes read needs.
+    fn attributes_of(
+        details: &PullRequestDetails,
+        pr: &PullRequestKey,
+        paths: &[&str],
+    ) -> (bool, Vec<String>, Option<AttributesFetch>) {
+        let (step, at) = details.generated_step(pr).unwrap();
+        let matched = |attributes: &GitAttributes| -> BTreeSet<String> {
+            attributes.generated(paths.iter().copied())
+        };
+        let (learnt, generated, fetch) = match step {
+            GeneratedStep::Known(generated) => (true, (*generated).clone(), None),
+            GeneratedStep::Match { attributes, .. } => {
+                let generated = matched(&attributes);
+                details.keep_generated(pr, &at, &attributes, Arc::new(generated.clone()));
+                (true, generated, None)
+            }
+            GeneratedStep::Parse { text, .. } => {
+                let attributes = GitAttributes::parse(text);
+                let generated = matched(&attributes);
+                details.keep_learnt(pr, &at, attributes, Arc::new(generated.clone()));
+                (true, generated, None)
+            }
+            GeneratedStep::Unknown { read } => (false, BTreeSet::new(), read.then_some(at)),
+        };
+        (learnt, generated.into_iter().collect(), fetch)
+    }
+
+    fn attributes_fetch(head: &str, base: &str) -> AttributesFetch {
+        AttributesFetch {
+            head: head.to_string(),
+            base: base.to_string(),
+            credential_fingerprint: fixture_fingerprint(),
+        }
+    }
+
+    /// `.gitattributes` added by the pull request with `lines`.
+    fn added_attributes(lines: &[&str]) -> DiffFile {
+        let lines = lines
+            .iter()
+            .enumerate()
+            .map(|(at, text)| Line {
+                kind: LineKind::Added,
+                old_no: None,
+                new_no: Some(at as u32 + 1),
+                text: text.to_string(),
+                no_newline: false,
+            })
+            .collect();
+        DiffFile {
+            old_path: None,
+            status: FileStatus::Added,
+            content: DiffContent::Hunks {
+                hunks: vec![Hunk { lines, ..hunk("") }],
+            },
+            ..file(ATTRIBUTES_PATH, DiffContent::Withheld)
+        }
+    }
+
+    /// `pull-request-viewer`: *Generated Files Are Skipped*: with nothing
+    /// learnt, an attributes read needs the cached commits and credential,
+    /// and nothing cached answers nothing.
+    #[test]
+    fn an_unread_detail_asks_for_an_attributes_read() {
+        let pr = github(42);
+        let details = holding([read(&pr, NOW)]);
+        assert_eq!(
+            attributes_of(&details, &pr, &["dist/a.js"]),
+            (false, Vec::new(), Some(attributes_fetch("head", "base")))
+        );
+        assert!(details.attributes_unread(&pr, &attributes_fetch("head", "base")));
+        assert!(details.generated_step(&github(7)).is_none());
+    }
+
+    /// A pull request that adds `.gitattributes` whole is learnt from its
+    /// diff, shown or withheld, with no read; one that only modifies it, or
+    /// whose hunks did not arrive, still needs the read.
+    #[test]
+    fn an_added_gitattributes_is_learnt_from_the_diff() {
+        let pr = github(42);
+        let added = added_attributes(&["# generated", "dist/** linguist-generated"]);
+        let from_diff = holding([holding_files(
+            &pr,
+            "head",
+            "base",
+            vec![(added.clone(), CachedFile::default())],
+        )]);
+        assert_eq!(
+            attributes_of(&from_diff, &pr, &["dist/a.js", "src/a.ts"]),
+            (true, vec!["dist/a.js".to_string()], None)
+        );
+        assert!(!from_diff.attributes_unread(&pr, &attributes_fetch("head", "base")));
+
+        let DiffContent::Hunks { hunks } = added.content.clone() else {
+            unreachable!()
+        };
+        let withheld = holding([holding_files(
+            &pr,
+            "head",
+            "base",
+            vec![(
+                DiffFile {
+                    content: DiffContent::Withheld,
+                    ..added.clone()
+                },
+                CachedFile {
+                    withheld: Some(hunks),
+                    ..CachedFile::default()
+                },
+            )],
+        )]);
+        assert_eq!(
+            attributes_of(&withheld, &pr, &["dist/a.js"]),
+            (true, vec!["dist/a.js".to_string()], None)
+        );
+
+        let not_whole = [
+            DiffFile {
+                status: FileStatus::Deleted,
+                old_path: Some(ATTRIBUTES_PATH.to_string()),
+                new_path: None,
+                ..added.clone()
+            },
+            DiffFile {
+                status: FileStatus::Modified,
+                old_path: Some(ATTRIBUTES_PATH.to_string()),
+                ..added.clone()
+            },
+            DiffFile {
+                content: DiffContent::TooLarge,
+                ..added.clone()
+            },
+            DiffFile {
+                content: DiffContent::Withheld,
+                ..added.clone()
+            },
+            DiffFile {
+                new_path: Some("docs/.gitattributes".to_string()),
+                ..added
+            },
+        ];
+        for file in not_whole {
+            let details = holding([holding_files(
+                &pr,
+                "head",
+                "base",
+                vec![(file.clone(), CachedFile::default())],
+            )]);
+            assert_eq!(
+                attributes_of(&details, &pr, &["dist/a.js"]),
+                (false, Vec::new(), Some(attributes_fetch("head", "base"))),
+                "{file:?}"
+            );
+        }
+    }
+
+    /// An added empty `.gitattributes` is learnt as nothing generated.
+    #[test]
+    fn an_added_empty_gitattributes_marks_nothing() {
+        let pr = github(42);
+        let empty = DiffFile {
+            content: DiffContent::Hunks { hunks: Vec::new() },
+            ..added_attributes(&[])
+        };
+        let details = holding([holding_files(
+            &pr,
+            "head",
+            "base",
+            vec![(empty, CachedFile::default())],
+        )]);
+        assert_eq!(
+            attributes_of(&details, &pr, &["a"]),
+            (true, Vec::new(), None)
+        );
+    }
+
+    /// Kept attributes answer later asks with no read; an empty file is
+    /// learnt but changes nothing; a failure is kept as nothing generated and
+    /// no read.
+    #[test]
+    fn kept_attributes_answer_later_asks() {
+        let pr = github(42);
+        let fetch = attributes_fetch("head", "base");
+        let generated = GitAttributes::parse("*.lock linguist-generated");
+
+        let details = holding([read(&pr, NOW)]);
+        assert!(details.keep_attributes(&pr, &fetch, Some(generated.clone()), 0, || true));
+        assert_eq!(
+            attributes_of(&details, &pr, &["bun.lock", "a.rs"]),
+            (true, vec!["bun.lock".to_string()], None)
+        );
+        assert!(!details.attributes_unread(&pr, &fetch));
+
+        let details = holding([read(&pr, NOW)]);
+        assert!(!details.keep_attributes(&pr, &fetch, Some(GitAttributes::default()), 0, || true));
+        assert_eq!(
+            attributes_of(&details, &pr, &["bun.lock"]),
+            (true, Vec::new(), None)
+        );
+
+        let details = holding([read(&pr, NOW)]);
+        assert!(!details.keep_attributes(&pr, &fetch, None, 0, || true));
+        assert_eq!(
+            attributes_of(&details, &pr, &["bun.lock"]),
+            (false, Vec::new(), None)
+        );
+        assert!(!details.attributes_unread(&pr, &fetch));
+    }
+
+    /// *Credential changes*, for an attributes read: kept only while the
+    /// provider is enabled under the generation and credential it started
+    /// with, and only into the detail it was asked of; and it is unread only
+    /// for that detail.
+    #[test]
+    fn an_attributes_read_is_kept_only_under_its_generation_and_commits() {
+        let pr = github(42);
+        let details = holding([read(&pr, NOW)]);
+        let fetch = attributes_fetch("head", "base");
+        let attributes = || Some(GitAttributes::parse("* linguist-generated"));
+        assert!(!details.keep_attributes(&pr, &fetch, attributes(), 0, || false));
+        assert!(!details.keep_attributes(&pr, &fetch, attributes(), 1, || true));
+        let others = [
+            attributes_fetch("pushed", "base"),
+            attributes_fetch("head", "rebased"),
+            AttributesFetch {
+                credential_fingerprint: crate::credential_store::test_fingerprint("other"),
+                ..fetch.clone()
+            },
+        ];
+        for other in &others {
+            assert!(!details.attributes_unread(&pr, other), "{other:?}");
+            assert!(
+                !details.keep_attributes(&pr, other, attributes(), 0, || true),
+                "{other:?}"
+            );
+        }
+        assert!(!details.keep_attributes(&github(7), &fetch, attributes(), 0, || true));
+        assert!(!details.attributes_unread(&github(7), &fetch));
+        // A failure is kept on the same terms.
+        assert!(!details.keep_attributes(&pr, &others[0], None, 0, || true));
+        assert!(details.attributes_unread(&pr, &fetch));
+        assert!(details.keep_attributes(&pr, &fetch, attributes(), 0, || true));
+    }
+
+    /// A re-read at the same head keeps what was learnt, a retarget
+    /// included; a new head or another credential drops it. A failure is
+    /// forgotten by any re-read, the same commits' included, so each detail
+    /// read allows one retry.
+    #[test]
+    fn a_re_read_keeps_the_attributes_only_at_the_same_head() {
+        let pr = github(42);
+        let fetch = attributes_fetch("head", "base");
+        let learnt = |details: &PullRequestDetails| attributes_of(details, &pr, &["a.lock"]);
+        let generated = GitAttributes::parse("*.lock linguist-generated");
+        let at = |head: &str, base: &str| holding_files(&pr, head, base, Vec::new());
+
+        let details = holding([read(&pr, NOW)]);
+        assert!(details.keep_attributes(&pr, &fetch, Some(generated.clone()), 0, || true));
+        assert!(details.store(at("head", "base"), || true));
+        assert_eq!(learnt(&details), (true, vec!["a.lock".to_string()], None));
+        assert!(details.store(at("head", "rebased"), || true));
+        assert_eq!(learnt(&details), (true, vec!["a.lock".to_string()], None));
+        assert!(details.store(at("pushed", "rebased"), || true));
+        assert_eq!(
+            learnt(&details),
+            (
+                false,
+                Vec::new(),
+                Some(attributes_fetch("pushed", "rebased"))
+            )
+        );
+
+        let details = holding([read(&pr, NOW)]);
+        assert!(!details.keep_attributes(&pr, &fetch, None, 0, || true));
+        assert!(details.store(at("head", "base"), || true));
+        assert_eq!(
+            learnt(&details),
+            (false, Vec::new(), Some(fetch.clone())),
+            "a failure is retried once after each detail read"
+        );
+        assert!(details.attributes_unread(&pr, &fetch));
+
+        let details = holding([read(&pr, NOW)]);
+        assert!(details.keep_attributes(&pr, &fetch, Some(generated), 0, || true));
+        assert!(details.store(
+            ReadDetail {
+                credential_fingerprint: crate::credential_store::test_fingerprint("other"),
+                ..at("head", "base")
+            },
+            || true
+        ));
+        assert!(learnt(&details).2.is_some(), "another credential drops it");
+    }
+
+    /// The generated paths are matched once and kept: a later ask takes the
+    /// same set, a re-read drops it (a retarget keeps the attributes but
+    /// may change the files), and so does newly kept attributes. A set
+    /// matched against other attributes, or for another detail, is not
+    /// kept, and neither are parsed attributes once others are learnt.
+    #[test]
+    fn the_generated_paths_are_matched_once_per_detail() {
+        let pr = github(42);
+        let fetch = attributes_fetch("head", "base");
+        let details = holding([read(&pr, NOW)]);
+        assert!(details.keep_attributes(
+            &pr,
+            &fetch,
+            Some(GitAttributes::parse("*.lock linguist-generated")),
+            0,
+            || true
+        ));
+        let (GeneratedStep::Match { attributes, .. }, at) = details.generated_step(&pr).unwrap()
+        else {
+            panic!("the paths are still to match");
+        };
+        assert_eq!(at, fetch);
+        let kept = Arc::new(BTreeSet::from(["a.lock".to_string()]));
+        let other = Arc::new(GitAttributes::parse("*.lock linguist-generated"));
+        details.keep_generated(&pr, &fetch, &other, Arc::default());
+        details.keep_generated(
+            &pr,
+            &attributes_fetch("head", "rebased"),
+            &attributes,
+            Arc::default(),
+        );
+        details.keep_generated(&github(7), &fetch, &attributes, Arc::default());
+        assert!(matches!(
+            details.generated_step(&pr).unwrap().0,
+            GeneratedStep::Match { .. }
+        ));
+        details.keep_generated(&pr, &fetch, &attributes, kept.clone());
+        for _ in 0..2 {
+            let (GeneratedStep::Known(generated), _) = details.generated_step(&pr).unwrap() else {
+                panic!("the kept set answers");
+            };
+            assert!(Arc::ptr_eq(&generated, &kept));
+        }
+        // Parsed attributes are kept only into the detail they were parsed
+        // from, and only while it has learnt none.
+        let unread = holding([read(&pr, NOW)]);
+        let parsed = || GitAttributes::parse("* linguist-generated");
+        unread.keep_learnt(&github(7), &fetch, parsed(), Arc::default());
+        unread.keep_learnt(
+            &pr,
+            &attributes_fetch("pushed", "base"),
+            parsed(),
+            Arc::default(),
+        );
+        assert!(matches!(
+            unread.generated_step(&pr).unwrap().0,
+            GeneratedStep::Unknown { read: true }
+        ));
+        let learnt = Arc::new(BTreeSet::from(["a".to_string()]));
+        unread.keep_learnt(&pr, &fetch, parsed(), learnt.clone());
+        let (GeneratedStep::Known(generated), _) = unread.generated_step(&pr).unwrap() else {
+            panic!("the parsed attributes and their set are kept");
+        };
+        assert!(Arc::ptr_eq(&generated, &learnt));
+        assert!(!unread.attributes_unread(&pr, &fetch));
+        // Learnt attributes are not replaced by ones parsed meanwhile.
+        details.keep_learnt(&pr, &fetch, GitAttributes::default(), Arc::default());
+        assert!(matches!(
+            details.generated_step(&pr).unwrap().0,
+            GeneratedStep::Known(_)
+        ));
+
+        assert!(details.keep_attributes(
+            &pr,
+            &fetch,
+            Some(GitAttributes::parse("*.js linguist-generated")),
+            0,
+            || true
+        ));
+        assert!(matches!(
+            details.generated_step(&pr).unwrap().0,
+            GeneratedStep::Match { .. }
+        ));
+        details.keep_generated(&pr, &fetch, &attributes, kept.clone());
+        assert!(matches!(
+            details.generated_step(&pr).unwrap().0,
+            GeneratedStep::Match { .. }
+        ));
+
+        let (GeneratedStep::Match { attributes, .. }, _) = details.generated_step(&pr).unwrap()
+        else {
+            panic!("the paths are still to match");
+        };
+        details.keep_generated(&pr, &fetch, &attributes, kept);
+        assert!(details.store(holding_files(&pr, "head", "rebased", Vec::new()), || true));
+        assert!(matches!(
+            details.generated_step(&pr).unwrap().0,
+            GeneratedStep::Match { .. }
+        ));
+    }
+
+    /// Commits a match was taken at answer for a detail of those commits
+    /// alone.
+    #[test]
+    fn a_match_answers_for_its_own_commits_alone() {
+        let pr = github(42);
+        let at = attributes_fetch("head", "base");
+        let detail = |head: &str, base: &str| PullRequestDetail {
+            head_commit: head.to_string(),
+            base_commit: base.to_string(),
+            ..detail(&pr, NOW)
+        };
+        assert!(at.matches(&detail("head", "base")));
+        assert!(!at.matches(&detail("pushed", "base")));
+        assert!(!at.matches(&detail("head", "rebased")));
+    }
+
+    /// The paths to match are each file's by the path the view keys it by:
+    /// its new path, or its old one once deleted.
+    #[test]
+    fn the_paths_to_match_are_the_files_keys() {
+        let pr = github(42);
+        let deleted = DiffFile {
+            new_path: None,
+            old_path: Some("dist/old.js".to_string()),
+            status: FileStatus::Deleted,
+            ..file("x", DiffContent::Withheld)
+        };
+        let details = holding([holding_files(
+            &pr,
+            "head",
+            "base",
+            vec![
+                (
+                    file("dist/app.js", DiffContent::Withheld),
+                    CachedFile::default(),
+                ),
+                (deleted, CachedFile::default()),
+            ],
+        )]);
+        let fetch = attributes_fetch("head", "base");
+        assert!(details.keep_attributes(
+            &pr,
+            &fetch,
+            Some(GitAttributes::parse("* linguist-generated")),
+            0,
+            || true
+        ));
+        let (GeneratedStep::Match { paths, .. }, _) = details.generated_step(&pr).unwrap() else {
+            panic!("the paths are still to match");
+        };
+        assert_eq!(paths, ["dist/app.js", "dist/old.js"]);
+    }
+
+    /// Two asks for one pull request's attributes while a read is in flight
+    /// run one read, and a read that panicked learnt nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_asks_for_one_pull_requests_attributes_share_one_read() {
+        let details = PullRequestDetails::default();
+        let key: CommitsReadKey = (github(42), "head".to_string(), "base".to_string());
+        let (entered, entered_rx) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let first = {
+            let (details, key) = (details.clone(), key.clone());
+            tokio::spawn(async move {
+                details
+                    .read_attributes_once(key, move || {
+                        entered.send(()).unwrap();
+                        released.recv().unwrap();
+                        true
+                    })
+                    .await
+            })
+        };
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the first read starts");
+        let second = {
+            let (details, key) = (details.clone(), key.clone());
+            tokio::spawn(async move {
+                details
+                    .read_attributes_once(key, || panic!("a second read is never started"))
+                    .await
+            })
+        };
+        within_bound(async {
+            while waiting_on(&details.attribute_reads, &key) < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        release.send(()).unwrap();
+        assert!(within_bound(first).await.unwrap());
+        assert!(within_bound(second).await.unwrap());
+        assert!(
+            !within_bound(details.read_attributes_once(key, || panic!("the read fails"))).await
         );
     }
 }

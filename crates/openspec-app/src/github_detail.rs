@@ -38,11 +38,12 @@ use openspec_core::{
 use serde_json::{json, Value};
 
 use crate::bitbucket::encode;
+use crate::gitattributes::ATTRIBUTES_PATH;
 use crate::github::{
     rate_limited_reply, GithubLimits, GithubRequest, RateHeaders, RateLimit, Reply, API_URL,
     DETAIL_MAX_FILES_PAGES, USER_AGENT,
 };
-use crate::pull_request_cache::{FileFetch, ImageFetch, TextFetch};
+use crate::pull_request_cache::{AttributesFetch, FileFetch, ImageFetch, TextFetch};
 use crate::pull_request_detail::{
     hunk_digests, ConversationEntry, DetailReviewer, DiffSide, FetchPaths, Fetched, PatchDigest,
     PullRequestCheck, PullRequestCheckState, PullRequestComment, PullRequestCommit,
@@ -502,6 +503,34 @@ fn listed_commit(commit: &Value) -> Option<PullRequestCommit> {
             .filter(|url| url.starts_with(WEB_URL_PREFIX))
             .map(str::to_string),
     })
+}
+
+/// One attributes read of `pull_request` (`pull-request-viewer`: *Generated
+/// Files Are Skipped*; `github-pull-requests`: *GitHub Privacy and Safety*),
+/// spelt as its matched row spells it, over an injected transport: exactly
+/// one contents GET of the fixed root path `.gitattributes` at the cached
+/// head commit through `get_raw`, as raw bytes, sent and classified as a
+/// file text read's is, save that a 404 is the answer that the head has no
+/// such file: `Ok(None)`. `clear` is asked before the request and ends the
+/// read when it may not be sent. Returns the file's bytes, up to one past
+/// the per-file ceiling.
+pub(crate) fn read_attributes_with(
+    pull_request: &PullRequestReference,
+    fetch: &AttributesFetch,
+    mut get_raw: impl FnMut(&str) -> Option<RawReply>,
+    clear: impl Fn() -> Result<(), ReadEnd>,
+    limits: &GithubLimits,
+    now: impl Fn() -> u64,
+) -> Result<Option<Vec<u8>>, ReadEnd> {
+    clear()?;
+    let PullRequestReference {
+        owner, repo: name, ..
+    } = pull_request;
+    let reply = get_raw(&contents_url(owner, name, ATTRIBUTES_PATH, &fetch.head));
+    if reply.as_ref().is_some_and(|reply| reply.status == 404) {
+        return Ok(None);
+    }
+    contents_verdict(reply, limits, now()).map(Some)
 }
 
 /// What a read of a file's two versions asks for, all from the cached
@@ -1935,6 +1964,83 @@ mod tests {
             );
             assert_eq!(read, Err(ReadEnd::Unavailable), "{old:?} {new:?}");
         }
+        assert_eq!(sent.take(), 0);
+    }
+
+    fn attributes_fetch() -> AttributesFetch {
+        AttributesFetch {
+            head: "head2".to_string(),
+            base: "base1".to_string(),
+            credential_fingerprint: crate::credential_store::test_fingerprint("fixture"),
+        }
+    }
+
+    /// `github-pull-requests`: *GitHub Privacy and Safety*, for an
+    /// attributes read: one contents GET of the fixed root `.gitattributes`
+    /// at the cached head commit, cleared first.
+    #[test]
+    fn an_attributes_read_sends_one_contents_get_of_the_root_file_at_the_head() {
+        let limits = GithubLimits::new();
+        let sent = RefCell::new(Vec::new());
+        let cleared = RefCell::new(0);
+        let read = read_attributes_with(
+            &pr("acme", "api", 42),
+            &attributes_fetch(),
+            |url| {
+                sent.borrow_mut().push(url.to_string());
+                raw(200, b"dist/** linguist-generated\n")
+            },
+            || {
+                *cleared.borrow_mut() += 1;
+                Ok(())
+            },
+            &limits,
+            || NOW,
+        );
+        assert_eq!(read, Ok(Some(b"dist/** linguist-generated\n".to_vec())));
+        assert_eq!(
+            sent.take(),
+            ["https://api.github.com/repos/acme/api/contents/.gitattributes?ref=head2"]
+        );
+        assert_eq!(cleared.take(), 1);
+    }
+
+    /// `pull-request-viewer`: *No .gitattributes*: a 404 is no file, never a
+    /// failure; every other reply is classified as a text read's, a redirect
+    /// never followed, and a read that may not send sends nothing.
+    #[test]
+    fn an_attributes_read_answers_none_on_a_404_and_classifies_the_rest() {
+        let limits = GithubLimits::new();
+        let read = |reply: Option<RawReply>| {
+            read_attributes_with(
+                &pr("acme", "api", 42),
+                &attributes_fetch(),
+                |_| reply.clone(),
+                || Ok(()),
+                &limits,
+                || NOW,
+            )
+        };
+        assert_eq!(read(raw(404, b"")), Ok(None));
+        assert_eq!(read(raw(302, b"")), Err(ReadEnd::Unavailable));
+        assert_eq!(read(raw(401, b"")), Err(ReadEnd::Unauthenticated));
+        assert_eq!(read(raw(500, b"")), Err(ReadEnd::Transient));
+        assert_eq!(read(None), Err(ReadEnd::Transient));
+        assert!(matches!(read(raw(429, b"")), Err(ReadEnd::Deferred { .. })));
+
+        let sent = RefCell::new(0);
+        let held = read_attributes_with(
+            &pr("acme", "api", 42),
+            &attributes_fetch(),
+            |_| {
+                *sent.borrow_mut() += 1;
+                raw(200, b"")
+            },
+            || Err(ReadEnd::Abandoned),
+            &limits,
+            || NOW,
+        );
+        assert_eq!(held, Err(ReadEnd::Abandoned));
         assert_eq!(sent.take(), 0);
     }
 

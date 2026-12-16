@@ -2076,7 +2076,7 @@ const Navigator = memo(function Navigator({
                     aria-level={1}
                     aria-expanded={open}
                     aria-label={escapedLabel(`${name}, ${section.count} ${section.count === 1 ? "file" : "files"}`)}
-                    title={skipped ? "Files your skip patterns match, left out of the review" : undefined}
+                    title={skipped ? "Files your skip patterns match or .gitattributes marks generated, left out of the review" : undefined}
                     data-nav-id={`s:${section.key}`}
                     style={{ paddingLeft: 4 }}
                     onClick={() => toggleSection(section.key)}

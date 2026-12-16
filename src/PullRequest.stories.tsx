@@ -16,6 +16,8 @@ import {
     closedDetail,
     commentingDetail,
     DECISION_UNAVAILABLE,
+    generatedFilesDetail,
+    generatedProgress,
     mergedDetail,
     mixedProgress,
     omittedDetail,
@@ -159,6 +161,21 @@ export const ReadFourMinutesAgo: Story = {
 export const ReviewProgress: Story = {
     ...FILES,
     parameters: inState({ detail: awkwardDetail, ...mixedProgress }),
+}
+
+/// Two bundles the build wrote into `dist/`, which the head commit's root
+/// `.gitattributes` marks `linguist-generated`: both sit in the closed
+/// Skipped section, and the one no skip pattern matches says "skipped ·
+/// Generated (.gitattributes)" beside Review in its header, as its row's
+/// tooltip does (`pull-request-viewer`: *Generated Files Are Skipped*).
+export const GeneratedFiles: Story = {
+    parameters: inState({ detail: generatedFilesDetail, ...generatedProgress }),
+    play: async (context) => {
+        await FILES.play!(context)
+        const { canvas, userEvent } = context
+        await userEvent.click(await canvas.findByRole("treeitem", { name: /^Skipped, 2 files/ }))
+        await userEvent.click(await canvas.findByRole("treeitem", { name: /^dist\/sync\.js;/ }))
+    },
 }
 
 /// Back after a push: three viewed files changed since, and Files says so
