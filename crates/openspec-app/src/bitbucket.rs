@@ -667,13 +667,16 @@ fn parse_recent_repositories(body: &str, since: u64) -> Option<Vec<String>> {
 /// One page of a reviewer query: its rows, each carrying its author's
 /// display name, and each author's stable ids. `None` when the body is not a
 /// page at all.
-fn parse_review_requests(body: &str) -> Option<(Vec<PullRequestSummary>, Vec<ReviewAuthor>)> {
+fn parse_review_requests(
+    body: &str,
+    viewer: &Value,
+) -> Option<(Vec<PullRequestSummary>, Vec<ReviewAuthor>)> {
     let json: Value = serde_json::from_str(body).ok()?;
     let values = json.get("values")?.as_array()?;
     let mut rows = Vec::new();
     let mut authors = Vec::new();
     for pr in values {
-        let Some(mut row) = parse_pull_request(pr) else {
+        let Some(mut row) = parse_pull_request(pr, Some(viewer)) else {
             continue;
         };
         let author = parse_identity(pr.get("author").unwrap_or(&Value::Null));
@@ -697,11 +700,14 @@ fn parse_review_requests(body: &str) -> Option<(Vec<PullRequestSummary>, Vec<Rev
 fn parse_pull_requests(body: &str) -> Option<(Vec<PullRequestSummary>, Option<String>)> {
     let json: Value = serde_json::from_str(body).ok()?;
     let values = json.get("values")?.as_array()?;
-    let rows = values.iter().filter_map(parse_pull_request).collect();
+    let rows = values
+        .iter()
+        .filter_map(|pr| parse_pull_request(pr, None))
+        .collect();
     Some((rows, official_next(&json)))
 }
 
-fn parse_pull_request(pr: &Value) -> Option<PullRequestSummary> {
+fn parse_pull_request(pr: &Value, viewer: Option<&Value>) -> Option<PullRequestSummary> {
     let text = |pointer: &str| {
         pr.pointer(pointer)
             .and_then(Value::as_str)
@@ -722,7 +728,7 @@ fn parse_pull_request(pr: &Value) -> Option<PullRequestSummary> {
             .and_then(Value::as_str)
             .and_then(parse_rfc3339_to_unix)
             .unwrap_or(0),
-        review: summarize_review(pr),
+        review: summarize_review(pr, viewer),
         open_tasks: pr
             .get("task_count")
             .and_then(Value::as_u64)
@@ -801,7 +807,7 @@ pub(crate) fn has_requested_changes(participant: &Value) -> bool {
 /// minimum-approvals check, so the author is excluded from approvals and change
 /// requests. Pending is counted from `reviewers`, so participants who only
 /// commented never count.
-fn summarize_review(pr: &Value) -> Option<ReviewSummary> {
+fn summarize_review(pr: &Value, viewer: Option<&Value>) -> Option<ReviewSummary> {
     let participants = pr.get("participants")?.as_array()?;
     let author = pr.get("author");
     let others: Vec<&Value> = participants
@@ -829,6 +835,11 @@ fn summarize_review(pr: &Value) -> Option<ReviewSummary> {
         approvals: others.iter().filter(|p| has_approved(p)).count() as u32,
         changes_requested: others.iter().filter(|p| has_requested_changes(p)).count() as u32,
         pending: pending as u32,
+        viewer_approved: viewer.map(|user| {
+            others
+                .iter()
+                .any(|p| has_approved(p) && same_account(p.get("user"), Some(user)))
+        }),
     })
 }
 
@@ -1136,7 +1147,7 @@ fn fetch_snapshot_with(
     follow_pull_request_pages(&mut per_workspace, &mut get, || sent.get());
     let per_workspace = per_workspace.into_iter().map(|(rows, _)| rows).collect();
     let review = match scan_at {
-        Some(now_unix) => scan_review_requests(&listed_workspaces, &identity, now_unix, &mut get),
+        Some(now_unix) => scan_review_requests(&listed_workspaces, &user, now_unix, &mut get),
         None => ReviewScan::NotRun,
     };
 
@@ -1157,12 +1168,12 @@ fn fetch_snapshot_with(
 /// other failure ends the scan ([`ReviewScan::Failed`]).
 fn scan_review_requests(
     workspaces: &[String],
-    identity: &BitbucketActorIdentity,
+    viewer: &Value,
     now_unix: u64,
     mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
 ) -> ReviewScan {
     // The identity always has one: the chain stops before here without it.
-    let Some(filter) = reviewer_filter(identity) else {
+    let Some(filter) = reviewer_filter(&parse_identity(viewer)) else {
         return ReviewScan::NotRun;
     };
     let since = now_unix.saturating_sub(REVIEW_WINDOW_SECS);
@@ -1200,7 +1211,7 @@ fn scan_review_requests(
             Ok(None) => continue,
             Err(failed) => return failed,
         };
-        let Some((more, their_authors)) = parse_review_requests(&page) else {
+        let Some((more, their_authors)) = parse_review_requests(&page, viewer) else {
             return scan_failed(Request::ReviewRequests);
         };
         rows.push(more);
@@ -2176,6 +2187,7 @@ mod tests {
                     approvals: 1,
                     changes_requested: 0,
                     pending: 1,
+                    viewer_approved: None,
                 }),
                 open_tasks: 3,
                 // The GitHub-only signals are never filled from BitBucket.
@@ -2307,7 +2319,7 @@ mod tests {
                 participant(user("other", "{o}"), true, Some("approved")),
             ],
         });
-        let review = summarize_review(&pr).expect("participants present");
+        let review = summarize_review(&pr, None).expect("participants present");
         assert_eq!(review.approvals, 1);
         assert_eq!(review.changes_requested, 0);
     }
@@ -2318,7 +2330,7 @@ mod tests {
             "author": user("me", "{me}"),
             "participants": [participant(user("me", "{me}"), false, Some("changes_requested"))],
         });
-        assert_eq!(summarize_review(&pr).unwrap().changes_requested, 0);
+        assert_eq!(summarize_review(&pr, None).unwrap().changes_requested, 0);
     }
 
     #[test]
@@ -2335,11 +2347,12 @@ mod tests {
             "reviewers": [a, b, c],
         });
         assert_eq!(
-            summarize_review(&pr),
+            summarize_review(&pr, None),
             Some(ReviewSummary {
                 approvals: 1,
                 changes_requested: 1,
                 pending: 1,
+                viewer_approved: None,
             })
         );
     }
@@ -2347,9 +2360,9 @@ mod tests {
     #[test]
     fn a_response_without_participants_has_no_summary() {
         let pr = json!({ "author": user("me", "{me}"), "reviewers": [user("a", "{a}")] });
-        assert_eq!(summarize_review(&pr), None);
+        assert_eq!(summarize_review(&pr, None), None);
         let pr = json!({ "participants": null });
-        assert_eq!(summarize_review(&pr), None);
+        assert_eq!(summarize_review(&pr, None), None);
     }
 
     #[test]
@@ -2359,11 +2372,12 @@ mod tests {
             "participants": [participant(user("a", "{a}"), true, Some("approved"))],
         });
         assert_eq!(
-            summarize_review(&pr),
+            summarize_review(&pr, None),
             Some(ReviewSummary {
                 approvals: 1,
                 changes_requested: 0,
                 pending: 0,
+                viewer_approved: None,
             })
         );
     }
@@ -2402,7 +2416,7 @@ mod tests {
             "participants": [participant(json!({ "uuid": "{a}" }), true, Some("approved"))],
             "reviewers": [user("a", "{a}")],
         });
-        assert_eq!(summarize_review(&pr).unwrap().pending, 0);
+        assert_eq!(summarize_review(&pr, None).unwrap().pending, 0);
     }
 
     // ------------------------------------------------------------ the chain
@@ -4916,7 +4930,8 @@ mod tests {
                 json!({ "title": "no id" }),
                 anonymous,
             ]);
-            let (rows, authors) = parse_review_requests(&body.to_string()).unwrap();
+            let viewer = user("me", "{me}");
+            let (rows, authors) = parse_review_requests(&body.to_string(), &viewer).unwrap();
             assert_eq!(
                 rows.iter().map(|row| row.id).collect::<Vec<_>>(),
                 vec![12, 13]
@@ -4941,11 +4956,45 @@ mod tests {
                     },
                 ]
             );
-            assert_eq!(parse_review_requests("{}"), None);
-            assert_eq!(parse_review_requests("nope"), None);
+            assert_eq!(parse_review_requests("{}", &viewer), None);
+            assert_eq!(parse_review_requests("nope", &viewer), None);
         }
 
         // ------------------------------------------------------------ the scan
+
+        #[test]
+        fn the_scan_keeps_review_assignments_but_distinguishes_the_viewers_approval() {
+            let mut mine = review_pr(12, "w1/api", TWO_DAYS_AGO);
+            let other = user("other", "{other}");
+            mine["reviewers"] = json!([user("me", "{me}"), other]);
+            mine["participants"] = json!([participant(json!({"uuid": "{me}"}), true, None)]);
+            let mut theirs = mine.clone();
+            theirs["id"] = json!(13);
+            theirs["participants"] = json!([
+                participant(other, true, None),
+                participant(user("me", "{me}"), false, None)
+            ]);
+            let mut api = api(&["w1"])
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![repo("api", TWO_DAYS_AGO)]),
+                )
+                .route(
+                    "/repositories/w1/api/pullrequests?",
+                    200,
+                    a_page(vec![mine, theirs]),
+                );
+            let (rows, authors) = done(scan_of(api.fetch()));
+            assert_eq!(authors.len(), 2);
+            let wire = serde_json::to_value(rows).unwrap();
+            assert_eq!(wire[0]["review"]["viewerApproved"], true);
+            assert_eq!(wire[1]["review"]["viewerApproved"], false);
+            for row in wire.as_array().unwrap() {
+                assert_eq!(row["review"]["approvals"], 1);
+                assert_eq!(row["review"]["pending"], 1);
+            }
+        }
 
         #[test]
         fn recently_active_repositories_are_scanned_for_review_requests() {
@@ -5227,7 +5276,7 @@ mod tests {
         fn an_identity_without_ids_scans_nothing() {
             let scan = scan_review_requests(
                 &["w1".to_string()],
-                &BitbucketActorIdentity::default(),
+                &json!({}),
                 NOW,
                 |url: &str| -> Result<Reply, TransportFailure> { panic!("sent {url}") },
             );

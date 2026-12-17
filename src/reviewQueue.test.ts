@@ -171,6 +171,15 @@ describe("reviewQueue: groups", () => {
         expect(shape(queue)).toEqual(["reviewRequested: github#8"])
     })
 
+    test("only my BitBucket approval clears a request, even when another reviewer is pending", () => {
+        const review = { approvals: 1, changesRequested: 0, pending: 1 }
+        const mine = summary(7, { review: { ...review, viewerApproved: true } })
+        const theirs = summary(8, { review: { ...review, viewerApproved: false } })
+        const queue = reviewQueue(BITBUCKET_ONLY, bitbucket([], [mine, theirs]), null)
+        expect(shape(queue)).toEqual(["reviewRequested: bitbucket#8"])
+        expect(says(reviewQueue(BITBUCKET_ONLY, bitbucket([], [mine]), null))).toEqual([NOTHING_WAITING])
+    })
+
     test("rows of a stale snapshot are listed, marked stale; the other provider's are not", () => {
         const queue = reviewQueue(ON, bitbucket([], [summary(7)]), github([], [summary(1)], { stale: true }))
         expect(queue?.groups[0]?.pullRequests.map((pr) => [pr.provider, pr.stale])).toEqual([

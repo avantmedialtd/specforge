@@ -42,6 +42,10 @@ pub struct ReviewSummary {
     pub changes_requested: u32,
     /// Reviewers (or, on GitHub, requested teams) who have not responded.
     pub pending: u32,
+    /// BitBucket keeps the viewer assigned after approval. Only its reviewer
+    /// scan needs to distinguish the viewer's approval from someone else's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewer_approved: Option<bool>,
 }
 
 /// The rollup of a pull request's latest-commit checks, reduced to the three
