@@ -6377,6 +6377,16 @@ body[data-surface="image"] #root {
     background: var(--surface-2);
 }
 
+.pull-request-view {
+    --pr-column: var(--doc-column, 880px);
+    --pr-side-width: 320px;
+}
+
+/* The full reading width is `none`, which isn't a length for gutter math. */
+body[data-doc-width="full"] .pull-request-view {
+    --pr-column: 100%;
+}
+
 /* Only the tab bar stays pinned. The header sticks at minus the height of
    the rows above the bar (`--pr-header-pin`, measured by the view), so the
    title, the description rows and the status strip scroll away with the page
@@ -6386,7 +6396,7 @@ body[data-surface="image"] #root {
     top: calc(-1 * var(--pr-header-pin, 0px));
     /* Its own query container, so its rows fold by the width the pane has. */
     container-type: inline-size;
-    container-name: pr-header;
+    container-name: pr-header pr-frame;
 }
 
 .pr-workspace-bar {
@@ -7145,8 +7155,40 @@ body[data-surface="image"] #root {
     gap: var(--space-2);
 }
 
+/* Only the initial offer pairs a method and Merge. The confirmation
+   buttons still wrap together, and Close/Decline has a row of its own. */
+.pr-state-actions > .pr-state-actions-row {
+    max-width: var(--pr-side-width);
+}
+
+.pr-state-actions-method {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.pr-state-actions > .pr-state-actions-row > .btn-primary {
+    flex: 1 0 auto;
+}
+
+.pr-state-actions > .pr-state-actions-row > .pull-request-view-action {
+    flex-basis: 100%;
+}
+
+.pr-state-actions-method select,
+.pr-state-actions-row button {
+    min-height: 32px;
+}
+
 .pr-state-actions-method select {
-    max-width: 100%;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0 var(--space-2);
+    border: var(--border-width) solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-sm);
 }
 
 .pr-state-actions-confirm {
@@ -7223,13 +7265,20 @@ body[data-surface="image"] #root {
 }
 
 
-.pr-passing-checks {
-    margin-top: var(--space-3);
+.pull-request-view-checks:not(:empty) + .pr-passing-checks {
+    margin-top: var(--space-2);
 }
 
 .pr-passing-checks summary {
-    padding: var(--space-2) 0;
+    padding: var(--space-1) 0;
+    font-size: var(--text-sm);
     cursor: pointer;
+}
+
+@media (pointer: coarse) {
+    .pr-passing-checks summary {
+        padding-block: var(--space-3);
+    }
 }
 
 .pr-review-sheet {
@@ -7986,32 +8035,60 @@ body[data-surface="image"] #root {
     margin-top: var(--space-4);
 }
 
-/* On a wide pane, reviews and checks sit in a side column beside the
-   description, pinned below the tab
-   bar while the main column scrolls. Below that width the sections keep
-   their one-column order. The frame is the container, so the threshold is
-   the pane's width and never the window's. */
+/* The header and Overview measure the same pane. Inset their contents,
+   not the sticky bar itself: its rule and macOS cover span the whole pane.
+   The header keeps these edges across tabs, including full-width Files. */
 .pr-overview-frame {
     container-type: inline-size;
-    container-name: pr-overview;
+    container-name: pr-frame;
 }
 
-@container pr-overview (min-width: 1080px) {
-    .pull-request-view-body:not([hidden]) {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 300px;
-        column-gap: var(--space-6);
-        align-items: start;
-        max-width: calc(var(--doc-column, 880px) + 300px + var(--space-6));
+.pr-overview-frame .markdown-view > :first-child {
+    margin-top: 0;
+}
+
+.pr-overview-side {
+    margin-block: var(--space-4) var(--space-6);
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+.pr-overview-side > .pull-request-view-section {
+    margin: 0;
+    padding: var(--space-4);
+}
+
+.pr-overview-side > .pull-request-view-section + .pull-request-view-section {
+    border-top: var(--border-width) solid var(--border);
+}
+
+@container pr-frame (min-width: 640px) {
+    .pr-header-rows .detail-identity-inner,
+    .pr-workspace-status,
+    .pr-workspace-bar,
+    .pr-overview-frame > .pull-request-view-body {
+        max-width: none;
+        padding-inline: max(var(--space-6), (100% - var(--pr-column) - var(--pr-extra, 0px)) / 2);
+    }
+}
+
+@container pr-frame (min-width: 1080px) {
+    .pr-header-rows,
+    .pr-workspace-bar,
+    .pr-overview-frame > .pull-request-view-body {
+        --pr-extra: calc(var(--pr-side-width) + var(--space-6));
     }
 
-    .pull-request-view-body > * {
-        grid-column: 1;
+    .pr-overview-frame > .pull-request-view-body:not([hidden]) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) var(--pr-side-width);
+        column-gap: var(--space-6);
+        align-items: start;
     }
 
     .pull-request-view-body > .pr-overview-side {
-        grid-column: 2;
-        grid-row: 1;
+        margin-top: 0;
         position: sticky;
         top: calc(var(--diff-sticky-top, 0px) + var(--space-2));
         max-height: calc(100vh - var(--diff-sticky-top, 0px) - var(--space-6));
@@ -8020,8 +8097,17 @@ body[data-surface="image"] #root {
 }
 
 .pr-review-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
     margin: 0;
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+}
+
+.pr-review-summary strong {
+    color: var(--text);
 }
 
 .pr-reviewers {

@@ -130,6 +130,16 @@ export interface ReviewCount {
     kind: "approvals" | "changesRequested" | "pending"
     glyph: string
     count: number
+    label: string
+}
+
+/// Overview keeps all three counts, including zeros.
+export function reviewCounts(review: ReviewSummary): ReviewCount[] {
+    return [
+        { kind: "approvals", glyph: "✓", count: review.approvals, label: "approved" },
+        { kind: "changesRequested", glyph: "✗", count: review.changesRequested, label: "changes requested" },
+        { kind: "pending", glyph: "○", count: review.pending, label: "pending" },
+    ]
 }
 
 /// The review cell's counts: approvals, changes requested and pending
@@ -139,12 +149,7 @@ export interface ReviewCount {
 /// cell. An absent summary is not this: it is "unknown", which the cell shows
 /// as `REVIEW_UNKNOWN` so that it does not read as "no activity".
 export function reviewCellCounts(review: ReviewSummary): ReviewCount[] {
-    const counts: ReviewCount[] = [
-        { kind: "approvals", glyph: "✓", count: review.approvals },
-        { kind: "changesRequested", glyph: "✗", count: review.changesRequested },
-        { kind: "pending", glyph: "○", count: review.pending },
-    ]
-    return counts.filter((entry) => entry.count > 0)
+    return reviewCounts(review).filter((entry) => entry.count > 0)
 }
 
 /// What the review cell reads when the review summary is absent.
@@ -152,11 +157,8 @@ export const REVIEW_UNKNOWN = "?"
 
 /// The review cell's tooltip and accessible label — the same three numbers in
 /// words.
-export function reviewCellTitle(review: ReviewSummary | null): string {
+export function reviewCellTitle(review: ReviewSummary | null, format: "full" | "compact" = "full"): string {
     if (!review) { return "Review state unknown" }
-    return (
-        `${review.approvals} approved · ` +
-        `${review.changesRequested} changes requested · ` +
-        `${review.pending} pending`
-    )
+    const counts = format === "compact" ? reviewCellCounts(review) : reviewCounts(review)
+    return counts.map(({ count, label }) => `${count} ${label}`).join(" · ") || "No decisions yet"
 }
