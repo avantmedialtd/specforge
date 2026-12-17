@@ -22,14 +22,10 @@
 //! write by itself (`pull-request-actions`: *Interrupted Operations
 //! Reconcile Without Automatic Mutation*).
 //!
-//! A body carries the same invisible operation/item markers the GitHub
-//! protocol writes — BitBucket preserves raw markdown — so a write whose
-//! answer was lost is reconciled by finding its one marker in a bounded
-//! comments read: at most ten 100-object pages, each body within 3.1's
-//! 10 MiB read bound. One marker is success, a duplicate or a reached
-//! bound is paused, and absence counts only after the whole connection
-//! was read within those bounds. A body's bytes travel no further than
-//! the parser that reads them.
+//! BitBucket publishes the frozen Markdown verbatim. A lost answer is
+//! reconciled against the actor, body and target on at most ten 100-object
+//! pages of comments. Only a complete read can prove a unique match or
+//! absence; multiple matches or an incomplete read pause the operation.
 //!
 //! The selected decision — approve or request changes — is the
 //! operation's last write, and it is markerless: BitBucket records it on
@@ -44,16 +40,17 @@
 //! no decision at all: it sends no request here, capability gate or
 //! none.
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::bitbucket::{encode, BitbucketLimits, API_BASE};
-use crate::github_review::{Page, PendingComment};
+use crate::github_review::Page;
 use crate::pull_request_detail::{DiffSide, PullRequestReference};
 use crate::review_action_io::{
     page_objects, ActionFlow, ActionIo, ActionVerdict, BitbucketAuthority, BitbucketTransport,
     CredentialRefused,
 };
-use crate::review_actions::{BlockedReason, CommitBasis, ReviewDecision, RowProvenance};
+use crate::review_actions::{BlockedReason, CommitBasis, DraftItem, ReviewDecision, RowProvenance};
 
 /// BitBucket's largest comment page, as every read asks it.
 pub const COMMENT_PAGE_LEN: u32 = 100;
@@ -184,12 +181,103 @@ fn parse_commits_data(body: &[u8]) -> CommitRead {
 
 // ---- the comments read ----
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PostedComment {
+    pub id: u64,
+    #[serde(default)]
+    deleted: bool,
+    content: Option<Content>,
+    user: Option<Author>,
+    parent: Option<Parent>,
+    inline: Option<Anchor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Content {
+    raw: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Author {
+    uuid: Option<String>,
+    account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Parent {
+    id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Anchor {
+    path: String,
+    from: Option<u32>,
+    to: Option<u32>,
+    start_from: Option<u32>,
+    start_to: Option<u32>,
+}
+
+impl PostedComment {
+    /// `None` means the API omitted information needed to rule out a match.
+    /// Replies can inherit an inline anchor; the parent identifies the thread.
+    pub(crate) fn matches(
+        &self,
+        actor: &str,
+        body: &str,
+        item: Option<&DraftItem>,
+        legacy_prefix: Option<&str>,
+    ) -> Option<bool> {
+        if self.deleted {
+            return Some(false);
+        }
+        let raw = &self.content.as_ref()?.raw;
+        if raw != body
+            && !legacy_prefix.is_some_and(|prefix| raw.strip_prefix(prefix) == Some(body))
+        {
+            return Some(false);
+        }
+        let placed = match item {
+            None => self.parent.is_none() && self.inline.is_none(),
+            Some(DraftItem::PlacedReply { target, .. }) => {
+                self.parent.as_ref().map(|parent| parent.id) == Some(target.parse().ok()?)
+            }
+            Some(DraftItem::PlacedInline {
+                path,
+                side,
+                line,
+                start_line,
+                ..
+            }) => {
+                self.parent.is_none()
+                    && self.inline.as_ref().is_some_and(|anchor| {
+                        let (end, start) = match side {
+                            DiffSide::Old => (anchor.from, anchor.start_from),
+                            DiffSide::New => (anchor.to, anchor.start_to),
+                        };
+                        anchor.path == *path && end == Some(*line) && start == *start_line
+                    })
+            }
+            _ => return None,
+        };
+        if !placed {
+            return Some(false);
+        }
+        let user = self.user.as_ref()?;
+        let uuid = user.uuid.as_deref().filter(|id| !id.is_empty());
+        let account = user.account_id.as_deref().filter(|id| !id.is_empty());
+        match (uuid, account) {
+            (None, None) => None,
+            _ => Some(uuid == Some(actor) || account == Some(actor)),
+        }
+    }
+}
+
 /// What one page read of the pull request's comments answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommentsRead {
-    /// One 100-object page: each comment's stable id and body, and the
+    /// One 100-object page: each comment's id, author, target and body, and the
     /// next page's API link when the connection named one.
-    Page(Page<PendingComment>),
+    Page(Page<PostedComment>),
     RateLimited {
         delay_secs: Option<u64>,
         secondary: bool,
@@ -221,51 +309,32 @@ fn parse_comments(flow: ActionFlow) -> CommentsRead {
 }
 
 fn parse_comments_data(body: &[u8]) -> CommentsRead {
-    let Ok(text) = std::str::from_utf8(body) else {
-        return CommentsRead::Unresolved;
-    };
-    let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return CommentsRead::Unresolved;
-    };
-    let Some(values) = value.get("values").and_then(Value::as_array) else {
-        return CommentsRead::Unresolved;
-    };
-    let Some(count) = page_objects(values.len()) else {
-        return CommentsRead::Unresolved;
-    };
-    let mut nodes = Vec::with_capacity(count);
-    for comment in values {
-        let Some(id) = comment.get("id").and_then(Value::as_u64) else {
-            return CommentsRead::Unresolved;
-        };
-        let body = match comment.pointer("/content/raw") {
-            Some(Value::String(raw)) => raw.clone(),
-            // A deleted comment may carry no content at all; no marker
-            // can hide in what is not there.
-            Some(Value::Null) | None => String::new(),
-            _ => return CommentsRead::Unresolved,
-        };
-        nodes.push(PendingComment {
-            id: id.to_string(),
-            body,
-        });
+    #[derive(Deserialize)]
+    struct CommentsPage {
+        values: Vec<PostedComment>,
+        next: Option<String>,
     }
-    let next = match value.get("next") {
-        Some(Value::Null) | None => None,
-        // A continuation is followed only where the credential may go;
-        // anything else makes the connection inconclusive, never absent.
-        Some(Value::String(link)) if crate::bitbucket_detail::followable(link) => {
-            Some(link.clone())
-        }
-        _ => return CommentsRead::Unresolved,
+    let Ok(CommentsPage { values, next }) = serde_json::from_slice(body) else {
+        return CommentsRead::Unresolved;
     };
-    CommentsRead::Page(Page { nodes, next })
+    // An untrusted continuation cannot be followed or treated as the end.
+    if page_objects(values.len()).is_none()
+        || next
+            .as_deref()
+            .is_some_and(|link| !crate::bitbucket_detail::followable(link))
+    {
+        return CommentsRead::Unresolved;
+    }
+    CommentsRead::Page(Page {
+        nodes: values,
+        next,
+    })
 }
 
 // ---- the content writes ----
 
 /// One inline comment's write: the frozen path, one line of one side, and
-/// the marker-bearing body. BitBucket anchors the new side with `to` and
+/// the exact Markdown. BitBucket anchors the new side with `to` and
 /// the old with `from`, and a single line carries exactly one of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InlineVariables {
@@ -277,7 +346,7 @@ pub struct InlineVariables {
     pub side: DiffSide,
     /// A range's first line, on the same side; `None` for one line.
     pub start_line: Option<u32>,
-    /// The provisional body the write carries.
+    /// The frozen Markdown.
     pub body: String,
 }
 
@@ -299,12 +368,12 @@ impl From<&InlineVariables> for Value {
 
 /// One reply's write: the thread's root comment — a BitBucket comment id,
 /// which its `parent` object takes as the number it is — and the
-/// marker-bearing body.
+/// exact Markdown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyVariables {
     /// The thread's root comment id, as the trusted detail named it.
     pub in_reply_to: u64,
-    /// The provisional body the write carries.
+    /// The frozen Markdown.
     pub body: String,
 }
 
@@ -318,11 +387,11 @@ impl From<&ReplyVariables> for Value {
 }
 
 /// One summary's write: the review's only general comment, its
-/// marker-bearing body and nothing else. The operation posts it only when
+/// exact Markdown and nothing else. The operation posts it only when
 /// the frozen summary is non-empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummaryVariables {
-    /// The provisional body the write carries.
+    /// The frozen Markdown.
     pub body: String,
 }
 
@@ -349,7 +418,7 @@ pub enum WriteOutcome {
     Stale,
     Refused(BlockedReason),
     /// The answer named no stable id: the write may have landed, and only
-    /// a marker read may decide it.
+    /// a comments read may decide it.
     Unresolved,
 }
 

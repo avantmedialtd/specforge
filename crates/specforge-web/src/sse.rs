@@ -328,6 +328,7 @@ mod tests {
             pending_review_id: None,
             receipt: None,
             sequence: 0,
+            prior_bitbucket_comments: None,
         };
         state
             .svc
