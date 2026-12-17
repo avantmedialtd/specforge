@@ -883,6 +883,7 @@ mod tests {
             approvals: 1,
             changes_requested: 0,
             pending: 2,
+            viewer_approved: None,
         });
         let links = links_for(
             GH,
