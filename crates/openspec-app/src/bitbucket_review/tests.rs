@@ -9,17 +9,12 @@ use super::*;
 use serde_json::json;
 
 use crate::events::PullRequestProvider;
-use crate::github_review::{
-    item_marker, occurrences, operation_marker, provisional_body, MarkerSearch, Occurrences, Search,
-};
 use crate::review_action_io::{ActionBody, ActionReply};
 
 const NOW: u64 = 1_800_000_000;
 const HEAD: &str = "abc123abc123abc123abc123abc123abc123ab";
 const BASE: &str = "def456def456def456def456def456def456de";
 const MOVED: &str = "9999999999999999999999999999999999999999";
-const OP: &str = "8c1d7a1e-2b3f-4c5d-9e0f-1a2b3c4d5e6f";
-const ITEM_A: &str = "1e6f9d0c-3a4b-5c6d-8e9f-0a1b2c3d4e5f";
 
 // ------------------------------------------------------ the test fakes
 
@@ -297,7 +292,7 @@ fn a_commit_read_matches_only_both_frozen_commits() {
 /// empty where a deleted one carries none — and only a continuation the
 /// credential may follow. An over-bound page, a comment without its
 /// number, a body typed otherwise, a non-array listing, or a next link
-/// off the API answers nothing, so a marker hunt over it can never call
+/// off the API answers nothing, so a lookup over it can never call
 /// absence.
 #[test]
 fn a_comments_page_answers_its_numbers_its_bodies_and_one_followable_next() {
@@ -305,9 +300,9 @@ fn a_comments_page_answers_its_numbers_its_bodies_and_one_followable_next() {
     // comment carrying no content at all.
     let page = parse_comments(read_flow(&comments(
         json!([
-            {"id": 11, "content": {"raw": "first"}},
+            {"id": 11, "content": {"raw": "first"}, "user": {"account_id":"actor"}},
             {"id": 12, "content": {"raw": ""}},
-            {"id": 13},
+            {"id": 13, "deleted": true},
         ]),
         Value::Null,
     )));
@@ -315,21 +310,20 @@ fn a_comments_page_answers_its_numbers_its_bodies_and_one_followable_next() {
         panic!("a whole page answers");
     };
     assert_eq!(
-        page.nodes,
-        vec![
-            crate::github_review::PendingComment {
-                id: "11".to_string(),
-                body: "first".to_string(),
-            },
-            crate::github_review::PendingComment {
-                id: "12".to_string(),
-                body: String::new(),
-            },
-            crate::github_review::PendingComment {
-                id: "13".to_string(),
-                body: String::new(),
-            },
-        ]
+        page.nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
+        [11, 12, 13]
+    );
+    assert_eq!(
+        page.nodes[0].matches("actor", "first", None, None),
+        Some(true)
+    );
+    assert_eq!(
+        page.nodes[1].matches("actor", "first", None, None),
+        Some(false)
+    );
+    assert_eq!(
+        page.nodes[2].matches("actor", "first", None, None),
+        Some(false)
     );
     assert_eq!(page.next, None);
 
@@ -402,44 +396,89 @@ fn a_comments_page_answers_its_numbers_its_bodies_and_one_followable_next() {
         }),
         CommentsRead::Refused(BlockedReason::DetailRequired)
     );
+}
 
-    // A marker hunt over a parsed page finds the item's one comment.
-    let marker = item_marker(OP, ITEM_A);
-    let CommentsRead::Page(page) = parse_comments(read_flow(&comments(
-        json!([
-            {"id": 21, "content": {"raw": "unrelated"}},
-            {"id": 22, "content": {"raw": provisional_body(&marker, "the reply")}},
-        ]),
-        Value::Null,
-    ))) else {
-        panic!("a whole page answers");
+#[test]
+fn a_match_requires_the_recorded_author_exact_markdown_and_placement() {
+    let reply = DraftItem::PlacedReply {
+        id: "reply".into(),
+        target: "37".into(),
+        body: "Yes.".into(),
     };
-    let mut hunt = MarkerSearch::new();
-    hunt.seek(&page, &marker);
+    let inline = DraftItem::PlacedInline {
+        id: "line".into(),
+        body: "Yes.".into(),
+        path: "a.rs".into(),
+        side: DiffSide::Old,
+        line: 8,
+        start_line: Some(6),
+    };
+    let mut comment = json!({
+        "id": 2, "content": {"raw":"Yes."}, "user":{"uuid":"actor"},
+        "inline":{"path":"a.rs","from":8,"start_from":6,"to":null}
+    });
+    let matches = |value: &Value, item| {
+        let posted: PostedComment = serde_json::from_value(value.clone()).unwrap();
+        posted.matches("actor", "Yes.", item, None)
+    };
+    assert_eq!(matches(&comment, None), Some(false));
+    assert_eq!(matches(&comment, Some(&inline)), Some(true));
+    let mut new_side = inline.clone();
+    if let DraftItem::PlacedInline { side, .. } = &mut new_side {
+        *side = DiffSide::New;
+    }
+    assert_eq!(matches(&comment, Some(&new_side)), Some(false));
+    let unplaced = DraftItem::UnplacedReply {
+        id: "reply".into(),
+        target: "37".into(),
+        body: "Yes.".into(),
+    };
+    assert_eq!(matches(&comment, Some(&unplaced)), None);
+    for anchor in [
+        json!({"path":"b.rs","from":8,"start_from":6}),
+        json!({"path":"a.rs","to":8,"start_to":6}),
+        json!({"path":"a.rs","from":9,"start_from":6}),
+        json!({"path":"a.rs","from":8,"start_from":5}),
+        json!({"path":"a.rs","from":8}),
+    ] {
+        let mut elsewhere = comment.clone();
+        elsewhere["inline"] = anchor;
+        assert_eq!(matches(&elsewhere, Some(&inline)), Some(false));
+    }
+    comment["parent"] = json!({"id":37});
+    assert_eq!(matches(&comment, Some(&inline)), Some(false));
+    assert_eq!(matches(&comment, Some(&reply)), Some(true));
+    comment["inline"] = Value::Null;
+    assert_eq!(matches(&comment, None), Some(false));
+    comment["parent"]["id"] = json!(38);
+    assert_eq!(matches(&comment, Some(&reply)), Some(false));
+    comment["parent"] = Value::Null;
+    assert_eq!(matches(&comment, None), Some(true));
+    comment["user"] = json!({"uuid":"other"});
+    assert_eq!(matches(&comment, None), Some(false));
+    comment["user"] = json!({});
+    assert_eq!(matches(&comment, None), None);
+    comment["user"] = json!({"account_id":"actor"});
+    comment["content"]["raw"] = json!("Yes. ");
+    assert_eq!(matches(&comment, None), Some(false));
+    comment["content"]["raw"] = json!("legacy:Yes.");
+    assert_eq!(matches(&comment, None), Some(false));
+    let posted: PostedComment = serde_json::from_value(comment).unwrap();
     assert_eq!(
-        hunt.outcome(page.next.is_none()),
-        Search::Found {
-            comment_id: "22".to_string()
-        }
-    );
-    // And only once: a doubled marker is ambiguous, never a finding.
-    assert_eq!(
-        occurrences(&provisional_body(&marker, "x"), &marker),
-        Occurrences::One
+        posted.matches("actor", "Yes.", None, Some("legacy:")),
+        Some(true)
     );
 }
 
 // ---------------------------------------------------- the write bodies
 
 /// An inline write names its path and exactly one side's line — `to` the
-/// new side, `from` the old — with its provisional body; a reply names
+/// new side, `from` the old — with its frozen body; a reply names
 /// the thread's numeric parent; the summary is one general comment with
-/// no anchor and no parent. The body's marker rides inside `content.raw`
-/// and nowhere else.
+/// no anchor and no parent.
 #[test]
-fn an_inline_write_names_its_path_side_and_provisional_body() {
-    let marker = item_marker(OP, ITEM_A);
-    let body = provisional_body(&marker, "the frozen prose");
+fn an_inline_write_names_its_path_side_and_frozen_body() {
+    let body = "the frozen prose".to_string();
     let inline_keys = |value: &Value| -> std::collections::BTreeSet<String> {
         value
             .pointer("/inline")
@@ -489,7 +528,7 @@ fn an_inline_write_names_its_path_side_and_provisional_body() {
     // A reply: the parent number and the body, nothing else.
     let value = Value::from(&ReplyVariables {
         in_reply_to: 12_345,
-        body: provisional_body(&marker, "the reply"),
+        body: "the reply".into(),
     });
     assert_eq!(
         value.pointer("/parent/id").and_then(Value::as_u64),
@@ -497,7 +536,7 @@ fn an_inline_write_names_its_path_side_and_provisional_body() {
     );
     assert_eq!(
         value.pointer("/content/raw").and_then(Value::as_str),
-        Some(provisional_body(&marker, "the reply").as_str())
+        Some("the reply")
     );
     assert_eq!(
         value
@@ -510,9 +549,7 @@ fn an_inline_write_names_its_path_side_and_provisional_body() {
     );
     assert!(value.pointer("/inline").is_none());
 
-    // The summary: content alone, and the operation's own marker where
-    // the operation carries one.
-    let summary = provisional_body(&operation_marker(OP), "the summary");
+    let summary = "the summary".to_string();
     let value = Value::from(&SummaryVariables {
         body: summary.clone(),
     });
@@ -616,7 +653,6 @@ fn every_content_write_reads_the_basis_before_and_after_its_post() {
     let authority = TestAuthority::grant();
     let enabled = || true;
     let sender = make_sender(&io, &limits, &authority, &enabled);
-    let marker = item_marker(OP, ITEM_A);
 
     let hand_match = |id: u64| {
         io.hand(reply(200, Some(&pull_request(HEAD, BASE))));
@@ -633,7 +669,7 @@ fn every_content_write_reads_the_basis_before_and_after_its_post() {
                 line: 42,
                 start_line: None,
                 side: DiffSide::New,
-                body: provisional_body(&marker, "the comment"),
+                body: "the comment".into(),
             },
         ),
         WriteRun::Sent(WriteOutcome::Written {
@@ -647,7 +683,7 @@ fn every_content_write_reads_the_basis_before_and_after_its_post() {
             &basis(),
             &ReplyVariables {
                 in_reply_to: 12_345,
-                body: provisional_body(&marker, "the reply"),
+                body: "the reply".into(),
             },
         ),
         WriteRun::Sent(WriteOutcome::Written {
@@ -660,7 +696,7 @@ fn every_content_write_reads_the_basis_before_and_after_its_post() {
             &reference(),
             &basis(),
             &SummaryVariables {
-                body: provisional_body(&operation_marker(OP), "the summary"),
+                body: "the summary".into(),
             },
         ),
         WriteRun::Sent(WriteOutcome::Written {
@@ -705,7 +741,7 @@ fn every_content_write_reads_the_basis_before_and_after_its_post() {
     assert!(bodies[2].pointer("/parent").is_none());
     assert_eq!(
         bodies[2].pointer("/content/raw").and_then(Value::as_str),
-        Some(provisional_body(&operation_marker(OP), "the summary").as_str())
+        Some("the summary")
     );
 }
 
@@ -1381,7 +1417,6 @@ fn the_decision_follows_every_content_write() {
     let authority = TestAuthority::grant();
     let enabled = || true;
     let sender = make_sender(&io, &limits, &authority, &enabled);
-    let marker = item_marker(OP, ITEM_A);
 
     // Inline, reply and summary each read-write-read; then the decision
     // reads the commits, the participant state, POSTs, and reads the
@@ -1414,7 +1449,7 @@ fn the_decision_follows_every_content_write() {
             line: 42,
             start_line: None,
             side: DiffSide::New,
-            body: provisional_body(&marker, "first"),
+            body: "first".into(),
         },
     );
     sender.write_reply(
@@ -1422,14 +1457,14 @@ fn the_decision_follows_every_content_write() {
         &basis(),
         &ReplyVariables {
             in_reply_to: 7,
-            body: provisional_body(&marker, "second"),
+            body: "second".into(),
         },
     );
     sender.write_summary(
         &reference(),
         &basis(),
         &SummaryVariables {
-            body: provisional_body(&operation_marker(OP), "summary"),
+            body: "summary".into(),
         },
     );
     assert_eq!(

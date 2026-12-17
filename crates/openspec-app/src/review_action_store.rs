@@ -111,6 +111,10 @@ pub struct ActionOperation {
     pub phase: OperationPhase,
     /// One entry per write, in the operation's write order.
     pub ledger: Vec<LedgerEntry>,
+    /// BitBucket comments already visible at acceptance cannot confirm a new
+    /// write. Absent on GitHub and in journals from before verbatim writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_bitbucket_comments: Option<std::collections::BTreeSet<u64>>,
     /// The most recent local or provider failure, worded for the reviewer.
     pub last_error: Option<String>,
     /// The GitHub pending review this operation created or adopted, once a
@@ -916,6 +920,7 @@ mod tests {
             pending_review_id: None,
             receipt: None,
             sequence: 0,
+            prior_bitbucket_comments: None,
         }
     }
 

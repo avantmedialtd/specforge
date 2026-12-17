@@ -2195,6 +2195,7 @@ fn seed_live_operation(path: &std::path::Path) {
         pending_review_id: None,
         receipt: None,
         sequence: 0,
+        prior_bitbucket_comments: None,
     };
     ReviewActionStore::open(path.to_path_buf())
         .transact(|documents| {

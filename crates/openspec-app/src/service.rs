@@ -298,8 +298,9 @@ enum PendingLook {
     Stopped,
 }
 
-/// What one bounded marker hunt proved. `Found` is one comment carrying the
-/// marker exactly once; `Absent` only follows a connection read whole;
+/// What one bounded comment lookup proved. `Found` is a unique match by
+/// marker on GitHub or by author, body and target on BitBucket;
+/// `Absent` only follows a connection read whole;
 /// everything else is no proof and no retry.
 enum MarkerLook {
     Found(String),
@@ -450,10 +451,8 @@ fn item_body(item: &review_actions::DraftItem) -> &str {
     }
 }
 
-/// The marker one step's write carries: an item marker for content, the
-/// summary's own item marker for a BitBucket summary, and none for the
-/// decision, which carries no body.
-fn step_marker(operation_id: &str, step: &review_actions::LedgerStep) -> Option<String> {
+/// Read compatibility only for operations created before verbatim BitBucket writes.
+fn legacy_step_prefix(operation_id: &str, step: &review_actions::LedgerStep) -> Option<String> {
     match step {
         review_actions::LedgerStep::InlineComment { item }
         | review_actions::LedgerStep::Reply { item } => {
@@ -1856,7 +1855,31 @@ impl AppService {
         // The helper resolves credentials under the settings lock and has
         // released it again by the time it returns; nothing else in this
         // method touches settings.
-        let _context = self.review_operation_run_gate(&reference, &freeze.stamp, &freeze.draft)?;
+        let credential =
+            self.review_operation_run_gate(&reference, &freeze.stamp, &freeze.draft)?;
+        let prior_bitbucket_comments = if reference.provider == PullRequestProvider::Bitbucket {
+            Some(
+                self.pull_request_details
+                    .with_fingerprinted_entry(
+                        &reference.key(),
+                        credential.context().fingerprint(),
+                        |detail, _| {
+                            detail
+                                .conversation
+                                .iter()
+                                .map(|entry| &entry.comment)
+                                .chain(detail.threads.iter().flat_map(|thread| &thread.comments))
+                                .filter_map(|comment| comment.id.parse().ok())
+                                .collect()
+                        },
+                    )
+                    .ok_or(review_actions::DraftMutationRefusal::Blocked {
+                        reason: review_actions::BlockedReason::DetailRequired,
+                    })?,
+            )
+        } else {
+            None
+        };
 
         let mut operation = crate::review_action_store::ActionOperation {
             id: operation_id.clone(),
@@ -1870,6 +1893,7 @@ impl AppService {
             pending_review_id: None,
             receipt: None,
             sequence: 0,
+            prior_bitbucket_comments,
         };
         let key = reference_key(&reference);
         let mut sequence = 0;
@@ -3707,7 +3731,7 @@ impl AppService {
                     // The step Resume starts from may be one a read proved
                     // absent earlier — perhaps moments after a timed-out POST
                     // that BitBucket then committed. That proof is not
-                    // refreshed by time, so the marker is read again before
+                    // refreshed by time, so comments are read again before
                     // any repeat: a write found once is confirmed, never
                     // posted twice, and anything inconclusive posts nothing.
                     if start == Some(step) {
@@ -3732,8 +3756,8 @@ impl AppService {
         self.finish_bitbucket_submission(operation)
     }
 
-    /// The read before Resume repeats a BitBucket content step: its marker
-    /// read fresh, so a write that landed after an earlier absence proof is
+    /// Read comments afresh before Resume repeats a BitBucket content step,
+    /// so a write that landed after an earlier absence proof is
     /// confirmed instead of posted again.
     fn recheck_bitbucket_step(
         &self,
@@ -3742,10 +3766,10 @@ impl AppService {
         reference: &PullRequestReference,
         step: &review_actions::LedgerStep,
     ) -> Result<Recheck, review_actions::DraftMutationRefusal> {
-        let Some(marker) = step_marker(&operation.id, step) else {
+        if matches!(step, review_actions::LedgerStep::Decision) {
             return Ok(Recheck::Write);
-        };
-        match self.bitbucket_marker(sender, reference, &marker) {
+        }
+        match self.bitbucket_comment(sender, reference, operation, step) {
             MarkerLook::Absent => Ok(Recheck::Write),
             MarkerLook::Found(comment_id) => {
                 self.confirm_step(operation, step, Some(comment_id))?;
@@ -3754,7 +3778,7 @@ impl AppService {
             MarkerLook::Ambiguous => {
                 self.pause_operation(
                     operation,
-                    "the step's marker is already on the pull request more than once; nothing may be repeated",
+                    "multiple comments match this step; nothing may be repeated",
                 )?;
                 Ok(Recheck::Stopped)
             }
@@ -3793,20 +3817,12 @@ impl AppService {
         step: &review_actions::LedgerStep,
     ) -> Result<bool, review_actions::DraftMutationRefusal> {
         use crate::bitbucket_review as bb;
-        use crate::github_review as gh;
 
-        // The summary carries no frozen item; a content step carries the
-        // one its id names, found once here for both the body and the write.
-        let (provisional, frozen) = match step {
-            review_actions::LedgerStep::Summary => {
-                let body = operation.frozen_draft.summary.clone();
-                let marker = gh::item_marker(&operation.id, "summary");
-                (gh::provisional_body(&marker, &body), None)
-            }
+        let frozen = match step {
+            review_actions::LedgerStep::Summary => None,
             review_actions::LedgerStep::InlineComment { item }
             | review_actions::LedgerStep::Reply { item } => {
-                let item_id = item.clone();
-                let Some(frozen) = frozen_item(&operation.frozen_draft, &item_id) else {
+                let Some(frozen) = frozen_item(&operation.frozen_draft, item) else {
                     self.fail_step(
                         operation,
                         step,
@@ -3814,11 +3830,7 @@ impl AppService {
                     )?;
                     return Ok(false);
                 };
-                let marker = gh::item_marker(&operation.id, &item_id);
-                (
-                    gh::provisional_body(&marker, item_body(frozen)),
-                    Some(frozen),
-                )
+                Some(frozen)
             }
             review_actions::LedgerStep::Decision => return Ok(true),
         };
@@ -3835,13 +3847,16 @@ impl AppService {
             None => sender.write_summary(
                 reference,
                 basis,
-                &bb::SummaryVariables { body: provisional },
+                &bb::SummaryVariables {
+                    body: operation.frozen_draft.summary.clone(),
+                },
             ),
             Some(review_actions::DraftItem::PlacedInline {
                 path,
                 side,
                 line,
                 start_line,
+                body,
                 ..
             }) => sender.write_inline(
                 reference,
@@ -3851,10 +3866,10 @@ impl AppService {
                     line: *line,
                     side: *side,
                     start_line: *start_line,
-                    body: provisional,
+                    body: body.clone(),
                 },
             ),
-            Some(review_actions::DraftItem::PlacedReply { target, .. }) => {
+            Some(review_actions::DraftItem::PlacedReply { target, body, .. }) => {
                 let Ok(target) = target.parse::<u64>() else {
                     self.fail_step(
                         operation,
@@ -3868,7 +3883,7 @@ impl AppService {
                     basis,
                     &bb::ReplyVariables {
                         in_reply_to: target,
-                        body: provisional,
+                        body: body.clone(),
                     },
                 )
             }
@@ -3949,7 +3964,7 @@ impl AppService {
                         self.leave_step_uncertain(
                             operation,
                             step,
-                            "the write raced a commit change and its marker cannot be trusted",
+                            "the write raced a commit change and could not be confirmed",
                         )?;
                     }
                     _ => {
@@ -4025,13 +4040,13 @@ impl AppService {
         operation: &crate::review_action_store::ActionOperation,
         step: &review_actions::LedgerStep,
     ) -> Result<(), review_actions::DraftMutationRefusal> {
-        let Some(marker) = step_marker(&operation.id, step) else {
+        if matches!(step, review_actions::LedgerStep::Decision) {
             return self.leave_step_uncertain(
                 operation,
                 step,
-                "the lost write carries no marker to reconcile",
+                "a decision cannot be reconciled from comments",
             );
-        };
+        }
         let reference = operation.frozen_draft.reference.clone();
         let io = self.review_action_io();
         let enabled = || provider_enabled(&self.settings, PullRequestProvider::Bitbucket);
@@ -4046,7 +4061,7 @@ impl AppService {
             &enabled,
             &authority,
         );
-        match self.bitbucket_marker(&sender, &reference, &marker) {
+        match self.bitbucket_comment(&sender, &reference, operation, step) {
             MarkerLook::Found(comment_id) => {
                 self.confirm_step_paused(
                     operation,
@@ -4064,12 +4079,12 @@ impl AppService {
             MarkerLook::Ambiguous => self.leave_step_uncertain(
                 operation,
                 step,
-                "the write's marker was duplicated; nothing may be repeated",
+                "multiple comments match this step; nothing may be repeated",
             ),
             MarkerLook::Uncertain => self.leave_step_uncertain(
                 operation,
                 step,
-                "the write's reconciliation read reached its bound",
+                "the comments read was incomplete or inconclusive",
             ),
             MarkerLook::RateLimited => self.leave_step_uncertain(
                 operation,
@@ -4088,17 +4103,36 @@ impl AppService {
         }
     }
 
-    fn bitbucket_marker(
+    fn bitbucket_comment(
         &self,
         sender: &crate::bitbucket_review::BitbucketReviewSender<'_>,
         reference: &PullRequestReference,
-        marker: &str,
+        operation: &crate::review_action_store::ActionOperation,
+        step: &review_actions::LedgerStep,
     ) -> MarkerLook {
         use crate::bitbucket_review as bb;
-        use crate::github_review as gh;
+        use review_actions::{LedgerOutcome, LedgerStep};
 
+        let draft = &operation.frozen_draft;
+        let item = match step {
+            LedgerStep::Summary => None,
+            LedgerStep::InlineComment { item } | LedgerStep::Reply { item } => {
+                let Some(frozen) = frozen_item(draft, item) else {
+                    return MarkerLook::Uncertain;
+                };
+                Some(frozen)
+            }
+            LedgerStep::Decision => return MarkerLook::Uncertain,
+        };
+        let body = item.map_or(draft.summary.as_str(), item_body);
+        let prior = operation.prior_bitbucket_comments.as_ref();
+        let legacy_prefix = if prior.is_none() {
+            legacy_step_prefix(&operation.id, step)
+        } else {
+            None
+        };
         let mut budget = crate::review_action_io::PageBudget::full();
-        let mut search = gh::MarkerSearch::new();
+        let mut found = None;
         let mut after: Option<String> = None;
         loop {
             if !budget.spend() {
@@ -4106,20 +4140,35 @@ impl AppService {
             }
             match sender.comment_page(reference, after.as_deref()) {
                 bb::CommentsRead::Page(page) => {
-                    let next = page.next.clone();
-                    search.seek(&page, marker);
-                    match next {
-                        Some(link) => after = Some(link),
-                        None => {
-                            return match search.outcome(true) {
-                                gh::Search::Found { comment_id } => MarkerLook::Found(comment_id),
-                                gh::Search::Absent => MarkerLook::Absent,
-                                gh::Search::Ambiguous => MarkerLook::Ambiguous,
-                                // coverage:off — `MarkerSearch::outcome(true)` never answers `Uncertain`: only a connection that has not ended does, and this arm is reached with the last page read. The match must still be exhaustive; the outcome itself is tested in `github_review`.
-                                gh::Search::Uncertain => MarkerLook::Uncertain,
-                                // coverage:on
-                            };
+                    for comment in page.nodes {
+                        if prior.is_some_and(|ids| ids.contains(&comment.id)) {
+                            continue;
                         }
+                        let id = comment.id.to_string();
+                        if operation.ledger.iter().any(|entry| matches!(
+                            &entry.outcome,
+                            LedgerOutcome::Confirmed { provider_id: Some(other) } if *other == id
+                        )) {
+                            continue;
+                        }
+                        match comment.matches(
+                            &operation.stamp.actor,
+                            body,
+                            item,
+                            legacy_prefix.as_deref(),
+                        ) {
+                            Some(true) => {
+                                if found.replace(id).is_some() {
+                                    return MarkerLook::Ambiguous;
+                                }
+                            }
+                            Some(false) => {}
+                            None => return MarkerLook::Uncertain,
+                        }
+                    }
+                    after = page.next;
+                    if after.is_none() {
+                        return found.map_or(MarkerLook::Absent, MarkerLook::Found);
                     }
                 }
                 bb::CommentsRead::RateLimited { .. } => return MarkerLook::RateLimited,
@@ -4444,57 +4493,61 @@ impl AppService {
             if entry.outcome != review_actions::LedgerOutcome::Uncertain {
                 continue;
             }
-            // A content step is read by the marker its write carried; the
-            // decision carries none and is read off the participant entry.
-            match step_marker(&current.id, &step) {
-                Some(marker) => match self.bitbucket_marker(&sender, &reference, &marker) {
-                    MarkerLook::Found(comment_id) => {
-                        self.confirm_step_paused(
+            match step {
+                review_actions::LedgerStep::InlineComment { .. }
+                | review_actions::LedgerStep::Reply { .. }
+                | review_actions::LedgerStep::Summary => {
+                    match self.bitbucket_comment(&sender, &reference, &current, &step) {
+                        MarkerLook::Found(comment_id) => {
+                            self.confirm_step_paused(
                             &current,
                             &step,
                             Some(comment_id),
                             "the write was confirmed by a reconciliation read; Resume continues",
                         )?;
+                        }
+                        MarkerLook::Absent => {
+                            self.step_absent(
+                                &current,
+                                &step,
+                                "the write was proven absent; Resume may attempt it again",
+                            )?;
+                        }
+                        MarkerLook::Ambiguous => {
+                            self.pause_operation(
+                                &current,
+                                "multiple comments match this step; nothing may be repeated",
+                            )?;
+                        }
+                        MarkerLook::Uncertain
+                        | MarkerLook::RateLimited
+                        | MarkerLook::Permission(_)
+                        | MarkerLook::Refused(_) => {}
                     }
-                    MarkerLook::Absent => {
-                        self.step_absent(
-                            &current,
-                            &step,
-                            "the write was proven absent; Resume may attempt it again",
-                        )?;
+                }
+                review_actions::LedgerStep::Decision => {
+                    match sender.participant_state(&reference, &current.stamp.actor) {
+                        bb::ParticipantRead::State(state)
+                            if state.matches(current.frozen_draft.decision) =>
+                        {
+                            self.confirm_step_paused(
+                                &current,
+                                &step,
+                                None,
+                                "the decision was confirmed by a reconciliation read",
+                            )?;
+                            self.finish_bitbucket_submission(&current)?;
+                        }
+                        bb::ParticipantRead::State(bb::ParticipantState::Absent) => {
+                            self.step_absent(
+                                &current,
+                                &step,
+                                "the decision was proven absent; Resume may attempt it again",
+                            )?;
+                        }
+                        _ => {}
                     }
-                    MarkerLook::Ambiguous => {
-                        self.pause_operation(
-                            &current,
-                            "the write's marker was duplicated; nothing may be repeated",
-                        )?;
-                    }
-                    MarkerLook::Uncertain
-                    | MarkerLook::RateLimited
-                    | MarkerLook::Permission(_)
-                    | MarkerLook::Refused(_) => {}
-                },
-                None => match sender.participant_state(&reference, &current.stamp.actor) {
-                    bb::ParticipantRead::State(state)
-                        if state.matches(current.frozen_draft.decision) =>
-                    {
-                        self.confirm_step_paused(
-                            &current,
-                            &step,
-                            None,
-                            "the decision was confirmed by a reconciliation read",
-                        )?;
-                        self.finish_bitbucket_submission(&current)?;
-                    }
-                    bb::ParticipantRead::State(bb::ParticipantState::Absent) => {
-                        self.step_absent(
-                            &current,
-                            &step,
-                            "the decision was proven absent; Resume may attempt it again",
-                        )?;
-                    }
-                    _ => {}
-                },
+                }
             }
         }
         // A content-only operation whose writes all reconciled confirms the
@@ -11741,26 +11794,25 @@ mod tests {
             );
         }
 
-        /// A content step's write carries its item marker, the summary's its
-        /// own, and the decision, which has no body, carries none.
+        /// Journals from before verbatim writes may refer to prefixed posts.
         #[test]
-        fn a_steps_marker_names_its_item_and_the_decision_has_none() {
+        fn legacy_prefixes_identify_items_and_summaries_only() {
             use crate::github_review::item_marker;
             use review_actions::LedgerStep;
             let item = "item-1".to_string();
             assert_eq!(
-                step_marker("op-1", &LedgerStep::InlineComment { item: item.clone() }),
+                legacy_step_prefix("op-1", &LedgerStep::InlineComment { item: item.clone() }),
                 Some(item_marker("op-1", "item-1"))
             );
             assert_eq!(
-                step_marker("op-1", &LedgerStep::Reply { item }),
+                legacy_step_prefix("op-1", &LedgerStep::Reply { item }),
                 Some(item_marker("op-1", "item-1"))
             );
             assert_eq!(
-                step_marker("op-1", &LedgerStep::Summary),
+                legacy_step_prefix("op-1", &LedgerStep::Summary),
                 Some(item_marker("op-1", "summary"))
             );
-            assert_eq!(step_marker("op-1", &LedgerStep::Decision), None);
+            assert_eq!(legacy_step_prefix("op-1", &LedgerStep::Decision), None);
         }
 
         fn pending_review(
@@ -17893,6 +17945,7 @@ mod tests {
                 pending_review_id: None,
                 receipt: None,
                 sequence: 0,
+                prior_bitbucket_comments: None,
             };
             let operation_id = operation.id.clone();
             svc.action_store
@@ -18134,6 +18187,7 @@ mod tests {
                 pending_review_id: None,
                 receipt: None,
                 sequence: 0,
+                prior_bitbucket_comments: None,
             };
             svc.action_store
                 .transact(|documents| {
@@ -18764,6 +18818,7 @@ mod tests {
                             pending_review_id: None,
                             receipt: None,
                             sequence: 0,
+                            prior_bitbucket_comments: None,
                         },
                     );
                     ((), true)
@@ -22307,7 +22362,7 @@ mod tests {
         struct BitbucketWorld {
             head: String,
             base: String,
-            comments: Vec<ScriptComment>,
+            comments: Vec<Value>,
             next_comment: u64,
             participant: Option<&'static str>,
             calls: Vec<String>,
@@ -22316,7 +22371,7 @@ mod tests {
             /// comment is committed only later, when `land_late` says so —
             /// a write BitBucket finished after the client gave up on it.
             lose_next_post: Option<bool>,
-            late: Vec<ScriptComment>,
+            late: Vec<Value>,
             /// Comment reads answer 403.
             refuse_comment_reads: bool,
             /// The next POST lands, then the source commit moves to this
@@ -22373,17 +22428,7 @@ mod tests {
                     });
                 }
                 let answer = if url.contains("/comments") {
-                    let values: Vec<Value> = self
-                        .comments
-                        .iter()
-                        .map(|comment| {
-                            json!({
-                                "id": comment.id.parse::<u64>().unwrap_or(0),
-                                "content": { "raw": comment.body },
-                            })
-                        })
-                        .collect();
-                    json!({ "values": values, "next": null })
+                    json!({ "values": self.comments, "next": null })
                 } else {
                     let participants = match self.participant {
                         Some(state) => json!([{
@@ -22429,18 +22474,12 @@ mod tests {
                         "state": state,
                     }));
                 }
-                let value: Value = serde_json::from_str(body).ok()?;
-                let raw = value
-                    .pointer("/content/raw")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let mut comment: Value = serde_json::from_str(body).ok()?;
                 self.bodies.push(body.to_string());
                 self.next_comment += 1;
                 let id = self.next_comment;
-                let comment = ScriptComment {
-                    id: id.to_string(),
-                    body: raw.to_string(),
-                };
+                comment["id"] = json!(id);
+                comment["user"] = json!({"uuid": "bb-uuid-1"});
                 match self.lose_next_post.take() {
                     Some(true) => {
                         self.late.push(comment);
@@ -22513,7 +22552,7 @@ mod tests {
                 self.bitbucket.lock().unwrap().bodies.clone()
             }
 
-            fn bitbucket_comments(&self) -> Vec<ScriptComment> {
+            fn bitbucket_comments(&self) -> Vec<Value> {
                 self.bitbucket.lock().unwrap().comments.clone()
             }
 
@@ -23611,7 +23650,7 @@ mod tests {
         }
 
         /// A POST that timed out and that a read proved absent can still
-        /// land afterwards. Resume reads the marker again before repeating
+        /// land afterwards. Resume reads comments again before repeating
         /// it: the late comment is confirmed, never posted a second time.
         #[test]
         fn resume_confirms_a_bitbucket_write_that_landed_after_its_absence_proof() {
@@ -23698,7 +23737,6 @@ mod tests {
                     remaining_pending_review: None,
                 })
             );
-            let ids = item_ids(&draft);
             let bodies = io.bitbucket_bodies();
             assert_eq!(bodies.len(), 3, "two replies and the summary, no decision");
             let first: Value = serde_json::from_str(&bodies[0]).unwrap();
@@ -23706,13 +23744,7 @@ mod tests {
             let summary: Value = serde_json::from_str(&bodies[2]).unwrap();
             assert_eq!(
                 first.pointer("/content/raw").and_then(Value::as_str),
-                Some(
-                    crate::github_review::provisional_body(
-                        &crate::github_review::item_marker(&operation.id, &ids[0]),
-                        "First.",
-                    )
-                    .as_str()
-                )
+                Some("First.")
             );
             assert_eq!(
                 first.pointer("/parent/id").and_then(Value::as_u64),
@@ -23720,13 +23752,7 @@ mod tests {
             );
             assert_eq!(
                 second.pointer("/content/raw").and_then(Value::as_str),
-                Some(
-                    crate::github_review::provisional_body(
-                        &crate::github_review::item_marker(&operation.id, &ids[1]),
-                        "Second.",
-                    )
-                    .as_str()
-                )
+                Some("Second.")
             );
             assert_eq!(
                 second.pointer("/parent/id").and_then(Value::as_u64),
@@ -23734,13 +23760,7 @@ mod tests {
             );
             assert_eq!(
                 summary.pointer("/content/raw").and_then(Value::as_str),
-                Some(
-                    crate::github_review::provisional_body(
-                        &crate::github_review::item_marker(&operation.id, "summary"),
-                        "The summary.",
-                    )
-                    .as_str()
-                )
+                Some("The summary.")
             );
             assert!(
                 summary.get("parent").is_none(),
@@ -24655,7 +24675,7 @@ mod tests {
                 credentials
                     .iter()
                     .all(|(username, token)| username == "ada" && token == "ATBB_tok"),
-                "{credentials:?}"
+                "a request used different credentials from the stored test pair"
             );
         }
 
@@ -24703,7 +24723,7 @@ mod tests {
         }
 
         /// A write whose answer is lost while a push moves the source commit
-        /// cannot be trusted by its marker: it stays uncertain, and the pause
+        /// cannot be confirmed: it stays uncertain, and the pause
         /// says the write raced the commit change.
         #[test]
         fn a_lost_bitbucket_write_racing_a_push_stays_uncertain() {
@@ -24725,7 +24745,7 @@ mod tests {
             assert_eq!(paused.ledger[0].outcome, LedgerOutcome::Uncertain);
             assert_eq!(
                 paused.last_error.as_deref(),
-                Some("the write raced a commit change and its marker cannot be trusted")
+                Some("the write raced a commit change and could not be confirmed")
             );
         }
 
@@ -24828,7 +24848,7 @@ mod tests {
 
         /// A lost write whose reconciliation read was refused stays
         /// uncertain. Once reads are answered again, the next state read
-        /// confirms it by its marker without a mutation, and Resume
+        /// confirms it from the comments API without a mutation, and Resume
         /// continues with the summary.
         #[test]
         fn a_later_state_read_confirms_an_uncertain_bitbucket_write() {
@@ -25389,6 +25409,33 @@ mod tests {
                 read.detail.conversation = conversation;
                 svc.pull_request_details.invalidate(&reference.key());
                 assert!(svc.pull_request_details.store(read, || true));
+            }
+
+            #[test]
+            fn an_older_identical_bitbucket_summary_cannot_confirm_a_new_write() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                let io = ScriptedIo::github_only();
+                svc.set_action_io_for_tests(io.clone());
+                let mut old = entry("75", false, true, true, &["bb-uuid-1"]);
+                old.comment.body = "The summary.".into();
+                converse(&svc, &bitbucket, vec![old]);
+                {
+                    let mut world = io.bitbucket.lock().unwrap();
+                    world.comments.push(json!({
+                        "id":75, "user":{"uuid":"bb-uuid-1"}, "content":{"raw":"The summary."}
+                    }));
+                    world.lose_next_post = Some(true);
+                }
+                submit_bitbucket_summary(&svc, &bitbucket);
+                let paused = operation_of(&svc, &bitbucket);
+                assert!(paused.ledger.is_empty());
+                svc.resume_review_operation(&bitbucket).unwrap();
+                assert_eq!(io.bitbucket_bodies().len(), 2);
+                assert_eq!(
+                    operation_of(&svc, &bitbucket).phase,
+                    OperationPhase::Submitted
+                );
             }
 
             fn add(body: &str, reply_to: Option<&str>) -> PullRequestAction {
@@ -26010,12 +26057,12 @@ mod tests {
             }
 
             /// A second copy of the last comment the world holds, under its
-            /// own id: one marker, twice on the pull request.
+            /// own id: two matching comments on the pull request.
             fn duplicate_last_comment(world: &ScriptedIo) {
                 let mut world = world.bitbucket.lock().unwrap();
                 let mut copy = world.comments.last().unwrap().clone();
                 world.next_comment += 1;
-                copy.id = world.next_comment.to_string();
+                copy["id"] = json!(world.next_comment);
                 world.comments.push(copy);
             }
 
@@ -26246,7 +26293,7 @@ mod tests {
                         LedgerOutcome::Uncertain
                     )]
                 );
-                assert!(wire.comment_reads().is_empty(), "no marker read followed");
+                assert!(wire.comment_reads().is_empty(), "no comment read followed");
             }
 
             /// A run that reports a moved basis beside an answer that cannot
@@ -26376,7 +26423,7 @@ mod tests {
 
             // --------------------------------------- the read after a lost write
 
-            /// A write whose answer was lost and whose marker the read finds
+            /// A write whose answer was lost and whose comment the read finds
             /// once is confirmed under the comment's id, and the run stays
             /// paused: the summary waits for Resume.
             #[test]
@@ -26405,7 +26452,7 @@ mod tests {
                 assert_eq!(wire.comment_reads().len(), 1);
             }
 
-            /// A lost write whose marker the read finds twice cannot be
+            /// A lost write whose comment the read finds twice cannot be
             /// confirmed or repeated: it stays uncertain.
             #[test]
             fn a_lost_bitbucket_write_found_twice_stays_uncertain() {
@@ -26419,7 +26466,7 @@ mod tests {
                 let paused = paused_for(
                     &svc,
                     &bitbucket,
-                    "the write's marker was duplicated; nothing may be repeated",
+                    "multiple comments match this step; nothing may be repeated",
                 );
                 assert_eq!(
                     paused.ledger,
@@ -26445,7 +26492,7 @@ mod tests {
                 let paused = paused_for(
                     &svc,
                     &bitbucket,
-                    "the write's reconciliation read reached its bound",
+                    "the comments read was incomplete or inconclusive",
                 );
                 assert_eq!(
                     paused.ledger,
@@ -26461,7 +26508,7 @@ mod tests {
             /// pass's ten pages and then proves nothing: the lost write stays
             /// uncertain rather than absent.
             #[test]
-            fn a_marker_hunt_stops_uncertain_at_its_page_budget() {
+            fn a_comment_lookup_stops_uncertain_at_its_page_budget() {
                 let dir = tempfile::tempdir().unwrap();
                 let (svc, bitbucket, wire) = wired(dir.path());
                 wire.lose_next_post(false);
@@ -26476,7 +26523,7 @@ mod tests {
                 let paused = paused_for(
                     &svc,
                     &bitbucket,
-                    "the write's reconciliation read reached its bound",
+                    "the comments read was incomplete or inconclusive",
                 );
                 assert_eq!(
                     paused.ledger,
@@ -26491,10 +26538,10 @@ mod tests {
                 );
             }
 
-            /// The hunt follows the page link a reply names: a marker on the
+            /// The lookup follows the page link a reply names: a match on the
             /// second page confirms the lost write, read from that link.
             #[test]
-            fn a_marker_hunt_follows_the_next_page_link() {
+            fn a_comment_lookup_follows_the_next_page_link() {
                 let dir = tempfile::tempdir().unwrap();
                 let (svc, bitbucket, wire) = wired(dir.path());
                 wire.lose_next_post(false);
@@ -26577,10 +26624,10 @@ mod tests {
                 assert!(wire.comment_reads().is_empty(), "the read never left");
             }
 
-            /// A step that carries no marker has nothing a read could find:
+            /// A decision has nothing a comment read could find:
             /// its lost write stays uncertain, and no read is sent for it.
             #[test]
-            fn a_lost_write_without_a_marker_stays_uncertain_unread() {
+            fn a_decision_cannot_be_confirmed_by_a_comment_read() {
                 let dir = tempfile::tempdir().unwrap();
                 let (svc, bitbucket, wire) = wired(dir.path());
                 let attempting = attempting_approval(&svc, &bitbucket);
@@ -26593,7 +26640,7 @@ mod tests {
                 let paused = paused_for(
                     &svc,
                     &bitbucket,
-                    "the lost write carries no marker to reconcile",
+                    "a decision cannot be reconciled from comments",
                 );
                 assert_eq!(
                     outcome_of(&paused, &LedgerStep::Decision),
@@ -26605,7 +26652,7 @@ mod tests {
             // ------------------------------------------- the frozen draft's items
 
             /// A frozen inline comment is written with its path, line, side
-            /// and first line, under its own item marker, and confirmed by
+            /// and first line, with the exact frozen prose, and confirmed by
             /// the id the provider answers.
             #[test]
             fn a_bitbucket_inline_comment_is_written_on_its_frozen_line() {
@@ -26642,10 +26689,7 @@ mod tests {
                 assert_eq!(
                     inline,
                     json!({
-                        "content": { "raw": crate::github_review::provisional_body(
-                            &crate::github_review::item_marker(&operation.id, "inline-1"),
-                            "On the line.",
-                        ) },
+                        "content": { "raw": "On the line." },
                         "inline": { "path": "src/api.ts", "from": 27, "start_from": 25 },
                     })
                 );
@@ -27236,10 +27280,76 @@ mod tests {
                 assert_eq!(wire.posts(), 1);
             }
 
+            #[test]
+            fn resume_skips_other_authors_threads_and_already_confirmed_ids() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                paused_after_an_absent_reply(&svc, &bitbucket, &wire);
+                let paused = operation_of(&svc, &bitbucket);
+                rewrite(&svc, &paused.id, |operation| {
+                    let mut earlier = operation.frozen_draft.items[0].clone();
+                    let DraftItem::PlacedReply { id, .. } = &mut earlier else {
+                        unreachable!()
+                    };
+                    *id = "earlier".into();
+                    operation.frozen_draft.items.insert(0, earlier);
+                    operation.ledger.push(entry(
+                        reply_step(&operation.frozen_draft, 0),
+                        LedgerOutcome::Confirmed {
+                            provider_id: Some("77".into()),
+                        },
+                    ));
+                });
+                let reply = |id, actor, parent| {
+                    json!({
+                        "id":id, "user":{"uuid":actor}, "parent":{"id":parent}, "content":{"raw":"First."}
+                    })
+                };
+                wire.world.bitbucket.lock().unwrap().comments.extend([
+                    reply(77, "bb-uuid-1", 11),
+                    reply(78, "someone-else", 11),
+                    reply(79, "bb-uuid-1", 12),
+                    reply(80, "bb-uuid-1", 11),
+                ]);
+                svc.resume_review_operation(&bitbucket).unwrap();
+                let finished = operation_of(&svc, &bitbucket);
+                assert_eq!(finished.phase, OperationPhase::Submitted);
+                assert_eq!(
+                    finished.ledger[1].outcome,
+                    LedgerOutcome::Confirmed {
+                        provider_id: Some("80".into()),
+                    }
+                );
+                assert_eq!(wire.posts(), 2, "only the summary should be new");
+            }
+
+            #[test]
+            fn resume_recognises_a_legacy_post_after_an_upgrade() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                paused_after_an_absent_reply(&svc, &bitbucket, &wire);
+                let paused = operation_of(&svc, &bitbucket);
+                rewrite(&svc, &paused.id, |op| op.prior_bitbucket_comments = None);
+                let prefix = crate::github_review::item_marker(
+                    &paused.id,
+                    &item_ids(&paused.frozen_draft)[0],
+                );
+                {
+                    let mut world = wire.world.bitbucket.lock().unwrap();
+                    world.land_late();
+                    world.comments[0]["content"]["raw"] = json!(format!("{prefix}First."));
+                }
+                svc.resume_review_operation(&bitbucket).unwrap();
+                assert_eq!(wire.posts(), 2);
+                let summary: Value =
+                    serde_json::from_str(&wire.world.bitbucket_bodies()[1]).unwrap();
+                assert_eq!(summary["content"]["raw"], "The summary.");
+            }
+
             /// The absent reply landed late and now stands twice: Resume's
             /// read before repeating it stops paused and posts nothing.
             #[test]
-            fn resume_repeats_nothing_when_the_marker_is_already_there_twice() {
+            fn resume_repeats_nothing_when_two_comments_match() {
                 let dir = tempfile::tempdir().unwrap();
                 let (svc, bitbucket, wire) = wired(dir.path());
                 paused_after_an_absent_reply(&svc, &bitbucket, &wire);
@@ -27251,10 +27361,44 @@ mod tests {
                 let paused = paused_for(
                     &svc,
                     &bitbucket,
-                    "the step's marker is already on the pull request more than once; nothing may be repeated",
+                    "multiple comments match this step; nothing may be repeated",
                 );
                 assert!(paused.ledger.is_empty(), "{:?}", paused.ledger);
                 assert_eq!(wire.posts(), 1, "nothing was posted again");
+            }
+
+            #[test]
+            fn an_unidentified_match_cannot_authorise_a_repeat() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                paused_after_an_absent_reply(&svc, &bitbucket, &wire);
+                wire.world.bitbucket.lock().unwrap().comments.push(json!({
+                    "id": 88, "parent": {"id":11}, "content":{"raw":"First."}
+                }));
+                svc.resume_review_operation(&bitbucket).unwrap();
+                assert_eq!(operation_of(&svc, &bitbucket).phase, OperationPhase::Paused);
+                assert_eq!(wire.posts(), 1);
+            }
+
+            #[test]
+            fn a_comment_lookup_needs_a_frozen_content_step() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket, wire) = wired(dir.path());
+                let operation = accepted(&svc, &bitbucket);
+                for step in [
+                    LedgerStep::Decision,
+                    LedgerStep::Reply {
+                        item: "missing".into(),
+                    },
+                ] {
+                    with_sender(&svc, &operation, |sender| {
+                        assert!(matches!(
+                            svc.bitbucket_comment(sender, &bitbucket, &operation, &step),
+                            MarkerLook::Uncertain
+                        ));
+                    });
+                }
+                assert!(wire.sent().is_empty());
             }
 
             /// Resume's read before repeating a step proves nothing — it is
@@ -27306,10 +27450,10 @@ mod tests {
                 assert_eq!(wire.posts(), 1);
             }
 
-            /// A step that carries no marker has nothing to read before it is
+            /// A decision has no comment to read before it is
             /// repeated: the recheck lets the write go on and asks nothing.
             #[test]
-            fn a_step_without_a_marker_is_rechecked_by_no_read() {
+            fn a_decision_skips_the_comment_recheck() {
                 let dir = tempfile::tempdir().unwrap();
                 let (svc, bitbucket, wire) = wired(dir.path());
                 let operation = accepted(&svc, &bitbucket);
@@ -27354,7 +27498,7 @@ mod tests {
                 paused
             }
 
-            /// A later state read that finds no marker proves the uncertain
+            /// A later state read that finds no match proves the uncertain
             /// write absent: its attempting marker is removed, for Resume.
             #[test]
             fn a_later_state_read_proves_an_uncertain_bitbucket_write_absent() {
@@ -27374,10 +27518,10 @@ mod tests {
                 assert_eq!(wire.posts(), 1, "the read posted nothing");
             }
 
-            /// A later state read that finds the marker twice leaves the
+            /// A later state read that finds two matches leaves the
             /// write uncertain and says nothing may be repeated.
             #[test]
-            fn a_later_state_read_finding_the_marker_twice_keeps_the_write_uncertain() {
+            fn a_later_state_read_finding_two_matches_keeps_the_write_uncertain() {
                 let dir = tempfile::tempdir().unwrap();
                 let (svc, bitbucket, wire) = wired(dir.path());
                 let before = paused_with_an_uncertain_reply(&svc, &bitbucket, &wire, false);
@@ -27389,7 +27533,7 @@ mod tests {
                 let paused = paused_for(
                     &svc,
                     &bitbucket,
-                    "the write's marker was duplicated; nothing may be repeated",
+                    "multiple comments match this step; nothing may be repeated",
                 );
                 assert_eq!(paused.ledger, before.ledger);
                 assert_eq!(wire.posts(), 1);

@@ -341,11 +341,29 @@ Explicit abandonment SHALL be permitted to delete only the pending review carryi
 
 A BitBucket operation SHALL perform immediate writes one at a time in deterministic order: inline comments and replies in frozen draft order, then a non-empty summary as a general comment, then the selected provider decision. Approve or Request changes SHALL always be the final write. Comment SHALL consist only of the content writes. Because BitBucket accepts no expected-head condition on these endpoints, immediately before every mutation the operation SHALL read the pull request and require its source and destination commits to equal the frozen basis; after every successful or ambiguous mutation result it SHALL read them again before continuing or permitting a retry. A changed commit SHALL stop the operation as stale. Any mutation that raced the change SHALL remain recorded as a confirmed or uncertain partial effect and SHALL never be rolled back or silently attached to another draft item.
 
-Before each content mutation, the journal SHALL durably record that item as attempting. A comment or reply body SHALL carry an invisible operation/item marker wherever BitBucket preserves it. A successful reply SHALL be recorded with its provider comment id. After an ambiguous result, the service SHALL read at most ten pages of 100 comments and at most 10 MiB for any one response body. It SHALL treat one matching marker as success, absence after a complete in-bound read as eligible for retry only after explicit Resume, and a duplicate marker, reached bound or otherwise inconclusive result as paused. It SHALL NOT blindly repeat a POST.
+Before each content mutation, the journal SHALL durably record that item as attempting. BitBucket inline comments, replies and summaries SHALL carry exactly the frozen Markdown without any SpecForge marker. A successful write SHALL be recorded with its provider comment id. After an ambiguous result and again before repeating a content POST, the service SHALL query the pull request's comments API, reading at most ten pages of 100 comments and at most 10 MiB for any one response body.
+
+A match SHALL require the recorded actor, exact body and same target: inline path, side and line range, reply parent, or general comment. Deleted comments, ids known before submission and ids confirmed for other steps SHALL NOT count. An interrupted older submission MAY also match its exact previously prefixed body. Only a complete in-bound read SHALL confirm one match by provider id or allow another attempt after explicit Resume when absent. Multiple matches, a reached bound or an inconclusive read SHALL pause the operation without repeating the POST.
 
 Before attempting or retrying a markerless approval or request-changes endpoint, the service SHALL read the recorded actor's participant state. The matching state SHALL confirm success without another POST; a state that proves the decision absent SHALL be attempted only after explicit Resume; ambiguous state SHALL cause no mutation.
 
 Every confirmed write SHALL remain confirmed. A later failure SHALL produce a durable partial result listing succeeded, unresolved and failed items; Resume SHALL skip succeeded items, and Abandon SHALL not claim to undo visible BitBucket content.
+
+#### Scenario: Review content is published verbatim
+
+- **WHEN** a reviewer submits an inline comment, a reply and a summary
+- **THEN** each BitBucket raw body is exactly the corresponding Markdown entered by the reviewer
+
+#### Scenario: A late reply appears before Resume
+
+- **WHEN** the first read after a timeout finds nothing but a fresh API read on Resume finds the actor's reply under the intended parent
+- **THEN** the service records its provider id without another POST
+- **AND** equal text by another author, under another parent or already known before the write does not count
+
+#### Scenario: Matching text alone cannot prove an inline write
+
+- **WHEN** two new comments match the actor, body, file, side and range or the API read cannot finish
+- **THEN** the operation stays paused and sends no retry
 
 #### Scenario: Decision is applied last
 
