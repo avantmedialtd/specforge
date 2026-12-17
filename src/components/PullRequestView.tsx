@@ -179,7 +179,7 @@ import { prettifyError } from "./errors"
 import { MarkdownView } from "./MarkdownView"
 import { OpenReaderControl } from "./OpenReaderControl"
 import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals"
-import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
+import { checksLabel, reviewCellTitle, reviewCounts } from "../pullRequestSnapshot"
 import { PullRequestDiscussion, type ThreadFilter } from "./PullRequestDiscussion"
 import { PullRequestReviewBlocked } from "./PullRequestReviewBlocked"
 import { PullRequestChangeTab } from "./PullRequestChangeTab"
@@ -738,9 +738,10 @@ export function PullRequestView({
                         <span>{checksText()}</span>
                         {detail && <ReadAge readAtUnix={detail.readAtUnix} />}
                     </button>
-                    <button type="button" className="pr-status-item" onClick={() => goSection("pr-reviews")}>
+                    <button type="button" className="pr-status-item" onClick={() => goSection("pr-reviews")}
+                        title={reviewCellTitle(headed.review)}>
                         <span className="pr-status-label">Reviews</span>
-                        <span>{reviewCellTitle(headed.review)}</span>
+                        <span>{reviewCellTitle(headed.review, "compact")}</span>
                     </button>
                     {reviewed && (
                         <span className="pull-request-view-progress">
@@ -865,7 +866,11 @@ export function PullRequestView({
                         <aside className="pr-overview-side" aria-label="Reviews and checks">
                         <section className="pull-request-view-section" id="pr-reviews" tabIndex={-1}>
                             <h2 className="pull-request-view-heading">Reviews</h2>
-                            <p className="pr-review-summary">{reviewCellTitle(headed.review)}</p>
+                            <p className="pr-review-summary">
+                                {headed.review ? reviewCounts(headed.review).map(({ kind, count, label }) => (
+                                    <span key={kind}><strong>{count}</strong> {label}</span>
+                                )) : reviewCellTitle(null)}
+                            </p>
                             {(reviewers.length > 0 || awaited.length > 0 || awaitedTeams) && <ul className="pr-reviewers">
                                 {/* BitBucket's display names need not be unique. */}
                                 {reviewers.map((reviewer, index) => <li key={`reviewed:${index}:${reviewer.name}`}>

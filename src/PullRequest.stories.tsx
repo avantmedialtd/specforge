@@ -39,6 +39,7 @@ import {
     viewedOnGithub,
 } from "../.storybook/world/pullRequests"
 import {
+    bitbucketPullRequests,
     HOUR,
     NOW,
     PULL_REQUEST,
@@ -659,6 +660,22 @@ const bitbucket = inState({ detail: bitbucketDetail })
 export const BitbucketOverview: Story = { args: { at: BITBUCKET }, parameters: bitbucket }
 export const BitbucketDiscussion: Story = { ...DISCUSSION, args: { at: BITBUCKET }, parameters: bitbucket }
 export const BitbucketFiles: Story = { ...FILES, args: { at: BITBUCKET }, parameters: bitbucket }
+
+/// A quiet Overview: no review decisions and only passing checks.
+const unreviewed = { ...bitbucketDetail.row, review: { approvals: 0, changesRequested: 0, pending: 0 } }
+export const BitbucketAwaitingReview: Story = {
+    args: { at: BITBUCKET },
+    parameters: inState({
+        detail: {
+            ...bitbucketDetail,
+            row: unreviewed,
+            awaitedReviewers: [],
+            checks: pullRequestDetail.checks.filter(check => check.state === "passing"),
+        },
+    }, {
+        get_bitbucket_pull_requests: () => ({ ...bitbucketPullRequests, pullRequests: [unreviewed] }),
+    }),
+}
 
 /// BitBucket's commits, the last mark named by the 12-character hash its
 /// payload carries: the commit after it is new.
