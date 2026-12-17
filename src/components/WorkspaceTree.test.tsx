@@ -156,6 +156,7 @@ function render(props: {
             onSelect={() => {}}
             bitbucket={props.bitbucket ?? null}
             github={props.github ?? null}
+            seen={new Map()}
             links={props.links === undefined ? links([], [], listedBy(props)) : props.links}
             onOpenPullRequest={() => {}}
             onOpenSettings={() => {}}

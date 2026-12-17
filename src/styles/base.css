@@ -490,6 +490,22 @@ body[data-platform="mac"] .titlebar-drag-region {
     margin-top: auto;
 }
 
+.sidebar-header-button[data-pr-updates] {
+    position: relative;
+}
+
+.sidebar-header-button[data-pr-updates]::after {
+    content: "";
+    position: absolute;
+    left: calc(50% + var(--space-1));
+    bottom: calc(50% + var(--space-1));
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 var(--border-width) var(--surface);
+}
+
 /* macOS hidden-inset titlebar overlays the traffic lights on top of the
    sidebar; reserve 32px of safe-area padding so the first row clears them. */
 body[data-platform="mac"] .split-pane-left {
@@ -9547,9 +9563,18 @@ body[data-surface="image"] #root {
     color: var(--text-muted);
 }
 
-.dashboard-queue-title {
-    flex: 0 1 auto;
+.dashboard-queue-summary {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+}
+
+.dashboard-queue-reason {
+    color: var(--accent);
+    font-size: var(--text-xs);
+}
+
+.dashboard-queue-title {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

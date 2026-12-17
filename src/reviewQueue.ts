@@ -1,17 +1,16 @@
-// The Dashboard's "Waiting on you" card (`dashboard`: *Waiting on You*).
+// The Dashboard's "Recently updated" and "Waiting on you" cards.
 //
 // Built from the two pull-request snapshots `App` already holds, through the
 // tree's own reading of them (`treePullRequests`). BitBucket keeps reviewers
-// assigned after approval, so those rows stay in the tree but leave the card.
+// assigned after approval, so those rows can have news without needing review.
 // Whether a provider is on comes from its enabled flag, not its snapshot: a
 // snapshot reads `disabled` until its first poll lands, which is "checking",
 // not "off". Pure, and tested in `reviewQueue.test.ts`, for the reason
 // `pullRequestLinks.ts` gives: JSX is not exercised by `bun test` and a
 // frontend-only diff skips the mutation gate.
 //
-// No ordering of its own: rows keep their snapshot's order (newest updated
-// first), GitHub's before BitBucket's, and the groups come in a fixed order.
-// This is no urgency ranking.
+// Only the updates list sorts across providers. The action groups keep
+// snapshot order, GitHub's before BitBucket's.
 
 import type { PullRequestSnapshot } from "./pullRequestSnapshot"
 import {
@@ -66,6 +65,7 @@ export interface ProviderLine extends Omit<TreeNotice, "kind"> {
 /// not fully listed, and, with no rows, the quiet note or `null` when the
 /// lines alone have something to say.
 export interface ReviewQueue {
+    updates: TreePullRequest[]
     groups: ReviewQueueGroup[]
     providers: ProviderQueueStatus[]
     lines: ProviderLine[]
@@ -157,6 +157,9 @@ export function reviewQueue(
         provider === "github" ? treePullRequests(null, github) : treePullRequests(bitbucket, null),
     )
     if (seen) { markUpdates(rows, seen) }
+    // The snapshots list each PR once, before the tree places it under
+    // potentially several clones. A timestamp orders news, never creates it.
+    const updates = rows.filter((pr) => pr.update).sort((a, b) => b.row.updatedAtUnix - a.row.updatedAtUnix)
     const byGroup: Record<ReviewQueueGroupKind, TreePullRequest[]> = {
         reviewRequested: [],
         changesRequested: [],
@@ -197,7 +200,7 @@ export function reviewQueue(
         if (complete) { empty = NOTHING_WAITING }
         else if (listed.length > 0) { empty = nothingWaitingOn(listed) }
     }
-    return { groups, providers, lines, empty }
+    return { updates, groups, providers, lines, empty }
 }
 
 /// A row's React key and `data-queue-key`: a number is unique within its

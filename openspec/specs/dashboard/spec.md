@@ -578,15 +578,17 @@ aggregated view on the same terms as an enabled one.
 
 ### Requirement: Dashboard Section Order
 
-The Dashboard SHALL present its sections in a fixed vertical order: the
-developer profile and streak, today's progress counts, the "Waiting on you"
-card (while a pull-request provider is enabled; see *Waiting on You*), today's
-ships feed, the contribution heatmap, then the commit garden. That order SHALL
-NOT depend on whether a section is in its quiet state, so no section changes
-position as the day's activity accumulates.
+The Dashboard SHALL keep this vertical order even in quiet states: developer
+profile and streak, today's progress counts, “Recently updated” when present
+(see *Recently Updated Pull Requests*), "Waiting on you" while a pull-request
+provider is enabled (see *Waiting on You*), today's ships feed, contribution
+heatmap, then commit garden. The terminal frontend SHALL present the sections
+it renders in the same relative order.
 
-The terminal frontend SHALL present the sections it renders in the same relative
-order, so the two frontends do not disagree about what the Dashboard leads with.
+#### Scenario: Updates precede the review queue
+
+- **WHEN** there are unseen PR updates
+- **THEN** Recently updated precedes Waiting on you, including above an empty or failed Dashboard
 
 #### Scenario: Today's ships precedes the heatmap
 
@@ -598,7 +600,7 @@ order, so the two frontends do not disagree about what the Dashboard leads with.
 
 - **WHEN** no change has been archived on the viewer's local today
 - **THEN** the today's ships feed still occupies its position between the
-  sections above it (today's progress counts, then the "Waiting on you" card
+  sections above it (today's progress counts, then the PR cards
   when shown) and the contribution heatmap
 - **AND** no section below it moves up the page
 
@@ -710,3 +712,25 @@ After the groups, the card SHALL show one line for each enabled provider not lis
 #### Scenario: Opening from the card
 - **WHEN** the reader activates a row of the card
 - **THEN** the pull request opens in the center pane, as from its tree row
+
+### Requirement: Recently Updated Pull Requests
+
+The desktop and web Dashboard SHALL list each openable PR with unseen updates from enabled providers once under “Recently updated”, newest provider update first, using the *Pull-Request Update Badges* requirement in the `spec-browser` capability. The list SHALL show what changed, reuse the navigation and stale treatment of *Waiting on You*, and require no extra reads. It SHALL disappear when empty.
+
+#### Scenario: Updates across providers
+
+- **WHEN** a passing build replaces a pending one on an authored GitHub PR and a newer BitBucket PR already approved by the viewer receives a comment
+- **THEN** both appear, BitBucket first, with their update reasons
+- **AND** neither requires a place in Waiting on you
+
+#### Scenario: Updates and requests are independent
+
+- **WHEN** a PR awaiting review receives commits and appears under multiple tree placements
+- **THEN** it appears once in Recently updated and remains under Review requested
+- **AND** viewing the Dashboard does not acknowledge it
+- **AND** activating the update opens the PR and reading it removes the update without removing the review request
+
+#### Scenario: No outstanding updates
+
+- **WHEN** all PRs are first observations, unchanged, already seen or from disabled providers
+- **THEN** the updates card is absent even if a provider still has review requests

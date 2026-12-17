@@ -4,14 +4,11 @@ import { getIdentityConfig, onChangeArchived } from "../api"
 import { useCommitGarden } from "../hooks/useCommitGarden"
 import { useMediaQuery } from "../hooks/useMediaQuery"
 import { useDashboard } from "../hooks/useDashboard"
-import { usePullRequestUpdates } from "../hooks/usePullRequestUpdates"
 import { pullRequestAddressFor } from "../pullRequestOpen"
-import type { PullRequestSnapshot } from "../pullRequestSnapshot"
 import { pullRequestRowTitle, type TreePullRequest } from "../pullRequestTree"
 import { PROVIDER_NAMES } from "../pullRequestView"
-import { REVIEW_QUEUE_TITLE, queueRowKey, reviewQueue } from "../reviewQueue"
+import { REVIEW_QUEUE_TITLE, queueRowKey, type ReviewQueue } from "../reviewQueue"
 import type { PullRequestAddress } from "../routing/address"
-import type { PullRequestProviderFlags } from "../routing/resolve"
 import { CommitGarden } from "./CommitGarden"
 import type { ShipRowState } from "../workspaceRows"
 import type { HeatmapCell, IdentityConfig, ShipEntry, TodayProgress } from "../types"
@@ -426,7 +423,7 @@ function Celebration() {
 }
 
 // ----------------------------------------------------------------------------
-// Waiting on you — the pull requests that need the reader
+// Recently updated and Waiting on you
 // ----------------------------------------------------------------------------
 
 /// One pull request of the card: its title (through the hidden-character
@@ -436,11 +433,13 @@ function Celebration() {
 /// center pane, the new-window gesture opens its own window, and in the
 /// browser skin it is a link to its SpecForge address. A row no address can
 /// name is listed but opens nothing, as in the tree; its tooltip says why.
-function WaitingRow({
+function QueueRow({
     pr,
+    showReason = false,
     onOpen,
 }: {
     pr: TreePullRequest
+    showReason?: boolean
     onOpen: (address: PullRequestAddress) => void
 }) {
     const { row } = pr
@@ -449,10 +448,11 @@ function WaitingRow({
         <>
             <span className="dashboard-queue-line">
                 <PullRequestGlyph className="dashboard-queue-glyph" width={13} height={13} />
-                <span className="dashboard-queue-title">
-                    <EscapedText text={row.title} />
+                <span className="dashboard-queue-summary">
+                    <span className="dashboard-queue-title"><EscapedText text={row.title} /></span>
+                    {showReason && <span className="dashboard-queue-reason">{pr.update}</span>}
                 </span>{" "}
-                {pr.update && <PullRequestUpdateBadge reason={pr.update} />}
+                {!showReason && pr.update && <PullRequestUpdateBadge reason={pr.update} />}
             </span>{" "}
             {/* The spaces keep the parts apart in the row's accessible name;
                 a flex line draws none of them. */}
@@ -523,36 +523,45 @@ function useQueueFocus(panel: RefObject<HTMLElement | null>, rendered: unknown) 
     return { onFocus, onBlur }
 }
 
-/// The "Waiting on you" card (`dashboard`: *Waiting on You*): the pull
-/// requests awaiting the reader's review, then their own with requested
-/// changes, then their own with failing checks, from the snapshots `App`
-/// already holds, and a line for each enabled provider not listed in full:
-/// still checking, signed out (with the tree's way to Settings ›
-/// Integrations), unavailable, stale or partial. `reviewQueue` decides it
-/// all. Absent while no provider's flag is on. It only navigates.
+function RecentlyUpdatedCard({
+    updates,
+    onOpenPullRequest,
+}: {
+    updates: TreePullRequest[]
+    onOpenPullRequest: (address: PullRequestAddress) => void
+}) {
+    const panel = useRef<HTMLElement>(null)
+    const focus = useQueueFocus(panel, updates)
+    return (
+        <section
+            ref={panel}
+            className="dashboard-panel dashboard-queue-panel"
+            aria-labelledby="dashboard-updates-title"
+            {...focus}
+        >
+            <h2 className="dashboard-panel-title" id="dashboard-updates-title">
+                Recently updated
+            </h2>
+            <ul className="dashboard-queue" role="list">
+                {updates.map((pr) => (
+                    <QueueRow key={queueRowKey(pr)} pr={pr} showReason onOpen={onOpenPullRequest} />
+                ))}
+            </ul>
+        </section>
+    )
+}
+
 function WaitingOnYouCard({
-    flags,
-    bitbucket,
-    github,
+    queue,
     onOpenPullRequest,
     onOpenSettings,
 }: {
-    flags: PullRequestProviderFlags
-    bitbucket: PullRequestSnapshot | null
-    github: PullRequestSnapshot | null
+    queue: ReviewQueue
     onOpenPullRequest: (address: PullRequestAddress) => void
     onOpenSettings: () => void
 }) {
-    // The tree's baselines, read and seeded through the same hook: one
-    // baseline per pull request, wherever its badge shows.
-    const seen = usePullRequestUpdates(bitbucket, github)
-    const queue = useMemo(
-        () => reviewQueue(flags, bitbucket, github, seen),
-        [flags, bitbucket, github, seen],
-    )
     const panel = useRef<HTMLElement>(null)
     const focus = useQueueFocus(panel, queue)
-    if (!queue) { return null }
     return (
         <section
             ref={panel}
@@ -584,7 +593,7 @@ function WaitingOnYouCard({
                         list semantics in WebKit. */}
                     <ul className="dashboard-queue" role="list">
                         {group.pullRequests.map((pr) => (
-                            <WaitingRow key={queueRowKey(pr)} pr={pr} onOpen={onOpenPullRequest} />
+                            <QueueRow key={queueRowKey(pr)} pr={pr} onOpen={onOpenPullRequest} />
                         ))}
                     </ul>
                 </section>
@@ -630,13 +639,8 @@ interface DashboardViewProps {
     /// when this is non-zero the footnote says so, and the gap between the two
     /// surfaces reads as intent rather than as a bug.
     disabledCount: number
-    /// Each provider's enabled flag (`usePullRequestProviderFlags`): whether
-    /// the "Waiting on you" card is there, and which providers it waits on.
-    pullRequestFlags: PullRequestProviderFlags
-    /// Each provider's pull-request snapshot, as `App` holds it for the tree;
-    /// `null` until read. The card's rows and provider lines come from them.
-    bitbucket: PullRequestSnapshot | null
-    github: PullRequestSnapshot | null
+    /// Shared with the collapsed sidebar. Absent while no provider is enabled.
+    queue: ReviewQueue | null
     /// App's `openPullRequest`, as the tree's rows have it: shows a pull
     /// request in the center pane.
     onOpenPullRequest: (address: PullRequestAddress) => void
@@ -649,9 +653,7 @@ export function DashboardView({
     onOpenShip,
     shipState,
     disabledCount,
-    pullRequestFlags,
-    bitbucket,
-    github,
+    queue,
     onOpenPullRequest,
     onOpenSettings,
 }: DashboardViewProps) {
@@ -696,25 +698,26 @@ export function DashboardView({
         }
     }, [todayTasks, reduced])
 
-    // The card is the snapshots', not the dashboard read's: it shows above an
-    // empty or failed Dashboard too.
-    const waiting = (
-        <WaitingOnYouCard
-            flags={pullRequestFlags}
-            bitbucket={bitbucket}
-            github={github}
-            onOpenPullRequest={onOpenPullRequest}
-            onOpenSettings={onOpenSettings}
-        />
+    // The PR cards come from provider snapshots, independent of the
+    // Dashboard read. They show above an empty or failed Dashboard too.
+    const cards = queue && (
+        <>
+            {queue.updates.length > 0 && (
+                <RecentlyUpdatedCard updates={queue.updates} onOpenPullRequest={onOpenPullRequest} />
+            )}
+            <WaitingOnYouCard
+                queue={queue}
+                onOpenPullRequest={onOpenPullRequest}
+                onOpenSettings={onOpenSettings}
+            />
+        </>
     )
-    // Above an empty state: the card in the Dashboard's padding, the wrapper
-    // drawing nothing while the card is absent (`:empty`).
-    const waitingAlone = <div className="dashboard dashboard-queue-alone">{waiting}</div>
+    const cardsAlone = <div className="dashboard dashboard-queue-alone">{cards}</div>
 
     if (error && !data) {
         return (
             <>
-                {waitingAlone}
+                {cardsAlone}
                 <EmptyState
                     title="Couldn't load the dashboard"
                     body={<code className="detail-pane-error">{error}</code>}
@@ -738,7 +741,7 @@ export function DashboardView({
     if (noWorkspaces) {
         return (
             <>
-                {waitingAlone}
+                {cardsAlone}
                 <EmptyState
                     title="No workspaces yet"
                     body="Register an OpenSpec workspace or a git repository from Settings to see your progress here."
@@ -791,11 +794,7 @@ export function DashboardView({
                 glowTasks={glowTasks}
             />
 
-            {/* What needs the reader, below the day's counts and above the
-                record of it. Present whenever a provider is enabled, quiet
-                state included, so nothing below it moves as pull requests
-                come and go (`dashboard`: *Waiting on You*). */}
-            {waiting}
+            {cards}
 
             {/* Ships sits directly under the haul, above the heatmap: the feed
                 answering "what did I finish today" leads the slower-moving
