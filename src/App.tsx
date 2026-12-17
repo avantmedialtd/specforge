@@ -41,6 +41,8 @@ import { useCommitHistoryEnabled } from "./hooks/useCommitHistoryEnabled"
 import { useSidebarVisibility } from "./hooks/useSidebarVisibility"
 import { usePullRequestSnapshot } from "./hooks/usePullRequestSnapshot"
 import { usePullRequestProviderFlags } from "./hooks/usePullRequestProviderFlags"
+import { usePullRequestUpdates } from "./hooks/usePullRequestUpdates"
+import { reviewQueue } from "./reviewQueue"
 import { loadMath } from "./mathEngine"
 import { shareStructure } from "./structuralShare"
 import { useAddress } from "./hooks/useAddress"
@@ -507,6 +509,13 @@ function App({ history }: { history?: History } = {}) {
     // off anywhere re-resolves the address shown here with no reload
     // (`pull-request-viewer`: *Provider Enabled Flags Stay Current*).
     const pullRequestFlags = usePullRequestProviderFlags()
+    // Keep the strip and Dashboard on the same list, even during a review
+    // when the Dashboard isn't mounted.
+    const seen = usePullRequestUpdates(bitbucketSnapshot, githubSnapshot)
+    const queue = useMemo(
+        () => reviewQueue(pullRequestFlags, bitbucketSnapshot, githubSnapshot, seen),
+        [pullRequestFlags, bitbucketSnapshot, githubSnapshot, seen],
+    )
     // The links as the tree takes them: `null` until the views and the links
     // have both been read. The links say which repository a pull request
     // belongs to, so listing any before then would put every one under "Other
@@ -876,6 +885,10 @@ function App({ history }: { history?: History } = {}) {
         selectedCommit || emptyChange ? null : pullRequestShown?.address ?? null,
     )
     const treeVisible = !sidebarHidden && !reviewSidebar?.collapsed
+    const updateCount = reviewSidebar?.collapsed ? (queue?.updates.length ?? 0) : 0
+    const updateHint = updateCount
+        ? ` — ${updateCount} pull request${updateCount === 1 ? "" : "s"} with updates`
+        : ""
     useEffect(() => {
         if (treeVisible) { treeRef.current?.reveal(nodePath) }
     }, [nodePath, treeVisible])
@@ -1339,9 +1352,7 @@ function App({ history }: { history?: History } = {}) {
                     onOpenShip={handleOpenShip}
                     shipState={(entry) => shipRowState(entry, views, workspaces)}
                     disabledCount={disabledRowCount(workspaces)}
-                    pullRequestFlags={pullRequestFlags}
-                    bitbucket={bitbucketSnapshot}
-                    github={githubSnapshot}
+                    queue={queue}
                     onOpenPullRequest={openPullRequest}
                     onOpenSettings={openIntegrationSettings}
                 />
@@ -1439,8 +1450,9 @@ function App({ history }: { history?: History } = {}) {
                         <button
                             className={`sidebar-header-button${address.kind === "home" ? " active" : ""}`}
                             onClick={selectDashboard}
-                            aria-label="Show dashboard"
-                            title="Dashboard"
+                            aria-label={`Show dashboard${updateHint}`}
+                            title={`Dashboard${updateHint}`}
+                            data-pr-updates={updateCount || undefined}
                         >
                             <DashboardIcon width={18} height={18} />
                             <span>Dashboard</span>
@@ -1456,6 +1468,7 @@ function App({ history }: { history?: History } = {}) {
                                 onSelect={handleSelect}
                                 bitbucket={bitbucketSnapshot}
                                 github={githubSnapshot}
+                                seen={seen}
                                 links={treeLinks}
                                 onOpenPullRequest={openPullRequest}
                                 onOpenSettings={openIntegrationSettings}

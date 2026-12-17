@@ -105,6 +105,43 @@ function states(queue: ReviewQueue | null) {
 
 const changes = { review: { approvals: 0, changesRequested: 1, pending: 0 } }
 
+describe("reviewQueue: recently updated", () => {
+    test("news crosses providers and includes passing builds and already-approved reviews", () => {
+        const own = summary(1, { checks: "passing", updatedAtUnix: 10 })
+        const approved = summary(1, {
+            review: { approvals: 1, changesRequested: 0, pending: 0, viewerApproved: true },
+            comments: 3,
+            updatedAtUnix: 20,
+        })
+        const seen = new Map([
+            [updateKey("github", own)!, updateSignals({ ...own, checks: "pending" })],
+            [updateKey("bitbucket", approved)!, updateSignals({ ...approved, comments: 2 })],
+        ])
+        const bb = bitbucket([], [approved], { stale: true })
+        const gh = github([own])
+        const queue = reviewQueue(ON, bb, gh, seen)!
+        expect(queue.updates.map((pr) => [pr.provider, pr.update, pr.stale])).toEqual([
+            ["bitbucket", "1 new comment", true],
+            ["github", "Build updated", false],
+        ])
+        expect(queue.groups).toEqual([])
+        expect(reviewQueue(GITHUB_ONLY, bb, gh, seen)?.updates.map((pr) => pr.provider)).toEqual(["github"])
+    })
+
+    test("one entry per updated PR; reading clears news but leaves review requests in snapshot order", () => {
+        const row = summary(7, { headCommit: "abcd", comments: 3 })
+        const snapshot = github([], [summary(5), row])
+        const key = updateKey("github", row)!
+        const seen = new Map([[key, updateSignals({ ...row, headCommit: "0000", comments: 1 })]])
+        const queue = () => reviewQueue(GITHUB_ONLY, null, snapshot, seen)!
+        expect(queue().updates.map((pr) => pr.update)).toEqual(["New commits · 2 new comments"])
+        expect(shape(queue())).toEqual(["reviewRequested: github#5 github#7"])
+        seen.set(key, updateSignals(row))
+        expect(queue().updates).toEqual([])
+        expect(shape(queue())).toEqual(["reviewRequested: github#5 github#7"])
+    })
+})
+
 describe("reviewQueue: groups", () => {
     test("a morning queue: GitHub's review requests, then BitBucket's, then changes requested", () => {
         const queue = reviewQueue(

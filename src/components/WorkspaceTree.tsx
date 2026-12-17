@@ -28,7 +28,6 @@ import type {
 } from "../types"
 import { identChipClass } from "../changeIdentity"
 import { defaultInstanceFor } from "../changeNavigation"
-import { usePullRequestUpdates } from "../hooks/usePullRequestUpdates"
 import { stripInlineMarkdown } from "../markdown"
 import { isNewWindowModifier } from "../platform"
 import { handlePullRequestClick, pullRequestAddressFor } from "../pullRequestOpen"
@@ -93,6 +92,7 @@ interface WorkspaceTreeProps {
     /// what a provider could not list.
     bitbucket: PullRequestSnapshot | null
     github: PullRequestSnapshot | null
+    seen: ReadonlyMap<string, string>
     /// The pull-request links snapshot, which says which repository and which
     /// worktree a pull request belongs to. `null` until the views and the
     /// links have both been read: no pull request is listed before then.
@@ -257,7 +257,7 @@ const NO_PULL_REQUESTS: TreePullRequest[] = []
 
 export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>(
     function WorkspaceTree(
-        { views, selectedNodeId, onSelect, bitbucket, github, links, onOpenPullRequest, onOpenSettings },
+        { views, selectedNodeId, onSelect, bitbucket, github, seen, links, onOpenPullRequest, onOpenSettings },
         ref,
     ) {
     // Top-level rows open by default; a row the user closes stays closed for
@@ -342,7 +342,6 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
     // with the model before it, so a provider refresh that changes nothing
     // hands every memoized node the props it had, and one that changes a row
     // re-renders that row's repository alone.
-    const seen = usePullRequestUpdates(bitbucket, github)
     const pullRequestModel = useStructurallyShared(
         useMemo(
             () => pullRequestTreeModel(views, bitbucket, github, links, seen),
