@@ -109,7 +109,7 @@ describe("reviewQueue: recently updated", () => {
     test("news crosses providers and includes passing builds and already-approved reviews", () => {
         const own = summary(1, { checks: "passing", updatedAtUnix: 10 })
         const approved = summary(1, {
-            review: { approvals: 1, changesRequested: 0, pending: 0, viewerApproved: true },
+            review: { approvals: 1, changesRequested: 0, pending: 0 },
             comments: 3,
             updatedAtUnix: 20,
         })
@@ -124,7 +124,7 @@ describe("reviewQueue: recently updated", () => {
             ["bitbucket", "1 new comment", true],
             ["github", "Build updated", false],
         ])
-        expect(queue.groups).toEqual([])
+        expect(shape(queue)).toEqual(["reviewRequested: bitbucket#1"])
         expect(reviewQueue(GITHUB_ONLY, bb, gh, seen)?.updates.map((pr) => pr.provider)).toEqual(["github"])
     })
 
@@ -208,13 +208,14 @@ describe("reviewQueue: groups", () => {
         expect(shape(queue)).toEqual(["reviewRequested: github#8"])
     })
 
-    test("only my BitBucket approval clears a request, even when another reviewer is pending", () => {
-        const review = { approvals: 1, changesRequested: 0, pending: 1 }
-        const mine = summary(7, { review: { ...review, viewerApproved: true } })
-        const theirs = summary(8, { review: { ...review, viewerApproved: false } })
-        const queue = reviewQueue(BITBUCKET_ONLY, bitbucket([], [mine, theirs]), null)
-        expect(shape(queue)).toEqual(["reviewRequested: bitbucket#8"])
-        expect(says(reviewQueue(BITBUCKET_ONLY, bitbucket([], [mine]), null))).toEqual([NOTHING_WAITING])
+    test("a BitBucket pull request stays listed after its reviewers respond, the account included", () => {
+        const approved = summary(7, { review: { approvals: 2, changesRequested: 0, pending: 0 } })
+        const refused = summary(8, { review: { approvals: 0, changesRequested: 1, pending: 0 } })
+        const queue = reviewQueue(BITBUCKET_ONLY, bitbucket([], [approved, refused]), null)
+        expect(shape(queue)).toEqual(["reviewRequested: bitbucket#7 bitbucket#8"])
+        const alone = reviewQueue(BITBUCKET_ONLY, bitbucket([], [approved]), null)
+        expect(shape(alone)).toEqual(["reviewRequested: bitbucket#7"])
+        expect(says(alone)).toEqual([])
     })
 
     test("rows of a stale snapshot are listed, marked stale; the other provider's are not", () => {

@@ -875,7 +875,6 @@ fn summarize_review(node: &Value, author: Option<&str>) -> Option<ReviewSummary>
         approvals: count("APPROVED"),
         changes_requested: count("CHANGES_REQUESTED"),
         pending: saturating_u32(pending),
-        viewer_approved: None,
     })
 }
 
@@ -1887,7 +1886,6 @@ mod tests {
                     approvals: 1,
                     changes_requested: 1,
                     pending: 2,
-                    viewer_approved: None,
                 }),
                 open_tasks: 0,
                 author: Some("ada".to_string()),
