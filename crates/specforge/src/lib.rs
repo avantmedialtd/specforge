@@ -375,6 +375,8 @@ pub fn run() {
             commands::get_review_skip_patterns,
             commands::set_review_skip_patterns,
             commands::get_review_file_groups,
+            commands::get_hidden_pull_request_repositories,
+            commands::set_pull_request_repository_visibility,
             commands::get_draft_visibility,
             commands::set_draft_visibility,
             commands::set_review_file_groups,

@@ -1234,6 +1234,20 @@ body[data-platform="mac"] .pane-restore-far {
     color: var(--text-faint);
 }
 
+.row-hide-repository {
+    border: 0;
+    padding: var(--space-1);
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    cursor: pointer;
+}
+
+.row-hide-repository:hover {
+    color: var(--text);
+    text-decoration: underline;
+}
+
 /* "Other repositories" — pull requests of repositories that are not
    registered. A section of the tree: a hairline and a label, then top-level
    rows. The label is a section label, not a row: the label tokens, the

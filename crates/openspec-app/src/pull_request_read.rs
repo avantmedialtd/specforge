@@ -172,8 +172,12 @@ impl ReadContext {
     /// Whether a read that began under `generation` may still send: its
     /// provider is enabled and no credential change advanced the generation
     /// since. Every read clears each request by it.
-    fn still_current(&self, provider: PullRequestProvider, generation: u64) -> bool {
-        self.enabled(provider) && self.details.generation(provider) == generation
+    fn still_current(&self, reference: &PullRequestReference, generation: u64) -> bool {
+        self.enabled(reference.provider)
+            && self.details.generation(reference.provider) == generation
+            && !self
+                .settings
+                .repository_hidden(&crate::review_groups::repository_key(reference))
     }
 }
 
@@ -326,7 +330,7 @@ pub(crate) fn read_pull_request(
     };
     let key = reference.key();
     let generation = context.details.generation(provider);
-    let current = || context.still_current(provider, generation);
+    let current = || context.still_current(&reference, generation);
     let read = match provider {
         PullRequestProvider::Github => {
             read_github(context, &reference, &current, (generation, manual), io)
@@ -395,7 +399,7 @@ pub(crate) fn read_pull_request_file(
 ) -> PullRequestFileOutcome {
     let provider = PullRequestProvider::Github;
     let generation = context.details.generation(provider);
-    let current = || context.still_current(provider, generation);
+    let current = || context.still_current(pull_request, generation);
     let read = || -> Result<(Fetched, String), ReadEnd> {
         let credential = io
             .github_credential(&context.settings)
@@ -455,7 +459,7 @@ pub(crate) fn read_pull_request_image(
 ) -> PullRequestImageOutcome {
     let provider = pull_request.provider;
     let generation = context.details.generation(provider);
-    let current = || context.still_current(provider, generation);
+    let current = || context.still_current(pull_request, generation);
     let enabled = || context.enabled(provider);
     let read = || -> Result<Versions, ReadEnd> {
         match provider {
@@ -536,7 +540,7 @@ pub(crate) fn read_pull_request_text(
 ) -> PullRequestFileTextOutcome {
     let provider = pull_request.provider;
     let generation = context.details.generation(provider);
-    let current = || context.still_current(provider, generation);
+    let current = || context.still_current(pull_request, generation);
     let enabled = || context.enabled(provider);
     let read = || -> Result<Vec<u8>, ReadEnd> {
         match provider {
@@ -614,7 +618,7 @@ pub(crate) fn read_pull_request_commits(
 ) -> PullRequestCommitsOutcome {
     let provider = pull_request.provider;
     let generation = context.details.generation(provider);
-    let current = || context.still_current(provider, generation);
+    let current = || context.still_current(pull_request, generation);
     let enabled = || context.enabled(provider);
     let read = || -> Result<ReadCommits, ReadEnd> {
         match provider {
@@ -701,7 +705,7 @@ pub(crate) fn read_pull_request_attributes(
     }
     let provider = pull_request.provider;
     let generation = context.details.generation(provider);
-    let current = || context.still_current(provider, generation);
+    let current = || context.still_current(pull_request, generation);
     let enabled = || context.enabled(provider);
     let read = || -> Result<Option<Vec<u8>>, ReadEnd> {
         match provider {
@@ -1315,6 +1319,23 @@ mod tests {
             details: PullRequestDetails::default(),
         };
         (cfg, context)
+    }
+
+    #[test]
+    fn hiding_a_destination_stops_the_next_request_of_an_admitted_read() {
+        let (_cfg, context) = enabled_context();
+        let reference = PullRequestReference::of_row(PullRequestProvider::Github, &row()).unwrap();
+        assert!(context.still_current(&reference, 0));
+        context
+            .settings
+            .set_repository_visibility("github/acme/api", false)
+            .unwrap();
+        assert!(!context.still_current(&reference, 0));
+        context
+            .settings
+            .set_repository_visibility("github/acme/api", true)
+            .unwrap();
+        assert!(context.still_current(&reference, 0));
     }
 
     /// The row of `acme/api#42`, as a snapshot lists it.

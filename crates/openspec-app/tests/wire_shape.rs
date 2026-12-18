@@ -2961,7 +2961,19 @@ fn quota_status_matches_the_declared_union() {
     assert_wire_value("Ok", QuotaStatus::Ok, "ok");
 }
 
-/// `ChecksState` — `src/types.ts`: `"passing" | "failing" | "pending"`.
+#[test]
+fn hidden_repositories_are_provider_qualified_strings() {
+    let config = tempfile::tempdir().unwrap();
+    let service = openspec_app::service::AppService::bootstrap(config.path().to_owned());
+    service
+        .set_pull_request_repository_visibility("GitHub/Acme/API", false)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(service.hidden_pull_request_repositories()).unwrap(),
+        serde_json::json!(["github/acme/api"])
+    );
+}
+
 #[test]
 fn draft_visibility_maps_provider_qualified_repositories_to_booleans() {
     let config = tempfile::tempdir().unwrap();
@@ -2975,6 +2987,7 @@ fn draft_visibility_maps_provider_qualified_repositories_to_booleans() {
     );
 }
 
+/// `ChecksState` — `src/types.ts`: `"passing" | "failing" | "pending"`.
 #[test]
 fn checks_state_matches_the_declared_union() {
     assert_wire_value("Passing", ChecksState::Passing, "passing");

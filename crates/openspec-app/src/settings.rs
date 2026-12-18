@@ -147,6 +147,12 @@ pub struct AppSettings {
     pub github: GithubConfig,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub hidden_draft_repositories: BTreeSet<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeSet::is_empty",
+        deserialize_with = "discovery_keys"
+    )]
+    pub hidden_pull_request_repositories: BTreeSet<String>,
     /// The review skip patterns: the files of a pull request the reader does
     /// not intend to review (`pull-request-viewer`: *Review Skip Patterns*).
     ///
@@ -782,6 +788,28 @@ fn default_web_port() -> u16 {
     4317
 }
 
+// These names become tokens in provider search expressions, including when
+// loaded from a hand-edited settings file. Never accept query syntax.
+pub(crate) fn discovery_key(written: &str) -> Result<String, String> {
+    let key = crate::review_groups::parse_repository(written)?;
+    if key
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        && !key.split('/').any(|part| matches!(part, "." | ".."))
+    {
+        Ok(key)
+    } else {
+        Err("Invalid repository name".into())
+    }
+}
+
+fn discovery_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeSet<String>, D::Error> {
+    Ok(BTreeSet::<String>::deserialize(d)?
+        .into_iter()
+        .filter_map(|key| discovery_key(&key).ok())
+        .collect())
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -807,6 +835,7 @@ impl Default for AppSettings {
             review_skip_patterns: Vec::new(),
             review_file_groups: BTreeMap::new(),
             hidden_draft_repositories: BTreeSet::new(),
+            hidden_pull_request_repositories: BTreeSet::new(),
             pr_content_loading: PrContentLoading::default(),
             default_file_filter: FileFilter::default(),
         }
@@ -1502,6 +1531,43 @@ impl SettingsStore {
         };
         self.update(|settings| settings.review_skip_patterns = stored)?;
         Ok(Vec::new())
+    }
+
+    pub(crate) fn hidden_pull_request_repositories(&self) -> BTreeSet<String> {
+        self.settings
+            .lock()
+            .unwrap()
+            .hidden_pull_request_repositories
+            .clone()
+    }
+
+    pub(crate) fn hidden_for(&self, prefix: &str) -> BTreeSet<String> {
+        self.settings
+            .lock()
+            .unwrap()
+            .hidden_pull_request_repositories
+            .iter()
+            .filter_map(|key| key.strip_prefix(prefix).map(str::to_owned))
+            .collect()
+    }
+
+    pub(crate) fn repository_hidden(&self, key: &str) -> bool {
+        self.settings
+            .lock()
+            .unwrap()
+            .hidden_pull_request_repositories
+            .contains(key)
+    }
+
+    pub(crate) fn set_repository_visibility(&self, key: &str, visible: bool) -> io::Result<()> {
+        self.update(|settings| {
+            let hidden = &mut settings.hidden_pull_request_repositories;
+            if visible {
+                hidden.remove(key);
+            } else {
+                hidden.insert(key.to_owned());
+            }
+        })
     }
 
     pub fn hidden_draft_repositories(&self) -> BTreeSet<String> {

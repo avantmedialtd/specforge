@@ -37,7 +37,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use openspec_core::{CacheEvent, WatcherManager};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::credential_store::{CredentialSource, GithubCredential, ResolvedCredentialContext};
 use crate::events::PullRequestProvider;
@@ -91,7 +91,8 @@ const ENV_GITHUB_TOKEN: &str = "GITHUB_TOKEN";
 
 /// The one request a refresh sends, fixed at build time (design D2).
 ///
-/// Authored rows come from `viewer.pullRequests`, which has no search-index lag
+/// Unless filtering destinations, authored rows come from
+/// `viewer.pullRequests`, which has no search-index lag
 /// and no archived qualifier (archived repositories are filtered in the
 /// parser); review requests come from search, where `review-requested:@me`
 /// includes requests to the viewer's teams and `archived:false` filters
@@ -116,22 +117,32 @@ pub(crate) const QUERY: &str = r#"fragment Row on PullRequest {
   reviewThreads(first: 100) { nodes { isResolved } }
   commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state } } } }
 }
-query SpecForgePullRequests {
+query SpecForgePullRequests($filtered: Boolean!, $authored: String!, $reviews: String!) {
   viewer {
     id
     login
-    pullRequests(states: OPEN, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ...Row } }
+    pullRequests(states: OPEN, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) @skip(if: $filtered) { nodes { ...Row } }
   }
-  reviewRequested: search(query: "is:pr is:open archived:false review-requested:@me sort:updated-desc", type: ISSUE, first: 50) {
+  authored: search(query: $authored, type: ISSUE, first: 50) @include(if: $filtered) { nodes { ...Row } }
+  reviewRequested: search(query: $reviews, type: ISSUE, first: 50) {
     nodes { ...Row }
   }
 }
 "#;
 
-/// The request body: the constant query and nothing else — no `variables`, so
-/// nothing at runtime can steer it.
-fn request_body() -> String {
-    serde_json::json!({ "query": QUERY }).to_string()
+/// The viewer connection has no repository filter. Only use search for
+/// authored rows when necessary, and keep runtime names out of GraphQL.
+fn request_body(hidden: &BTreeSet<String>) -> String {
+    let exclusions: String = hidden.iter().map(|repo| format!(" -repo:{repo}")).collect();
+    let search = |role: &str| {
+        format!("is:pr is:open archived:false {role}:@me sort:updated-desc{exclusions}")
+    };
+    serde_json::json!({ "query": QUERY, "variables": {
+        "filtered": !hidden.is_empty(),
+        "authored": search("author"),
+        "reviews": search("review-requested"),
+    }})
+    .to_string()
 }
 
 // ---- the snapshot ----
@@ -186,6 +197,7 @@ impl GithubPullRequestsState {
 /// (writer) and the frontends (readers) — the `BitbucketPullRequestsHandle`
 /// model.
 struct GithubSnapshot {
+    hidden: BTreeSet<String>,
     state: GithubPullRequestsState,
     /// Credential context under which `state`'s current rows were fetched.
     /// Kept outside the serialisable state so no fingerprint can cross IPC.
@@ -196,12 +208,33 @@ struct GithubSnapshot {
     identity: Option<GithubSnapshotIdentity>,
 }
 
+impl GithubSnapshot {
+    fn prune(&mut self) {
+        if self.hidden.is_empty() {
+            return;
+        }
+        let visible = |row: &PullRequestSummary| {
+            !self
+                .hidden
+                .contains(&row.repo_full_name.to_ascii_lowercase())
+        };
+        self.state.authored.retain(visible);
+        self.state.review_requested.retain(visible);
+        if let Some(identity) = &mut self.identity {
+            identity
+                .prs
+                .retain(|key, _| !self.hidden.contains(&format!("{}/{}", key.owner, key.repo)));
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct GithubPullRequestsHandle(Arc<Mutex<GithubSnapshot>>);
 
 impl GithubPullRequestsHandle {
     pub fn new() -> Self {
         Self(Arc::new(Mutex::new(GithubSnapshot {
+            hidden: BTreeSet::new(),
             state: GithubPullRequestsState::disabled(),
             credential: None,
             identity: None,
@@ -215,11 +248,13 @@ impl GithubPullRequestsHandle {
 
     /// Test/service replacement without authenticated private context.
     pub(crate) fn set(&self, state: GithubPullRequestsState) {
-        *self.0.lock().unwrap() = GithubSnapshot {
-            state,
-            credential: None,
-            identity: None,
-        };
+        self.set_with_context(state, None, None);
+    }
+
+    pub(crate) fn sync_hidden(&self, settings: &SettingsStore) {
+        let mut snapshot = self.0.lock().unwrap();
+        snapshot.hidden = settings.hidden_for("github/");
+        snapshot.prune();
     }
 
     /// Replaces the snapshot together with its private authorisation
@@ -232,11 +267,11 @@ impl GithubPullRequestsHandle {
         credential: Option<ResolvedCredentialContext>,
         identity: Option<GithubSnapshotIdentity>,
     ) {
-        *self.0.lock().unwrap() = GithubSnapshot {
-            state,
-            credential,
-            identity,
-        };
+        let mut snapshot = self.0.lock().unwrap();
+        snapshot.state = state;
+        snapshot.credential = credential;
+        snapshot.identity = identity;
+        snapshot.prune();
     }
 
     /// The trusted remote node id of `key`'s row in the current snapshot:
@@ -618,6 +653,7 @@ fn parse_response(body: &str, headers: &RateHeaders, now_unix: u64) -> FetchResu
     };
     let (Some(authored_nodes), Some(review_nodes)) = (
         data.pointer("/viewer/pullRequests/nodes")
+            .or_else(|| data.pointer("/authored/nodes"))
             .and_then(Value::as_array),
         data.pointer("/reviewRequested/nodes")
             .and_then(Value::as_array),
@@ -935,10 +971,11 @@ pub(crate) fn send(url: &str, body: String, token: &str) -> Option<Reply> {
 /// One refresh over an injected transport, so every branch is testable without
 /// a network: exactly one request, to [`API_URL`], carrying [`request_body`].
 fn fetch_snapshot_with(
+    hidden: &BTreeSet<String>,
     post: impl FnOnce(&str, String) -> Option<Reply>,
     now_unix: u64,
 ) -> FetchResult {
-    let Some(reply) = post(API_URL, request_body()) else {
+    let Some(reply) = post(API_URL, request_body(hidden)) else {
         return FetchResult::Transient;
     };
     github_verdict(
@@ -1178,9 +1215,11 @@ fn run_poller(
             );
             let result = match &credential {
                 None => FetchResult::Unauthenticated,
-                Some(credential) => {
-                    fetch_snapshot_with(|url, body| send(url, body, credential.token()), now_unix())
-                }
+                Some(credential) => fetch_snapshot_with(
+                    &settings.hidden_for("github/"),
+                    |url, body| send(url, body, credential.token()),
+                    now_unix(),
+                ),
             };
             let identity = match &result {
                 FetchResult::Ok { identity, .. } => Some(identity.clone()),
@@ -1447,12 +1486,10 @@ mod tests {
         assert!(!lowered.contains("mutation"), "no mutation");
         assert!(!lowered.contains("subscription"), "no subscription");
         assert!(QUERY.contains("query SpecForgePullRequests"));
-        assert!(QUERY.contains("review-requested:@me"));
-        assert!(QUERY.contains("archived:false"));
+        assert!(QUERY.contains("reviewRequested: search(query: $reviews"));
         assert!(QUERY.contains("pullRequests(states: OPEN, first: 50"));
         assert!(QUERY.contains("orderBy: { field: UPDATED_AT, direction: DESC }"));
-        assert!(QUERY.contains("is:pr is:open"));
-        assert!(QUERY.contains("sort:updated-desc"));
+        assert!(QUERY.contains("authored: search(query: $authored"));
         assert!(QUERY.contains("type: ISSUE, first: 50"));
         // The stable identities the parser reads are requested. `author` is
         // the `Actor` interface, which has no `id` of its own — GitHub
@@ -1515,20 +1552,53 @@ mod tests {
             1,
             "one commits connection"
         );
-        // Every connection in the query, counted by its page argument: two
-        // lists and four per row, as before the signals.
+        // Only one of the two authored connections executes.
+        assert!(QUERY.contains("DESC }) @skip(if: $filtered)"));
+        assert!(QUERY.contains("first: 50) @include(if: $filtered)"));
         assert_eq!(
             QUERY.matches("first: ").count() + QUERY.matches("last: ").count(),
-            6
+            7
         );
     }
 
     #[test]
-    fn the_request_body_is_the_query_alone_and_never_varies() {
-        let first = request_body();
-        assert_eq!(first, request_body());
-        let parsed: Value = serde_json::from_str(&first).unwrap();
-        assert_eq!(parsed, json!({ "query": QUERY }));
+    fn hidden_repositories_scope_both_searches_without_changing_graphql() {
+        let default: Value = serde_json::from_str(&request_body(&BTreeSet::new())).unwrap();
+        assert_eq!(default["query"], QUERY);
+        assert_eq!(default["variables"]["filtered"], false);
+        assert_eq!(
+            default["variables"]["reviews"],
+            "is:pr is:open archived:false review-requested:@me sort:updated-desc"
+        );
+        let result = fetch_snapshot_with(
+            &["acme/app".into(), "org/lib".into()].into(),
+            |_, body| {
+                let request: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(request["query"], QUERY);
+                assert_eq!(
+                    request["variables"],
+                    json!({
+                        "filtered": true,
+                        "authored": "is:pr is:open archived:false author:@me sort:updated-desc -repo:acme/app -repo:org/lib",
+                        "reviews": "is:pr is:open archived:false review-requested:@me sort:updated-desc -repo:acme/app -repo:org/lib"
+                    })
+                );
+                Some(Reply {
+                    status: 200,
+                    headers: no_headers(),
+                    body: Some(
+                        json!({"data":{
+                            "viewer": viewer_body(),
+                            "authored": {"nodes":[node(7, "2026-09-01T00:00:00Z")]},
+                            "reviewRequested": {"nodes":[]}
+                        }})
+                        .to_string(),
+                    ),
+                })
+            },
+            NOW,
+        );
+        assert_eq!(ok_rows(&result), (vec![7], vec![], 0));
     }
 
     // ------------------------------------------------------------ the token
@@ -2290,6 +2360,7 @@ mod tests {
     fn one_refresh_is_one_request_to_the_graphql_endpoint() {
         let calls = RefCell::new(Vec::new());
         let result = fetch_snapshot_with(
+            &BTreeSet::new(),
             |url, body| {
                 calls.borrow_mut().push((url.to_string(), body));
                 Some(Reply {
@@ -2304,13 +2375,13 @@ mod tests {
         let calls = calls.into_inner();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "https://api.github.com/graphql");
-        assert_eq!(calls[0].1, request_body());
+        assert_eq!(calls[0].1, request_body(&BTreeSet::new()));
     }
 
     #[test]
     fn a_transport_error_is_transient() {
         assert_eq!(
-            fetch_snapshot_with(|_, _| None, NOW),
+            fetch_snapshot_with(&BTreeSet::new(), |_, _| None, NOW),
             FetchResult::Transient
         );
     }
@@ -2410,6 +2481,7 @@ mod tests {
         let mut prev = GithubPullRequestsState::disabled();
         for (status, headers, reply_body) in replies {
             let result = fetch_snapshot_with(
+                &BTreeSet::new(),
                 |_, _| {
                     Some(Reply {
                         status,
@@ -2710,6 +2782,19 @@ mod tests {
             Some("PR_node7".to_string())
         );
         assert_eq!(handle.trusted_pr_node_id(&pr_key(8)), None, "unlisted");
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(dir.path().join("settings.json"));
+        settings
+            .set_repository_visibility("github/acme/api", false)
+            .unwrap();
+        handle.sync_hidden(&settings);
+        assert_eq!(handle.trusted_pr_node_id(&key), None, "hidden");
+        settings
+            .set_repository_visibility("github/acme/api", true)
+            .unwrap();
+        handle.sync_hidden(&settings);
+        assert_eq!(handle.trusted_pr_node_id(&key), None, "awaiting refresh");
 
         handle.set_with_context(
             GithubPullRequestsState {
@@ -3312,6 +3397,7 @@ mod tests {
             vec![],
         );
         let result = fetch_snapshot_with(
+            &BTreeSet::new(),
             |_, _| {
                 Some(Reply {
                     status: 200,

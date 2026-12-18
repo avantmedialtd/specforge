@@ -35,6 +35,7 @@
 //! a 429 either side meets holds the other back too
 //! (`crate::pull_request_limits`).
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -218,6 +219,7 @@ impl BitbucketPullRequestsState {
 /// Cheaply-cloneable handle to the latest snapshot, shared between the poller
 /// (writer) and the frontends (readers) — the `QuotaHandle` model.
 struct BitbucketSnapshot {
+    hidden: BTreeSet<String>,
     state: BitbucketPullRequestsState,
     /// Credential context under which the current rows were fetched. Kept out
     /// of the serialisable state so no fingerprint can cross IPC.
@@ -233,12 +235,33 @@ struct BitbucketSnapshot {
     review_authors: Vec<ReviewAuthor>,
 }
 
+impl BitbucketSnapshot {
+    fn prune(&mut self) {
+        if self.hidden.is_empty() {
+            return;
+        }
+        let visible = |row: &PullRequestSummary| {
+            !self
+                .hidden
+                .contains(&row.repo_full_name.to_ascii_lowercase())
+        };
+        self.state.pull_requests.retain(visible);
+        self.state.review_requested.retain(visible);
+        self.review_authors.retain(|author| {
+            !self
+                .hidden
+                .contains(&author.repo_full_name.to_ascii_lowercase())
+        });
+    }
+}
+
 #[derive(Clone)]
 pub struct BitbucketPullRequestsHandle(Arc<Mutex<BitbucketSnapshot>>);
 
 impl BitbucketPullRequestsHandle {
     pub fn new() -> Self {
         Self(Arc::new(Mutex::new(BitbucketSnapshot {
+            hidden: Default::default(),
             state: BitbucketPullRequestsState::disabled(),
             credential: None,
             identity: None,
@@ -253,12 +276,13 @@ impl BitbucketPullRequestsHandle {
 
     /// Test/service replacement without authenticated private context.
     pub(crate) fn set(&self, state: BitbucketPullRequestsState) {
-        *self.0.lock().unwrap() = BitbucketSnapshot {
-            state,
-            credential: None,
-            identity: None,
-            review_authors: Vec::new(),
-        };
+        self.adopt(state, None, None, Vec::new());
+    }
+
+    pub(crate) fn sync_hidden(&self, settings: &SettingsStore) {
+        let mut snapshot = self.0.lock().unwrap();
+        snapshot.hidden = settings.hidden_for("bitbucket/");
+        snapshot.prune();
     }
 
     /// Replaces the snapshot together with its private authorisation
@@ -284,12 +308,12 @@ impl BitbucketPullRequestsHandle {
         identity: Option<BitbucketActorIdentity>,
         review_authors: Vec<ReviewAuthor>,
     ) {
-        *self.0.lock().unwrap() = BitbucketSnapshot {
-            state,
-            credential,
-            identity,
-            review_authors,
-        };
+        let mut snapshot = self.0.lock().unwrap();
+        snapshot.state = state;
+        snapshot.credential = credential;
+        snapshot.identity = identity;
+        snapshot.review_authors = review_authors;
+        snapshot.prune();
     }
 
     /// The private author ids of the current review-requested rows.
@@ -601,6 +625,25 @@ fn with_review_fields(next: &str) -> String {
     let fields = format!("fields={}", encode(REVIEW_FIELDS));
     params.push(&fields);
     format!("{path}?{}", params.join("&"))
+}
+
+/// Scope a workspace listing before Bitbucket applies its page limit.
+/// Reapply our q on every authored page: a next link may drop or echo it.
+fn excluding(mut url: String, hidden: &BTreeSet<String>, workspace: &str, field: &str) -> String {
+    let prefix = format!("{}/", workspace.to_ascii_lowercase());
+    let clauses: Vec<_> = hidden
+        .iter()
+        .filter(|repo| repo.starts_with(&prefix))
+        .map(|repo| format!("{field}!=\"{repo}\""))
+        .collect();
+    if clauses.is_empty() {
+        return url;
+    }
+    if let Some((path, query)) = url.split_once('?') {
+        let params: Vec<_> = query.split('&').filter(|p| !p.starts_with("q=")).collect();
+        url = format!("{path}?{}", params.join("&"));
+    }
+    format!("{url}&q={}", encode(&clauses.join(" AND ")))
 }
 
 /// The first page of the workspace listing.
@@ -1009,12 +1052,13 @@ enum Reply {
 /// (`bitbucket-pull-requests`: *A detail read's failure leaves the snapshot
 /// unchanged*).
 fn refresh(
+    hidden: &BTreeSet<String>,
     mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
     may_send: impl Fn() -> bool,
     scan_at: Option<u64>,
 ) -> Option<FetchResult> {
     let mut stopped = false;
-    let result = fetch_snapshot_with(scan_at, |url| {
+    let result = fetch_snapshot_with(scan_at, hidden, |url| {
         if may_send() {
             get(url)
         } else {
@@ -1074,6 +1118,7 @@ fn read_reply(
 /// ([`scan_review_requests`]).
 fn fetch_snapshot_with(
     scan_at: Option<u64>,
+    hidden: &BTreeSet<String>,
     mut send: impl FnMut(&str) -> Result<Reply, TransportFailure>,
 ) -> FetchResult {
     let sent = std::cell::Cell::new(0_usize);
@@ -1121,7 +1166,12 @@ fn fetch_snapshot_with(
     let mut skipped_statuses = SkippedStatuses::default();
     let mut listed_workspaces = Vec::with_capacity(slugs.len());
     for slug in slugs {
-        let reply = get(&build_pull_requests_url(&slug, &account));
+        let reply = get(&excluding(
+            build_pull_requests_url(&slug, &account),
+            hidden,
+            &slug,
+            "destination.repository.full_name",
+        ));
         // A workspace the token cannot read is skipped and named; the others
         // still list.
         if let Ok(Reply::Status {
@@ -1144,10 +1194,18 @@ fn fetch_snapshot_with(
         listed_workspaces.push(slug);
     }
 
-    follow_pull_request_pages(&mut per_workspace, &mut get, || sent.get());
+    follow_pull_request_pages(
+        &mut per_workspace,
+        &listed_workspaces,
+        hidden,
+        &mut get,
+        || sent.get(),
+    );
     let per_workspace = per_workspace.into_iter().map(|(rows, _)| rows).collect();
     let review = match scan_at {
-        Some(now_unix) => scan_review_requests(&listed_workspaces, &user, now_unix, &mut get),
+        Some(now_unix) => {
+            scan_review_requests(&listed_workspaces, hidden, &user, now_unix, &mut get)
+        }
         None => ReviewScan::NotRun,
     };
 
@@ -1168,6 +1226,7 @@ fn fetch_snapshot_with(
 /// other failure ends the scan ([`ReviewScan::Failed`]).
 fn scan_review_requests(
     workspaces: &[String],
+    hidden: &BTreeSet<String>,
     viewer: &Value,
     now_unix: u64,
     mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
@@ -1183,7 +1242,12 @@ fn scan_review_requests(
             break;
         }
         let page = match scan_body(
-            get(&build_repositories_url(workspace)),
+            get(&excluding(
+                build_repositories_url(workspace),
+                hidden,
+                workspace,
+                "full_name",
+            )),
             Request::Repositories,
         ) {
             Ok(Some(body)) => body,
@@ -1197,6 +1261,9 @@ fn scan_review_requests(
         repos.extend(
             recent
                 .into_iter()
+                .filter(|repo| {
+                    !hidden.contains(&format!("{workspace}/{repo}").to_ascii_lowercase())
+                })
                 .take(room)
                 .map(|repo| (workspace.as_str(), repo)),
         );
@@ -1270,11 +1337,13 @@ fn scan_failed(request: Request) -> ReviewScan {
 /// not parse ends its workspace's paging and keeps the rows already listed.
 fn follow_pull_request_pages(
     lists: &mut [(Vec<PullRequestSummary>, Option<String>)],
+    workspaces: &[String],
+    hidden: &BTreeSet<String>,
     mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
     sent: impl Fn() -> usize,
 ) {
     let rows_wanted = PAGE_LEN as usize;
-    'paging: for (rows, next) in lists {
+    'paging: for ((rows, next), workspace) in lists.iter_mut().zip(workspaces) {
         // A counted `for` from the first page, which is already in: the bound
         // is a property of the loop, as in the workspace listing.
         for _ in 1..MAX_PULL_REQUEST_PAGES {
@@ -1287,7 +1356,12 @@ fn follow_pull_request_pages(
             if sent() >= PAGING_REQUEST_BOUND {
                 break 'paging;
             }
-            let body = match get(&with_review_fields(&url)) {
+            let body = match get(&excluding(
+                with_review_fields(&url),
+                hidden,
+                workspace,
+                "destination.repository.full_name",
+            )) {
                 Ok(Reply::Read(body)) => body,
                 Ok(Reply::Status {
                     verdict: Verdict::RateLimited { .. },
@@ -1696,11 +1770,17 @@ fn run_poller(
                 |name| std::env::var(name).ok(),
                 || settings.bitbucket_stored_credential(),
             );
+            let hidden = settings.hidden_for("bitbucket/");
             let result = match &credential {
                 None => Some(FetchResult::Unauthenticated(None)),
                 Some(credential) => refresh(
+                    &hidden,
                     |url| send(url, credential.username(), credential.api_token()),
-                    || settings.bitbucket_enabled() && !limits.holds_poller(now_unix()),
+                    || {
+                        settings.bitbucket_enabled()
+                            && !limits.holds_poller(now_unix())
+                            && settings.hidden_for("bitbucket/") == hidden
+                    },
                     scan_due(
                         last_scan,
                         carries(&handle, credential.context()),
@@ -2476,10 +2556,14 @@ mod tests {
         }
 
         fn fetch(&mut self) -> FetchResult {
+            self.fetch_excluding(&BTreeSet::new())
+        }
+
+        fn fetch_excluding(&mut self, hidden: &BTreeSet<String>) -> FetchResult {
             let routes = &self.routes;
             let failure = &self.failure;
             let requested = &mut self.requested;
-            fetch_snapshot_with(self.scan_at, |url| {
+            fetch_snapshot_with(self.scan_at, hidden, |url| {
                 requested.push(url.to_string());
                 let (_, reply) = routes
                     .iter()
@@ -2661,7 +2745,7 @@ mod tests {
         /// The refresh's result and every URL it requested, in order.
         fn fetch(&self) -> (FetchResult, Vec<String>) {
             let mut requested = Vec::new();
-            let result = fetch_snapshot_with(None, |url| {
+            let result = fetch_snapshot_with(None, &BTreeSet::new(), |url| {
                 requested.push(url.to_string());
                 scripted(self.answer(url), &offline_failure())
             });
@@ -2948,7 +3032,7 @@ mod tests {
 
     #[test]
     fn a_429_carries_its_hint_back() {
-        let fetched = fetch_snapshot_with(None, |url| {
+        let fetched = fetch_snapshot_with(None, &BTreeSet::new(), |url| {
             if url.ends_with("/user") {
                 Ok(Reply::Read(json!({ "uuid": "{me}" }).to_string()))
             } else {
@@ -3820,7 +3904,7 @@ mod tests {
 
         let agent = usage_http::following_agent_trusting(roots_with(vec![certificate(CA)]));
         let refresh_on = |port: u16| {
-            fetch_snapshot_with(None, |url| {
+            fetch_snapshot_with(None, &BTreeSet::new(), |url| {
                 let local = url.replacen(API_BASE, &format!("https://127.0.0.1:{port}/2.0"), 1);
                 read_reply(
                     agent
@@ -4519,6 +4603,7 @@ mod tests {
         // request.
         let mut requested = Vec::new();
         let refreshed = refresh(
+            &BTreeSet::new(),
             |url| {
                 requested.push(url.to_string());
                 detail_reply(&limits, 429, None);
@@ -4540,6 +4625,7 @@ mod tests {
         let expected = api.fetch();
         let routes = &api.routes;
         let refreshed = refresh(
+            &BTreeSet::new(),
             |url| {
                 let (_, reply) = routes
                     .iter()
@@ -4552,7 +4638,15 @@ mod tests {
         );
         assert_eq!(refreshed, Some(expected));
         // Switched off before its first request: nothing is sent.
-        assert_eq!(refresh(|_| panic!("nothing is sent"), || false, None), None);
+        assert_eq!(
+            refresh(
+                &BTreeSet::new(),
+                |_| panic!("nothing is sent"),
+                || false,
+                None
+            ),
+            None
+        );
     }
 
     /// `pull-request-viewer`: *At most two detail reads per provider* — the
@@ -4997,6 +5091,56 @@ mod tests {
         }
 
         #[test]
+        fn hidden_repositories_are_excluded_on_each_page_and_never_scanned() {
+            let mut api = FakeApi::new()
+                .scanning(NOW)
+                .route(
+                    "/user/workspaces",
+                    200,
+                    json!({"values":[
+                        {"workspace":{"slug":"w1"}}, {"workspace":{"slug":"w2"}}
+                    ]}),
+                )
+                .route("/user", 200, json!({"uuid":"{me}"}))
+                .route(
+                    "/workspaces/w1/pullrequests/",
+                    200,
+                    json!({"values":[], "next":format!("{API_BASE}/next?page=2")}),
+                )
+                .route("/workspaces/w2/pullrequests/", 200, a_page(vec![]))
+                .route(
+                    "/next?page=2",
+                    200,
+                    json!({"values":[], "next":format!("{API_BASE}/next?page=3&q=old")}),
+                )
+                .route("/next?page=3", 200, a_page(vec![]))
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![repo("APP", TWO_DAYS_AGO), repo("api", TWO_DAYS_AGO)]),
+                )
+                .route("/repositories/w2?", 200, repos(vec![]))
+                .route("/repositories/w1/api/pullrequests?", 200, a_page(vec![]));
+            done(scan_of(
+                api.fetch_excluding(&["w1/app".into(), "w1/lib".into()].into()),
+            ));
+            let urls = &api.requested;
+            let filter = encode("destination.repository.full_name!=\"w1/app\" AND destination.repository.full_name!=\"w1/lib\"");
+            for index in [2, 4, 5] {
+                assert!(urls[index].ends_with(&format!("&q={filter}")));
+                assert_eq!(urls[index].matches("&q=").count(), 1);
+            }
+            assert!(urls[6].ends_with(&encode("full_name!=\"w1/app\" AND full_name!=\"w1/lib\"")));
+            for index in [3, 7] {
+                assert!(!urls[index].contains("&q="));
+            }
+            assert_eq!(
+                reviewer_queries(urls),
+                ["/repositories/w1/api/pullrequests"]
+            );
+        }
+
+        #[test]
         fn recently_active_repositories_are_scanned_for_review_requests() {
             let mut api = api(&["w1"])
                 .route(
@@ -5276,6 +5420,7 @@ mod tests {
         fn an_identity_without_ids_scans_nothing() {
             let scan = scan_review_requests(
                 &["w1".to_string()],
+                &BTreeSet::new(),
                 &json!({}),
                 NOW,
                 |url: &str| -> Result<Reply, TransportFailure> { panic!("sent {url}") },
@@ -5403,6 +5548,27 @@ mod tests {
                 Some(identity_of("{me}", "Me")),
                 NOW,
             )
+        }
+
+        #[test]
+        fn hidden_repositories_drop_carried_review_authors() {
+            let handle = BitbucketPullRequestsHandle::new();
+            let dir = tempfile::tempdir().unwrap();
+            let settings = SettingsStore::load(dir.path().join("settings.json"));
+            settings
+                .set_repository_visibility("bitbucket/ws/repo", false)
+                .unwrap();
+            handle.sync_hidden(&settings);
+            let other = ReviewAuthor::of_uuid("ws/other", 2, "{ana}");
+            adopt(
+                &handle,
+                ReviewScan::Done {
+                    rows: vec![in_repo(2, "ws/repo"), in_repo(2, "ws/other")],
+                    authors: vec![author(2, "{dana}"), other.clone()],
+                },
+                "tok-a",
+            );
+            assert_eq!(handle.review_authors(), vec![other]);
         }
 
         #[test]

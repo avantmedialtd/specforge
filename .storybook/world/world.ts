@@ -1074,6 +1074,7 @@ export function worldCommands(overrides: StoryCommands = {}): StoryCommands {
         get_review_action_state: () => actionState,
         get_review_file_groups: () => state.fileGroups,
         get_review_skip_patterns: () => state.skipPatterns,
+        get_hidden_pull_request_repositories: () => [],
         get_draft_visibility: () => ({}),
         get_pr_content_loading: () => state.prContentLoading,
         set_pr_content_loading: ({ preference, enabled }) => {
