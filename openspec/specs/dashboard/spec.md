@@ -721,7 +721,7 @@ The desktop and web Dashboard SHALL list each openable PR with unseen updates fr
 
 - **WHEN** a passing build replaces a pending one on an authored GitHub PR and a newer BitBucket PR already approved by the viewer receives a comment
 - **THEN** both appear, BitBucket first, with their update reasons
-- **AND** neither requires a place in Waiting on you
+- **AND** the BitBucket PR stays under Review requested in Waiting on you
 
 #### Scenario: Updates and requests are independent
 
@@ -734,3 +734,15 @@ The desktop and web Dashboard SHALL list each openable PR with unseen updates fr
 
 - **WHEN** all PRs are first observations, unchanged, already seen or from disabled providers
 - **THEN** the updates card is absent even if a provider still has review requests
+
+### Requirement: Reviewed Pull Requests Stay Listed
+
+The Review requested group of *Waiting on You* SHALL keep a pull request for as long as its snapshot lists it as awaiting the account's review. The account's own approval or request for changes SHALL NOT remove it.
+
+#### Scenario: Approved by the account
+- **WHEN** BitBucket lists a pull request awaiting the account's review and the account has approved it
+- **THEN** the card still shows it under Review requested
+
+#### Scenario: The only row is one the account approved
+- **WHEN** the one pull request any provider lists is a BitBucket pull request the account approved
+- **THEN** the card shows it and does not say "Nothing waiting on you"

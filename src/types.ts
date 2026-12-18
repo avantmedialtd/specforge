@@ -917,8 +917,6 @@ export interface ReviewSummary {
     changesRequested: number
     /** Reviewers who have neither approved nor requested changes. */
     pending: number
-    /** Only BitBucket reviewer rows: whether the signed-in account approved. */
-    viewerApproved?: boolean
 }
 
 /** The latest commit's check rollup, reduced to three states. Absent (`null`

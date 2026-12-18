@@ -1,8 +1,9 @@
 // The Dashboard's "Recently updated" and "Waiting on you" cards.
 //
 // Built from the two pull-request snapshots `App` already holds, through the
-// tree's own reading of them (`treePullRequests`). BitBucket keeps reviewers
-// assigned after approval, so those rows can have news without needing review.
+// tree's own reading of them (`treePullRequests`): its `reviewRequested` role
+// is "awaiting the account's review" and its `authored` role is "the
+// account's own", so the card and the tree can never disagree about either.
 // Whether a provider is on comes from its enabled flag, not its snapshot: a
 // snapshot reads `disabled` until its first poll lands, which is "checking",
 // not "off". Pure, and tested in `reviewQueue.test.ts`, for the reason
@@ -166,7 +167,6 @@ export function reviewQueue(
         failingChecks: [],
     }
     for (const pr of rows) {
-        if (pr.role === "reviewRequested" && pr.row.review?.viewerApproved) { continue }
         const kind = pr.role === "reviewRequested" ? "reviewRequested" : ownGroup(pr)
         if (kind) { byGroup[kind].push(pr) }
     }
