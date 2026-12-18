@@ -927,6 +927,9 @@ export type ChecksState = "passing" | "failing" | "pending"
 /** Whether drafts are visible, keyed by provider/owner/repo. */
 export type DraftVisibility = Record<string, boolean>
 
+/** Provider/owner/repo keys excluded from pull-request discovery. */
+export type HiddenPullRequestRepositories = string[]
+
 /** One open pull request, shared by both providers' snapshots. A field a
  *  provider cannot know carries its "nothing to show" value: BitBucket rows
  *  have `author: null`, `checks: null`, `conflicting: false` and

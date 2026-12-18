@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react"
 import {
     getDraftVisibility,
+    getHiddenPullRequestRepositories,
     onBitbucketPullRequestsUpdated,
     onGithubPullRequestsUpdated,
     setDraftVisibility,
+    setPullRequestRepositoryVisibility,
 } from "../../api"
 import { repositoryLabel } from "../../fileGroups"
-import type { DraftVisibility } from "../../types"
 import { SettingsRow } from "./SettingsRow"
 import { Switch } from "./Switch"
 
-export function DraftVisibilityRows() {
-    const [rows, setRows] = useState<DraftVisibility | null>(null)
+function useRepositoryRows<T>(load: () => Promise<T>, failure: string) {
+    const [rows, setRows] = useState<T | null>(null)
     const [error, setError] = useState<string | null>(null)
 
     useEffect(() => {
@@ -20,13 +21,13 @@ export function DraftVisibilityRows() {
         const refresh = async () => {
             const request = ++revision
             try {
-                const result = await getDraftVisibility()
+                const result = await load()
                 if (mounted && request === revision) {
                     setRows(result)
                     setError(null)
                 }
             } catch {
-                if (mounted && request === revision) { setError("Could not load draft visibility.") }
+                if (mounted && request === revision) { setError(failure) }
             }
         }
         const onUpdate = () => { void refresh() }
@@ -36,8 +37,45 @@ export function DraftVisibilityRows() {
             mounted = false
             for (const listener of listeners) { void listener.then(off => off()).catch(() => {}) }
         }
-    }, [])
+    }, [load, failure])
+    return { rows, error }
+}
 
+export function HiddenRepositoryRows() {
+    const { rows, error } = useRepositoryRows(getHiddenPullRequestRepositories, "Could not load hidden repositories.")
+    if (!rows?.length && !error) { return null }
+    return <>
+        <SettingsRow title="Hidden repositories" error={error} control={null}
+            description="SpecForge skips these repositories when fetching pull requests. Restored repositories return on the next refresh." />
+        {rows?.map(repository => <RestoreRepository key={repository} repository={repository} />)}
+    </>
+}
+
+function RestoreRepository({ repository }: { repository: string }) {
+    const [saving, setSaving] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+    const label = repositoryLabel(repository)
+    async function restore() {
+        setSaving(true)
+        setError(null)
+        try {
+            await setPullRequestRepositoryVisibility(repository, true)
+        } catch {
+            setError("Could not restore this repository.")
+        } finally {
+            setSaving(false)
+        }
+    }
+    return <SettingsRow title={label} error={error} control={
+        <button type="button" className="btn-secondary" disabled={saving}
+            aria-label={`Restore ${label}`} onClick={() => { void restore() }}>
+            Restore
+        </button>
+    } />
+}
+
+export function DraftVisibilityRows() {
+    const { rows, error } = useRepositoryRows(getDraftVisibility, "Could not load draft visibility.")
     return <>
         <SettingsRow title="Show draft pull requests" error={error}
             control={rows && Object.keys(rows).length === 0 ? "No repositories with listed pull requests." : null}

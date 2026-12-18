@@ -42,6 +42,7 @@ import {
     pullRequestRowTitle,
     showsTargetBranch,
     pullRequestTreeModel,
+    UNKNOWN_REPOSITORY,
     type BranchGroup,
     type OtherRepository,
     type TreeNotice,
@@ -69,6 +70,7 @@ import {
     getFavoriteChangeIds,
     isWeb,
     openPullRequestWindow,
+    setPullRequestRepositoryVisibility,
     updateFavoriteChangeIds,
     updateFavoriteChangeIdsOnPageHide,
 } from "../api"
@@ -504,6 +506,15 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
         const index = rows.indexOf(row)
 
         switch (e.key) {
+            case "Backspace":
+            case "Delete": {
+                const hide = row.querySelector<HTMLButtonElement>(".row-hide-repository")
+                if (hide && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+                    e.preventDefault()
+                    if (!e.repeat) { hide.click() }
+                }
+                break
+            }
             case "ArrowDown":
                 e.preventDefault()
                 focusRow(rows[index + 1])
@@ -1790,6 +1801,19 @@ const OtherRepositoryNode = memo(function OtherRepositoryNode({
     const nodeId = repository.id
     const isOpen = forcedOpen.has(nodeId) || !closed.has(nodeId)
     const provider = PROVIDER_NAMES[repository.provider]
+    const [saving, setSaving] = useState(false)
+    const [failed, setFailed] = useState(false)
+    async function hide() {
+        setSaving(true)
+        setFailed(false)
+        try {
+            await setPullRequestRepositoryVisibility(`${repository.provider}/${repository.name}`, false)
+        } catch {
+            setFailed(true)
+        } finally {
+            setSaving(false)
+        }
+    }
 
     return (
         <div>
@@ -1804,11 +1828,30 @@ const OtherRepositoryNode = memo(function OtherRepositoryNode({
                     <>
                         <span className="row-provider">{provider}</span>
                         <PullRequestCount count={repository.count} />
+                        {repository.name !== UNKNOWN_REPOSITORY && (
+                            <button
+                                type="button"
+                                className="row-hide-repository"
+                                tabIndex={-1}
+                                disabled={saving}
+                                aria-label={`Hide ${repository.name} on ${provider}`}
+                                aria-keyshortcuts="Delete Backspace"
+                                title="Hide and stop fetching pull requests (Delete). Restore in Settings → Integrations."
+                                onMouseDown={event => event.preventDefault()}
+                                onClick={event => {
+                                    event.stopPropagation()
+                                    void hide()
+                                }}
+                            >
+                                Hide
+                            </button>
+                        )}
                     </>
                 }
                 onToggle={() => toggle(nodeId)}
                 onSelect={() => toggle(nodeId)}
             />
+            {failed && <div role="alert" className="settings-error">Could not hide {repository.name}.</div>}
             {isOpen &&
                 repository.groups.map((group) => (
                     <BranchGroupRows

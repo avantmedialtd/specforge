@@ -876,3 +876,17 @@ Each BitBucket row SHALL carry its pull request's head commit, from the listing'
 #### Scenario: A reply raises the count
 - **WHEN** someone replies in a thread of a listed BitBucket pull request between refreshes
 - **THEN** its row's comment count rises by one and no further request is sent
+
+### Requirement: BitBucket Discovery Exclusions
+
+Every authored page and reviewer repository listing SHALL request exclusion of hidden BitBucket destinations in its workspace. A reviewer scan SHALL skip hidden slugs before counting candidates or requesting their pull requests, even if returned despite the filter.
+
+#### Scenario: A workspace has hidden destinations
+
+- **WHEN** `acme/app` is hidden and an authored next link drops the query filter
+- **THEN** the first and following pages both exclude `acme/app` and other workspaces retain their own filters
+
+#### Scenario: A repository page includes a hidden slug
+
+- **WHEN** a filtered repository listing returns hidden `app` and visible `api`
+- **THEN** only `api` is eligible for a reviewer request

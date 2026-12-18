@@ -524,9 +524,15 @@ pub async fn dispatch(
         // ---- Settings: review file groups --------------------------------
         // Served here as on the desktop, on the skip patterns' terms below.
         "get_review_file_groups" => to_val(svc.settings.review_file_groups())?,
+        "get_hidden_pull_request_repositories" => to_val(svc.hidden_pull_request_repositories())?,
+        "set_pull_request_repository_visibility" => {
+            let a: RepositoryVisibilityArg = parse(args)?;
+            svc.set_pull_request_repository_visibility(&a.repository, a.visible)?;
+            Value::Null
+        }
         "get_draft_visibility" => to_val(svc.draft_visibility())?,
         "set_draft_visibility" => {
-            let a: DraftVisibilityArg = parse(args)?;
+            let a: RepositoryVisibilityArg = parse(args)?;
             svc.set_draft_visibility(&a.repository, a.visible)?;
             Value::Null
         }
@@ -852,7 +858,7 @@ struct FileGroupsArg {
 }
 
 #[derive(Deserialize)]
-struct DraftVisibilityArg {
+struct RepositoryVisibilityArg {
     repository: String,
     visible: bool,
 }

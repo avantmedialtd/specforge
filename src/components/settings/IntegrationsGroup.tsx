@@ -66,7 +66,7 @@ import {
 } from "./CredentialForm"
 import { IntegrationCard } from "./IntegrationCard"
 import { SettingsRow } from "./SettingsRow"
-import { DraftVisibilityRows } from "./DraftVisibilityRows"
+import { DraftVisibilityRows, HiddenRepositoryRows } from "./RepositoryVisibilityRows"
 import {
     useBitbucketConfig,
     useGithubConfig,
@@ -129,6 +129,7 @@ export function IntegrationsGroup({ desktop }: IntegrationsGroupProps) {
                 <h3 className="settings-subheading">Pull requests</h3>
                 <GithubCard provider={github} desktop={desktop} />
                 <BitbucketCard provider={bitbucket} desktop={desktop} />
+                <HiddenRepositoryRows />
                 {anyOn && <><DraftVisibilityRows /><PrContentLoadingRows /><DefaultFileFilterRow /><SkipPatternsRow /><FileGroupsRow /></>}
             </section>
             <section className="settings-section">

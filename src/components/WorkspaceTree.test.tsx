@@ -511,6 +511,10 @@ describe("other repositories", () => {
         expect(other).not.toContain("row-swatch")
         expect(other).not.toContain('<span class="row-count">')
         expect(other).toContain('<span class="sr-only">1 pull request</span>')
+        expect(html.slice(0, html.indexOf("tree-section"))).not.toContain("row-hide-repository")
+        const [hide] = tags(other, "row-hide-repository")
+        expect(hide).toContain('aria-label="Hide acme/docs on GitHub"')
+        expect(hide).toContain('tabindex="-1"')
         // Inside the tree, so the keyboard walks its rows.
         expect(html.indexOf("tree-section")).toBeLessThan(html.lastIndexOf('role="treeitem"'))
     })

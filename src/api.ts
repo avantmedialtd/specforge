@@ -26,6 +26,7 @@ import type {
     DiffFile,
     DraftItemInput,
     DraftVisibility,
+    HiddenPullRequestRepositories,
     FileScope,
     FileTextOutcome,
     GithubConfigView,
@@ -815,6 +816,14 @@ export async function setFileIncluded(
     base: string,
 ): Promise<void> {
     return invokeLogged<void>("set_file_included", { reference, path, included, head, base })
+}
+
+export function getHiddenPullRequestRepositories(): Promise<HiddenPullRequestRepositories> {
+    return invokeLogged("get_hidden_pull_request_repositories")
+}
+
+export function setPullRequestRepositoryVisibility(repository: string, visible: boolean): Promise<void> {
+    return invokeLogged("set_pull_request_repository_visibility", { repository, visible })
 }
 
 export function getDraftVisibility(): Promise<DraftVisibility> {

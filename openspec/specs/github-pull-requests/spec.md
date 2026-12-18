@@ -735,3 +735,13 @@ The poller's one constant query (*One Constant Read-Only Query*) SHALL also read
 - **WHEN** a listed pull request receives two commits between refreshes
 - **THEN** its row's head commit changes and its commit count rises by two
 - **AND** the refresh still sends exactly one request
+
+### Requirement: GitHub Discovery Exclusions
+
+Hidden GitHub destinations SHALL be excluded from both lists in *One Constant Read-Only Query* before the first-page limit. When exclusions exist the poller SHALL use authored and review-requested searches in the same request with validated exclusions in variables only. With no exclusions the authored list SHALL use the viewer connection.
+
+#### Scenario: Exclude a destination from both searches
+
+- **WHEN** GitHub `acme/app` and Bitbucket `other/lib` are hidden
+- **THEN** both GitHub searches include `-repo:acme/app` and neither names `other/lib`
+- **AND** the unfiltered viewer pull-request connection is skipped

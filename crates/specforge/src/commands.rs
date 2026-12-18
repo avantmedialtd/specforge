@@ -1035,6 +1035,22 @@ pub fn set_review_skip_patterns(
 }
 
 #[tauri::command]
+pub fn get_hidden_pull_request_repositories(
+    svc: State<'_, AppService>,
+) -> std::collections::BTreeSet<String> {
+    svc.hidden_pull_request_repositories()
+}
+
+#[tauri::command]
+pub fn set_pull_request_repository_visibility(
+    repository: String,
+    visible: bool,
+    svc: State<'_, AppService>,
+) -> Result<(), String> {
+    svc.set_pull_request_repository_visibility(&repository, visible)
+}
+
+#[tauri::command]
 pub fn get_draft_visibility(
     svc: State<'_, AppService>,
 ) -> std::collections::BTreeMap<String, bool> {

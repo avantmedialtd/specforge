@@ -858,6 +858,9 @@ impl AppService {
             scheduled_refreshes: Arc::new(Mutex::new(Vec::new())),
         };
 
+        svc.github.sync_hidden(&svc.settings);
+        svc.bitbucket.sync_hidden(&svc.settings);
+
         // Keep `lifecycle_cache` correct as git history moves. Installed here
         // — before any frontend calls `populate`/`spawn_backfill` — so no
         // early `GraphChanged` (e.g. from `spawn_backfill` on first launch)
@@ -1158,6 +1161,29 @@ impl AppService {
                     row.repo_full_name.to_ascii_lowercase()
                 ))
         }
+    }
+
+    pub fn hidden_pull_request_repositories(&self) -> std::collections::BTreeSet<String> {
+        self.settings.hidden_pull_request_repositories()
+    }
+
+    pub fn set_pull_request_repository_visibility(
+        &self,
+        repository: &str,
+        visible: bool,
+    ) -> Result<(), String> {
+        let key = crate::settings::discovery_key(repository)?;
+        self.settings
+            .set_repository_visibility(&key, visible)
+            .map_err(|error| error.to_string())?;
+        self.watcher.emit(if key.starts_with("github/") {
+            self.github.sync_hidden(&self.settings);
+            CacheEvent::GithubPullRequestsUpdated
+        } else {
+            self.bitbucket.sync_hidden(&self.settings);
+            CacheEvent::BitbucketPullRequestsUpdated
+        });
+        Ok(())
     }
 
     pub fn draft_visibility(&self) -> std::collections::BTreeMap<String, bool> {
@@ -10587,6 +10613,88 @@ mod tests {
             authored: rows(authored),
             review_requested: rows(review_requested),
             withheld: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_repository_hide_keeps_the_snapshot_and_sends_no_update() {
+        let cfg = tempfile::tempdir().unwrap();
+        std::fs::create_dir(cfg.path().join("settings.json")).unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let github = github_listing(&["mine"], &[]);
+        svc.github.set(github.clone());
+        let mut updates = svc.subscribe();
+        assert!(svc
+            .set_pull_request_repository_visibility("github/acme/app", false)
+            .is_err());
+        assert!(svc.hidden_pull_request_repositories().is_empty());
+        assert_eq!(svc.github.get(), github);
+        assert!(matches!(
+            updates.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
+    async fn hidden_repositories_stay_out_of_late_snapshots_and_links_until_restored() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let mut github = github_listing(&["mine"], &["review", "other"]);
+        github.review_requested[1].repo_full_name = "acme/other".into();
+        let mut bitbucket = listing(&["bb"]);
+        bitbucket.review_requested = bitbucket.pull_requests.clone();
+        svc.github.set(github.clone());
+        svc.bitbucket.set(bitbucket.clone());
+        let mut updates = svc.subscribe();
+        let key = "GitHub/ACME/App";
+        svc.set_pull_request_repository_visibility(key, false)
+            .unwrap();
+        assert!(matches!(
+            updates.try_recv(),
+            Ok(CacheEvent::GithubPullRequestsUpdated)
+        ));
+        assert!(svc.open_pull_request("mine").is_err());
+        assert_eq!(svc.bitbucket.get(), bitbucket);
+        svc.github.set(github.clone());
+        assert!(svc.github.get().authored.is_empty());
+        assert_eq!(
+            svc.github.get().review_requested,
+            github.review_requested[1..]
+        );
+        svc.set_pull_request_repository_visibility("bitbucket/acme/app", false)
+            .unwrap();
+        assert!(matches!(
+            updates.try_recv(),
+            Ok(CacheEvent::BitbucketPullRequestsUpdated)
+        ));
+        assert_eq!(svc.bitbucket.get().rows().count(), 0);
+        let links = svc.pull_request_links().await;
+        assert_eq!(links.repositories.len(), 1);
+        assert_eq!(links.repositories[0].url, "other");
+
+        let reopened = AppService::bootstrap(cfg.path().to_path_buf());
+        reopened.github.set(github.clone());
+        reopened.bitbucket.set(bitbucket);
+        assert_eq!(reopened.github.get().rows().count(), 1);
+        assert_eq!(reopened.bitbucket.get().rows().count(), 0);
+        reopened
+            .set_pull_request_repository_visibility(key, true)
+            .unwrap();
+        reopened.github.set(github.clone());
+        assert_eq!(reopened.github.get(), github);
+        assert_eq!(
+            reopened.hidden_pull_request_repositories(),
+            ["bitbucket/acme/app".to_string()].into()
+        );
+        for bad in [
+            "github/a/b:foo",
+            "github/a/b OR repo:foo",
+            "bitbucket/a/b\"",
+            "github/../b",
+        ] {
+            assert!(reopened
+                .set_pull_request_repository_visibility(bad, false)
+                .is_err());
         }
     }
 
