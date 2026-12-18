@@ -2,11 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import {
-    abandonReviewOperation,
-    cancelReviewSubmission,
-    confirmReviewSubmission,
-    createReviewDraft,
-    editReviewDraft,
+    actOnPullRequest,
     getAppearance,
     getPullRequestDetail,
     getPullRequestFile,
@@ -21,9 +17,6 @@ import {
     onReviewSkipPatternsChanged,
     openPullRequestLink,
     openPullRequestWindow,
-    prepareReviewSubmission,
-    recoverReviewDraft,
-    resumeReviewOperation,
     setAppearance,
     setBitbucketCredentials,
     setFileIncluded,
@@ -32,8 +25,6 @@ import {
     setPullRequestWindowSize,
     setReviewFileGroups,
     setReviewSkipPatterns,
-    startReviewDraftOver,
-    submitReview,
 } from "./api"
 import { shortHash } from "./routing/slug"
 import {
@@ -41,7 +32,7 @@ import {
     onPrContentLoadingChanged, getDefaultFileFilter, setDefaultFileFilter, onDefaultFileFilterChanged,
 } from "./api"
 import { installFakeTransport, FakeEventSource } from "./testing/fakeTransport"
-import type { Appearance, DraftItemInput, PullRequestReference } from "./types"
+import type { Appearance, PullRequestAction, PullRequestReference } from "./types"
 
 // The tree's collapse-state surface is asserted against the source text: what
 // matters is that no wrapper EXISTS to be called, not what one would do if it
@@ -123,68 +114,22 @@ describe("PR content loading transport contract and privacy", () => {
         expect(apiDiagnostic("get_pr_content_loading", "result", true)).toBe(true)
     })
 
-    // A review draft is unposted prose, and a confirmation's id is what
-    // submits a frozen review: neither belongs in a console.
-    test("diagnostics exclude review drafts, refusals that carry one, and a confirmation's id", () => {
+    // What a reviewer writes is theirs to post, not a console's to keep.
+    test("diagnostics show an action's kind and never what it says", () => {
         const prose = "unposted prose"
-        const held = { id: "draft-1", revision: 4, summary: prose, items: [{ body: prose }] }
-        const shown = (command: string, part: "args" | "result" | "error", value: unknown) =>
-            JSON.stringify(apiDiagnostic(command, part, value))
+        const shown = JSON.stringify(apiDiagnostic("act_on_pull_request", "args", {
+            reference,
+            action: { kind: "addInlineComment", path: "src/a.ts", side: "new", line: 3, body: prose },
+        }))
+        expect(shown).not.toContain(prose)
+        expect(JSON.parse(shown)).toEqual({ reference, action: { kind: "addInlineComment" } })
+        expect(apiDiagnostic("act_on_pull_request", "args", null))
+            .toEqual({ reference: undefined, action: { kind: undefined } })
 
-        for (const command of [
-            "get_review_action_state",
-            "create_review_draft",
-            "edit_review_draft",
-            "recover_review_draft",
-            "start_review_draft_over",
-        ]) {
-            expect(shown(command, "result", { draft: held })).not.toContain(prose)
-        }
-        expect(
-            shown("edit_review_draft", "args", {
-                reference,
-                expectedRevision: 4,
-                decision: "comment",
-                summary: prose,
-                items: [{ kind: "newReply", body: prose, target: "t1" }],
-            }),
-        ).not.toContain(prose)
-
-        // A rejection may be the structured refusal, and a conflict's carries
-        // the current draft: on the desktop and, since the web transport
-        // throws the refusal itself, in a browser tab too.
-        const refusal = { kind: "staleRevision", current: held }
-        for (const command of [
-            "get_review_action_state",
-            "create_review_draft",
-            "edit_review_draft",
-            "recover_review_draft",
-            "start_review_draft_over",
-            "submit_review",
-            "resume_review_operation",
-            "abandon_review_operation",
-            "prepare_review_submission",
-            "confirm_review_submission",
-            "cancel_review_submission",
-        ]) {
-            expect(shown(command, "error", refusal)).not.toContain(prose)
-        }
-
-        const request = { id: "0b0f7a52-5d5f-4c0e-9d53-0c1b0a4f2f11", text: `Summary: ${prose}` }
-        const hidden = shown("prepare_review_submission", "result", request)
-        expect(hidden).not.toContain(request.id)
-        expect(hidden).not.toContain(prose)
-        for (const command of ["confirm_review_submission", "cancel_review_submission"]) {
-            expect(shown(command, "args", { id: request.id })).not.toContain(request.id)
-        }
-
-        // What names no prose and no id stays readable.
+        // What names no prose stays readable.
         const read = { reference }
         expect(apiDiagnostic("get_review_action_state", "args", read)).toBe(read)
-        const prepare = { reference, expectedRevision: 4 }
-        expect(apiDiagnostic("prepare_review_submission", "args", prepare)).toBe(prepare)
-        expect(apiDiagnostic("confirm_review_submission", "result", null)).toBeNull()
-        expect(apiDiagnostic("resume_review_operation", "result", null)).toBeNull()
+        expect(apiDiagnostic("act_on_pull_request", "result", null)).toBeNull()
         expect(apiDiagnostic("set_file_viewed", "error", "refused")).toBe("refused")
     })
 
@@ -575,11 +520,10 @@ describe("the appearance commands and notice, on each host", () => {
 
 // The review actions and the credential setters.
 // `pull-request-actions`; `settings-view`: *Provider Credential Editing Is
-// Desktop-Only*; `web-ui`: *Command Transport Mirrors the In-Process Command
-// Surface*. Seven review commands cross both transports with the camelCase
-// contracts `src/types.ts` mirrors from Rust by hand. Submission splits by
-// host: `submit_review` on the desktop alone, and prepare, confirm and cancel
-// in a browser tab alone. A credential is still set on the desktop only.
+// Desktop-Only*; `web-ui`: *Command Transport Mirrors the Desktop Command
+// Surface*. Both review commands cross both transports with the camelCase
+// contracts `src/types.ts` mirrors from Rust by hand, and neither checks its
+// host. A credential is still set on the desktop only.
 describe("review actions and credential setters, on each host", () => {
     const g = globalThis as unknown as Record<string, unknown>
     let saved: { hadWindow: boolean; window: unknown; fetch: unknown }
@@ -601,39 +545,23 @@ describe("review actions and credential setters, on each host", () => {
         number: 42,
     }
 
-    const ITEMS: DraftItemInput[] = [
-        { kind: "newInline", body: "Why this line?", path: "src/api.ts", side: "new", line: 12 },
-        { kind: "newReply", body: "Agreed.", target: "PRRT_1" },
+    const ACTIONS: PullRequestAction[] = [
+        { kind: "addInlineComment", path: "src/api.ts", side: "new", line: 12, startLine: 10, body: "Why this line?" },
+        { kind: "replyToThread", threadId: "PRRT_1", body: "Agreed." },
+        { kind: "submitReview", decision: "requestChanges", body: "Needs work" },
+        { kind: "submitReview", decision: "approve" },
     ]
 
-    /// The seven commands both transports serve, as the composer calls them.
+    /// The two commands both transports serve, as the view calls them.
     async function sendShared(): Promise<void> {
         await getReviewActionState(REFERENCE)
-        await createReviewDraft(REFERENCE)
-        await editReviewDraft(REFERENCE, 3, "requestChanges", "Needs work", ITEMS)
-        await recoverReviewDraft(REFERENCE, 4)
-        await startReviewDraftOver(REFERENCE)
-        await resumeReviewOperation(REFERENCE)
-        await abandonReviewOperation(REFERENCE)
+        for (const action of ACTIONS) { await actOnPullRequest(REFERENCE, action) }
     }
 
     const SHARED: [string, unknown][] = [
         ["get_review_action_state", { reference: REFERENCE }],
-        ["create_review_draft", { reference: REFERENCE }],
-        [
-            "edit_review_draft",
-            {
-                reference: REFERENCE,
-                expectedRevision: 3,
-                decision: "requestChanges",
-                summary: "Needs work",
-                items: ITEMS,
-            },
-        ],
-        ["recover_review_draft", { reference: REFERENCE, expectedRevision: 4 }],
-        ["start_review_draft_over", { reference: REFERENCE }],
-        ["resume_review_operation", { reference: REFERENCE }],
-        ["abandon_review_operation", { reference: REFERENCE }],
+        ...ACTIONS.map((action): [string, unknown] =>
+            ["act_on_pull_request", { reference: REFERENCE, action }]),
     ]
 
     /// The desktop host, recording each command its shell is sent.
@@ -676,46 +604,24 @@ describe("review actions and credential setters, on each host", () => {
     test("the desktop invokes each command with its camelCase arguments", async () => {
         const sent = desktop()
         await sendShared()
-        await submitReview(REFERENCE, 5)
         await setBitbucketCredentials("ada", "s3cret-token")
         await setGithubToken("ghp_s3cret")
         expect(sent).toEqual([
             ...SHARED,
-            ["submit_review", { reference: REFERENCE, expectedRevision: 5 }],
             ["set_bitbucket_credentials", { username: "ada", apiToken: "s3cret-token" }],
             ["set_github_token", { token: "ghp_s3cret" }],
         ])
     })
 
-    test("the browser posts the seven shared commands with the same arguments", async () => {
+    test("the browser posts the shared commands with the same arguments", async () => {
         const posted = browser()
         await sendShared()
         expect(posted).toEqual(SHARED.map(([command, args]) => ({ command, args })))
     })
 
-    test("the browser posts its own three submission commands", async () => {
-        const request = { id: "0b0f7a52-5d5f-4c0e-9d53-0c1b0a4f2f11", text: "Submit this review?" }
-        const posted = browser((command) => ({
-            status: 200,
-            body: command === "prepare_review_submission" ? request : null,
-        }))
-        expect(await prepareReviewSubmission(REFERENCE, 5)).toEqual(request)
-        await confirmReviewSubmission(request.id)
-        await cancelReviewSubmission(request.id)
-        expect(posted).toEqual([
-            {
-                command: "prepare_review_submission",
-                args: { reference: REFERENCE, expectedRevision: 5 },
-            },
-            { command: "confirm_review_submission", args: { id: request.id } },
-            { command: "cancel_review_submission", args: { id: request.id } },
-        ])
-    })
-
-    test("the browser still rejects the native submission and both credential setters locally", async () => {
+    test("the browser still rejects both credential setters locally", async () => {
         const posted = browser()
         for (const call of [
-            () => submitReview(REFERENCE, 5),
             () => setBitbucketCredentials("ada", "s3cret-token"),
             () => setGithubToken("ghp_s3cret"),
         ]) {
@@ -724,30 +630,18 @@ describe("review actions and credential setters, on each host", () => {
         expect(posted).toEqual([])
     })
 
-    test("the desktop rejects the three web-only commands locally", async () => {
-        const sent = desktop()
-        for (const call of [
-            () => prepareReviewSubmission(REFERENCE, 5),
-            () => confirmReviewSubmission("some-id"),
-            () => cancelReviewSubmission("some-id"),
-        ]) {
-            await expect(call()).rejects.toThrow("browser-only")
-        }
-        expect(sent).toEqual([])
-    })
-
     // `web-ui`: a refused review action answers 422 with the refusal beside
     // the error text, and the wrapper rejects with that object itself, which
     // is what a rejected desktop command hands the same caller.
     test("a refused action rejects with its structured refusal, as on the desktop", async () => {
-        const refusal = { kind: "staleRevision", current: { id: "draft-1", revision: 4 } }
+        const refusal = { kind: "staleAnchor" }
         browser(() => ({
             status: 422,
-            body: { error: "the draft changed since it was read", refusal },
+            body: { error: "the line is not in the pull request as last read", refusal },
         }))
         let thrown: unknown
         try {
-            await editReviewDraft(REFERENCE, 3, "comment", null, [])
+            await actOnPullRequest(REFERENCE, ACTIONS[0]!)
         } catch (err) {
             thrown = err
         }
@@ -766,9 +660,9 @@ describe("review actions and credential setters, on each host", () => {
         expect(String(await refused)).toContain("review actions are off on this address")
 
         // A `refusal` that is not an object is not a refusal.
-        for (const refusal of ["staleRevision", null]) {
+        for (const refusal of ["staleAnchor", null]) {
             browser(() => ({ status: 422, body: { error: "refused", refusal } }))
-            await expect(createReviewDraft(REFERENCE)).rejects.toThrow("refused")
+            await expect(actOnPullRequest(REFERENCE, ACTIONS[1]!)).rejects.toThrow("refused")
         }
     })
 
@@ -794,7 +688,7 @@ describe("review actions and credential setters, on each host", () => {
             ["plugin:event|listen", "review-action-changed"],
         ])
 
-        const invalidation = { kind: "operation", reference: REFERENCE, phase: "paused" }
+        const invalidation = { reference: REFERENCE }
         callbacks[0]!({ payload: invalidation })
         expect(heard).toEqual([invalidation])
     })
@@ -805,7 +699,7 @@ describe("review actions and credential setters, on each host", () => {
         try {
             const heard: unknown[] = []
             unlisten = await onReviewActionChanged((invalidation) => heard.push(invalidation))
-            const invalidation = { kind: "draft", reference: REFERENCE, revision: 6 }
+            const invalidation = { reference: REFERENCE }
             FakeEventSource.current!.emit("review-action-changed", invalidation)
             FakeEventSource.current!.emit("review-progress-changed", REFERENCE)
             expect(heard).toEqual([invalidation])

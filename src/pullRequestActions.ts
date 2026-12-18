@@ -18,6 +18,7 @@ const PROVIDER: Record<PullRequestProvider, string> = { github: "GitHub", bitbuc
 const REFUSAL_KINDS = new Set([
     "blocked", "unknownThread", "unknownComment", "notPermitted", "invalidBody",
     "unsupported", "permission", "rateLimited", "provider", "uncertain",
+    "staleAnchor", "heldPending",
 ])
 
 /// The structured refusal an immediate action rejected with, or null for any
@@ -64,6 +65,10 @@ export function actionRefusalText(
             return `${name} refused: ${sentence(refusal.message)}`
         case "uncertain":
             return `No answer arrived from ${name}. Refresh to see whether it took effect.`
+        case "staleAnchor":
+            return "That line or thread is not in the pull request as last read. Refresh and try again."
+        case "heldPending":
+            return "GitHub kept this reply in a review you have pending there. Submit or discard that review on GitHub, and the reply with it."
     }
 }
 
@@ -75,8 +80,8 @@ export function actionFailureText(err: unknown, provider: PullRequestProvider): 
     return String(err)
 }
 
-/// Whether the reviewer may act on the pull request now: the same gate a new
-/// draft passes, which the action state reports as the Comment capability.
+/// Whether the reviewer may act on the pull request now: the gate every
+/// action passes, which the action state reports as the Comment capability.
 export function actionsAvailable(state: ReviewActionState | null): boolean {
     return state?.capabilities.some((capability) => capability.name === "comment" && capability.available) ?? false
 }
@@ -84,7 +89,8 @@ export function actionsAvailable(state: ReviewActionState | null): boolean {
 /// The thread control's label and the action it sends.
 /// Whether `action`, once it took effect, changes what a row's comment count
 /// or feedback says: comments, their edits and deletions, and a thread's
-/// resolution do; merging, closing and reopening do not. The view then
+/// resolution do, and a review decision, whose note is a comment; merging,
+/// closing and reopening do not. The view then
 /// acknowledges those signals as unknown, so the next poll does not report
 /// the reader's own action as news (`spec-browser`: *Pull-Request Update
 /// Badges*).
@@ -95,6 +101,9 @@ export function actionChangesFeedback(action: PullRequestAction): boolean {
         case "deleteComment":
         case "resolveThread":
         case "unresolveThread":
+        case "addInlineComment":
+        case "replyToThread":
+        case "submitReview":
             return true
         case "merge":
         case "close":

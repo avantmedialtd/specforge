@@ -1,24 +1,24 @@
-// Pull requests in the states the world's own is not in: a review under way,
-// a review that cannot proceed, a read that failed, the other provider, and
-// content from the awkward end of what a provider can send.
+// Pull requests in the states the world's own is not in: a review that
+// cannot proceed, a read that failed, the other provider, and content from
+// the awkward end of what a provider can send.
 //
-//     parameters: { commands: worldCommands(pullRequestCommands({ draft: reviewDraft })) }
+//     parameters: { commands: worldCommands(pullRequestCommands({ blockedReason: "staleCommits" })) }
 //
-// `pullRequestCommands` returns overrides for `worldCommands`. A draft is
-// live for the life of the story: writing a comment, changing the decision
-// or starting over all work, and are announced as the service announces them.
+// `pullRequestCommands` returns overrides for `worldCommands`. The pull
+// request is live for the life of the story: a comment on lines or a reply
+// posts at once, shows in the next read, and is announced as the service
+// announces it.
 
 import { emitServerEvent, type StoryCommands } from "../transport"
 import { EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED } from "../../src/types"
 import type {
     BlockedReason,
     DiffFile,
-    DraftItem,
-    DraftItemInput,
     FileReviewProgress,
     PullRequestCommitsOutcome,
     PullRequestContentImageOutcome,
     PullRequestDetail,
+    PullRequestAction,
     PullRequestDetailOutcome,
     PullRequestFileOutcome,
     PullRequestFileTextOutcome,
@@ -26,9 +26,6 @@ import type {
     PullRequestReference,
     ReviewActionState,
     ReviewCapabilityName,
-    ReviewDecision,
-    ReviewDraft,
-    ReviewOperationState,
     ReviewProgress,
     ReviewThread,
 } from "../../src/types"
@@ -43,87 +40,9 @@ import {
     HOUR,
     NOW,
     progressOf,
-    PULL_REQUEST,
     pullRequestCommits,
     pullRequestDetail,
 } from "./world"
-
-// ------------------------------------------------------------- drafts ----
-
-/// A review part-way through: a summary, a comment on one line, a comment
-/// across a range that proposes a change, and a reply to a thread.
-export const reviewDraft: ReviewDraft = {
-    id: "draft-1",
-    reference: PULL_REQUEST,
-    revision: 4,
-    basis: { head: HEAD, base: BASE },
-    decision: "requestChanges",
-    summary: "Close. The replay loop can lose mutations if a post fails part-way — see inline.",
-    items: [
-        {
-            kind: "placedInline",
-            id: "d1",
-            body: "Worth a line on what happens past the cap?",
-            path: "src/sync/queue.ts",
-            side: "new",
-            line: 3,
-        },
-        {
-            kind: "placedInline",
-            id: "d2",
-            body: "Peek, post, then remove, so a failed post leaves the rest queued:\n\n```suggestion\n        for (const mutation of this.queue.peek()) {\n            await this.transport.post(mutation)\n            this.queue.remove(mutation)\n        }\n```",
-            path: "src/sync/client.ts",
-            side: "new",
-            line: 49,
-            startLine: 47,
-        },
-        { kind: "placedReply", id: "d3", body: "Agreed — suggestion below.", target: "t1" },
-    ],
-}
-
-/// The same draft after the author pushed: its line comments were written
-/// against commits the pull request has moved past.
-export const staleDraft: ReviewDraft = {
-    ...reviewDraft,
-    items: [
-        {
-            kind: "unplacedInline",
-            id: "d1",
-            body: "Worth a line on what happens past the cap?",
-            path: "src/sync/queue.ts",
-            side: "new",
-            line: 3,
-            basis: { head: "1a2b3c4d".padEnd(40, "e"), base: BASE },
-        },
-        { kind: "unplacedReply", id: "d3", body: "Agreed — suggestion below.", target: "t-gone" },
-    ],
-}
-
-function operation(phase: ReviewOperationState["phase"]): ReviewOperationState {
-    const posted = { step: { kind: "inlineComment", item: "d1" }, outcome: { kind: "confirmed", providerId: "r1" } } as const
-    const uncertain = { step: { kind: "inlineComment", item: "d2" }, outcome: { kind: "uncertain" } } as const
-    const failed = {
-        step: { kind: "reply", item: "d3" },
-        outcome: { kind: "failed", reason: "The thread was resolved and locked." },
-    } as const
-    const submitted = phase === "submitted"
-    return {
-        id: "op-1",
-        phase,
-        ledger: submitted ? [posted] : [posted, uncertain, failed],
-        partial:
-            phase === "paused"
-                ? { succeeded: [posted], unresolved: [uncertain], failed: [failed] }
-                : null,
-        receipt: submitted
-            ? { reviewId: "PRR_1", decision: "requestChanges", remainingPendingReview: null }
-            : null,
-    }
-}
-
-export const runningOperation = operation("running")
-export const pausedOperation = operation("paused")
-export const submittedOperation = operation("submitted")
 
 // ----------------------------------------------------- awkward content ----
 
@@ -413,25 +332,6 @@ export const outdatedSuggestionDetail: PullRequestDetail = withApi([outdatedSugg
 /// are tried on.
 export const commentingDetail: PullRequestDetail = withApi([])
 
-/// A review whose comment on new lines 24–27 of `src/sync/api.ts` suggests a
-/// change, as the draft card and the Finish review sheet show it.
-export const suggestionDraft: ReviewDraft = {
-    ...reviewDraft,
-    decision: "comment",
-    summary: "One suggestion on the response check.",
-    items: [
-        {
-            kind: "placedInline",
-            id: "d4",
-            body: "Narrow it in one place:\n\n```suggestion\n    const body = parseChangeList(await response.json())\n```",
-            path: "src/sync/api.ts",
-            side: "new",
-            line: 27,
-            startLine: 24,
-        },
-    ],
-}
-
 /// A busy pull request: the read kept the newest entries and counted the
 /// rest.
 export const omittedDetail: PullRequestDetail = {
@@ -558,16 +458,10 @@ export interface PullRequestWorld {
     detail?: PullRequestDetail
     /// What the read answers instead of the detail: a failure, or a deferral.
     outcome?: PullRequestDetailOutcome
-    /// The review under way, if any.
-    draft?: ReviewDraft
     /// Why reviewing is off.
     blockedReason?: BlockedReason
     /// Capabilities the provider or the credential does not grant, by reason.
     unavailable?: Partial<Record<ReviewCapabilityName, string>>
-    /// A submission that has started.
-    operation?: ReviewOperationState
-    /// The draft was written against commits the pull request has moved past.
-    staleBasis?: boolean
     /// Review progress per path, over "unviewed".
     progress?: Record<string, Partial<FileReviewProgress>>
     /// The repository's file groups, in order.
@@ -591,54 +485,51 @@ export const DECISION_UNAVAILABLE = "this decision is not offered by the provide
 
 const CAPABILITIES: ReviewCapabilityName[] = ["comment", "approve", "requestChanges", "inlineComment", "reply"]
 
-function placed(input: DraftItemInput, id: string): DraftItem {
-    if (input.kind === "carried") { return input.item }
-    if (input.kind === "newReply") {
-        return { kind: "placedReply", id, body: input.body, target: input.target }
-    }
-    return {
-        kind: "placedInline",
-        id,
-        body: input.body,
-        path: input.path,
-        side: input.side,
-        line: input.line,
-        ...(input.startLine == null ? {} : { startLine: input.startLine }),
-    }
-}
-
 /// Overrides for `worldCommands` that put one pull request in a given state.
 export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands {
-    const detail = world.detail ?? pullRequestDetail
+    let detail = world.detail ?? pullRequestDetail
     const reference = detail.reference
-    let draft = world.draft ? { ...world.draft, reference } : null
-    let nextItem = 100
+    let nextComment = 100
 
-    const announce = () => {
-        if (draft) {
-            emitServerEvent(EVENT_REVIEW_ACTION_CHANGED, { kind: "draft", reference, revision: draft.revision })
+    /// What the provider holds after `action`: a comment on lines starts a
+    /// thread, a reply joins one. Every other action changes nothing here.
+    const act = (action: PullRequestAction): null => {
+        const posted = (body: string) => comment(`posted-${nextComment++}`, "robin-vale", body, 0)
+        if (action.kind === "addInlineComment") {
+            const started: ReviewThread = {
+                id: `posted-thread-${nextComment}`,
+                path: action.path,
+                side: action.side,
+                line: action.line,
+                startSide: action.startLine ? action.side : null,
+                startLine: action.startLine ?? null,
+                originalLine: null,
+                originalStartLine: null,
+                resolved: false,
+                outdated: false,
+                replyable: true,
+                comments: [posted(action.body)],
+            }
+            detail = { ...detail, threads: [...detail.threads, started] }
+        } else if (action.kind === "replyToThread") {
+            detail = {
+                ...detail,
+                threads: detail.threads.map((thread) => thread.id === action.threadId
+                    ? { ...thread, comments: [...thread.comments, posted(action.body)] }
+                    : thread),
+            }
         }
+        emitServerEvent(EVENT_REVIEW_ACTION_CHANGED, { reference })
+        return null
     }
-    const emptyDraft = (revision: number): ReviewDraft => ({
-        id: "draft-1",
-        reference,
-        revision,
-        basis: { head: detail.headCommit, base: detail.baseCommit },
-        decision: "comment",
-        summary: "",
-        items: [],
-    })
     const actionState = (): ReviewActionState => ({
         reference,
-        draft,
         capabilities: CAPABILITIES.map((name) => ({
             name,
             available: world.unavailable?.[name] === undefined,
             reason: world.unavailable?.[name] ?? null,
         })),
         blockedReason: world.blockedReason ?? null,
-        operation: world.operation ?? null,
-        staleBasis: world.staleBasis ?? false,
     })
     // Whole-file marks the reader makes in the story, by path, over
     // `world.progress`. A story's commands are built once per page, so a
@@ -700,43 +591,7 @@ export function pullRequestCommands(world: PullRequestWorld = {}): StoryCommands
             return null
         },
         get_review_action_state: actionState,
-        create_review_draft: () => {
-            draft ??= emptyDraft(1)
-            announce()
-            return draft
-        },
-        edit_review_draft: ({ decision, summary, items }) => {
-            const current = draft ?? emptyDraft(0)
-            draft = {
-                ...current,
-                revision: current.revision + 1,
-                decision: decision as ReviewDecision,
-                summary: (summary as string | null) ?? "",
-                items: (items as DraftItemInput[]).map((input) => placed(input, `d${nextItem++}`)),
-            }
-            announce()
-            return draft
-        },
-        recover_review_draft: () => {
-            const current = draft ?? emptyDraft(0)
-            draft = { ...current, revision: current.revision + 1, basis: { head: detail.headCommit, base: detail.baseCommit } }
-            announce()
-            return draft
-        },
-        start_review_draft_over: () => {
-            draft = emptyDraft((draft?.revision ?? 0) + 1)
-            announce()
-            return draft
-        },
-        prepare_review_submission: () => ({
-            id: "confirm-1",
-            text: `Submit this review to ${reference.owner}/${reference.repo} #${reference.number}?`,
-        }),
-        confirm_review_submission: () => null,
-        cancel_review_submission: () => null,
-        act_on_pull_request: () => null,
-        resume_review_operation: () => null,
-        abandon_review_operation: () => null,
+        act_on_pull_request: ({ action }) => act(action as PullRequestAction),
     }
 }
 

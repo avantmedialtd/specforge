@@ -74,7 +74,6 @@ import {
     readFor,
     referenceKey,
     resolutionNotice,
-    reviewNewlySubmitted,
     reviewStateLabel,
     stateChipText,
     awaitedTeamsText,
@@ -99,14 +98,11 @@ import {
 } from "../pullRequestView"
 import { referenceOf, sameReference, type PullRequestAddress } from "../routing/address"
 import {
-    anchorDraftItems,
-    anchorInlineDrafts,
     anchorThreads,
     fileKeysByPath,
     commentableLines,
     renderedLines,
     threadReplacedLines,
-    type DraftAnchors,
     rangeLines,
     suggestionBlock,
 } from "../reviewAnchors"
@@ -128,10 +124,7 @@ import type { PullRequestResolution } from "../routing/resolve"
 import type {
     DiffFile,
     DiffSide,
-    DraftItem,
     ImageVersions,
-    PlacedInlineItem,
-    PlacedReplyItem,
     PullRequestAction,
     PullRequestCheck,
     PullRequestDetail,
@@ -142,7 +135,6 @@ import type {
     PullRequestSummary,
     ReviewProgress,
     ReviewThread,
-    UnplacedInlineItem,
     WorkspaceView,
 } from "../types"
 import { useLatest } from "../hooks/useLatest"
@@ -158,9 +150,11 @@ import {
 } from "../pullRequestWorkspace"
 import { PullRequestActionsContext, usePullRequestActions } from "../hooks/usePullRequestActions"
 import {
-    ReviewDraftEditorProvider,
-    useDraftItemsEditorContext,
-} from "../hooks/useReviewDraftEditor"
+    NEW_COMMENT_KEY,
+    ReviewCommentsContext,
+    useReviewComments,
+    useReviewCommentsContext,
+} from "../hooks/useReviewComments"
 import {
     DiffView,
     EscapedText,
@@ -183,7 +177,7 @@ import { checksLabel, reviewCellTitle, reviewCounts } from "../pullRequestSnapsh
 import { PullRequestDiscussion, type ThreadFilter } from "./PullRequestDiscussion"
 import { PullRequestReviewBlocked } from "./PullRequestReviewBlocked"
 import { PullRequestChangeTab } from "./PullRequestChangeTab"
-import { PullRequestReviewSheet } from "./PullRequestReviewSheet"
+import { PullRequestReviewOutcome } from "./PullRequestReviewOutcome"
 import { ReviewKeysSheet } from "./ReviewKeysSheet"
 import {
     PullRequestOpsContext,
@@ -194,13 +188,7 @@ import {
 } from "./PullRequestStateActions"
 import { CommentBlock } from "./PullRequestComment"
 import { PullRequestConversation } from "./PullRequestConversation"
-import {
-    DraftItemCard,
-    DraftItemEditor,
-    isInlineItem,
-    ThreadlessReplyDrafts,
-    ThreadReply,
-} from "./PullRequestDrafts"
+import { CommentEditor, ThreadReply } from "./PullRequestCommentEditor"
 import {
     PullRequestLoadingProvider, PullRequestLoadingScope, usePullRequestLoading,
 } from "./PullRequestLoadingContext"
@@ -292,7 +280,7 @@ export function PullRequestAtAddress({
 
 const OPEN: ReadTrigger = { kind: "open" }
 const FILE_REFUSED: ReadTrigger = { kind: "fileRefused" }
-const SUBMITTED: ReadTrigger = { kind: "submitted" }
+const ACTED: ReadTrigger = { kind: "acted" }
 const MANUAL: ReadTrigger = { kind: "manual" }
 const TRANSIENT: PullRequestDetailOutcome = { kind: "transient" }
 
@@ -324,7 +312,7 @@ export function PullRequestView({
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [address.provider, address.owner, address.repo, address.number],
     )
-    const { read, reading, refresh, fileRefused, submitted } = usePullRequestRead(reference, row)
+    const { read, reading, refresh, fileRefused, acted } = usePullRequestRead(reference, row)
     const { detail, notice } = read
     // Acknowledged against what the view read, which may be newer than the
     // row: a push the detail shows, or the reader's own action below.
@@ -335,26 +323,33 @@ export function PullRequestView({
         ...detail.threads.flatMap(thread => thread.comments.filter(comment => !comment.deleted).map(comment => comment.body)),
     ].map(sha256Hex) : []), [detail])
     const [progress, reloadProgress] = useReviewProgress(reference, detail)
+    // An action that took effect on this pull request, in this window or
+    // another view of the same service, put something at the provider the
+    // view has not read: read the detail again. This window's own action
+    // also reads it itself below; the service answers both from one read.
+    const onActed = useCallback(() => {
+        actedHere()
+        acted()
+    }, [actedHere, acted])
     // One action state for this pull request's presentations: the center pane
-    // and the detached window render this component, and its composer reads
-    // the value from here, in the desktop app and in a browser tab alike
-    // (`pull-request-actions`).
-    const actions = usePullRequestActions(reference)
-    // Resolving a thread, merging, closing and reopening act at once and
-    // read the pull request again after (`pull-request-actions`:
-    // *Immediate Pull-Request Actions*).
+    // and the detached window render this component, in the desktop app and
+    // in a browser tab alike (`pull-request-actions`).
+    const actions = usePullRequestActions(reference, onActed)
+    // Every action is sent at once and the pull request is read again after
+    // (`pull-request-actions`: *Immediate Pull-Request Actions*).
     const afterAction = useCallback((action: PullRequestAction) => {
         if (actionChangesFeedback(action)) { actedHere() }
         refresh()
     }, [actedHere, refresh])
     const ops = usePullRequestOps(reference, actions.state, afterAction)
+    const comments = useReviewComments(actions.state, ops)
 
     // The action state answers from the service's cached detail, which every
     // detail read replaces: on opening the action read can beat the detail
-    // read, and after a submission the service drops the cached detail until
-    // a read stores it again, with the same commits. So every detail that
-    // lands reads the action state again — a local read that sends nothing
-    // to the provider, and one whose equal answer keeps its identity.
+    // read, and after an action the service drops the cached detail until
+    // a read stores it again. So every detail that lands reads the action
+    // state again: a local read that sends nothing to the provider, and one
+    // whose equal answer keeps its identity.
     const reloadActions = actions.reload
     const actionDetailRef = useRef(detail)
     useEffect(() => {
@@ -362,19 +357,6 @@ export function PullRequestView({
         actionDetailRef.current = detail
         void reloadActions()
     }, [detail, reloadActions])
-
-    // A submission while the view is open, in this window or another, put
-    // threads at the provider that the view has not read: read the detail
-    // again, which in turn reads the action state again above.
-    const actionStateRef = useRef(actions.state)
-    useEffect(() => {
-        const previous = actionStateRef.current
-        actionStateRef.current = actions.state
-        if (reviewNewlySubmitted(previous, actions.state)) {
-            actedHere()
-            submitted()
-        }
-    }, [actions.state, submitted, actedHere])
 
     const headed = shownRow(row, detail)
     const title = headed?.title ?? null
@@ -829,14 +811,8 @@ export function PullRequestView({
                     <EscapedText text={headed.title} />
                 </span>
                 {/* At the bar's trailing edge, which pins, so it is in
-                    reach at any depth (*Persistent Finish-Review Sheet*). */}
-                <PullRequestReviewSheet reference={reference} detail={detail}
-                    progress={progress} onJump={(target) => {
-                        workspace.choose("files", "jump")
-                        setJumpNotice(null)
-                        jumpKind.current = target.kind
-                        setJump(target)
-                    }} />
+                    reach at any depth. */}
+                <PullRequestReviewOutcome />
                 </div>
             </div>
 
@@ -966,9 +942,9 @@ export function PullRequestView({
         <PullRequestLoadingProvider bodies={publishedBodies}>
         <PullRequestActionsContext.Provider value={actions}>
         <PullRequestOpsContext.Provider value={ops}>
-            <ReviewDraftEditorProvider reference={reference} actions={actions}>
+            <ReviewCommentsContext.Provider value={comments}>
                 {view}
-            </ReviewDraftEditorProvider>
+            </ReviewCommentsContext.Provider>
         </PullRequestOpsContext.Provider>
         </PullRequestActionsContext.Provider>
         </PullRequestLoadingProvider>
@@ -1073,12 +1049,12 @@ function usePullRequestRead(reference: PullRequestReference, row: PullRequestSum
         if (call) { void ask(call) }
     }, [ask])
 
-    const submitted = useCallback(() => {
-        const call = readFor(readRef.current, SUBMITTED)
+    const acted = useCallback(() => {
+        const call = readFor(readRef.current, ACTED)
         if (call) { void ask(call) }
     }, [ask])
 
-    return { read, reading: inFlight > 0, refresh, fileRefused, submitted }
+    return { read, reading: inFlight > 0, refresh, fileRefused, acted }
 }
 
 /// The pull request's review progress on this machine, read for each detail
@@ -1694,16 +1670,11 @@ export function PullRequestFiles({
         () => splitThreads(detail.threads, detail.files),
         [detail.threads, detail.files],
     )
-    // The draft's own items, grouped once for every file's slots and for the
-    // items no listed file can hold (`pull-request-viewer`: *Changed Files in
-    // the Pull-Request View*). A view with no editor above it has no items
-    // and renders no draft control.
-    const editor = useDraftItemsEditorContext()
-    const draftItems = editor?.draft?.items ?? NO_DRAFT_ITEMS
-    const draftAnchors = useMemo(
-        () => anchorDraftItems(draftItems, detail.files, detail.threads),
-        [draftItems, detail.files, detail.threads],
-    )
+    // What the lines' comment affordances read. A view with no comment
+    // controls above it renders none.
+    const comments = useReviewCommentsContext()
+    const canInline = comments?.canInline ?? false
+    const composing = comments?.composing ?? null
     const byPath = useMemo(() => progressByPath(progress), [progress])
     // A mark the reader makes here that leaves its file viewed collapses that
     // file, once the progress after it says so (*Completing a file*).
@@ -1949,7 +1920,7 @@ export function PullRequestFiles({
             return () => cancelAnimationFrame(frame)
         }
         const frame = requestAnimationFrame(() => {
-            const attribute = jump.kind === "thread" ? "data-review-thread" : "data-review-draft"
+            const attribute = "data-review-thread"
             const target = Array.from(filesRoot.current?.querySelectorAll<HTMLElement>(`[${attribute}]`) ?? [])
                 .find((item) => item.getAttribute(attribute) === jump.id)
             if (target) {
@@ -2074,19 +2045,10 @@ export function PullRequestFiles({
             includePending,
             failed,
             threads: split.byFile,
-            repliesByThread: draftAnchors.repliesByThread,
             linked,
-            inlineAffordances:
-                editor !== null &&
-                (editor.placing?.kind === "inline" ||
-                    (editor.placing === null &&
-                        editor.editable &&
-                        editor.canInline &&
-                        !editor.atItemLimit)),
-            composing: editor?.composing ?? null,
+            inlineAffordances: canInline,
+            composing,
             selecting,
-            inlineDrafts: draftAnchors.inlineByFile,
-            unplacedInline: draftAnchors.unplacedInlineByFile,
         }),
         [
             progress,
@@ -2101,9 +2063,9 @@ export function PullRequestFiles({
             failed,
             split.byFile,
             linked,
-            editor,
+            canInline,
+            composing,
             selecting,
-            draftAnchors,
         ],
     )
     const handlers = useLatest<SlotHandlers>({ markFile, markHunk, includeFile, selectRange })
@@ -2218,14 +2180,9 @@ export function PullRequestFiles({
             {split.unlisted.length > 0 && (
                 <section className="pull-request-view-unlisted-threads">
                     <h3 className="pull-request-view-subheading">Comments on files not listed</h3>
-                    <ReviewThreads
-                        threads={split.unlisted}
-                        reference={reference}
-                        repliesByThread={draftAnchors.repliesByThread}
-                    />
+                    <ReviewThreads threads={split.unlisted} reference={reference} />
                 </section>
             )}
-            <DetachedDrafts anchors={draftAnchors} reference={reference} />
             {/* Below 640px of pane width, file stepping and the selected
                 file's Viewed control, pinned to the pane's bottom in thumb
                 reach and after the diff in reading order; on a wide pane it
@@ -2289,9 +2246,8 @@ interface SlotHandlers {
 ///   its review threads that its diff cannot render on their line — outdated,
 ///   without a line, or on a line the diff does not render;
 /// - its line slots: every other review thread, on its side-qualified line
-///   (a range on its last line),
-///   the reviewer's placed draft comments, and the line's comment affordance
-///   while inline comments are offered (`pull-request-viewer`: *Changed Files
+///   (a range on its last line), the one open new-comment editor, and the
+///   line's comment affordance while comments on lines are offered (`pull-request-viewer`: *Changed Files
 ///   in the Pull-Request View*).
 ///
 /// THE INVARIANT: every value read here for `file`, apart from `handlers`,
@@ -2299,12 +2255,11 @@ interface SlotHandlers {
 /// the cache keys these slots on. A new input here goes into that signature in
 /// the same change, or the file's slots go stale. The handlers are read
 /// through their ref when a control is used, never when the slots are built.
-/// One side-qualified line's combined thread, draft and affordance content.
+/// One side-qualified line's threads.
 interface LineSlotParts {
     side: DiffSide
     line: number
     threads: ReactNode[]
-    items: PlacedInlineItem[]
 }
 
 function buildFileSlots(
@@ -2363,28 +2318,17 @@ function buildFileSlots(
     }
 
     const threads = inputs.threads.get(key)
-    // A thread or draft comment the diff cannot render on its line keeps the
-    // preamble, where its anchor is stated, rather than disappearing inside
-    // the diff.
+    // A thread the diff cannot render on its line keeps the preamble, where
+    // its anchor is stated, rather than disappearing inside the diff.
     const rendered = renderedLines(file, hunks?.folded)
     const anchors = anchorThreads(threads ?? [], file, hunks?.folded, rendered)
-    const drafts = anchorInlineDrafts(
-        inputs.inlineDrafts.get(key) ?? [],
-        file,
-        hunks?.folded,
-        rendered,
-    )
-    const unplaced = inputs.unplacedInline.get(key) ?? []
     const image = isImageFile(file) && (isLfsPointerFile(file) || inputs.linked.has(key))
     const host =
         file.content.kind === "tooLarge" || image
             ? hostFileLink(reference.provider, inputs.page, file)
             : null
     const preamble =
-        host ||
-        drafts.preamble.length > 0 ||
-        unplaced.length > 0 ||
-        anchors.preamble.length > 0 ? (
+        host || anchors.preamble.length > 0 ? (
             <>
                 {host && (
                     <p className="pull-request-view-host-file">
@@ -2393,21 +2337,10 @@ function buildFileSlots(
                         </ContentLink>
                     </p>
                 )}
-                {(drafts.preamble.length > 0 || unplaced.length > 0) && (
-                    <div className="pull-request-view-draft-items">
-                        {drafts.preamble.map((item) => (
-                            <DraftItemCard key={item.id} item={item} reference={reference} file={file} />
-                        ))}
-                        {unplaced.map((item) => (
-                            <UnplacedInlineDraft key={item.id} item={item} reference={reference} />
-                        ))}
-                    </div>
-                )}
                 {anchors.preamble.length > 0 && (
                     <ReviewThreads
                         threads={anchors.preamble}
                         reference={reference}
-                        repliesByThread={inputs.repliesByThread}
                         file={file}
                         inFile
                     />
@@ -2417,7 +2350,7 @@ function buildFileSlots(
     let line: LineSlot | undefined
     let lineAction: LineAction | undefined
     let range: LineRangeHighlight | undefined
-    if (anchors.slots.length > 0 || drafts.slots.length > 0 || inputs.inlineAffordances) {
+    if (anchors.slots.length > 0 || inputs.inlineAffordances) {
         const entries: LineSlotEntry<ReactNode>[] = []
         const byPlace = new Map<string, LineSlotParts>()
         for (const slot of anchors.slots) {
@@ -2429,30 +2362,16 @@ function buildFileSlots(
                         key="threads"
                         threads={slot.threads}
                         reference={reference}
-                        repliesByThread={inputs.repliesByThread}
                         file={file}
                         inFile
                     />,
                 ],
-                items: [],
             })
-        }
-        for (const slot of drafts.slots) {
-            const place = `${slot.side}\u0000${slot.line}`
-            const sitting = byPlace.get(place)
-            if (sitting) { sitting.items = [...slot.items] }
-            else
-                { byPlace.set(place, {
-                    side: slot.side,
-                    line: slot.line,
-                    threads: [],
-                    items: [...slot.items],
-                }) }
         }
         // The lines that offer a comment: one per row, on a context line's
         // new side. They offer it as a gutter action on hover, never as a
-        // row of their own; a line gets a slot only for content — a thread,
-        // a draft, or the one editor that is open.
+        // row of their own; a line gets a slot only for content: a thread,
+        // or the one editor that is open.
         const offered = commentableLines(file, hunks?.folded)
         if (inputs.inlineAffordances) {
             const onSelecting = (chosen: LineRange | null) => handlers.current.selectRange(key, chosen)
@@ -2476,7 +2395,6 @@ function buildFileSlots(
                     side: composing.side,
                     line: composing.line,
                     threads: [],
-                    items: [],
                 })
             }
         }
@@ -2486,13 +2404,6 @@ function buildFileSlots(
                 slot.side,
                 slot.line,
                 <>
-                    {slot.items.length > 0 && (
-                        <div className="pull-request-view-draft-items">
-                            {slot.items.map((item) => (
-                                <DraftItemCard key={item.id} item={item} reference={reference} file={file} />
-                            ))}
-                        </div>
-                    )}
                     {/* Keyed by its line, so an editor opened anew, which
                         starts from the editor's emptied text, is a new one
                         wherever the slot it lands in sat before. */}
@@ -2510,12 +2421,9 @@ function buildFileSlots(
     return { headerExtra, preamble, hunks, line, lineAction, range }
 }
 
-const NO_DRAFT_ITEMS: readonly DraftItem[] = []
-
 /// One side-qualified line's gutter action, drawn by the diff on hover or
-/// focus: a comment icon that opens the line's editor, or, while an unplaced
-/// or moved comment is choosing a line, the icon that places it here. Its
-/// accessible name says which, and names the side and line.
+/// focus: a comment icon that opens the line's editor. Its accessible name
+/// names the side and line.
 ///
 /// Under a fine pointer it also chooses a range (`pull-request-actions`: *A
 /// Range Is Chosen on Its Lines*; design D2): pressed and dragged over other
@@ -2536,33 +2444,12 @@ function LineCommentAction({
     line: number
     onSelecting: (range: LineRange | null) => void
 }) {
-    const editor = useDraftItemsEditorContext()
-    // The comment control is drawn, which a drag needs to go on: placing, a
-    // block or the item limit withdraws it while this stays mounted.
-    const offered = editor !== null && editor.placing === null && editor.editable && editor.canInline &&
-        !editor.atItemLimit
+    const editor = useReviewCommentsContext()
+    // The comment control is drawn, which a drag needs to go on: a block
+    // withdraws it while this stays mounted.
+    const offered = editor?.canInline === true
     const gesture = useRangeDrag(onSelecting, offered)
-    if (!editor) { return null }
-    const place = editor.placing
-    if (place !== null && place.kind !== "inline") { return null }
-    if (place?.kind === "inline") {
-        const item = editor.draft?.items.find((candidate) => candidate.id === place.itemId)
-        if (!item || !isInlineItem(item)) { return null }
-        const label = `Place comment on ${side} line ${line} of ${path}`
-        return (
-            <button
-                type="button"
-                className="pull-request-line-comment pull-request-line-comment--place"
-                aria-label={label}
-                title="Place comment here"
-                disabled={editor.itemBusy !== null}
-                onClick={() => void editor.moveInline(item, { path, side, line })}
-            >
-                <CommentIcon width={14} height={14} />
-            </button>
-        )
-    }
-    if (!editor.editable || !editor.canInline || editor.atItemLimit) { return null }
+    if (!editor || !editor.canInline) { return null }
     const pressed: LinePlace = { side, line }
     return (
         <button
@@ -2733,12 +2620,13 @@ function sameRange(a: LineRange | null, b: LineRange | null): boolean {
 }
 
 /// The open new-comment editor beneath the line it sits on. It lives in the
-/// draft editor's state, not here, so it survives this slot re-rendering or
+/// view's comment controls, not here, so it survives this slot re-rendering or
 /// the affordances turning off while the reviewer types, and its text moves
 /// with it when a gesture moves it to another line. "From line" widens the
 /// comment to a range of earlier lines of the same hunk and side, and shows
 /// the range a gesture chose; on GitHub's new side, Suggest change quotes the
-/// range in a suggested-change block the author can apply.
+/// range in a suggested-change block the author can apply. Sending posts the
+/// comment at once.
 function LineComposer({
     path,
     side,
@@ -2752,7 +2640,7 @@ function LineComposer({
     choices: readonly { line: number; text: string }[]
     suggest: boolean
 }) {
-    const editor = useDraftItemsEditorContext()
+    const editor = useReviewCommentsContext()
     if (!editor) { return null }
     const open = editor.composing
     const start = open?.path === path && open.side === side && open.line === line
@@ -2781,12 +2669,13 @@ function LineComposer({
                     {" "}to {line}
                 </label>
             )}
-            <DraftItemEditor
+            <CommentEditor
                 label={label}
                 initial={body.current}
                 onBodyChange={(text) => { body.current = text }}
-                submitLabel="Add comment"
-                errorId="new"
+                submitLabel="Comment"
+                busy={editor.busy}
+                error={editor.errorFor(NEW_COMMENT_KEY)}
                 tools={suggest && quoted.length > 0 ? (append) => (
                     <button type="button" className="pull-request-view-action"
                         onClick={() => append(suggestionBlock(quoted))}>
@@ -2798,52 +2687,6 @@ function LineComposer({
                 onCancel={editor.cancelComposing}
             />
         </div>
-    )
-}
-
-/// An unplaced inline comment in its former file's preamble: its prose and
-/// former anchor, with an explicit current-line choice. It is never moved by
-/// path, line number or text.
-function UnplacedInlineDraft({
-    item,
-    reference,
-}: {
-    item: UnplacedInlineItem
-    reference: PullRequestReference
-}) {
-    return <DraftItemCard item={item} reference={reference} />
-}
-
-/// Draft items no listed file can hold: an unplaced comment whose former path
-/// is not listed, a placed comment whose file has left the detail, a reply
-/// whose former target is gone, and a reply whose target thread is not in this
-/// detail. They follow the files, each naming its former anchor or target.
-function DetachedDrafts({
-    anchors,
-    reference,
-}: {
-    anchors: DraftAnchors
-    reference: PullRequestReference
-}) {
-    const inline = anchors.inlineAfter
-    if (inline.length === 0 && anchors.unplacedReplies.length === 0 && anchors.orphanReplies.length === 0) {
-        return null
-    }
-    return (
-        <section
-            className="pull-request-view-detached-drafts"
-            aria-label="Draft comments and replies not placed"
-        >
-            {inline.length > 0 && (
-                <div className="pull-request-view-draft-after">
-                    <h3 className="pull-request-view-subheading">Draft comments to place</h3>
-                    {inline.map((item) => (
-                        <DraftItemCard key={item.id} item={item} reference={reference} />
-                    ))}
-                </div>
-            )}
-            <ThreadlessReplyDrafts anchors={anchors} reference={reference} />
-        </section>
     )
 }
 
@@ -3109,7 +2952,7 @@ function ViewedBox({
 /// control that goes with it: "skipped · matches `<pattern>`" and Review,
 /// which includes the file in the review without expanding its section, or
 /// "matches `<pattern>`" and Skip, which excludes it again
-/// (`pull-request-viewer`: *Changed Files in the Pull-Request View*). The
+/// (`pull-request-viewer`: *Changed Files of the Pull Request*). The
 /// pattern is the reader's own, shown as written, its hidden characters
 /// escaped as any untrusted text's are.
 function SkipControl({
@@ -3158,13 +3001,11 @@ function SkipControl({
 function ReviewThreads({
     threads,
     reference,
-    repliesByThread,
     file,
     inFile = false,
 }: {
     threads: readonly ReviewThread[]
     reference: PullRequestReference
-    repliesByThread?: ReadonlyMap<string, readonly PlacedReplyItem[]>
     /// The threads' file as the diff shows it, whose lines a suggested
     /// change in a comment is shown against; absent for a file not listed.
     file?: DiffFile
@@ -3177,7 +3018,6 @@ function ReviewThreads({
                     key={thread.id}
                     thread={thread}
                     reference={reference}
-                    replies={repliesByThread?.get(thread.id) ?? NO_REPLIES}
                     file={file}
                     inFile={inFile}
                 />
@@ -3186,8 +3026,6 @@ function ReviewThreads({
     )
 }
 
-const NO_REPLIES: readonly PlacedReplyItem[] = []
-
 /// One thread in Files, folded to its heading while resolved. A jump
 /// focuses the section itself, which shows a folded conversation; focus
 /// arriving inside it, on the heading's toggle, does not. Inside its own
@@ -3195,13 +3033,11 @@ const NO_REPLIES: readonly PlacedReplyItem[] = []
 function ReviewThreadSection({
     thread,
     reference,
-    replies,
     file,
     inFile,
 }: {
     thread: ReviewThread
     reference: PullRequestReference
-    replies: readonly PlacedReplyItem[]
     file: DiffFile | undefined
     inFile: boolean
 }) {
@@ -3210,7 +3046,7 @@ function ReviewThreadSection({
     const replaced = useMemo(() => threadReplacedLines(thread, file, reference.provider),
         [thread, file, reference.provider])
     const place = threadPlace(thread)
-    const fold = useThreadFold(thread, replies.length > 0)
+    const fold = useThreadFold(thread)
     const count = thread.comments.length
     return (
         <section
@@ -3245,15 +3081,6 @@ function ReviewThreadSection({
                                     comment={comment}
                                     review={null}
                                     reference={reference}
-                                />
-                            </li>
-                        ))}
-                        {replies.map((reply) => (
-                            <li key={reply.id}>
-                                <DraftItemCard
-                                    item={reply}
-                                    reference={reference}
-                                    anchor="Your reply"
                                 />
                             </li>
                         ))}

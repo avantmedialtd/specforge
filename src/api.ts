@@ -24,7 +24,6 @@ import type {
     CommitGraph,
     DashboardData,
     DiffFile,
-    DraftItemInput,
     DraftVisibility,
     HiddenPullRequestRepositories,
     FileScope,
@@ -52,10 +51,6 @@ import type {
     PullRequestReference,
     RegisteredWorkspace,
     ReviewActionState,
-    ReviewConfirmationOutcome,
-    ReviewConfirmationRequest,
-    ReviewDecision,
-    ReviewDraft,
     ReviewProgress,
     FileGroupsOutcome,
     ReviewFileGroup,
@@ -136,8 +131,8 @@ export function isWeb(): boolean {
 // carries a `{ error }` envelope which becomes a thrown Error, matching how a
 // rejected Tauri command surfaces to callers. A refused review action adds its
 // structured `refusal` to the envelope, and that object is thrown as it is:
-// what a rejected Tauri command hands the same caller, so `draftRefusal` reads
-// both transports alike.
+// what a rejected Tauri command hands the same caller, so `actionRefusal`
+// reads both transports alike.
 async function webInvoke<T>(
     command: string,
     args?: Record<string, unknown>,
@@ -170,58 +165,21 @@ async function webInvoke<T>(
 // has been suspended — lives in ./eventStream; this only adapts SSE frames into
 // typed payloads.
 
-/// Every review-action command. Any of them can be refused, and a refusal can
-/// carry the current draft, so none of their errors is logged.
-const REVIEW_ACTION_COMMANDS: readonly string[] = [
-    "act_on_pull_request",
-    "get_review_action_state",
-    "create_review_draft",
-    "edit_review_draft",
-    "recover_review_draft",
-    "start_review_draft_over",
-    "submit_review",
-    "resume_review_operation",
-    "abandon_review_operation",
-    "prepare_review_submission",
-    "confirm_review_submission",
-    "cancel_review_submission",
-]
-
-/// The review-action commands whose reply is a draft, a state holding one, or
-/// the confirmation's words about one.
-const REVIEW_DRAFT_REPLIES: readonly string[] = [
-    "get_review_action_state",
-    "create_review_draft",
-    "edit_review_draft",
-    "recover_review_draft",
-    "start_review_draft_over",
-    "prepare_review_submission",
-]
-
 /// PR replies may contain signed image sources or image bytes. Diagnostics
 /// intentionally reveal neither replies nor underlying transport errors.
 ///
-/// A review draft is the reviewer's unposted prose, so it stays out too: the
-/// whole-list edit's arguments, every reply that is or holds a draft, and
-/// every review action's error, since a rejection may be a refusal carrying
-/// the current draft. A confirmation's one-shot id is what submits a frozen
-/// review, so the two commands that take it log a placeholder for it. The
-/// other arguments are a reference and a revision, and stay readable.
+/// An action's arguments can carry the reviewer's prose (a comment, a reply,
+/// a decision's note), so only the action's kind is shown.
 export function apiDiagnostic(command: string, part: "args" | "result" | "error", value: unknown): unknown {
     if (command === "get_pull_request_content_image") { return "<private content image>" }
     if (part !== "args" && [
         "get_pull_request_detail", "get_pull_request_file", "get_pull_request_file_image",
         "get_pull_request_file_text", "get_pull_request_commits",
     ].includes(command)) { return "<private PR content>" }
-    if (part === "args") {
-        if (command === "edit_review_draft") { return "<review draft>" }
-        if (command === "confirm_review_submission" || command === "cancel_review_submission") {
-            return "<confirmation id>"
-        }
-        return value
+    if (part === "args" && command === "act_on_pull_request") {
+        const args = value as { reference?: unknown; action?: { kind?: unknown } } | null
+        return { reference: args?.reference, action: { kind: args?.action?.kind } }
     }
-    if (part === "error" && REVIEW_ACTION_COMMANDS.includes(command)) { return "<review draft>" }
-    if (part === "result" && REVIEW_DRAFT_REPLIES.includes(command)) { return "<review draft>" }
     return value
 }
 
@@ -281,16 +239,6 @@ async function invokeLogged<T>(
     return sendLogged(command, loggedArgs, () =>
         isTauri() ? tauriInvoke<T>(command, args) : webInvoke<T>(command, args),
     )
-}
-
-// A command only the web transport serves. The desktop shell registers no
-// such command, so it is refused here before anything is sent. It is kept out
-// of the shared wrapper above on purpose: the desktop's capability test
-// (`crates/specforge/src/pull_request_window.rs`) reads that wrapper's calls
-// as the commands a window may invoke, and these are not among them.
-async function webOnlyLogged<T>(command: string, args: Record<string, unknown>): Promise<T> {
-    if (isTauri()) { throw new Error(`${command} is browser-only`) }
-    return sendLogged(command, args, () => webInvoke<T>(command, args))
 }
 
 function listenLogged<T>(
@@ -872,79 +820,28 @@ export async function setReviewSkipPatterns(patterns: string[]): Promise<SkipPat
 // Review actions
 // -------------------------------------------------------------------------
 //
-// `pull-request-actions`. Seven commands are shared: the state read, the four
-// draft writes, Resume and Abandon carry the same names and camelCase
+// `pull-request-actions`. Two commands, with the same names and camelCase
 // arguments on both transports (the web arms live in
-// `crates/specforge-web/src/review.rs`). Submission is the one step that
-// differs by host. The desktop's `submitReview` freezes and submits at
-// once, with no prompt, and has no web arm, so it rejects in a browser tab
-// before a request is built. A tab uses the three
-// web-only commands instead: `prepareReviewSubmission` freezes one revision on
-// the server and answers the words to confirm, and `confirmReviewSubmission`
-// or `cancelReviewSubmission` settles that freeze by its id. The desktop
-// registers none of the three, so they reject there locally. On either host
-// the frozen draft never crosses the wire.
+// `crates/specforge-web/src/review.rs`): the state read, and the one command
+// every action goes through. Nothing is drafted: a comment, a reply and a
+// decision are each sent at once.
 //
 // A server that does not offer review actions (a non-loopback bind) refuses
-// each of them with its reason, and a refused action rejects with its
-// structured refusal on both transports (see `webInvoke`).
+// both with its reason, and a refused action rejects with its structured
+// refusal on both transports (see `webInvoke`).
 
-/// One pull request's current action state: the draft, the five capabilities,
-/// the one blocking reason and the unfinished or last operation. A state read
-/// may reconcile a paused operation's uncertain writes with bounded provider
-/// reads, so it can take a moment.
+/// One pull request's current action state: the five capabilities and the
+/// one blocking reason.
 export async function getReviewActionState(
     reference: PullRequestReference,
 ): Promise<ReviewActionState> {
     return invokeLogged<ReviewActionState>("get_review_action_state", { reference })
 }
 
-/// The current draft, created empty when none exists. A concurrent create
-/// returns the same current draft rather than a competing one.
-export async function createReviewDraft(reference: PullRequestReference): Promise<ReviewDraft> {
-    return invokeLogged<ReviewDraft>("create_review_draft", { reference })
-}
-
-/// One revision-checked whole-draft edit. `expectedRevision` is the revision
-/// the composer read; a mismatch changes nothing and rejects with the current
-/// draft in `staleRevision`.
-export async function editReviewDraft(
-    reference: PullRequestReference,
-    expectedRevision: number,
-    decision: ReviewDecision,
-    summary: string | null,
-    items: DraftItemInput[],
-): Promise<ReviewDraft> {
-    return invokeLogged<ReviewDraft>("edit_review_draft", {
-        reference,
-        expectedRevision,
-        decision,
-        summary,
-        items,
-    })
-}
-
-/// Explicit stale recovery: move the draft onto the cached detail's current
-/// commits, preserving the summary and valid placements while unplacing every
-/// inline item and reply whose anchor no longer exists. Never automatic
-/// remapping (`pull-request-actions`: *Stale Commit Recovery Never Remaps an
-/// Inline Comment*).
-export async function recoverReviewDraft(
-    reference: PullRequestReference,
-    expectedRevision: number,
-): Promise<ReviewDraft> {
-    return invokeLogged<ReviewDraft>("recover_review_draft", { reference, expectedRevision })
-}
-
-/// Start over: replace the current draft with a fresh empty one — a new UUID,
-/// revision 1, the current basis and no content. Local-only; an older open
-/// confirmation for the replaced UUID is refused at acceptance.
-export async function startReviewDraftOver(reference: PullRequestReference): Promise<ReviewDraft> {
-    return invokeLogged<ReviewDraft>("start_review_draft_over", { reference })
-}
-
-/// One immediate pull-request action, sent at once: resolve or reopen a
-/// review thread, merge, close or reopen the pull request
+/// One immediate pull-request action, sent at once: a comment on lines of
+/// the diff, a reply to a review thread, an approval or a request for
+/// changes, a conversation comment, resolving or reopening a thread, a
+/// merge, a close or a reopen
 /// (`pull-request-actions`: *Immediate Pull-Request Actions*). Rejects with a
 /// `PullRequestActionRefusal`; on success the view reads the pull request
 /// again to show what the provider now holds.
@@ -953,67 +850,6 @@ export async function actOnPullRequest(
     action: PullRequestAction,
 ): Promise<void> {
     await invokeLogged<null>("act_on_pull_request", { reference, action })
-}
-
-/// Freeze `expectedRevision`, then persist and run exactly that frozen
-/// operation, answering `accepted`; nothing asks again after the reviewer's
-/// Submit. The frozen draft never crosses IPC (`pull-request-actions`: *A
-/// Submission Freezes One Exact Draft Revision*). Desktop-only: the web
-/// transport has no such command, and a browser tab confirms in the page
-/// through the three wrappers below.
-export async function submitReview(
-    reference: PullRequestReference,
-    expectedRevision: number,
-): Promise<ReviewConfirmationOutcome> {
-    if (!isTauri()) { throw new Error("submit_review is desktop-only") }
-    return invokeLogged<ReviewConfirmationOutcome>("submit_review", {
-        reference,
-        expectedRevision,
-    })
-}
-
-/// The browser's first submission step: freeze `expectedRevision` on the
-/// server and answer the confirmation to show, its one-shot id and the same
-/// words the desktop's dialog says. Nothing is persisted or sent to the
-/// provider yet, and a later edit cannot change what a confirmation of this
-/// id posts. A newer prepare for the same pull request replaces this one, and
-/// an unanswered one lapses after ten minutes. Browser-only.
-export async function prepareReviewSubmission(
-    reference: PullRequestReference,
-    expectedRevision: number,
-): Promise<ReviewConfirmationRequest> {
-    return webOnlyLogged<ReviewConfirmationRequest>("prepare_review_submission", {
-        reference,
-        expectedRevision,
-    })
-}
-
-/// The reviewer accepted the confirmation `id` names: persist and run exactly
-/// the revision frozen for it. An unknown, used or lapsed id is refused and
-/// sends nothing. Browser-only.
-export async function confirmReviewSubmission(id: string): Promise<void> {
-    return webOnlyLogged<void>("confirm_review_submission", { id })
-}
-
-/// The reviewer declined the confirmation `id` names: drop its freeze.
-/// Nothing was persisted and nothing is sent; cancelling twice is harmless.
-/// Browser-only.
-export async function cancelReviewSubmission(id: string): Promise<void> {
-    return webOnlyLogged<void>("cancel_review_submission", { id })
-}
-
-/// Explicit Resume of one paused operation. It skips every confirmed step and
-/// stops at the first unresolved eligible one; an uncertain or failed step
-/// refuses and sends nothing.
-export async function resumeReviewOperation(reference: PullRequestReference): Promise<void> {
-    return invokeLogged<void>("resume_review_operation", { reference })
-}
-
-/// Explicit Abandon of one unfinished operation: preserve confirmed and
-/// uncertain effects, attempt provider cleanup only when current authorisation
-/// permits it, and always make the local terminal transition.
-export async function abandonReviewOperation(reference: PullRequestReference): Promise<void> {
-    return invokeLogged<void>("abandon_review_operation", { reference })
 }
 
 /// Open a pull request's web page in the system browser: the view header's
@@ -1543,14 +1379,12 @@ export function onReviewFileGroupsChanged(
     )
 }
 
-/// A pull request's review-action state moved: a draft revision or an
-/// operation phase (`pull-request-actions`). Carries only the canonical
-/// reference and the revision or phase, never prose, so a view showing that
-/// pull request re-reads `get_review_action_state` and every other view
-/// ignores it. Heard in the desktop's main and pull-request windows and, over
-/// the event stream, in every browser tab, so a draft edited on one surface
-/// stays in step on the others. An unparseable SSE frame arrives as
-/// `undefined`.
+/// An action took effect on a pull request (`pull-request-actions`). Carries
+/// only the canonical reference, so a view showing that pull request reads
+/// it and `get_review_action_state` again and every other view ignores it.
+/// Heard in the desktop's main and pull-request windows and, over the event
+/// stream, in every browser tab, so a comment posted on one surface shows on
+/// the others. An unparseable SSE frame arrives as `undefined`.
 export function onReviewActionChanged(
     handler: (invalidation: ActionInvalidation) => void,
 ): Promise<UnlistenFn> {

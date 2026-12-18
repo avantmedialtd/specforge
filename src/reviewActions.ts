@@ -1,80 +1,48 @@
 import type {
     BlockedReason,
-    DraftItem,
-    DraftMutationRefusal,
-    LedgerOutcome,
-    LedgerStep,
-    OperationPhase,
+    PullRequestProvider,
     ReviewActionState,
     ReviewCapability,
     ReviewCapabilityName,
     ReviewDecision,
-    ReviewDraft,
-    ReviewOperationState,
 } from "./types"
 
-// `pull-request-actions`: *Draft Items and Decisions Are Explicit and Valid*,
-// *Current State Authorises Every Draft and Submission Boundary*. The
-// composer's provider-neutral wording and eligibility. Pure, so the rules are
-// tested without a DOM.
+// `pull-request-actions`: *Current State Authorises Every Action*, *The
+// Review Decision Is Its Own Action*. The provider-neutral wording and
+// eligibility behind the comment editors and the review-outcome control.
+// Pure, so the rules are tested without a DOM.
 
-/// The bound one summary or item body may hold, as UTF-8 bytes (30 × 1024),
-/// mirroring `MAX_BODY_BYTES` in `crates/openspec-app/src/review_actions.rs`.
+/// The bound one comment, reply or note may hold, as UTF-8 bytes
+/// (30 × 1024), mirroring `MAX_BODY_BYTES` in
+/// `crates/openspec-app/src/review_actions.rs`.
 export const MAX_BODY_BYTES = 30 * 1024
 
-/// The most comment and reply items one draft may hold, mirroring
-/// `MAX_DRAFT_ITEMS` in the same file.
-export const MAX_DRAFT_ITEMS = 100
-
-/// The decisions a review can submit, in the order the composer offers them.
-export const REVIEW_DECISIONS: readonly ReviewDecision[] = [
-    "comment",
-    "approve",
-    "requestChanges",
-]
+/// The outcomes a review can have, in the order the control offers them.
+export const REVIEW_DECISIONS: readonly ReviewDecision[] = ["approve", "requestChanges"]
 
 /// A decision's visible text, which is also its accessible name.
 export function decisionLabel(decision: ReviewDecision): string {
-    switch (decision) {
-        case "comment":
-            return "Comment"
-        case "approve":
-            return "Approve"
-        case "requestChanges":
-            return "Request changes"
-    }
+    return decision === "approve" ? "Approve" : "Request changes"
 }
 
-/// Why the service blocked every draft and submission boundary, in words a
-/// reviewer can act on.
+/// Why the service blocks an action, in words a reviewer can act on.
 export function blockedReasonText(reason: BlockedReason): string {
     switch (reason) {
-        case "actionStoreCorrupt":
-            return "The review action store is damaged. Review actions stay blocked until the file is repaired or removed outside SpecForge."
         case "notListed":
             return "This pull request is no longer in the provider's list."
         case "detailRequired":
             return "A current read of this pull request is required before reviewing."
         case "staleCommits":
-            return "The branch has new commits since this review was started."
+            return "The branch has new commits since this pull request was last read. Refresh and try again."
         case "legacyCredential":
             return "This credential was saved in plain text. Save it again in Settings to review."
         case "credentialChanged":
-            return "The credential changed since this review was started."
+            return "The credential changed while this was being sent. Try again."
         case "actorChanged":
-            return "A different account is signed in since this review was started."
+            return "A different account is signed in than the one this pull request was read as. Refresh and try again."
         case "decisionUnavailable":
-            return "The selected decision is no longer available for this pull request."
+            return "That is not available for this pull request."
     }
-}
-
-/// What a pull-request view says, beside the content the reviewer comments
-/// on, while its review is blocked.
-export interface ReviewBlockNotice {
-    text: string
-    /// Whether the explicit stale recovery is the remedy, so the notice
-    /// offers it in place.
-    recoverable: boolean
 }
 
 /// The notice a blocked review shows above the view's content, or null when
@@ -85,75 +53,10 @@ export interface ReviewBlockNotice {
 /// `detailRequired` says nothing: it is what the state reads on opening,
 /// before the pull request's own read lands, and that read is the view's to
 /// make and to report.
-export function reviewBlockNotice(state: ReviewActionState | null): ReviewBlockNotice | null {
+export function reviewBlockNotice(state: ReviewActionState | null): string | null {
     const reason = state?.blockedReason ?? null
-    if (state === null || reason === null || reason === "detailRequired") { return null }
-    return {
-        text: `Commenting is off. ${blockedReasonText(reason)}`,
-        recoverable: reason === "staleCommits" && state.staleBasis && state.draft !== null,
-    }
-}
-
-/// Whether a phase is terminal: only `submitted` and `abandoned` are, so any
-/// other operation is unfinished and fences another submission.
-export function isTerminalPhase(phase: OperationPhase): boolean {
-    return phase === "submitted" || phase === "abandoned"
-}
-
-/// A submitted operation's one line: the decision the provider applied, when
-/// the receipt names one — BitBucket's Comment applies none. The review
-/// status shows it, and the Finish review control announces it once a
-/// submission from its sheet has closed the sheet.
-export function submittedReviewText(operation: ReviewOperationState): string {
-    const decision = operation.receipt?.decision ?? null
-    return decision === null
-        ? "Review submitted."
-        : `Review submitted: ${decisionLabel(decision)}.`
-}
-
-/// One ledger step's visible text, provider-neutral like the composer's verbs.
-export function ledgerStepText(step: LedgerStep): string {
-    switch (step.kind) {
-        case "inlineComment":
-            return `Inline comment ${step.item}`
-        case "reply":
-            return `Reply ${step.item}`
-        case "summary":
-            return "Summary"
-        case "decision":
-            return "Decision"
-    }
-}
-
-/// What one write came to at the provider, in words: a confirmed write names
-/// its provider id when it has one, an uncertain one says the provider may or
-/// may not hold it, and a failure keeps the provider's reason.
-export function ledgerOutcomeText(outcome: LedgerOutcome): string {
-    switch (outcome.kind) {
-        case "confirmed":
-            return outcome.providerId === null
-                ? "confirmed"
-                : `confirmed (${outcome.providerId})`
-        case "uncertain":
-            return "unresolved — the provider may or may not hold it"
-        case "failed":
-            return `failed — ${outcome.reason}`
-    }
-}
-
-/// Whether an explicit Resume may act on `operation`: only a paused operation
-/// whose first unresolved step is eligible for another attempt. A step left
-/// uncertain has not been reconciled, and a failed step is never retried under
-/// the same credential, so both keep Resume unavailable; Abandon stays.
-export function resumeEligible(operation: ReviewOperationState): boolean {
-    if (operation.phase !== "paused") { return false }
-    if (operation.partial) {
-        return (
-            operation.partial.unresolved.length === 0 &&
-            operation.partial.failed.length === 0
-        )
-    }
-    return operation.ledger.every((entry) => entry.outcome.kind === "confirmed")
+    if (reason === null || reason === "detailRequired") { return null }
+    return `Commenting is off. ${blockedReasonText(reason)}`
 }
 
 /// One of the five actions the current state offers, or null when the service
@@ -165,14 +68,15 @@ export function reviewCapability(
     return state.capabilities.find((capability) => capability.name === name) ?? null
 }
 
-/// Whether a decision is currently offered. A missing capability is treated as
-/// unavailable: the service always names all five, and one it did not name is
-/// no permission to act.
-export function decisionCapability(
-    state: ReviewActionState,
-    decision: ReviewDecision,
-): ReviewCapability | null {
-    return reviewCapability(state, decision)
+/// Whether the current state offers `name`. A missing capability is
+/// unavailable: the service always names all five, and one it did not name
+/// is no permission to act.
+export function capabilityAvailable(
+    state: ReviewActionState | null,
+    name: ReviewCapabilityName,
+): boolean {
+    if (state === null || state.blockedReason !== null) { return false }
+    return reviewCapability(state, name)?.available === true
 }
 
 /// A body's size as UTF-8, the bound the service enforces.
@@ -180,173 +84,82 @@ export function bodyBytes(body: string): number {
     return new TextEncoder().encode(body).length
 }
 
-/// Whether a draft holds anything Start over would discard: an item, a
-/// summary that is not blank, or a decision other than Comment. The same
-/// "holds nothing" the service moves a stale draft by itself for.
-export function draftHoldsContent(draft: ReviewDraft): boolean {
-    return draft.items.length > 0 || draft.summary.trim() !== "" || draft.decision !== "comment"
-}
-
 /// Whether an editor shows its byte count: from 90% of the limit, so the
-/// count appears only when it starts to matter (`pr-review-workspace`:
-/// *Persistent Finish-Review Sheet*). Every body editor asks this one rule.
+/// count appears only when it starts to matter. Every body editor asks this
+/// one rule.
 export function nearByteLimit(bytes: number): boolean {
     return bytes >= MAX_BODY_BYTES * 0.9
 }
 
-/// What the composer says about submitting the review it currently holds.
-export interface SubmitEligibility {
-    eligible: boolean
-    /// Why the review cannot be submitted now; null exactly when eligible.
+/// Whether a decision on `provider` carries a note: GitHub's review has a
+/// body, while BitBucket's approval and request for changes are bare marks.
+export function decisionTakesNote(provider: PullRequestProvider): boolean {
+    return provider === "github"
+}
+
+/// One outcome as the control offers it.
+export interface DecisionOffer {
+    decision: ReviewDecision
+    label: string
+    available: boolean
+    /// Why it is unavailable, in the service's words; null while available.
     reason: string | null
 }
 
-/// How many of a draft's items are unplaced: kept after stale recovery but
-/// waiting for the reviewer to choose a current line or thread.
-export function unplacedCount(items: readonly DraftItem[] | undefined): number {
-    return (items ?? []).filter(
-        (item) => item.kind === "unplacedInline" || item.kind === "unplacedReply",
-    ).length
+/// The outcomes the control lists, each as current state offers it.
+export function decisionOffers(state: ReviewActionState | null): DecisionOffer[] {
+    return REVIEW_DECISIONS.map((decision) => {
+        const capability = state ? reviewCapability(state, decision) : null
+        const available = capabilityAvailable(state, decision)
+        return {
+            decision,
+            label: decisionLabel(decision),
+            available,
+            reason: available ? null : capability?.reason ?? null,
+        }
+    })
 }
 
-/// Whether the review can be submitted, and why not when it cannot:
-///
-/// - the state must have been read and not be blocked;
-/// - no earlier operation may still be unfinished;
-/// - the chosen decision must be one current capabilities offer;
-/// - the summary must fit the 30 KiB bound and the draft the 100-item bound;
-/// - no item may be unplaced, since the service refuses to freeze one;
-/// - Comment and Request changes need a non-empty summary or item, while
-///   Approve may be empty. Whitespace alone is not content.
-export function submitEligibility(
+/// Whether the review-outcome control is shown at all: once the state is
+/// read and unblocked. An author's own pull request still shows it, with
+/// both outcomes unavailable and the reason why.
+export function decisionControlShown(state: ReviewActionState | null): boolean {
+    return state !== null && state.blockedReason === null
+}
+
+/// Whether `decision` can be sent with `note` now, and why not when it
+/// cannot. GitHub refuses a request for changes that says nothing.
+export function decisionEligibility(
     state: ReviewActionState | null,
+    provider: PullRequestProvider,
     decision: ReviewDecision,
-    summary: string,
-    itemCount: number,
-    unplaced = 0,
-): SubmitEligibility {
-    if (!state) { return { eligible: false, reason: "Review state is still loading." } }
-    if (state.blockedReason !== null) {
-        return { eligible: false, reason: blockedReasonText(state.blockedReason) }
-    }
-    if (state.operation !== null && !isTerminalPhase(state.operation.phase)) {
+    note: string,
+): { eligible: boolean; reason: string | null } {
+    const offer = decisionOffers(state).find((candidate) => candidate.decision === decision)
+    if (!offer?.available) {
         return {
             eligible: false,
-            reason: "A review is already unfinished. Resume or abandon it before submitting another.",
+            reason: `${decisionLabel(decision)} is unavailable: ${offer?.reason ?? "not offered for this pull request"}`,
         }
     }
-    const capability = decisionCapability(state, decision)
-    if (!capability || !capability.available) {
-        const reason = capability?.reason ?? "not offered for this pull request"
-        return { eligible: false, reason: `${decisionLabel(decision)} is unavailable: ${reason}` }
+    if (!decisionTakesNote(provider)) { return { eligible: true, reason: null } }
+    if (bodyBytes(note) > MAX_BODY_BYTES) {
+        return { eligible: false, reason: `The note is longer than ${MAX_BODY_BYTES / 1024} KiB.` }
     }
-    if (bodyBytes(summary) > MAX_BODY_BYTES) {
-        return {
-            eligible: false,
-            reason: `The summary is longer than ${MAX_BODY_BYTES / 1024} KiB.`,
-        }
-    }
-    if (itemCount > MAX_DRAFT_ITEMS) {
-        return {
-            eligible: false,
-            reason: `A review can hold at most ${MAX_DRAFT_ITEMS} comments and replies.`,
-        }
-    }
-    if (unplaced > 0) {
-        return {
-            eligible: false,
-            reason:
-                unplaced === 1
-                    ? "One comment needs a current line or thread before the review can be submitted."
-                    : `${unplaced} comments need a current line or thread before the review can be submitted.`,
-        }
-    }
-    if (summary.trim() === "" && itemCount === 0) {
-        if (decision === "comment") {
-            return {
-                eligible: false,
-                reason: "Write a summary or add an inline comment or reply before submitting a comment.",
-            }
-        }
-        if (decision === "requestChanges") {
-            return {
-                eligible: false,
-                reason: "Explain what needs to change before requesting changes.",
-            }
-        }
+    if (decision === "requestChanges" && note.trim() === "") {
+        return { eligible: false, reason: "Say what needs to change before requesting changes." }
     }
     return { eligible: true, reason: null }
 }
 
-/// The kinds a `DraftMutationRefusal` can have, for narrowing a rejection the
-/// transport hands back as a plain object.
-const REFUSAL_KINDS: ReadonlySet<string> = new Set([
-    "storeCorrupt",
-    "storeFailure",
-    "blocked",
-    "noDraft",
-    "operationUnfinished",
-    "noOperation",
-    "operationLive",
-    "operationFinished",
-    "operationNotEligible",
-    "staleRevision",
-    "revisionClaimed",
-    "contentTooLarge",
-    "staleAnchor",
-    "emptyContent",
-    "noContent",
-])
-
-/// A rejected review-action command as its structured refusal, or null when
-/// the rejection is not one.
-export function draftRefusal(err: unknown): DraftMutationRefusal | null {
-    if (typeof err !== "object" || err === null) { return null }
-    const kind = (err as { kind?: unknown }).kind
-    if (typeof kind !== "string" || !REFUSAL_KINDS.has(kind)) { return null }
-    return err as DraftMutationRefusal
-}
-
-/// The current draft a revision conflict carries, or null when the refusal is
-/// not a conflict. The composer adopts it and re-reads the rest of the state.
-export function conflictingDraft(refusal: DraftMutationRefusal): ReviewDraft | null {
-    return refusal.kind === "staleRevision" || refusal.kind === "revisionClaimed"
-        ? refusal.current
-        : null
-}
-
-/// A refusal's words, for the composer's notice. A conflict is worded by its
-/// caller, which adopts the draft it carries.
-export function refusalText(refusal: DraftMutationRefusal): string {
-    switch (refusal.kind) {
-        case "storeCorrupt":
-            return blockedReasonText("actionStoreCorrupt")
-        case "storeFailure":
-            return `The review action store could not be written — ${refusal.reason}`
-        case "blocked":
-            return blockedReasonText(refusal.reason)
-        case "noDraft":
-            return "There is no current draft for this pull request."
-        case "operationUnfinished":
-            return "An earlier review is still unfinished."
-        case "noOperation":
-            return "There is no review operation to act on."
-        case "operationLive":
-            return "The review operation is still running."
-        case "operationFinished":
-            return "The review operation has already finished."
-        case "operationNotEligible":
-            return refusal.reason
-        case "staleRevision":
-        case "revisionClaimed":
-            return "Another window changed this review."
-        case "contentTooLarge":
-            return `A summary or comment is longer than ${MAX_BODY_BYTES / 1024} KiB, or the draft holds more than ${MAX_DRAFT_ITEMS} items.`
-        case "staleAnchor":
-            return "A comment's line is no longer current."
-        case "emptyContent":
-            return "A summary or comment is empty."
-        case "noContent":
-            return "A review needs a summary, comment or reply."
-    }
+/// The action a decision sends: the note only where the provider takes one
+/// and the reviewer wrote one.
+export function decisionAction(
+    provider: PullRequestProvider,
+    decision: ReviewDecision,
+    note: string,
+): { kind: "submitReview"; decision: ReviewDecision; body?: string } {
+    return decisionTakesNote(provider) && note.trim() !== ""
+        ? { kind: "submitReview", decision, body: note }
+        : { kind: "submitReview", decision }
 }

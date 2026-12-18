@@ -22,11 +22,8 @@ function state(comment: boolean): ReviewActionState {
         ({ name, available, reason: available ? null : "no" })
     return {
         reference: { provider: "github", owner: "acme", repo: "api", number: 7 },
-        draft: null,
         capabilities: [capability("comment", comment), capability("approve", false)],
         blockedReason: null,
-        operation: null,
-        staleBasis: false,
     }
 }
 
@@ -52,6 +49,11 @@ test("each refusal reads as a sentence naming the provider where it matters", ()
         .toBe("GitHub is limiting requests. Try again shortly.")
     expect(actionRefusalText({ kind: "rateLimited", untilUnix: 0 }, "github")).toContain("Try again after")
     expect(actionRefusalText({ kind: "unknownThread" }, "github")).toContain("Refresh")
+    expect(actionRefusalText({ kind: "staleAnchor" }, "github"))
+        .toBe("That line or thread is not in the pull request as last read. Refresh and try again.")
+    expect(actionRefusalText({ kind: "heldPending" }, "github")).toContain("pending")
+    expect(actionRefusal({ kind: "staleAnchor" })).toEqual({ kind: "staleAnchor" })
+    expect(actionRefusal({ kind: "heldPending" })).toEqual({ kind: "heldPending" })
 })
 
 test("a rejection that is no refusal keeps its own words", () => {
@@ -165,6 +167,9 @@ test("comments and resolutions change a row's feedback; state changes do not", (
         { kind: "deleteComment", commentId: "c1" },
         { kind: "resolveThread", threadId: "t1" },
         { kind: "unresolveThread", threadId: "t1" },
+        { kind: "addInlineComment", path: "a.ts", side: "new", line: 3, body: "Yes" },
+        { kind: "replyToThread", threadId: "t1", body: "Yes" },
+        { kind: "submitReview", decision: "approve" },
     ] as const) {
         expect(actionChangesFeedback(action)).toBe(true)
     }

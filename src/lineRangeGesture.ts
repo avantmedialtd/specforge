@@ -23,7 +23,7 @@ export interface LineRange {
     line: number
 }
 
-/// A new comment's anchor, as the draft editor's composing state holds it.
+/// A new comment's anchor, as the comment editor's composing state holds it.
 export interface RangeAnchor {
     path: string
     side: DiffSide

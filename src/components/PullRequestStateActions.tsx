@@ -31,7 +31,8 @@ import type {
 // `pull-request-actions`: *Immediate Pull-Request Actions*. The controls that
 // act on a pull request at once — a thread's Resolve or Unresolve
 // conversation, and Merge, Close (BitBucket: Decline) and Reopen — and the one
-// runner they share. Each sends one request; on success the view reads the
+// runner every action shares, a comment, a reply and the review decision
+// included. Each sends one request; on success the view reads the
 // pull request again, so what shows is what the provider now holds.
 
 /// What one pull request's action controls share: whether they are offered,
@@ -115,7 +116,7 @@ export function ThreadResolution({ thread }: { thread: ReviewThread }) {
 }
 
 /// One thread's fold, wherever the thread renders (`pr-review-workspace`:
-/// *Resolved Threads Start Collapsed*).
+/// *Resolved Threads Collapse to Their Heading*).
 export interface ThreadFold {
     folded: boolean
     /// Shows a resolved thread's conversation, as a jump to it does.
@@ -128,15 +129,15 @@ export interface ThreadFold {
 }
 
 /// A resolved thread starts folded to its heading, as GitHub and BitBucket
-/// show one, unless it holds the reader's draft replies; an unresolved one
-/// is always open. A read that changes the thread's resolution starts it
-/// over, so resolving folds it and unresolving opens it.
-export function useThreadFold(thread: ReviewThread, holdsDrafts: boolean): ThreadFold {
-    const [stored, setStored] = useState({ resolved: thread.resolved, shown: holdsDrafts })
+/// show one; an unresolved one is always open. A read that changes the
+/// thread's resolution starts it over, so resolving folds it and
+/// unresolving opens it.
+export function useThreadFold(thread: ReviewThread): ThreadFold {
+    const [stored, setStored] = useState({ resolved: thread.resolved, shown: false })
     let fold = stored
     if (stored.resolved !== thread.resolved) {
         // React's adjust-on-prop-change: re-render now, never a frame late.
-        fold = { resolved: thread.resolved, shown: holdsDrafts }
+        fold = { resolved: thread.resolved, shown: false }
         setStored(fold)
     }
     const folded = thread.resolved && !fold.shown

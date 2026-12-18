@@ -19,7 +19,6 @@ import {
     remarkDropHtmlComments,
     sameMarkdownViewProps,
     SuggestionHost,
-    suggestionBlocks,
     type FenceRenderer,
     type PullRequestLinkHost,
 } from "./pullRequestMarkdown"
@@ -238,80 +237,6 @@ describe("suggestion fences", () => {
         expect(count(html, "pr-suggestion-line--added")).toBe(2)
     })
 
-    // The Finish review sheet reads a body with `suggestionBlocks` and the
-    // thread renders it: the two must find the same suggestions.
-    test("finds the suggestions the excerpt's scanner finds", () => {
-        const bodies = [
-            "x\r```suggestion\ra\rb\r```\rafter",
-            "x\r\n```suggestion\r\na\r\n```",
-            "```suggestion\u2028x\na\n```",
-            "```suggestion\u00a0\na\n```",
-            "```suggestion\tfoo\na\n```",
-            "```\u00a0suggestion\na\n```",
-            "```suggestions\na\n```",
-            "```suggestion\na\n```\u00a0\nb\n```",
-            "````md\n```suggestion\nx\n```\n````",
-        ]
-        for (const body of bodies) {
-            const html = hosted(body, null)
-            const lines = suggestionBlocks(body).suggestions
-            expect([body, count(html, '"pr-suggestion"')]).toEqual([body, lines.length])
-            expect([body, count(html, "pr-suggestion-line--added")])
-                .toEqual([body, lines.reduce((sum, fence) => sum + fence.length, 0)])
-        }
-    })
-})
-
-describe("suggestionBlocks", () => {
-    test("takes each suggestion fence out of the prose", () => {
-        expect(suggestionBlocks("Use this:\n```suggestion\na\n  b\n```\nThanks")).toEqual({
-            prose: "Use this:\nThanks",
-            suggestions: [["a", "  b"]],
-        })
-    })
-
-    test("an empty fence suggests no lines, and an unclosed one runs to the end", () => {
-        expect(suggestionBlocks("```suggestion\n```").suggestions).toEqual([[]])
-        expect(suggestionBlocks("x\n~~~suggestion\na").suggestions).toEqual([["a"]])
-    })
-
-    test("closes only on a run of the same character at least as long", () => {
-        expect(suggestionBlocks("````suggestion\n```\n~~~~\n````").suggestions).toEqual([["```", "~~~~"]])
-    })
-
-    test("a suggestion quoted inside another fence is not one", () => {
-        const body = "````md\n```suggestion\nx\n```\n````"
-        expect(suggestionBlocks(body)).toEqual({ prose: body, suggestions: [] })
-    })
-
-    test("strips the opening fence's indent from its lines", () => {
-        expect(suggestionBlocks("  ```suggestion\n    a\n  ```").suggestions).toEqual([["  a"]])
-    })
-
-    test("splits lines as CommonMark does, lone CRs included", () => {
-        expect(suggestionBlocks("Use:\r```suggestion\ra\rb\r```\rafter")).toEqual({
-            prose: "Use:\nafter",
-            suggestions: [["a", "b"]],
-        })
-    })
-
-    test("reads the info string as the renderer does", () => {
-        // The code element's language is the first word of micromark's,
-        // split on any white space: U+2028 and a no-break space end it.
-        expect(suggestionBlocks("```suggestion\u2028x\na\n```").suggestions).toEqual([["a"]])
-        expect(suggestionBlocks("```suggestion\u00a0\na\n```").suggestions).toEqual([["a"]])
-        // Only spaces and tabs lead into it, so a no-break space first leaves
-        // the fence with no language.
-        expect(suggestionBlocks("```\u00a0suggestion\na\n```").suggestions).toEqual([])
-        // Only spaces and tabs may follow a closing fence.
-        expect(suggestionBlocks("```suggestion\na\n```\u00a0\nb\n```").suggestions)
-            .toEqual([["a", "```\u00a0", "b"]])
-    })
-
-    test("another info string, or a fence indented four spaces, is no suggestion", () => {
-        expect(suggestionBlocks("```suggestions\na\n```").suggestions).toEqual([])
-        expect(suggestionBlocks("    ```suggestion\n    a\n    ```").suggestions).toEqual([])
-    })
 })
 
 describe("images", () => {

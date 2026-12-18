@@ -12,9 +12,10 @@
 //!
 //! The review-action broadcast rides here as `review-action-changed`
 //! (`pull-request-actions`: *Review Action State Synchronises Every Review
-//! Surface*), so a draft edited in the desktop app and in a tab stay in step. A frame carries the reference and the draft's
-//! revision or the operation's phase, never prose: a tab re-reads action state
-//! through `get_review_action_state`, which holds to the review boundary. The
+//! Surface*), so a comment posted in the desktop app shows in a tab. A frame
+//! carries the reference alone, never prose: a tab reads the pull request
+//! again, and action state through `get_review_action_state`, which holds to
+//! the review boundary. The
 //! stream itself is open to the same authorities as every other event.
 
 use std::convert::Infallible;
@@ -162,9 +163,7 @@ pub(crate) fn event_stream_for(
     let mut extra_rx = state.extra_tx.subscribe();
     let mut doc_rx = state.svc.documents.subscribe();
     let mut notice_rx = state.svc.subscribe_notices();
-    // A subscription to an in-memory broadcast: it opens no journal and reads
-    // no action state, so a stream alone still leaves
-    // `pull-request-actions.json` untouched.
+    // A subscription to an in-memory broadcast: it reads no action state.
     let mut action_rx = state.svc.subscribe_action_notices();
     let guard = client.map(|owner| OwnerGuard::open(state, owner));
 
@@ -214,11 +213,10 @@ pub(crate) fn event_stream_for(
                     // the service, and `continue` would spin.
                     Err(RecvError::Closed) => break,
                 },
-                // Review-action invalidations, raised whichever transport
-                // moved a draft or an operation, so a tab re-reads action
-                // state when a desktop window or another tab changed it. The
-                // frame is the invalidation alone: a reference and a revision
-                // or phase.
+                // Review-action invalidations, raised whichever transport an
+                // action took effect through, so a tab reads the pull request
+                // again when a desktop window or another tab changed it. The
+                // frame is the invalidation alone: a reference.
                 invalidation = action_rx.recv() => match invalidation {
                     Ok(invalidation) => {
                         let (name, payload) = action_envelope(&invalidation);
@@ -254,8 +252,7 @@ mod tests {
     use futures::StreamExt;
     use http_body_util::BodyExt;
     use openspec_app::{
-        ActionAuthorisationStamp, ActionOperation, CommitBasis, OperationPhase,
-        PullRequestProvider, PullRequestReference, ReviewDecision, ReviewDraft, ServiceNotice,
+        ActionInvalidation, PullRequestProvider, PullRequestReference, ServiceNotice,
         EVENT_PULL_REQUEST_PROVIDER_CHANGED, EVENT_REVIEW_ACTION_CHANGED,
         EVENT_REVIEW_PROGRESS_CHANGED,
     };
@@ -291,57 +288,6 @@ mod tests {
         }
     }
 
-    /// The summary of the seeded operation's frozen draft: prose that must
-    /// never reach a frame.
-    const FROZEN_PROSE: &str = "Private prose of the frozen draft.";
-
-    /// A paused operation in the action journal, as an interrupted run leaves
-    /// one. It has no pending review yet, so Abandon finishes locally and
-    /// sends no provider request — only the action broadcast moves
-    /// (`pull-request-actions`: *Interrupted Operations Reconcile Without
-    /// Automatic Mutation*).
-    fn seed_paused_operation(state: &AppState, reference: &PullRequestReference) {
-        let draft = ReviewDraft {
-            id: "draft-1".to_string(),
-            reference: reference.clone(),
-            revision: 1,
-            basis: CommitBasis {
-                head: "0".repeat(40),
-                base: "1".repeat(40),
-            },
-            decision: ReviewDecision::Comment,
-            summary: FROZEN_PROSE.to_string(),
-            items: Vec::new(),
-        };
-        let operation = ActionOperation {
-            id: "operation-1".to_string(),
-            draft_id: draft.id.clone(),
-            frozen_revision: draft.revision,
-            frozen_draft: draft,
-            stamp: ActionAuthorisationStamp {
-                fingerprint: "f".repeat(64),
-                actor: "U_viewer".to_string(),
-            },
-            phase: OperationPhase::Paused,
-            ledger: Vec::new(),
-            last_error: None,
-            pending_review_id: None,
-            receipt: None,
-            sequence: 0,
-            prior_bitbucket_comments: None,
-        };
-        state
-            .svc
-            .action_store
-            .transact(|documents| {
-                documents.operations.insert(operation.id.clone(), operation);
-                ((), true)
-            })
-            .expect("the seeded operation is stored");
-    }
-
-    /// A registered workspace with one markdown file, so document watches can
-    /// actually be taken against it.
     fn workspace_with_a_document(state: &AppState) -> (tempfile::TempDir, PathBuf) {
         let ws = tempfile::tempdir().unwrap();
         let root = ws.path().canonicalize().unwrap();
@@ -600,35 +546,24 @@ mod tests {
     }
 
     /// `pull-request-actions`: *Review Action State Synchronises Every Review
-    /// Surface*. A review command answered by this transport makes the service
-    /// raise an invalidation, and the stream carries it as a
-    /// `review-action-changed` frame through `action_envelope`: the reference
-    /// and the new phase, exactly, and none of the frozen draft's prose. The
-    /// stream then keeps carrying the next shared notice.
+    /// Surface*. An action that took effect makes the service raise an
+    /// invalidation, and the stream carries it as a `review-action-changed`
+    /// frame through `action_envelope`: the reference, exactly. The stream
+    /// then keeps carrying the next shared notice.
     ///
-    /// The invalidation here is an operation's, raised by Abandon on a seeded
-    /// paused operation, because that is the one accepted review mutation
-    /// this crate can cause without a provider: an accepted draft edit needs
-    /// an authorised snapshot row and a cached detail only `openspec-app`'s
-    /// own tests can seed. The draft-shaped payload goes through the same
-    /// arm and the same envelope, whose two shapes `openspec-app` pins.
+    /// The invalidation is raised on the service directly, because an
+    /// accepted action needs an authorised snapshot row, a cached detail and
+    /// a provider only `openspec-app`'s own tests can seed; those tests pin
+    /// that a successful action raises exactly this.
     #[tokio::test]
     async fn a_review_action_reaches_the_stream_as_its_invalidation_alone() {
         let (state, _dir) = test_state();
         let reference = review_reference();
-        seed_paused_operation(&state, &reference);
-
         let mut body = Sse::new(event_stream(&state)).into_response().into_body();
 
-        crate::review::invoke(
-            &state.svc,
-            &state.review,
-            Some("http://localhost:4317"),
-            "abandon_review_operation",
-            json!({ "reference": reference }),
-        )
-        .await
-        .expect("abandon finishes locally with no pending review");
+        state.svc.notify_action(ActionInvalidation {
+            reference: reference.clone(),
+        });
 
         let (name, payload) = next_frame(&mut body).await;
         assert_eq!(name, EVENT_REVIEW_ACTION_CHANGED);
@@ -636,33 +571,14 @@ mod tests {
         assert_eq!(
             payload,
             json!({
-                "kind": "operation",
                 "reference": {
                     "provider": "github",
                     "owner": "acme",
                     "repo": "api",
                     "number": 42
-                },
-                "phase": "abandoned"
+                }
             })
         );
-        let text = payload.to_string();
-        assert!(!text.contains(FROZEN_PROSE), "{text}");
-        for forbidden in [
-            "summary",
-            "body",
-            "items",
-            "receipt",
-            "ledger",
-            "credential",
-            "token",
-            "fingerprint",
-        ] {
-            assert!(
-                !text.contains(forbidden),
-                "action frame leaked `{forbidden}`: {text}"
-            );
-        }
 
         state.svc.set_bitbucket_enabled(true).unwrap();
         assert_eq!(
@@ -674,25 +590,38 @@ mod tests {
         );
     }
 
-    /// A review command the boundary refuses moves nothing, so no frame is
-    /// raised for it: the stream stays silent until the next real event.
+    /// A review command that is refused, by the boundary or by the service,
+    /// moves nothing, so no frame is raised for it: the stream stays silent
+    /// until the next real event.
     #[tokio::test]
     async fn a_refused_review_action_produces_no_frame() {
         let (state, _dir) = test_state();
         let reference = review_reference();
-        seed_paused_operation(&state, &reference);
         let mut body = Sse::new(event_stream(&state)).into_response().into_body();
+        let close = json!({ "reference": reference, "action": { "kind": "close" } });
 
         let refused = crate::review::invoke(
             &state.svc,
             &state.review,
             None,
-            "abandon_review_operation",
-            json!({ "reference": reference }),
+            "act_on_pull_request",
+            close.clone(),
         )
         .await;
         assert!(
             matches!(refused, Err(crate::review::ReviewError::Forbidden(_))),
+            "{refused:?}"
+        );
+        let refused = crate::review::invoke(
+            &state.svc,
+            &state.review,
+            Some("http://localhost:4317"),
+            "act_on_pull_request",
+            close,
+        )
+        .await;
+        assert!(
+            matches!(refused, Err(crate::review::ReviewError::Action(_))),
             "{refused:?}"
         );
         assert!(
@@ -700,16 +629,6 @@ mod tests {
                 .await
                 .is_err(),
             "a refused review action must not raise a frame"
-        );
-        assert_eq!(
-            state
-                .svc
-                .action_store
-                .unfinished_operation(&reference)
-                .unwrap()
-                .map(|operation| operation.phase),
-            Some(OperationPhase::Paused),
-            "the refused Abandon left the operation as it was"
         );
     }
 

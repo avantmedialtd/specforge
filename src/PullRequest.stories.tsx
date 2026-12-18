@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
+import { within } from "storybook/test"
 import { MINIMAL_VIEWPORTS } from "storybook/viewport"
 import { WindowAt } from "../.storybook/WindowAt"
 import {
@@ -23,17 +24,11 @@ import {
     mixedProgress,
     omittedDetail,
     outdatedSuggestionDetail,
-    pausedOperation,
     pullRequestCommands,
     type PullRequestWorld,
     rangedThreadDetail,
     readingAidsDetail,
-    reviewDraft,
-    runningOperation,
-    staleDraft,
-    submittedOperation,
     suggestionDetail,
-    suggestionDraft,
     twoChangesDetail,
     twoChangesTexts,
     viewedOnGithub,
@@ -252,20 +247,19 @@ export const ViewedOnGithubImported: Story = {
 
 /// Seven files listed, two skipped, one viewed, 37 not listed: the Files
 /// tab reads 1/5, the header 1 of 5 files viewed · 2 skipped, the toolbar
-/// 4 left, and the Finish review sheet the same (`pr-review-workspace`:
-/// *Every count agrees*).
+/// 4 left (`pr-review-workspace`: *Every count agrees*).
 export const EveryCountAgrees: Story = {
     ...FILES,
-    parameters: inState({ detail: awkwardDetail, ...agreeingProgress, draft: reviewDraft }),
+    parameters: inState({ detail: awkwardDetail, ...agreeingProgress }),
 }
 
 /// Scrolled until only the tab bar is pinned: the number and title sit
-/// between the tabs and Finish review, which stays in reach at its trailing
-/// edge (*Pinned Tab Bar*, *Finish review stays in reach*).
+/// between the tabs and Review, which stays in reach at its trailing edge
+/// (*Pinned Tab Bar*).
 const PINNED: Pick<Story, "play"> = {
     play: async ({ canvas, canvasElement, userEvent }) => {
         await userEvent.click(await canvas.findByRole("tab", { name: /Discussion/ }))
-        await canvas.findByRole("button", { name: /Finish review/ })
+        await canvas.findByRole("button", { name: "Review" })
         let port = canvasElement.querySelector<HTMLElement>(".pull-request-view")
         while (port && !/auto|scroll/.test(getComputedStyle(port).overflowY)) { port = port.parentElement }
         if (port) { port.scrollTop = port.scrollHeight }
@@ -274,7 +268,7 @@ const PINNED: Pick<Story, "play"> = {
 
 export const PinnedTabBar: Story = {
     ...PINNED,
-    parameters: inState({ detail: awkwardDetail, ...agreeingProgress, draft: reviewDraft }),
+    parameters: inState({ detail: awkwardDetail, ...agreeingProgress }),
 }
 
 /// The keys `?` lists, opened from the Files toolbar's Keys control
@@ -289,51 +283,23 @@ export const KeySheet: Story = {
 
 // ---------------------------------------------------------- reviewing ----
 
-/// A review under way: its comments sit in the diff where they will land.
-export const DraftInFiles: Story = {
-    ...FILES,
-    parameters: inState({ draft: reviewDraft }),
-}
-
-export const DraftInDiscussion: Story = {
-    ...DISCUSSION,
-    parameters: inState({ draft: reviewDraft }),
-}
-
-const FINISH: Pick<Story, "play"> = {
+/// The review's outcome, a control of its own at the end of the tab bar:
+/// Approve or Request changes, with a note on GitHub, sent at once.
+const OUTCOME: Pick<Story, "play"> = {
     play: async ({ canvas, userEvent }) => {
-        await userEvent.click(await canvas.findByRole("button", { name: /Finish review/ }))
+        await userEvent.click(await canvas.findByRole("button", { name: "Review" }))
     },
 }
 
-export const FinishReview: Story = {
-    ...FINISH,
-    parameters: inState({ draft: reviewDraft }),
-}
+export const ReviewOutcome: Story = { ...OUTCOME }
 
-/// The author pushed while the review was being written: its line comments
-/// no longer have a line.
-export const DraftAfterAPush: Story = {
-    ...FINISH,
-    parameters: inState({ draft: staleDraft, staleBasis: true }),
-}
-
-/// A submission's progress is told in the review sheet, so these open it.
-export const Submitting: Story = {
-    ...FINISH,
-    parameters: inState({ draft: reviewDraft, operation: runningOperation }),
-}
-
-/// A submission that stopped part-way: some comments posted, one unknown,
-/// one refused.
-export const SubmissionPaused: Story = {
-    ...FINISH,
-    parameters: inState({ draft: reviewDraft, operation: pausedOperation }),
-}
-
-export const Submitted: Story = {
-    ...FINISH,
-    parameters: inState({ operation: submittedOperation }),
+/// Requesting changes on GitHub needs words: the control waits for them.
+export const ReviewOutcomeRequestingChanges: Story = {
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("button", { name: "Review" }))
+        const body = within(document.body)
+        await userEvent.click(await body.findByRole("radio", { name: "Request changes" }))
+    },
 }
 
 /// The viewer's own pull request: a provider lets nobody approve their own.
@@ -341,14 +307,14 @@ export const OwnPullRequest: Story = {
     parameters: inState({
         unavailable: { approve: DECISION_UNAVAILABLE, requestChanges: DECISION_UNAVAILABLE },
     }),
-    ...FINISH,
+    ...OUTCOME,
 }
 
 // ------------------------------------------------------------ blocked ----
 
 export const BlockedByNewCommits: Story = {
     ...FILES,
-    parameters: inState({ draft: reviewDraft, blockedReason: "staleCommits" }),
+    parameters: inState({ blockedReason: "staleCommits" }),
 }
 
 export const BlockedByChangedCredential: Story = {
@@ -358,10 +324,6 @@ export const BlockedByChangedCredential: Story = {
 
 export const BlockedByLegacyCredential: Story = {
     parameters: inState({ blockedReason: "legacyCredential" }),
-}
-
-export const BlockedByCorruptStore: Story = {
-    parameters: inState({ blockedReason: "actionStoreCorrupt" }),
 }
 
 // ------------------------------------------------------- failed reads ----
@@ -460,19 +422,6 @@ export const SuggestionOnCurrentLines: Story = {
 export const OutdatedSuggestion: Story = {
     ...API_FILE,
     parameters: inState({ detail: outdatedSuggestionDetail }),
-}
-
-/// A draft comment on new lines 24–27 that suggests a change, as the Finish
-/// review sheet lists it.
-export const SuggestionInFinishReview: Story = {
-    ...FINISH,
-    parameters: inState({ detail: commentingDetail, draft: suggestionDraft }),
-}
-
-/// The same draft comment as its card in the diff.
-export const SuggestionInDraft: Story = {
-    ...API_FILE,
-    parameters: inState({ detail: commentingDetail, draft: suggestionDraft }),
 }
 
 /// A new comment over new lines 24–27, the lines it covers highlighted in
@@ -661,6 +610,9 @@ export const BitbucketOverview: Story = { args: { at: BITBUCKET }, parameters: b
 export const BitbucketDiscussion: Story = { ...DISCUSSION, args: { at: BITBUCKET }, parameters: bitbucket }
 export const BitbucketFiles: Story = { ...FILES, args: { at: BITBUCKET }, parameters: bitbucket }
 
+/// BitBucket's outcome is a bare mark: the control offers no note.
+export const BitbucketReviewOutcome: Story = { ...OUTCOME, args: { at: BITBUCKET }, parameters: bitbucket }
+
 /// A quiet Overview: no review decisions and only passing checks.
 const unreviewed = { ...bitbucketDetail.row, review: { approvals: 0, changesRequested: 0, pending: 0 } }
 export const BitbucketAwaitingReview: Story = {
@@ -723,7 +675,6 @@ export const PhoneOverview: Story = { ...PHONE }
 export const PhoneFiles: Story = {
     ...PHONE,
     ...FILES,
-    parameters: inState({ draft: reviewDraft }),
 }
 
 /// A phone with the import notice: its words wrap above the diff, and its
@@ -759,19 +710,19 @@ export const PhoneWrappedLines: Story = {
     parameters: inState({ detail: readingAidsDetail }),
 }
 
-/// A phone's bar, pinned: the tabs and Finish review fill it, and the title
-/// gives way first.
+/// A phone's bar, pinned: the tabs and Review fill it, and the title gives
+/// way first.
 export const PhonePinnedTabBar: Story = {
     ...PHONE,
     ...PINNED,
-    parameters: inState({ detail: awkwardDetail, ...agreeingProgress, draft: reviewDraft }),
+    parameters: inState({ detail: awkwardDetail, ...agreeingProgress }),
 }
 
-/// A phone with the Change tab: four tabs and Finish review in the bar.
+/// A phone with the Change tab: four tabs and Review in the bar.
 export const PhoneChangeAdded: Story = {
     ...PHONE,
     ...CHANGE,
-    parameters: inState({ detail: changeAddedDetail, ...agreeingProgress, draft: reviewDraft }),
+    parameters: inState({ detail: changeAddedDetail, ...agreeingProgress }),
 }
 
 /// Merging asks first.

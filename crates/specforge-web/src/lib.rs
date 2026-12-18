@@ -22,17 +22,16 @@
 //! `add-network-bind-serve` change for exactly what that trades away.
 //!
 //! The browser skin reviews pull requests (`pull-request-actions`:
-//! *Pull-Request Reviews in the Desktop App and the Browser Skin*): the
+//! *Pull-Request Reviewing in the Desktop App and the Browser Skin*): the
 //! review-action commands live in [`review`], which the invoke handler
 //! consults before the general command table, and the event stream carries
 //! `review-action-changed` beside the shared cache events and service notices
-//! (*Review Action State Synchronises Every Review Surface*). Those commands
+//! (*Action Invalidations Reach Every Review Surface*). Those commands
 //! are answered only under the allowlist (a loopback bind) and only for a
 //! request that carries an `Origin`; a non-loopback bind refuses every one of
 //! them with a 403 (*Browser Review Actions Hold to the Trusted Boundary*).
-//! Three things stay off this transport altogether, with no
-//! arm anywhere: the credential setters, the window and link openers, and the
-//! desktop's native `submit_review`.
+//! Two things stay off this transport altogether, with no
+//! arm anywhere: the credential setters, and the window and link openers.
 
 mod assets;
 pub mod dispatch;
@@ -41,7 +40,7 @@ mod sse;
 pub mod tailscale;
 
 use axum::{
-    extract::{DefaultBodyLimit, State},
+    extract::State,
     http::{header, Extensions, HeaderMap, Request, StatusCode, Version},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -81,8 +80,7 @@ pub struct AppState {
     /// See `sse::release_after_grace`.
     pub document_clients: Arc<Mutex<HashMap<String, usize>>>,
     /// What review actions need from the transport: whether this server's
-    /// trust mode permits them at all, and the frozen draft revisions the
-    /// page has been asked to confirm. See `review.rs`.
+    /// trust mode permits them at all. See `review.rs`.
     pub(crate) review: review::ReviewState,
 }
 
@@ -124,10 +122,7 @@ fn router_with_guard(svc: AppService, guard: GuardConfig) -> Router {
         review: review::ReviewState::new(guard.trust.is_allowlist()),
     };
     Router::new()
-        .route(
-            "/api/invoke",
-            post(invoke_handler).layer(DefaultBodyLimit::max(INVOKE_BODY_LIMIT)),
-        )
+        .route("/api/invoke", post(invoke_handler))
         .route("/api/events", get(sse::events_handler))
         .fallback(assets::static_handler)
         .layer(middleware::from_fn_with_state(guard, authority_guard))
@@ -424,13 +419,6 @@ async fn authority_guard(
 
     next.run(req).await
 }
-
-/// The largest `/api/invoke` body accepted. A whole-draft edit resends every
-/// item: a draft may hold 100 comments and replies of 30 KiB each, and a
-/// summary, about 3 MiB of prose, and JSON writes a control character as six
-/// bytes. The framework's default of 2 MiB would refuse a draft the service
-/// accepts, with an answer the composer cannot word.
-const INVOKE_BODY_LIMIT: usize = 20 * 1024 * 1024;
 
 /// The headers a reverse proxy adds to a request it forwards. `tailscale
 /// serve` sets the `X-Forwarded-*` trio on every request and the

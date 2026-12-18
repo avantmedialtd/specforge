@@ -702,12 +702,13 @@ export const EVENT_REVIEW_SKIP_PATTERNS_CHANGED = "review-skip-patterns-changed"
 /// progress again, which names each file's group, and an open Settings view
 /// shows the list. A direct emit on both transports, like the skip patterns'.
 export const EVENT_REVIEW_FILE_GROUPS_CHANGED = "review-file-groups-changed"
-/// A pull request's review-action state moved: a draft revision or an
-/// operation phase. Carries `ActionInvalidation` and reaches the desktop's
-/// main and detached pull-request windows and, as an SSE frame, every browser
-/// tab — the action broadcast, never a service notice or cache event, and the
-/// terminal never hears it. A receiver re-reads `get_review_action_state`; the
-/// event itself never carries draft prose or provider content.
+/// An action took effect on a pull request: a comment, a reply, a decision,
+/// a thread or pull-request action. Carries `ActionInvalidation` and reaches
+/// the desktop's main and detached pull-request windows and, as an SSE frame,
+/// every browser tab: the action broadcast, never a service notice or cache
+/// event, and the terminal never hears it. A receiver reads the pull request
+/// and `get_review_action_state` again; the event itself names only the pull
+/// request.
 export const EVENT_REVIEW_ACTION_CHANGED = "review-action-changed"
 
 /// Which provider a pull request, its snapshot or its notice belongs to.
@@ -1371,10 +1372,10 @@ export type PullRequestDetailOutcome =
 // -------------------------------------------------------------- review actions
 //
 // Types for the review-action service the desktop app and the browser skin
-// share (`ReviewCapability`, `ReviewDraft` and friends in
-// `crates/openspec-app/src/review_actions.rs`). None may carry a credential
-// fingerprint, credential or provider response body; only the backend action
-// file may hold the fingerprint.
+// share (`ReviewCapability`, `ReviewActionState` in
+// `crates/openspec-app/src/review_actions.rs`, and the actions in
+// `pull_request_actions.rs`). None may carry a credential fingerprint,
+// credential or provider response body.
 
 /** The five reviewer actions current state can offer, provider-neutrally. */
 export type ReviewCapabilityName =
@@ -1392,97 +1393,10 @@ export interface ReviewCapability {
     reason: string | null
 }
 
-/** The decision a draft would submit as. */
-export type ReviewDecision = "comment" | "approve" | "requestChanges"
-
-/** The head/base commits a draft's placements are made under: a push makes
- *  the draft stale against them. */
-export interface CommitBasis {
-    head: string
-    base: string
-}
-
-/** One ordered item of a draft, placed under the draft's current basis or
- *  unplaced with the anchor and commits it formerly placed at. `id` is a
- *  backend-generated UUID. Every body is opaque, untrusted markdown, and no
- *  item admits a start line, multiline range or structured suggestion. */
-export type DraftItem =
-    | PlacedInlineItem
-    | UnplacedInlineItem
-    | PlacedReplyItem
-    | UnplacedReplyItem
-
-/** An inline comment placed on one line of one current diff-file identity
- *  (`path`), on one side, in the draft's basis. */
-export interface PlacedInlineItem {
-    kind: "placedInline"
-    id: string
-    body: string
-    path: string
-    side: DiffSide
-    line: number
-    /** A range's first line on the same side, absent for one line. */
-    startLine?: number
-}
-
-/** An inline comment stale recovery turned unplaced: its former path, side
- *  and line, with the commits that placement was made under. Ineligible for
- *  submission until the reviewer explicitly chooses one current line. */
-export interface UnplacedInlineItem {
-    kind: "unplacedInline"
-    id: string
-    body: string
-    path: string
-    side: DiffSide
-    line: number
-    startLine?: number
-    basis: CommitBasis
-}
-
-/** A reply to one current thread, by its stable provider target. */
-export interface PlacedReplyItem {
-    kind: "placedReply"
-    id: string
-    body: string
-    target: string
-}
-
-/** A reply whose former target no longer exists or is no longer replyable,
- *  retaining its body and target. Ineligible for submission until the
- *  reviewer explicitly chooses one current replyable thread. */
-export interface UnplacedReplyItem {
-    kind: "unplacedReply"
-    id: string
-    body: string
-    target: string
-}
-
-/** One review draft: the current draft for one canonical pull request, its
- *  monotonically increasing revision, and the basis the service authorised
- *  it under. The credential fingerprint and actor it was authorised with
- *  stay with the action store alone. */
-export interface ReviewDraft {
-    id: string
-    reference: PullRequestReference
-    revision: number
-    basis: CommitBasis
-    decision: ReviewDecision
-    /** Untrusted markdown, stored exactly as the reviewer entered it. */
-    summary: string
-    /** In creation order; the order a provider writes content in. */
-    items: DraftItem[]
-}
-
-/** One item a draft edit carries: an item as the current draft stores it,
- *  carried back whole — an unplaced one keeping its former anchor and
- *  current basis — or a brand-new one and no id, which the service gives a
- *  fresh backend UUID on acceptance. An edit is a whole-list write: an item
- *  absent from the list is dropped. Every body is opaque markdown, stored
- *  exactly as the reviewer entered it. */
-export type DraftItemInput =
-    | { kind: "carried"; item: DraftItem }
-    | { kind: "newInline"; body: string; path: string; side: DiffSide; line: number; startLine?: number | null }
-    | { kind: "newReply"; body: string; target: string }
+/** A review's outcome (`ReviewDecision` in
+ *  `crates/openspec-app/src/pull_request_actions.rs`). Commenting is not
+ *  one: a comment is posted by itself. */
+export type ReviewDecision = "approve" | "requestChanges"
 
 /** How a merge combines the pull request's commits (`MergeMethod` in
  *  `crates/openspec-app/src/pull_request_actions.rs`). `rebase` is
@@ -1502,6 +1416,14 @@ export type PullRequestAction =
     | { kind: "addComment"; body: string; replyTo?: string }
     | { kind: "editComment"; commentId: string; body: string }
     | { kind: "deleteComment"; commentId: string }
+    /** A comment on one line, or on the lines `startLine` to `line`, of one
+     *  side of a file's diff, posted at once. */
+    | { kind: "addInlineComment"; path: string; side: DiffSide; line: number; startLine?: number | null; body: string }
+    /** A reply to one review thread, posted at once. */
+    | { kind: "replyToThread"; threadId: string; body: string }
+    /** Approve, or request changes. GitHub takes a note with either and
+     *  needs one to request changes; BitBucket's carries none. */
+    | { kind: "submitReview"; decision: ReviewDecision; body?: string | null }
 
 /** Why an immediate action did not take effect, or may not have
  *  (`PullRequestActionRefusal`). `uncertain` means no readable answer
@@ -1517,73 +1439,25 @@ export type PullRequestActionRefusal =
     | { kind: "rateLimited"; untilUnix: number | null }
     | { kind: "provider"; message: string }
     | { kind: "uncertain" }
-
-/** Why a draft mutation — create, edit or Start over — refused. Every kind
- *  leaves the persisted draft exactly as it was; the caller decides again
- *  from the refusal. `storeCorrupt` is the damaged action file, `blocked`
- *  the authorisation gate's structured reason, and `staleRevision` carries
- *  the current draft — enough non-secret state to re-read. */
-export type DraftMutationRefusal =
-    | { kind: "storeCorrupt"; reason: string }
-    | { kind: "storeFailure"; reason: string }
-    | { kind: "blocked"; reason: BlockedReason }
-    | { kind: "noDraft" }
-    | { kind: "operationUnfinished" }
-    | { kind: "noOperation" }
-    | { kind: "operationLive" }
-    | { kind: "operationFinished" }
-    | { kind: "operationNotEligible"; reason: string }
-    | { kind: "staleRevision"; current: ReviewDraft }
-    | { kind: "revisionClaimed"; current: ReviewDraft }
-    | { kind: "contentTooLarge" }
-    | { kind: "staleAnchor"; at: number }
-    | { kind: "emptyContent"; at: number | null }
-    | { kind: "noContent" }
-
-/** What a submission answers (`ReviewConfirmationOutcome` in
- *  `crates/specforge/src/review_confirmation.rs`): the browser's in-page
- *  question was cancelled — the frozen value was dropped, nothing was
- *  persisted and no provider request was sent — or the submission was
- *  accepted, which durably persisted the operation and began its run (it may
- *  have submitted or paused). The desktop always answers `accepted`. */
-export type ReviewConfirmationOutcome = "cancelled" | "accepted"
-
-/** What the web-only `prepare_review_submission` answers: the confirmation
- *  the page must show before a review is submitted from a browser tab. `id`
- *  names the one revision the server froze, for `confirm_review_submission`
- *  or `cancel_review_submission`, and is good once. `text` is the sentence
- *  block the desktop's dialog shows, lines separated by `\n`: plain text,
- *  never markup. The frozen draft itself stays on the server. */
-export interface ReviewConfirmationRequest {
-    id: string
-    text: string
-}
+    /** The line or thread is not in the pull request as last read. */
+    | { kind: "staleAnchor" }
+    /** GitHub kept a reply in the account's pending review there instead of
+     *  publishing it. */
+    | { kind: "heldPending" }
 
 /** One review-action invalidation (`ActionInvalidation` in
  *  `crates/openspec-app/src/review_actions.rs`), heard on the action
  *  broadcast: the desktop's event of that name and the web event stream's
- *  frame, never a `ServiceNotice`. It carries only the canonical reference
- *  plus the draft's revision when a draft moved, or the operation's phase
- *  when one did: enough to know that the action state read is stale, and
- *  never draft prose, a receipt body, credential-derived values or claimed
- *  provider effects. */
-export type ActionInvalidation =
-    | { kind: "draft"; reference: PullRequestReference; revision: number }
-    | { kind: "operation"; reference: PullRequestReference; phase: OperationPhase }
-
-/** The confirmation's freeze never crosses IPC or HTTP and so has no type
- *  here: `ReviewFreeze` and the confirmation summary
- *  (`NativeConfirmation`) are non-serialisable Rust values held between
- *  freezing and acceptance, by the submission command on the desktop, which
- *  opens its dialog natively from their fields, and in server memory under
- *  the request's id for a browser tab. Only the refusals above, the request
- *  above and the state below reach this wire. */
+ *  frame, never a `ServiceNotice`. It names the pull request an action took
+ *  effect on and nothing else. */
+export interface ActionInvalidation {
+    reference: PullRequestReference
+}
 
 /** Why a review-action boundary refused, structured for the caller to word
  *  and the tests to pin (`BlockedReason` in
  *  `crates/openspec-app/src/review_actions.rs`). */
 export type BlockedReason =
-    | "actionStoreCorrupt"
     | "notListed"
     | "detailRequired"
     | "staleCommits"
@@ -1592,83 +1466,13 @@ export type BlockedReason =
     | "actorChanged"
     | "decisionUnavailable"
 
-/** An operation's persisted phase (`OperationPhase`): the first three are
- *  live under the execution lock, `paused` is unfinished, and only
- *  `submitted` and `abandoned` are terminal. */
-export type OperationPhase =
-    | "running"
-    | "attempting"
-    | "reconciling"
-    | "paused"
-    | "submitted"
-    | "abandoned"
-
-/** What one ledger entry's write was (`LedgerStep`). */
-export type LedgerStep =
-    | { kind: "inlineComment"; item: string }
-    | { kind: "reply"; item: string }
-    | { kind: "summary" }
-    | { kind: "decision" }
-
-/** What one write came to at the provider (`LedgerOutcome`); no outcome
- *  alone grants a retry. */
-export type LedgerOutcome =
-    | { kind: "confirmed"; providerId: string | null }
-    | { kind: "uncertain" }
-    | { kind: "failed"; reason: string }
-
-/** One write of an operation's ledger: what was attempted and what came of
- *  it, in the operation's write order. */
-export interface LedgerEntry {
-    step: LedgerStep
-    outcome: LedgerOutcome
-}
-
-/** The partial result a non-submitted operation's ledger reports
- *  (`PartialResult`): derived from the ledger, never a phase, and never a
- *  permission to retry. */
-export interface PartialResult {
-    succeeded: LedgerEntry[]
-    unresolved: LedgerEntry[]
-    failed: LedgerEntry[]
-}
-
-/** A terminal operation's outcome, kept so the reviewer can inspect every
- *  confirmed or uncertain provider effect before anything is re-authored. */
-export interface ReviewReceipt {
-    /** The provider's stable id for the submitted review, when it supplied
-     *  one; BitBucket posts its content as individual comments. */
-    reviewId: string | null
-    /** The decision the provider confirmed, when one was applied. */
-    decision: ReviewDecision | null
-    /** A pending review that may still remain at the provider, for manual
-     *  handling there; null when nothing may remain. */
-    remainingPendingReview: string | null
-}
-
-/** One review operation as the windows see it
- *  (`ReviewOperationState`): its exact phase, its ledger, the partial
- *  result its ledger reports while unfinished, and its receipt once
- *  terminal. */
-export interface ReviewOperationState {
-    id: string
-    phase: OperationPhase
-    ledger: LedgerEntry[]
-    partial: PartialResult | null
-    receipt: ReviewReceipt | null
-}
-
 /** What the windows read of one pull request's review actions
- *  (`ReviewActionState`). */
+ *  (`ReviewActionState`): what current state permits, and why nothing is
+ *  permitted when it permits none. */
 export interface ReviewActionState {
     reference: PullRequestReference
-    draft: ReviewDraft | null
     capabilities: ReviewCapability[]
     blockedReason: BlockedReason | null
-    operation: ReviewOperationState | null
-    /** The draft's basis no longer matches the cached detail's commits: only
-     *  explicit recovery moves it, never automatic remapping. */
-    staleBasis: boolean
 }
 
 /** A file's review state, derived from its keys, its inclusion and the skip

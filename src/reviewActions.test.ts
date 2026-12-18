@@ -2,42 +2,29 @@ import { describe, expect, test } from "bun:test"
 import {
     bodyBytes,
     blockedReasonText,
-    conflictingDraft,
-    decisionCapability,
+    capabilityAvailable,
+    decisionAction,
+    decisionControlShown,
+    decisionEligibility,
     decisionLabel,
-    draftHoldsContent,
-    draftRefusal,
-    isTerminalPhase,
-    ledgerOutcomeText,
-    ledgerStepText,
+    decisionOffers,
+    decisionTakesNote,
     MAX_BODY_BYTES,
-    MAX_DRAFT_ITEMS,
     nearByteLimit,
-    refusalText,
     REVIEW_DECISIONS,
-    resumeEligible,
     reviewBlockNotice,
     reviewCapability,
-    submitEligibility,
-    submittedReviewText,
-    unplacedCount,
 } from "./reviewActions"
 import type {
     BlockedReason,
-    DraftMutationRefusal,
-    LedgerEntry,
-    OperationPhase,
     PullRequestReference,
     ReviewActionState,
     ReviewCapability,
-    ReviewDraft,
-    ReviewOperationState,
 } from "./types"
 
-// `pull-request-actions`: *Draft Items and Decisions Are Explicit and Valid*,
-// *Current State Authorises Every Draft and Submission Boundary*. The
-// composer's rules, tested without a DOM: which decision is offered, what a
-// refusal means, and whether a review can be submitted.
+// `pull-request-actions`: *Current State Authorises Every Action*, *The
+// Review Decision Is Its Own Action*. The rules behind the comment editors
+// and the review-outcome control, tested without a DOM.
 
 const REFERENCE: PullRequestReference = {
     provider: "github",
@@ -54,464 +41,171 @@ const CAPABILITIES: ReviewCapability[] = [
     { name: "reply", available: true, reason: null },
 ]
 
-function draft(overrides: Partial<ReviewDraft> = {}): ReviewDraft {
-    return {
-        id: "draft-1",
-        reference: REFERENCE,
-        revision: 1,
-        basis: { head: "head1", base: "base1" },
-        decision: "comment",
-        summary: "",
-        items: [],
-        ...overrides,
-    }
-}
-
 function state(overrides: Partial<ReviewActionState> = {}): ReviewActionState {
-    return {
-        reference: REFERENCE,
-        draft: draft(),
-        capabilities: CAPABILITIES,
-        blockedReason: null,
-        operation: null,
-        staleBasis: false,
-        ...overrides,
-    }
+    return { reference: REFERENCE, capabilities: CAPABILITIES, blockedReason: null, ...overrides }
 }
 
-describe("the composer's wording", () => {
-    test("names each decision as a provider-neutral verb", () => {
-        expect(REVIEW_DECISIONS.map(decisionLabel)).toEqual([
-            "Comment",
-            "Approve",
-            "Request changes",
-        ])
+/// A state whose two outcomes are withheld, as on the reviewer's own pull
+/// request.
+function ownPullRequest(): ReviewActionState {
+    return state({
+        capabilities: CAPABILITIES.map((capability) =>
+            capability.name === "approve" || capability.name === "requestChanges"
+                ? { ...capability, available: false, reason: "you cannot review your own pull request" }
+                : capability),
+    })
+}
+
+describe("decisions", () => {
+    test("are offered Approve first, each under its own name", () => {
+        expect(REVIEW_DECISIONS).toEqual(["approve", "requestChanges"])
+        expect(REVIEW_DECISIONS.map(decisionLabel)).toEqual(["Approve", "Request changes"])
     })
 
-    test("gives every blocking reason words a reviewer can act on", () => {
-        const reasons: BlockedReason[] = [
-            "actionStoreCorrupt",
-            "notListed",
-            "detailRequired",
-            "staleCommits",
-            "legacyCredential",
-            "credentialChanged",
-            "actorChanged",
-            "decisionUnavailable",
-        ]
-        const words = reasons.map(blockedReasonText)
-        for (const text of words) { expect(text.length).toBeGreaterThan(0) }
-        expect(new Set(words).size).toBe(reasons.length)
-        expect(blockedReasonText("actionStoreCorrupt")).toContain("damaged")
-        expect(blockedReasonText("staleCommits")).toContain("new commits")
-    })
-
-    test("only submitted and abandoned operations are terminal", () => {
-        const phases: OperationPhase[] = [
-            "running",
-            "attempting",
-            "reconciling",
-            "paused",
-            "submitted",
-            "abandoned",
-        ]
-        expect(phases.filter(isTerminalPhase)).toEqual(["submitted", "abandoned"])
+    test("only GitHub's carry a note", () => {
+        expect(decisionTakesNote("github")).toBe(true)
+        expect(decisionTakesNote("bitbucket")).toBe(false)
     })
 })
 
-describe("the blocked notice", () => {
-    test("an unread or unblocked state says nothing", () => {
+describe("blockedReasonText", () => {
+    const reasons: BlockedReason[] = [
+        "notListed", "detailRequired", "staleCommits", "legacyCredential",
+        "credentialChanged", "actorChanged", "decisionUnavailable",
+    ]
+
+    test("every reason has words of its own", () => {
+        const texts = reasons.map(blockedReasonText)
+        expect(new Set(texts).size).toBe(reasons.length)
+        for (const text of texts) { expect(text.length).toBeGreaterThan(10) }
+    })
+
+    test("new commits tell the reviewer to refresh", () => {
+        expect(blockedReasonText("staleCommits")).toContain("Refresh")
+    })
+})
+
+describe("reviewBlockNotice", () => {
+    test("says nothing while nothing blocks, or before the state is read", () => {
         expect(reviewBlockNotice(null)).toBeNull()
         expect(reviewBlockNotice(state())).toBeNull()
     })
 
-    test("the opening read's missing detail says nothing", () => {
+    test("says nothing while the pull request's own read is still to land", () => {
         expect(reviewBlockNotice(state({ blockedReason: "detailRequired" }))).toBeNull()
     })
 
-    test("a stale draft names the push and offers its recovery", () => {
-        const notice = reviewBlockNotice(
-            state({ blockedReason: "staleCommits", staleBasis: true }),
-        )
-        expect(notice).toEqual({
-            text: `Commenting is off. ${blockedReasonText("staleCommits")}`,
-            recoverable: true,
-        })
-    })
-
-    test("recovery is offered only for a stale draft that exists", () => {
-        // Stale commits with no stale basis reported, or no draft to move.
-        expect(
-            reviewBlockNotice(state({ blockedReason: "staleCommits", staleBasis: false }))
-                ?.recoverable,
-        ).toBe(false)
-        expect(
-            reviewBlockNotice(
-                state({ blockedReason: "staleCommits", staleBasis: true, draft: null }),
-            )?.recoverable,
-        ).toBe(false)
-        // A replaced credential fences the draft whatever its commits: the
-        // recovery gate would refuse, so the notice does not offer it.
-        expect(
-            reviewBlockNotice(state({ blockedReason: "credentialChanged", staleBasis: true })),
-        ).toEqual({
-            text: `Commenting is off. ${blockedReasonText("credentialChanged")}`,
-            recoverable: false,
-        })
-    })
-
-    test("every other reason is worded", () => {
-        const reasons: BlockedReason[] = [
-            "actionStoreCorrupt",
-            "notListed",
-            "legacyCredential",
-            "actorChanged",
-            "decisionUnavailable",
-        ]
-        for (const reason of reasons) {
-            expect(reviewBlockNotice(state({ blockedReason: reason }))?.text).toBe(
-                `Commenting is off. ${blockedReasonText(reason)}`,
-            )
-        }
+    test("says commenting is off and why", () => {
+        expect(reviewBlockNotice(state({ blockedReason: "staleCommits" })))
+            .toBe(`Commenting is off. ${blockedReasonText("staleCommits")}`)
     })
 })
 
 describe("capabilities", () => {
-    test("finds the named action, and no action the state did not name", () => {
-        const current = state({
-            capabilities: [
-                { name: "comment", available: true, reason: null },
-                { name: "approve", available: false, reason: "you authored it" },
-            ],
-        })
-        expect(reviewCapability(current, "approve")).toEqual({
-            name: "approve",
-            available: false,
-            reason: "you authored it",
-        })
-        expect(decisionCapability(current, "requestChanges")).toBeNull()
+    test("one the service named is found, one it did not is null", () => {
+        expect(reviewCapability(state(), "reply")?.available).toBe(true)
+        expect(reviewCapability(state({ capabilities: [] }), "reply")).toBeNull()
+    })
+
+    test("an unread or blocked state, and an unnamed capability, offer nothing", () => {
+        expect(capabilityAvailable(state(), "inlineComment")).toBe(true)
+        expect(capabilityAvailable(null, "inlineComment")).toBe(false)
+        expect(capabilityAvailable(state({ blockedReason: "staleCommits" }), "inlineComment")).toBe(false)
+        expect(capabilityAvailable(state({ capabilities: [] }), "inlineComment")).toBe(false)
+    })
+
+    test("a capability the service withholds is unavailable", () => {
+        expect(capabilityAvailable(ownPullRequest(), "approve")).toBe(false)
+        expect(capabilityAvailable(ownPullRequest(), "comment")).toBe(true)
     })
 })
 
-describe("body sizes", () => {
-    test("counts UTF-8 bytes, not characters", () => {
+describe("body size", () => {
+    test("is counted in UTF-8 bytes", () => {
         expect(bodyBytes("abc")).toBe(3)
         expect(bodyBytes("é")).toBe(2)
-        expect(bodyBytes("😀")).toBe(4)
-        expect(bodyBytes("")).toBe(0)
+        expect(MAX_BODY_BYTES).toBe(30720)
     })
 
-    test("mirrors the service's 30 KiB and 100-item bounds", () => {
-        expect(MAX_BODY_BYTES).toBe(30 * 1024)
-        expect(MAX_DRAFT_ITEMS).toBe(100)
-    })
-
-    // `pr-review-workspace`: *Persistent Finish-Review Sheet*, the indicator
-    // "shown at 90% of the limit", for every body editor alike.
-    test("a byte count shows from 90% of the limit", () => {
-        expect(nearByteLimit(0)).toBe(false)
-        expect(nearByteLimit(27647)).toBe(false)
-        expect(nearByteLimit(27648)).toBe(true)
-        expect(nearByteLimit(MAX_BODY_BYTES + 1)).toBe(true)
+    test("the count shows from nine tenths of the limit", () => {
+        expect(nearByteLimit(MAX_BODY_BYTES * 0.9 - 1)).toBe(false)
+        expect(nearByteLimit(MAX_BODY_BYTES * 0.9)).toBe(true)
     })
 })
 
-// `pr-review-workspace`: *Start Over Is Offered When It Changes Something*.
-describe("what Start over would discard", () => {
-    const empty: ReviewDraft = {
-        id: "d1",
-        reference: { provider: "github", owner: "acme", repo: "api", number: 1 },
-        revision: 1,
-        basis: { head: "h", base: "b" },
-        decision: "comment",
-        summary: "",
-        items: [],
-    }
-
-    test("an empty Comment draft holds nothing, blank prose included", () => {
-        expect(draftHoldsContent(empty)).toBe(false)
-        expect(draftHoldsContent({ ...empty, summary: " \n\t" })).toBe(false)
+describe("decisionOffers", () => {
+    test("both outcomes are on offer on someone else's pull request", () => {
+        expect(decisionOffers(state())).toEqual([
+            { decision: "approve", label: "Approve", available: true, reason: null },
+            { decision: "requestChanges", label: "Request changes", available: true, reason: null },
+        ])
     })
 
-    test("an item, prose or a chosen decision is something to discard", () => {
-        expect(draftHoldsContent({ ...empty, summary: "Nice." })).toBe(true)
-        expect(draftHoldsContent({ ...empty, decision: "approve" })).toBe(true)
-        expect(draftHoldsContent({ ...empty, decision: "requestChanges" })).toBe(true)
-        expect(
-            draftHoldsContent({
-                ...empty,
-                items: [{ kind: "placedReply", id: "r1", body: "Agreed", target: "t1" }],
-            }),
-        ).toBe(true)
+    test("a withheld outcome carries the service's reason", () => {
+        for (const offer of decisionOffers(ownPullRequest())) {
+            expect(offer.available).toBe(false)
+            expect(offer.reason).toBe("you cannot review your own pull request")
+        }
+    })
+
+    test("nothing is on offer before the state is read, with no reason to give", () => {
+        expect(decisionOffers(null).map((offer) => [offer.available, offer.reason]))
+            .toEqual([[false, null], [false, null]])
+    })
+
+    test("the control shows once the state is read and unblocked", () => {
+        expect(decisionControlShown(null)).toBe(false)
+        expect(decisionControlShown(state({ blockedReason: "staleCommits" }))).toBe(false)
+        expect(decisionControlShown(state())).toBe(true)
+        expect(decisionControlShown(ownPullRequest())).toBe(true)
     })
 })
 
-describe("submit eligibility", () => {
-    test("waits for the first state read", () => {
-        expect(submitEligibility(null, "comment", "hello", 0)).toEqual({
-            eligible: false,
-            reason: "Review state is still loading.",
-        })
+describe("decisionEligibility", () => {
+    test("an approval needs no note", () => {
+        expect(decisionEligibility(state(), "github", "approve", "")).toEqual({ eligible: true, reason: null })
     })
 
-    test("a blocked state cannot submit, and says why", () => {
-        const eligibility = submitEligibility(
-            state({ blockedReason: "staleCommits" }),
-            "comment",
-            "hello",
-            0,
-        )
-        expect(eligibility.eligible).toBe(false)
-        expect(eligibility.reason).toBe(blockedReasonText("staleCommits"))
+    test("GitHub's request for changes needs words, and blank ones are none", () => {
+        const empty = decisionEligibility(state(), "github", "requestChanges", "  \n")
+        expect(empty.eligible).toBe(false)
+        expect(empty.reason).toBe("Say what needs to change before requesting changes.")
+        expect(decisionEligibility(state(), "github", "requestChanges", "Rename it.").eligible).toBe(true)
     })
 
-    test("an unfinished operation fences another submission", () => {
-        for (const phase of ["running", "attempting", "reconciling", "paused"] as const) {
-            const eligibility = submitEligibility(
-                state({ operation: { id: "op", phase, ledger: [], partial: null, receipt: null } }),
-                "comment",
-                "hello",
-                0,
-            )
-            expect(eligibility.eligible).toBe(false)
-            expect(eligibility.reason).toContain("unfinished")
-        }
-        for (const phase of ["submitted", "abandoned"] as const) {
-            const eligibility = submitEligibility(
-                state({ operation: { id: "op", phase, ledger: [], partial: null, receipt: null } }),
-                "comment",
-                "hello",
-                0,
-            )
-            expect(eligibility.eligible).toBe(true)
-        }
+    test("BitBucket's request for changes is a bare mark", () => {
+        expect(decisionEligibility(state(), "bitbucket", "requestChanges", "")).toEqual({ eligible: true, reason: null })
     })
 
-    test("an unavailable or unnamed decision cannot submit, with its reason", () => {
-        const unavailable = state({
-            capabilities: [{ name: "comment", available: false, reason: "read-only" }],
-        })
-        expect(submitEligibility(unavailable, "comment", "hello", 0)).toEqual({
-            eligible: false,
-            reason: "Comment is unavailable: read-only",
-        })
-        expect(submitEligibility(unavailable, "approve", "hello", 0)).toEqual({
-            eligible: false,
-            reason: "Approve is unavailable: not offered for this pull request",
-        })
+    test("a note at the limit passes and one byte past it does not", () => {
+        expect(decisionEligibility(state(), "github", "approve", "a".repeat(MAX_BODY_BYTES)).eligible).toBe(true)
+        const over = decisionEligibility(state(), "github", "approve", "a".repeat(MAX_BODY_BYTES + 1))
+        expect(over.eligible).toBe(false)
+        expect(over.reason).toBe("The note is longer than 30 KiB.")
     })
 
-    test("refuses a summary beyond 30 KiB and a draft beyond 100 items", () => {
-        expect(submitEligibility(state(), "comment", "a".repeat(MAX_BODY_BYTES + 1), 0)).toEqual({
+    test("a withheld outcome says why, and an unread state says it is not offered", () => {
+        expect(decisionEligibility(ownPullRequest(), "github", "approve", "")).toEqual({
             eligible: false,
-            reason: "The summary is longer than 30 KiB.",
+            reason: "Approve is unavailable: you cannot review your own pull request",
         })
-        expect(
-            submitEligibility(state(), "comment", "a".repeat(MAX_BODY_BYTES), 0).eligible,
-        ).toBe(true)
-        expect(submitEligibility(state(), "comment", "hello", MAX_DRAFT_ITEMS + 1)).toEqual({
-            eligible: false,
-            reason: "A review can hold at most 100 comments and replies.",
-        })
-    })
-
-    test("Comment needs a non-empty summary or item; whitespace is not content", () => {
-        for (const summary of ["", "   ", "\n\t "]) {
-            expect(submitEligibility(state(), "comment", summary, 0)).toEqual({
-                eligible: false,
-                reason: "Write a summary or add an inline comment or reply before submitting a comment.",
-            })
-        }
-        expect(submitEligibility(state(), "comment", "  hello  ", 0).eligible).toBe(true)
-        expect(submitEligibility(state(), "comment", "", 1).eligible).toBe(true)
-    })
-
-    test("Request changes needs an explanation, while Approve may be empty", () => {
-        expect(submitEligibility(state(), "requestChanges", "  ", 0)).toEqual({
-            eligible: false,
-            reason: "Explain what needs to change before requesting changes.",
-        })
-        expect(submitEligibility(state(), "requestChanges", "", 1).eligible).toBe(true)
-        expect(submitEligibility(state(), "approve", "", 0)).toEqual({
-            eligible: true,
-            reason: null,
-        })
-    })
-
-    test("an unplaced item holds the review back, whatever else it carries", () => {
-        // The service refuses to freeze a draft with any unplaced item, so
-        // Submit says so up front rather than failing on click.
-        expect(submitEligibility(state(), "comment", "", 2, 2)).toEqual({
-            eligible: false,
-            reason: "2 comments need a current line or thread before the review can be submitted.",
-        })
-        expect(submitEligibility(state(), "approve", "Looks good.", 3, 1)).toEqual({
-            eligible: false,
-            reason: "One comment needs a current line or thread before the review can be submitted.",
-        })
-        expect(submitEligibility(state(), "comment", "", 1, 0).eligible).toBe(true)
-    })
-
-    test("counts only the unplaced items", () => {
-        expect(unplacedCount(undefined)).toBe(0)
-        expect(
-            unplacedCount([
-                { kind: "placedReply", id: "a", body: "b", target: "T" },
-                { kind: "unplacedReply", id: "c", body: "d", target: "T" },
-                {
-                    kind: "unplacedInline",
-                    id: "e",
-                    body: "f",
-                    path: "p",
-                    side: "new",
-                    line: 1,
-                    basis: { head: "h", base: "b" },
-                },
-            ]),
-        ).toBe(2)
+        expect(decisionEligibility(null, "github", "requestChanges", "x").reason)
+            .toBe("Request changes is unavailable: not offered for this pull request")
     })
 })
 
-describe("the review status's rules", () => {
-    function entry(
-        step: LedgerEntry["step"],
-        outcome: LedgerEntry["outcome"],
-    ): LedgerEntry {
-        return { step, outcome }
-    }
-
-    function operation(
-        overrides: Partial<ReviewOperationState> = {},
-    ): ReviewOperationState {
-        return {
-            id: "operation-1",
-            phase: "paused",
-            ledger: [],
-            partial: { succeeded: [], unresolved: [], failed: [] },
-            receipt: null,
-            ...overrides,
-        }
-    }
-
-    test("names every ledger step and outcome without provider jargon", () => {
-        expect(ledgerStepText({ kind: "inlineComment", item: "i1" })).toBe(
-            "Inline comment i1",
-        )
-        expect(ledgerStepText({ kind: "reply", item: "r1" })).toBe("Reply r1")
-        expect(ledgerStepText({ kind: "summary" })).toBe("Summary")
-        expect(ledgerStepText({ kind: "decision" })).toBe("Decision")
-
-        expect(ledgerOutcomeText({ kind: "confirmed", providerId: null })).toBe(
-            "confirmed",
-        )
-        expect(ledgerOutcomeText({ kind: "confirmed", providerId: "c7" })).toBe(
-            "confirmed (c7)",
-        )
-        expect(ledgerOutcomeText({ kind: "uncertain" })).toContain(
-            "the provider may or may not hold it",
-        )
-        expect(ledgerOutcomeText({ kind: "failed", reason: "forbidden" })).toBe(
-            "failed — forbidden",
-        )
+describe("decisionAction", () => {
+    test("GitHub's carries the note the reviewer wrote", () => {
+        expect(decisionAction("github", "approve", "Looks good."))
+            .toEqual({ kind: "submitReview", decision: "approve", body: "Looks good." })
     })
 
-    test("a submitted review names the decision the provider applied, when it applied one", () => {
-        const receipt = { reviewId: "r1", decision: "requestChanges" as const, remainingPendingReview: null }
-        expect(submittedReviewText(operation({ phase: "submitted", partial: null, receipt }))).toBe(
-            "Review submitted: Request changes.",
-        )
-        expect(
-            submittedReviewText(
-                operation({ phase: "submitted", partial: null, receipt: { ...receipt, decision: null } }),
-            ),
-        ).toBe("Review submitted.")
-        expect(submittedReviewText(operation({ phase: "submitted", partial: null }))).toBe(
-            "Review submitted.",
-        )
+    test("a blank note is no note", () => {
+        expect(decisionAction("github", "approve", "  ")).toEqual({ kind: "submitReview", decision: "approve" })
     })
 
-    test("Resume needs a paused operation whose unresolved steps are all eligible", () => {
-        const confirmed = entry({ kind: "summary" }, { kind: "confirmed", providerId: null })
-        expect(
-            resumeEligible(
-                operation({
-                    ledger: [confirmed],
-                    partial: { succeeded: [confirmed], unresolved: [], failed: [] },
-                }),
-            ),
-        ).toBe(true)
-        expect(resumeEligible(operation({ phase: "running" }))).toBe(false)
-        expect(resumeEligible(operation({ phase: "submitted" }))).toBe(false)
-
-        const uncertain = entry({ kind: "reply", item: "r1" }, { kind: "uncertain" })
-        expect(
-            resumeEligible(
-                operation({
-                    ledger: [confirmed, uncertain],
-                    partial: {
-                        succeeded: [confirmed],
-                        unresolved: [uncertain],
-                        failed: [],
-                    },
-                }),
-            ),
-        ).toBe(false)
-
-        const failed = entry({ kind: "decision" }, { kind: "failed", reason: "forbidden" })
-        expect(
-            resumeEligible(
-                operation({
-                    ledger: [failed],
-                    partial: { succeeded: [], unresolved: [], failed: [failed] },
-                }),
-            ),
-        ).toBe(false)
-    })
-})
-
-describe("refusals", () => {
-    test("narrows a structured refusal and ignores anything else", () => {
-        const refusal: DraftMutationRefusal = { kind: "blocked", reason: "notListed" }
-        expect(draftRefusal(refusal)).toBe(refusal)
-        expect(draftRefusal(new Error("boom"))).toBeNull()
-        expect(draftRefusal({ kind: "notARefusal" })).toBeNull()
-        expect(draftRefusal(null)).toBeNull()
-        expect(draftRefusal("blocked")).toBeNull()
-    })
-
-    test("a revision conflict carries the current draft; other refusals do not", () => {
-        const current = draft({ revision: 4 })
-        expect(conflictingDraft({ kind: "staleRevision", current })).toBe(current)
-        expect(conflictingDraft({ kind: "revisionClaimed", current })).toBe(current)
-        expect(conflictingDraft({ kind: "noDraft" })).toBeNull()
-        expect(conflictingDraft({ kind: "contentTooLarge" })).toBeNull()
-    })
-
-    test("words every refusal, naming a conflict as another window's change", () => {
-        const refusals: DraftMutationRefusal[] = [
-            { kind: "storeCorrupt", reason: "bad file" },
-            { kind: "storeFailure", reason: "disk full" },
-            { kind: "blocked", reason: "staleCommits" },
-            { kind: "noDraft" },
-            { kind: "operationUnfinished" },
-            { kind: "noOperation" },
-            { kind: "operationLive" },
-            { kind: "operationFinished" },
-            { kind: "operationNotEligible", reason: "uncertain step" },
-            { kind: "staleRevision", current: draft() },
-            { kind: "revisionClaimed", current: draft() },
-            { kind: "contentTooLarge" },
-            { kind: "staleAnchor", at: 0 },
-            { kind: "emptyContent", at: null },
-            { kind: "noContent" },
-        ]
-        for (const refusal of refusals) { expect(refusalText(refusal).length).toBeGreaterThan(0) }
-        expect(refusalText({ kind: "storeFailure", reason: "disk full" })).toContain("disk full")
-        expect(refusalText({ kind: "operationNotEligible", reason: "uncertain step" })).toBe(
-            "uncertain step",
-        )
-        expect(refusalText({ kind: "staleRevision", current: draft() })).toContain(
-            "Another window changed this review.",
-        )
+    test("BitBucket's never carries one", () => {
+        expect(decisionAction("bitbucket", "requestChanges", "Rename it."))
+            .toEqual({ kind: "submitReview", decision: "requestChanges" })
     })
 })

@@ -71,10 +71,10 @@ export function restingScroll(
     return Math.max(earliest, Math.min(latest, clamp(at)))
 }
 
-/// An explicit move into Files: to a review thread or a draft item, or to a
+/// An explicit move into Files: to a review thread, or to a
 /// file itself, which the Change tab's Diff control asks for.
 export type ReviewJump =
-    | { kind: "thread" | "draft"; id: string; path: string }
+    | { kind: "thread"; id: string; path: string }
     | { kind: "file"; path: string }
 export interface WorkspacePlace {
     path: string

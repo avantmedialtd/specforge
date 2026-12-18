@@ -10,11 +10,8 @@ use crate::events::{
     EVENT_REVIEW_FILE_GROUPS_CHANGED, EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
     EVENT_WORKSPACE_PRESENTATION_UPDATED,
 };
-use crate::review_confirmation::{self, ReviewConfirmationOutcome};
 use openspec_app::pull_request_actions::{PullRequestAction, PullRequestActionRefusal};
-use openspec_app::review_actions::{
-    DraftItemInput, DraftMutationRefusal, ReviewActionState, ReviewDecision, ReviewDraft,
-};
+use openspec_app::review_actions::ReviewActionState;
 use openspec_app::{
     AppService, Appearance, ArtifactRead, BitbucketConfigView, BitbucketPullRequestsState,
     ChatGptQuotaState, ClaudeQuotaState, DocumentWidth, FileFilter, FileTextOutcome,
@@ -1119,96 +1116,35 @@ pub fn open_pull_request_link(
 
 // ------------------------------------------------------ desktop review actions
 //
-// These commands are the desktop's provider-write path. Seven of them — the
-// state read, the four draft mutations, Resume and Abandon — have a twin with
-// the same name and arguments on the web transport
-// (`crates/specforge-web/src/review.rs`), where the browser skin's composer
-// drives the same `AppService` methods; `submit_review` is native-only,
-// and the web transport confirms in the page against a freeze it holds
-// instead. The
-// terminal starts no action client (`pull-request-actions`: *Pull-Request
-// Reviews in the Desktop App and the Browser Skin*). Every one runs
-// its filesystem, credential-store or provider work on the blocking pool; the
-// main thread keeps painting. Their refusals stay structured —
-// `DraftMutationRefusal` carries the current draft for a revision conflict —
-// so the composer can re-read authoritative state instead of guessing.
+// These two commands are the desktop's provider-write path. Each has a twin
+// with the same name and arguments on the web transport
+// (`crates/specforge-web/src/review.rs`), where the browser skin drives the
+// same `AppService` methods. The terminal starts no action client
+// (`pull-request-actions`: *Pull-Request Reviews in the Desktop App and the
+// Browser Skin*). Both run their filesystem, credential-store or provider
+// work on the blocking pool; the main thread keeps painting. A refused
+// action stays structured (`PullRequestActionRefusal`), so the view words it
+// beside the control that asked.
 
-/// Runs one review-action service call on the blocking pool, mapping a task
-/// panic or cancellation to a store failure rather than a silent success.
-async fn review_blocking<T, F>(work: F) -> Result<T, DraftMutationRefusal>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, DraftMutationRefusal> + Send + 'static,
-{
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|error| DraftMutationRefusal::StoreFailure {
-            reason: format!("the review action ended unexpectedly: {error}"),
-        })?
-}
-
-/// One pull request's current review-action state: the draft, the five
-/// capabilities, the one blocking reason and the unfinished or last
-/// operation. A state read may reconcile a paused operation's uncertain
-/// writes with bounded provider reads, which is why it runs on the blocking
-/// pool.
+/// One pull request's current review-action state: the five capabilities
+/// and the one blocking reason. It reads the settings file and the keychain,
+/// which is why it runs on the blocking pool.
 #[tauri::command]
 pub async fn get_review_action_state(
     reference: PullRequestReference,
     svc: State<'_, AppService>,
-) -> Result<ReviewActionState, DraftMutationRefusal> {
+) -> Result<ReviewActionState, String> {
     let svc = svc.inner().clone();
-    review_blocking(move || svc.review_action_state(&reference)).await
-}
-
-/// The current draft, created empty when none exists. A concurrent create
-/// returns the same current draft rather than a competing one.
-#[tauri::command]
-pub async fn create_review_draft(
-    reference: PullRequestReference,
-    svc: State<'_, AppService>,
-) -> Result<ReviewDraft, DraftMutationRefusal> {
-    let svc = svc.inner().clone();
-    review_blocking(move || svc.create_review_draft(&reference)).await
-}
-
-/// One revision-checked whole-draft edit. `expected_revision` is the
-/// revision the composer read; a mismatch changes nothing and returns the
-/// current draft in `StaleRevision`.
-#[tauri::command]
-pub async fn edit_review_draft(
-    reference: PullRequestReference,
-    expected_revision: u64,
-    decision: ReviewDecision,
-    summary: Option<String>,
-    items: Vec<DraftItemInput>,
-    svc: State<'_, AppService>,
-) -> Result<ReviewDraft, DraftMutationRefusal> {
-    let svc = svc.inner().clone();
-    review_blocking(move || {
-        svc.edit_review_draft(&reference, expected_revision, decision, summary, items)
-    })
-    .await
-}
-
-/// Explicit stale recovery: move the draft onto the cached detail's current
-/// commits, preserving the summary and valid placements while unplacing every
-/// inline item and reply whose anchor no longer exists. Never an automatic
-/// remap.
-#[tauri::command]
-pub async fn recover_review_draft(
-    reference: PullRequestReference,
-    expected_revision: u64,
-    svc: State<'_, AppService>,
-) -> Result<ReviewDraft, DraftMutationRefusal> {
-    let svc = svc.inner().clone();
-    review_blocking(move || svc.recover_review_draft_stale_basis(&reference, expected_revision))
+    tauri::async_runtime::spawn_blocking(move || svc.review_action_state(&reference))
         .await
+        .map_err(|error| format!("the review state read ended unexpectedly: {error}"))
 }
 
-/// One immediate pull-request action: resolve or reopen a review thread,
-/// merge, close or reopen the pull request. One cleared provider request,
-/// sent at once; nothing is drafted or journalled.
+/// One immediate pull-request action: a comment on lines of the diff, a
+/// reply to a review thread, an approval or a request for changes, a
+/// conversation comment, resolving or reopening a thread, a merge, a close
+/// or a reopen. One cleared provider request, sent at once; nothing is
+/// drafted or journalled.
 #[tauri::command]
 pub async fn act_on_pull_request(
     reference: PullRequestReference,
@@ -1219,63 +1155,6 @@ pub async fn act_on_pull_request(
     tauri::async_runtime::spawn_blocking(move || svc.act_on_pull_request(&reference, &action))
         .await
         .map_err(|_| PullRequestActionRefusal::Uncertain)?
-}
-
-/// Start over: replace the current draft with a fresh empty one — a new UUID,
-/// revision 1, the current basis and no content. Local-only; an older open
-/// confirmation for the replaced UUID is refused at acceptance.
-#[tauri::command]
-pub async fn start_review_draft_over(
-    reference: PullRequestReference,
-    svc: State<'_, AppService>,
-) -> Result<ReviewDraft, DraftMutationRefusal> {
-    let svc = svc.inner().clone();
-    review_blocking(move || svc.start_review_draft_over(&reference)).await
-}
-
-/// The initial submission path: freeze the expected revision, then persist
-/// and run exactly that frozen operation. The reviewer's Submit in the
-/// Finish-review sheet is the decision; no operating-system prompt asks it
-/// again. The frozen draft never crosses IPC. Native-only: the web transport
-/// has no arm for it.
-#[tauri::command]
-pub async fn submit_review(
-    reference: PullRequestReference,
-    expected_revision: u64,
-    svc: State<'_, AppService>,
-) -> Result<ReviewConfirmationOutcome, DraftMutationRefusal> {
-    let svc = svc.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        review_confirmation::freeze_and_submit(&svc, &reference, expected_revision)
-    })
-    .await
-    .map_err(|error| DraftMutationRefusal::StoreFailure {
-        reason: format!("the review submission ended unexpectedly: {error}"),
-    })?
-}
-
-/// Explicit Resume of one paused operation, under its execution lock. It
-/// skips every confirmed step and stops at the first unresolved eligible one;
-/// an uncertain or failed step refuses as not eligible and sends nothing.
-#[tauri::command]
-pub async fn resume_review_operation(
-    reference: PullRequestReference,
-    svc: State<'_, AppService>,
-) -> Result<(), DraftMutationRefusal> {
-    let svc = svc.inner().clone();
-    review_blocking(move || svc.resume_review_operation(&reference)).await
-}
-
-/// Explicit Abandon of one unfinished operation: preserve confirmed and
-/// uncertain effects, attempt provider cleanup only when current
-/// authorisation permits it, and always make the local terminal transition.
-#[tauri::command]
-pub async fn abandon_review_operation(
-    reference: PullRequestReference,
-    svc: State<'_, AppService>,
-) -> Result<(), DraftMutationRefusal> {
-    let svc = svc.inner().clone();
-    review_blocking(move || svc.abandon_review_operation(&reference)).await
 }
 
 #[tauri::command]

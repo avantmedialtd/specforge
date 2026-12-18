@@ -1,12 +1,11 @@
 import { useMemo, type ReactNode } from "react"
-import { useDraftItemsEditorContext } from "../hooks/useReviewDraftEditor"
 import { threadPlace } from "../pullRequestView"
 import { SuggestionHost } from "../pullRequestMarkdown"
-import { anchorDraftItems, fileAtPath, threadReplacedLines } from "../reviewAnchors"
-import type { DiffFile, DraftItem, PlacedReplyItem, PullRequestReference, ReviewThread } from "../types"
+import { fileAtPath, threadReplacedLines } from "../reviewAnchors"
+import type { DiffFile, PullRequestReference, ReviewThread } from "../types"
 import { EscapedText } from "./DiffView"
 import { CommentBlock } from "./PullRequestComment"
-import { DraftItemCard, ThreadlessReplyDrafts, ThreadReply } from "./PullRequestDrafts"
+import { ThreadReply } from "./PullRequestCommentEditor"
 import { ThreadResolution, useThreadFold } from "./PullRequestStateActions"
 
 export type ThreadFilter = "all" | "unresolved" | "outdated"
@@ -34,15 +33,6 @@ export function PullRequestDiscussion({
         }))
         .sort((a, b) => b.latest - a.latest), [threads, filter])
     const unresolved = threads.filter((thread) => !thread.resolved).length
-    // The reader's draft replies, anchored as Files anchors them, so each
-    // thread carries the same replies and controls in both tabs (*The Thread
-    // Index Acts as Files Does*). No editor above: no items, no controls.
-    const editor = useDraftItemsEditorContext()
-    const draftItems = editor?.draft?.items ?? NO_DRAFT_ITEMS
-    const anchors = useMemo(
-        () => anchorDraftItems(draftItems, files, threads),
-        [draftItems, files, threads],
-    )
     const toThreads = () => {
         const index = document.getElementById("pr-thread-index")
         index?.scrollIntoView({ block: "start" })
@@ -83,30 +73,24 @@ export function PullRequestDiscussion({
             <ol className="pr-thread-index pr-thread-index--cards">
                 {shown.map(({ thread }) =>
                     <ThreadIndexEntry key={thread.id} thread={thread} reference={reference} onJump={onJump}
-                        file={fileAtPath(files, thread.path)}
-                        replies={anchors.repliesByThread.get(thread.id) ?? NO_REPLIES} />)}
+                        file={fileAtPath(files, thread.path)} />)}
             </ol>
-            <ThreadlessReplyDrafts anchors={anchors} reference={reference} />
         </section>
     </>
 }
 
-const NO_DRAFT_ITEMS: readonly DraftItem[] = []
-const NO_REPLIES: readonly PlacedReplyItem[] = []
-
-/// One entry: its heading, then the whole conversation, the reader's draft
-/// replies, and Reply and Resolve conversation after the last comment, as in
-/// Files; folded away while resolved unless it holds a draft reply.
-function ThreadIndexEntry({ thread, reference, onJump, replies, file }: {
+/// One entry: its heading, then the whole conversation, and Reply and
+/// Resolve conversation after the last comment, as in Files (*The Thread
+/// Index Acts as Files Does*); folded away while resolved.
+function ThreadIndexEntry({ thread, reference, onJump, file }: {
     thread: ReviewThread
     reference: PullRequestReference
     onJump: (thread: ReviewThread) => void
-    replies: readonly PlacedReplyItem[]
     file: DiffFile | undefined
 }) {
     const replaced = useMemo(() => threadReplacedLines(thread, file, reference.provider),
         [thread, file, reference.provider])
-    const fold = useThreadFold(thread, replies.length > 0)
+    const fold = useThreadFold(thread)
     const replyCount = Math.max(0, thread.comments.length - 1)
     const state = thread.resolved ? "resolved" : "unresolved"
     return <li className={`pr-thread-entry pr-thread-entry--${state}${fold.folded ? " pr-thread-entry--folded" : ""}`}>
@@ -128,13 +112,10 @@ function ThreadIndexEntry({ thread, reference, onJump, replies, file }: {
         </div>
         <div className="pr-thread-body" {...fold.body}>
             {thread.comments.length === 0 && <p className="pull-request-view-empty">This comment was deleted.</p>}
-            {(thread.comments.length > 0 || replies.length > 0) && <SuggestionHost lines={replaced}>
+            {thread.comments.length > 0 && <SuggestionHost lines={replaced}>
                 <ol className="pull-request-view-entries">
                     {thread.comments.map((comment) => <li key={comment.id}>
                         <CommentBlock comment={comment} review={null} reference={reference} />
-                    </li>)}
-                    {replies.map((reply) => <li key={reply.id}>
-                        <DraftItemCard item={reply} reference={reference} anchor="Your reply" />
                     </li>)}
                 </ol>
             </SuggestionHost>}

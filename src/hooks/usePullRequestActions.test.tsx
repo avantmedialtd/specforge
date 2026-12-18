@@ -8,9 +8,7 @@ import type {
     PullRequestReference,
     ReviewActionState,
     ReviewCapability,
-    ReviewDraft,
 } from "../types"
-import { blockedReasonText } from "../reviewActions"
 import {
     PullRequestActionsContext,
     readFailureText,
@@ -43,27 +41,11 @@ const CAPABILITIES: ReviewCapability[] = [
     { name: "reply", available: true, reason: null },
 ]
 
-function draft(revision: number, overrides: Partial<ReviewDraft> = {}): ReviewDraft {
-    return {
-        id: "draft-1",
-        reference: REFERENCE,
-        revision,
-        basis: { head: "head1", base: "base1" },
-        decision: "comment",
-        summary: "",
-        items: [],
-        ...overrides,
-    }
-}
-
 function actionState(overrides: Partial<ReviewActionState> = {}): ReviewActionState {
     return {
         reference: REFERENCE,
-        draft: draft(1),
         capabilities: CAPABILITIES,
         blockedReason: null,
-        operation: null,
-        staleBasis: false,
         ...overrides,
     }
 }
@@ -166,24 +148,28 @@ function installBrowser(first: () => unknown) {
 function Probe({
     reference,
     seen,
+    onActed,
 }: {
     reference: PullRequestReference
     seen: PullRequestActions[]
+    onActed: () => void
 }) {
-    const actions = usePullRequestActions(reference)
+    const actions = usePullRequestActions(reference, onActed)
     seen.push(actions)
     return null
 }
 
 async function mountProbe(reference: PullRequestReference = REFERENCE) {
     const seen: PullRequestActions[] = []
+    let acted = 0
     const root = createRoot(dom.document.createElement("div") as unknown as Element)
     const view = (next: PullRequestReference) => (
-        <Probe reference={next} seen={seen} />
+        <Probe reference={next} seen={seen} onActed={() => { acted += 1 }} />
     )
     await act(async () => root.render(view(reference)))
     return {
         seen,
+        acted: () => acted,
         last: () => seen[seen.length - 1]!,
         async rerender(next: PullRequestReference) {
             await act(async () => root.render(view(next)))
@@ -218,24 +204,21 @@ describe("usePullRequestActions", () => {
         }
     })
 
-    test("a matching invalidation re-reads and shows the new revision", async () => {
+    test("a matching invalidation re-reads, shows the new state and says an action took effect", async () => {
         const first = actionState()
         const desktop = installDesktop(() => first)
         const mounted = await mountProbe()
         try {
             await settle()
-            const second = actionState({ draft: draft(2, { summary: "newer" }) })
+            expect(mounted.acted()).toBe(0)
+            const second = actionState({ blockedReason: "detailRequired" })
             desktop.setReply(() => second)
-            const invalidation: ActionInvalidation = {
-                kind: "draft",
-                reference: REFERENCE,
-                revision: 2,
-            }
+            const invalidation: ActionInvalidation = { reference: REFERENCE }
             await emit(desktop, invalidation)
             await settle()
             expect(desktop.reads()).toBe(2)
             expect(mounted.last().state).toEqual(second)
-            expect(mounted.last().state?.draft?.revision).toBe(2)
+            expect(mounted.acted()).toBe(1)
         } finally {
             await mounted.unmount()
             desktop.uninstall()
@@ -248,10 +231,11 @@ describe("usePullRequestActions", () => {
         const mounted = await mountProbe()
         try {
             await settle()
-            await emit(desktop, { kind: "operation", reference: OTHER, phase: "paused" })
+            await emit(desktop, { reference: OTHER })
             await emit(desktop, undefined)
             await settle()
             expect(desktop.reads()).toBe(1)
+            expect(mounted.acted()).toBe(0)
             expect(mounted.last().state).toBe(first)
         } finally {
             await mounted.unmount()
@@ -266,7 +250,7 @@ describe("usePullRequestActions", () => {
         try {
             await settle()
             desktop.setReply(() => actionState())
-            await emit(desktop, { kind: "draft", reference: REFERENCE, revision: 1 })
+            await emit(desktop, { reference: REFERENCE })
             await settle()
             expect(desktop.reads()).toBe(2)
             expect(mounted.last().state).toBe(first)
@@ -283,16 +267,16 @@ describe("usePullRequestActions", () => {
         try {
             await settle()
             desktop.setReply(() => {
-                throw new Error("action store corrupt")
+                throw new Error("the service is restarting")
             })
-            await emit(desktop, { kind: "operation", reference: REFERENCE, phase: "paused" })
+            await emit(desktop, { reference: REFERENCE })
             await settle()
-            expect(mounted.last().error).toContain("action store corrupt")
+            expect(mounted.last().error).toContain("the service is restarting")
             expect(mounted.last().state).toBe(first)
 
-            const second = actionState({ draft: draft(3) })
+            const second = actionState({ blockedReason: "staleCommits" })
             desktop.setReply(() => second)
-            await emit(desktop, { kind: "draft", reference: REFERENCE, revision: 3 })
+            await emit(desktop, { reference: REFERENCE })
             await settle()
             expect(mounted.last().error).toBeNull()
             expect(mounted.last().state).toEqual(second)
@@ -302,52 +286,7 @@ describe("usePullRequestActions", () => {
         }
     })
 
-    test("resolveConflict adopts the authoritative draft before the re-read lands", async () => {
-        const first = actionState({ draft: draft(1, { summary: "mine" }) })
-        const desktop = installDesktop(() => first)
-        const mounted = await mountProbe()
-        try {
-            await settle()
-            const authoritative = draft(2, { summary: "theirs" })
-            const reread = actionState({
-                draft: authoritative,
-                blockedReason: "staleCommits",
-                staleBasis: true,
-            })
-            let answer!: (state: ReviewActionState) => void
-            desktop.setReply(
-                () =>
-                    new Promise<ReviewActionState>((resolve) => {
-                        answer = resolve
-                    }),
-            )
-            let resolving!: Promise<ReviewActionState | null>
-            await act(async () => {
-                resolving = mounted.last().resolveConflict(authoritative)
-            })
-            // The revision the service holds is shown at once, so the next
-            // edit names it; the rest of the state arrives with the re-read.
-            expect(mounted.last().state?.draft).toBe(authoritative)
-            expect(mounted.last().state?.draft?.revision).toBe(2)
-            expect(mounted.last().state?.blockedReason).toBeNull()
-
-            await act(async () => {
-                answer(reread)
-                await resolving
-            })
-            await settle()
-            expect(desktop.reads()).toBe(2)
-            expect(mounted.last().state).toEqual(reread)
-            expect(mounted.last().state?.draft).toBe(authoritative)
-            expect(mounted.last().state?.staleBasis).toBe(true)
-            expect(mounted.last().state?.blockedReason).toBe("staleCommits")
-        } finally {
-            await mounted.unmount()
-            desktop.uninstall()
-        }
-    })
-
-    test("two native windows showing one pull request converge on its revision", async () => {
+    test("two native windows showing one pull request converge on its state", async () => {
         const first = actionState()
         const desktop = installDesktop(() => first)
         const main = await mountProbe()
@@ -358,14 +297,15 @@ describe("usePullRequestActions", () => {
             expect(desktop.reads()).toBe(2)
             expect(desktop.listens()).toHaveLength(2)
 
-            const second = actionState({ draft: draft(2) })
+            const second = actionState({ blockedReason: "staleCommits" })
             desktop.setReply(() => second)
-            await emit(desktop, { kind: "draft", reference: REFERENCE, revision: 2 })
+            await emit(desktop, { reference: REFERENCE })
             await settle()
             expect(desktop.reads()).toBe(4)
-            expect(main.last().state?.draft?.revision).toBe(2)
-            expect(detached.last().state?.draft?.revision).toBe(2)
-            expect(main.last().state).toEqual(detached.last().state)
+            expect(main.last().state).toEqual(second)
+            expect(detached.last().state).toEqual(second)
+            expect(main.acted()).toBe(1)
+            expect(detached.acted()).toBe(1)
         } finally {
             await main.unmount()
             await detached.unmount()
@@ -440,14 +380,14 @@ describe("usePullRequestActions", () => {
         const mounted = await mountProbe()
         try {
             await settle()
-            const second = actionState({ draft: draft(2, { summary: "from the desktop" }) })
+            const second = actionState({ blockedReason: "staleCommits" })
             browser.setReply(() => second)
-            await browser.emit({ kind: "operation", reference: OTHER, phase: "paused" })
+            await browser.emit({ reference: OTHER })
             await browser.emit(undefined)
             await settle()
             expect(browser.reads()).toBe(1)
 
-            await browser.emit({ kind: "draft", reference: REFERENCE, revision: 2 })
+            await browser.emit({ reference: REFERENCE })
             await settle()
             expect(browser.reads()).toBe(2)
             expect(mounted.last().state).toEqual(second)
@@ -463,7 +403,7 @@ describe("usePullRequestActions", () => {
         await settle()
         await mounted.unmount()
         try {
-            await browser.emit({ kind: "draft", reference: REFERENCE, revision: 2 })
+            await browser.emit({ reference: REFERENCE })
             await settle()
             expect(browser.reads()).toBe(1)
         } finally {
@@ -472,7 +412,7 @@ describe("usePullRequestActions", () => {
     })
 
     // A server bound off loopback refuses every review action (`web-ui`), and
-    // the reason it gives is what the composer shows.
+    // the reason it gives is what the view holds.
     test("a server that refuses review actions leaves no state and reports its reason", async () => {
         const browser = installBrowser(() => {
             throw new FakeFailure(403, { error: "review actions are off on this address" })
@@ -490,44 +430,10 @@ describe("usePullRequestActions", () => {
         }
     })
 
-    // Either transport rejects a refused read with the structured refusal: an
-    // object, which must be worded, never shown as "[object Object]".
-    test("a refused read is worded from its refusal, in a browser tab and on the desktop", async () => {
-        const browser = installBrowser(() => {
-            throw new FakeFailure(422, {
-                error: "the review action store could not be read",
-                refusal: { kind: "storeCorrupt" },
-            })
-        })
-        const tab = await mountProbe()
-        try {
-            await settle()
-            expect(tab.last().state).toBeNull()
-            expect(tab.last().error).toBe(blockedReasonText("actionStoreCorrupt"))
-        } finally {
-            await tab.unmount()
-            browser.uninstall()
-        }
-
-        const desktop = installDesktop(() => {
-            throw { kind: "blocked", reason: "legacyCredential" }
-        })
-        const native = await mountProbe()
-        try {
-            await settle()
-            expect(native.last().error).toBe(blockedReasonText("legacyCredential"))
-        } finally {
-            await native.unmount()
-            desktop.uninstall()
-        }
-    })
 })
 
 describe("readFailureText", () => {
-    test("words a refusal, takes an Error's message, and passes the desktop's text through", () => {
-        expect(readFailureText({ kind: "noDraft" })).toBe(
-            "There is no current draft for this pull request.",
-        )
+    test("takes an Error's message, and passes the desktop's text through", () => {
         expect(readFailureText(new Error("the server is restarting"))).toBe("the server is restarting")
         expect(readFailureText("action store unavailable")).toBe("action store unavailable")
     })
@@ -539,7 +445,6 @@ describe("useReviewActions", () => {
             state: actionState(),
             error: null,
             reload: () => Promise.resolve(null),
-            resolveConflict: () => Promise.resolve(null),
         }
         const seen: PullRequestActions[] = []
         function Consumer() {

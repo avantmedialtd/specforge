@@ -7,8 +7,9 @@ context: |
   SpecForge follows OpenSpec changes across repositories and worktrees, from
   proposal to pull request, through a Tauri 2 desktop app, a terminal UI and a
   local web server. It never changes local work or git state; the desktop app
-  and the browser skin post a pull-request review, and only after explicit
-  confirmation; the terminal does not post reviews; and it never merges. This
+  and the browser skin act on a pull request (comment, approve or request
+  changes, resolve, merge, close) only on the reviewer's explicit action, each
+  action sent at once; the terminal writes nothing to a provider. This
   repo dogfoods OpenSpec (active changes in openspec/changes/<id>/, archive in
   openspec/changes/archive/, capability specs in openspec/specs/<capability>/spec.md).
 

@@ -484,17 +484,7 @@ mod tests {
             .iter()
             .map(|permission| permission.as_str().unwrap())
             .collect();
-        for command in [
-            "act_on_pull_request",
-            "get_review_action_state",
-            "create_review_draft",
-            "edit_review_draft",
-            "recover_review_draft",
-            "start_review_draft_over",
-            "submit_review",
-            "resume_review_operation",
-            "abandon_review_operation",
-        ] {
+        for command in ["act_on_pull_request", "get_review_action_state"] {
             let permission = format!("allow-{}", command.replace('_', "-"));
             assert!(
                 !permissions.contains(&permission.as_str()),

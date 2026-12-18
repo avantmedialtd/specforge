@@ -181,7 +181,7 @@ mod tests {
         PullRequestProviderChangedPayload, ServiceNotice, EVENT_PULL_REQUEST_PROVIDER_CHANGED,
         EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED,
     };
-    use openspec_app::review_actions::{ActionInvalidation, OperationPhase};
+    use openspec_app::review_actions::ActionInvalidation;
     use openspec_app::PullRequestReference;
     use serde_json::json;
 
@@ -208,68 +208,26 @@ mod tests {
         assert!(!receives_action_events(""));
     }
 
-    /// The invalidation is an invalidation, not a payload: a draft move names
-    /// only the reference and the new revision, an operation move only the
-    /// reference and the new phase. No summary, comment, reply, receipt,
-    /// credential or provider body is present under any key. Read through
+    /// The invalidation is an invalidation, not a payload: it names the
+    /// pull request an action took effect on and nothing else. Read through
     /// `action_envelope`, which is what the forwarder emits.
     #[test]
-    fn an_action_event_carries_no_prose_or_secret() {
-        let (name, draft) = action_envelope(&ActionInvalidation::Draft {
+    fn an_action_event_names_only_the_pull_request() {
+        let (name, payload) = action_envelope(&ActionInvalidation {
             reference: reference(),
-            revision: 12,
         });
         assert_eq!(name, EVENT_REVIEW_ACTION_CHANGED);
         assert_eq!(
-            draft,
+            payload,
             json!({
-                "kind": "draft",
                 "reference": {
                     "provider": "github",
                     "owner": "acme",
                     "repo": "api",
                     "number": 7
-                },
-                "revision": 12
+                }
             })
         );
-
-        let (name, operation) = action_envelope(&ActionInvalidation::Operation {
-            reference: reference(),
-            phase: OperationPhase::Attempting,
-        });
-        assert_eq!(name, EVENT_REVIEW_ACTION_CHANGED);
-        assert_eq!(
-            operation,
-            json!({
-                "kind": "operation",
-                "reference": {
-                    "provider": "github",
-                    "owner": "acme",
-                    "repo": "api",
-                    "number": 7
-                },
-                "phase": "attempting"
-            })
-        );
-
-        for payload in [draft, operation] {
-            let text = payload.to_string();
-            for forbidden in [
-                "summary",
-                "body",
-                "items",
-                "receipt",
-                "credential",
-                "token",
-                "marker",
-            ] {
-                assert!(
-                    !text.contains(forbidden),
-                    "action event leaked `{forbidden}`: {text}"
-                );
-            }
-        }
     }
 
     /// The action event keeps a name of its own, owned by `openspec-app` and

@@ -314,18 +314,8 @@ mod tests {
     const PULL_REQUEST_CAPABILITY: &str = include_str!("../capabilities/pull-request.json");
     const IMAGE_CAPABILITY: &str = include_str!("../capabilities/image.json");
 
-    /// The nine desktop review-action commands, in `build.rs` spelling.
-    const REVIEW_COMMANDS: [&str; 9] = [
-        "act_on_pull_request",
-        "get_review_action_state",
-        "create_review_draft",
-        "edit_review_draft",
-        "recover_review_draft",
-        "start_review_draft_over",
-        "submit_review",
-        "resume_review_operation",
-        "abandon_review_operation",
-    ];
+    /// The two desktop review-action commands, in `build.rs` spelling.
+    const REVIEW_COMMANDS: [&str; 2] = ["act_on_pull_request", "get_review_action_state"];
 
     /// The application commands the pull-request window's root and view call,
     /// and no others: the provider flags and snapshots it resolves against, its
@@ -338,11 +328,8 @@ mod tests {
     /// (`pr-review-workspace`: *A Default File Filter*). It never calls the
     /// pop-out command — the window is already detached — nor any settings
     /// writer, provider-writer, document-read or reader-window command.
-    const PULL_REQUEST_COMMANDS: [&str; 33] = [
-        "abandon_review_operation",
+    const PULL_REQUEST_COMMANDS: [&str; 26] = [
         "act_on_pull_request",
-        "create_review_draft",
-        "edit_review_draft",
         "get_appearance",
         "get_bitbucket_config",
         "get_bitbucket_pull_requests",
@@ -364,14 +351,10 @@ mod tests {
         "open_image_window",
         "open_pull_request",
         "open_pull_request_link",
-        "recover_review_draft",
-        "resume_review_operation",
         "set_file_included",
         "set_file_viewed",
         "set_hunk_viewed",
         "set_pull_request_window_size",
-        "start_review_draft_over",
-        "submit_review",
     ];
 
     // ---- application-command manifest ----
@@ -466,25 +449,15 @@ mod tests {
 
         assert_eq!(
             handlers.len(),
-            110,
+            103,
             "the 81 handlers that predate the capability and outlived the pull-request panels, \
-             its nine review-action handlers, the appearance pair plus three PR loading \
+             its two review-action handlers, the appearance pair plus three PR loading \
              commands, the file-groups pair, the default-file-filter pair, the proxy \
              setting's pair, the two refresh-interval setters, the draft visibility pair, \
              the two file text reads, the pull-request commits read, and the \
              repository visibility pair"
         );
-        for review_command in [
-            "act_on_pull_request",
-            "get_review_action_state",
-            "create_review_draft",
-            "edit_review_draft",
-            "recover_review_draft",
-            "start_review_draft_over",
-            "submit_review",
-            "resume_review_operation",
-            "abandon_review_operation",
-        ] {
+        for review_command in ["act_on_pull_request", "get_review_action_state"] {
             assert!(
                 handler_set.contains(review_command),
                 "{review_command} is not registered"
@@ -610,7 +583,7 @@ mod tests {
         }
         assert_eq!(
             commands.len(),
-            102,
+            95,
             "src/api.ts's command wrappers changed shape"
         );
         commands.into_iter().collect()

@@ -1,6 +1,6 @@
 import { useLayoutEffect } from "react"
 import type { Meta, StoryObj } from "@storybook/react-vite"
-import { awkwardDetail, pullRequestCommands, reviewDraft } from "../../.storybook/world/pullRequests"
+import { awkwardDetail, pullRequestCommands } from "../../.storybook/world/pullRequests"
 import { PULL_REQUEST, worldCommands } from "../../.storybook/world/world"
 import { encodeAddress } from "../routing/codec"
 import { PullRequestWindowRoot } from "./PullRequestWindowRoot"
@@ -32,7 +32,7 @@ export const Overview: Story = {}
 
 export const Reviewing: Story = {
     parameters: {
-        commands: worldCommands(pullRequestCommands({ detail: awkwardDetail, draft: reviewDraft })),
+        commands: worldCommands(pullRequestCommands({ detail: awkwardDetail })),
     },
     play: async ({ canvas, userEvent }) => {
         await userEvent.click(await canvas.findByRole("tab", { name: /Files/ }))
