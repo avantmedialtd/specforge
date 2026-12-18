@@ -85,11 +85,11 @@ pub const BUDGET_WORKSPACES: usize = 7;
 /// which the shared deadline assumes the poller draws on too, so the budget
 /// leaves room within it for two reads admitted just under it, which send at
 /// most `2 × 23 − 1` past it, for the poller's `2 + W` requests a refresh at
-/// its 60-second floor, and for the reviewer scan's `W + 15` at most six
-/// times an hour, for an account in up to [`BUDGET_WORKSPACES`] workspaces:
-/// `280 + 45 + 60 × 9 + 6 × 22 = 997` (`bitbucket-review-requests` design
-/// D4).
-pub const DETAIL_BUDGET: usize = 280;
+/// its 60-second floor, and for the reviewer scan's `W + 40 + 8` at most
+/// three times an hour, for an account in up to [`BUDGET_WORKSPACES`]
+/// workspaces: `250 + 45 + 60 × 9 + 3 × 55 = 1,000`
+/// (`wider-bitbucket-reviewer-scan` design).
+pub const DETAIL_BUDGET: usize = 250;
 /// Page length of each workspace's list, and the most rows a workspace lists:
 /// 50 open authored pull requests per workspace is already past what the tree
 /// is for (design D3). BitBucket may answer with its default of ten a page
@@ -120,16 +120,21 @@ const REVIEW_FIELDS: &str = "+values.participants,+values.reviewers";
 /// The most repositories one reviewer scan queries, across every workspace,
 /// and the page length of each workspace's repository listing
 /// (`bitbucket-pull-requests`: *Review-Requested Pull-Request Discovery*).
-const REVIEW_REPOS: usize = 15;
+const REVIEW_REPOS: usize = 40;
+/// The most pages one reviewer scan requests past the first page of each
+/// repository listing and of each reviewer query, in all: BitBucket may answer
+/// with fewer rows a page than asked for, and the hourly budget
+/// ([`DETAIL_BUDGET`]) has to know the most a scan sends.
+const REVIEW_EXTRA_PAGES: usize = 8;
 /// How recently a repository must have been updated for the reviewer scan to
 /// query it: thirty days, in seconds.
 const REVIEW_WINDOW_SECS: u64 = 30 * 24 * 60 * 60;
 /// The shortest wait between two reviewer scans; a refresh interval longer
 /// than this is the wait instead (*Reviewer Scan Cadence*).
-const REVIEW_SCAN_SECS: u64 = 600;
+const REVIEW_SCAN_SECS: u64 = 1_200;
 /// The partial-response `fields` value of a repository listing: only what
-/// the scan reads.
-const REPOSITORY_FIELDS: &str = "values.slug,values.updated_on";
+/// the scan reads, the link to the next page included.
+const REPOSITORY_FIELDS: &str = "values.slug,values.updated_on,next";
 /// The environment pair that overrides the stored credentials — the artifex
 /// names, so one shell profile configures both tools.
 const ENV_USERNAME: &str = "BITBUCKET_USERNAME";
@@ -654,9 +659,9 @@ fn build_workspaces_url() -> String {
     format!("{API_BASE}/user/workspaces?pagelen={WORKSPACES_PAGE_LEN}")
 }
 
-/// One page of `workspace`'s repositories, most recently updated first,
-/// with only the fields the reviewer scan reads. Never paged: the scan wants
-/// the [`REVIEW_REPOS`] most recently active at most.
+/// The first page of `workspace`'s repositories, most recently updated
+/// first, with only the fields the reviewer scan reads. The scan wants the
+/// [`REVIEW_REPOS`] most recently active at most.
 fn build_repositories_url(workspace: &str) -> String {
     format!(
         "{API_BASE}/repositories/{}?sort=-updated_on&pagelen={REVIEW_REPOS}&fields={}",
@@ -676,11 +681,13 @@ fn reviewer_filter(identity: &BitbucketActorIdentity) -> Option<String> {
     Some(format!("state=\"OPEN\" AND reviewers.{field}=\"{id}\""))
 }
 
-/// The first page of `workspace/repo`'s pull requests matching `filter`,
-/// newest-updated first, with the review fields added back.
-fn build_review_requests_url(workspace: &str, repo: &str, filter: &str) -> String {
+/// Page `page`, from 1, of `workspace/repo`'s pull requests matching
+/// `filter`, newest-updated first, with the review fields added back. Every
+/// page is built here, never taken from a `next` link: a link that dropped
+/// the filter would list pull requests the account does not review.
+fn build_review_requests_url(workspace: &str, repo: &str, filter: &str, page: usize) -> String {
     format!(
-        "{API_BASE}/repositories/{}/{}/pullrequests?q={}&sort=-updated_on&pagelen={PAGE_LEN}&fields={}",
+        "{API_BASE}/repositories/{}/{}/pullrequests?page={page}&q={}&sort=-updated_on&pagelen={PAGE_LEN}&fields={}",
         encode(workspace),
         encode(repo),
         encode(filter),
@@ -689,50 +696,55 @@ fn build_review_requests_url(workspace: &str, repo: &str, filter: &str) -> Strin
 }
 
 /// One page of a workspace's repositories: the slugs of those updated at or
-/// after `since` (Unix seconds), in response order. A repository with no
-/// readable update time is left out. `None` when the body is not a page.
-fn parse_recent_repositories(body: &str, since: u64) -> Option<Vec<String>> {
+/// after `since` (Unix seconds), in response order, and the page's official
+/// `next` link while a later page can still hold one. A repository with no
+/// readable update time is left out. The listing is newest first, so a page
+/// with any repository outside the window ends it: no `next` is returned.
+/// `None` when the body is not a page.
+fn parse_recent_repositories(body: &str, since: u64) -> Option<(Vec<String>, Option<String>)> {
     let json: Value = serde_json::from_str(body).ok()?;
     let values = json.get("values")?.as_array()?;
-    Some(
-        values
-            .iter()
-            .filter(|repo| {
-                repo.get("updated_on")
-                    .and_then(Value::as_str)
-                    .and_then(parse_rfc3339_to_unix)
-                    .is_some_and(|updated| updated >= since)
-            })
-            .filter_map(|repo| repo.get("slug")?.as_str())
-            .filter(|slug| !slug.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
+    let recent: Vec<&Value> = values
+        .iter()
+        .filter(|repo| {
+            repo.get("updated_on")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339_to_unix)
+                .is_some_and(|updated| updated >= since)
+        })
+        .collect();
+    let next = official_next(&json).filter(|_| recent.len() == values.len());
+    let slugs = recent
+        .into_iter()
+        .filter_map(|repo| repo.get("slug")?.as_str())
+        .filter(|slug| !slug.is_empty())
+        .map(str::to_string)
+        .collect();
+    Some((slugs, next))
 }
 
 /// One page of a reviewer query: its rows, each carrying its author's
-/// display name, and each author's stable ids. `None` when the body is not a
-/// page at all.
-fn parse_review_requests(body: &str) -> Option<(Vec<PullRequestSummary>, Vec<ReviewAuthor>)> {
+/// display name, beside that author's stable ids, and whether the page names
+/// an official `next` one. `None` when the body is not a page at all.
+fn parse_review_requests(body: &str) -> Option<(Vec<(PullRequestSummary, ReviewAuthor)>, bool)> {
     let json: Value = serde_json::from_str(body).ok()?;
     let values = json.get("values")?.as_array()?;
     let mut rows = Vec::new();
-    let mut authors = Vec::new();
     for pr in values {
         let Some(mut row) = parse_pull_request(pr) else {
             continue;
         };
         let author = parse_identity(pr.get("author").unwrap_or(&Value::Null));
         row.author = author.display_name;
-        authors.push(ReviewAuthor {
+        let author = ReviewAuthor {
             repo_full_name: row.repo_full_name.clone(),
             id: row.id,
             uuid: author.uuid,
             account_id: author.account_id,
-        });
-        rows.push(row);
+        };
+        rows.push((row, author));
     }
-    Some((rows, authors))
+    Some((rows, official_next(&json).is_some()))
 }
 
 /// One page of a workspace's pull-request list, as rows, and the page's
@@ -1211,11 +1223,13 @@ fn fetch_snapshot_with(
 }
 
 /// The reviewer scan (`bitbucket-pull-requests`: *Review-Requested
-/// Pull-Request Discovery*): one repository page per listed workspace, in
+/// Pull-Request Discovery*): each listed workspace's repository pages, in
 /// order, keeping the repositories updated in the thirty days before
-/// `now_unix` up to [`REVIEW_REPOS`] in all, then one reviewer query per kept
-/// repository. A 403 or 404 skips its workspace or repository unnamed; any
-/// other failure ends the scan ([`ReviewScan::Failed`]).
+/// `now_unix` up to [`REVIEW_REPOS`] in all, then the reviewer query of each
+/// kept repository, page by page. Pages past a first one are followed up to
+/// [`REVIEW_EXTRA_PAGES`] a scan. A 403 or 404 skips its workspace or
+/// repository unnamed; any other failure ends the scan
+/// ([`ReviewScan::Failed`]).
 fn scan_review_requests(
     workspaces: &[String],
     hidden: &BTreeSet<String>,
@@ -1228,58 +1242,96 @@ fn scan_review_requests(
         return ReviewScan::NotRun;
     };
     let since = now_unix.saturating_sub(REVIEW_WINDOW_SECS);
+    let mut extra_pages = 0_usize;
     let mut repos: Vec<(&str, String)> = Vec::new();
     for workspace in workspaces {
         if repos.len() >= REVIEW_REPOS {
             break;
         }
-        let page = match scan_body(
-            get(&excluding(
-                build_repositories_url(workspace),
-                hidden,
-                workspace,
-                "full_name",
-            )),
-            Request::Repositories,
-        ) {
-            Ok(Some(body)) => body,
-            Ok(None) => continue,
-            Err(failed) => return failed,
-        };
-        let Some(recent) = parse_recent_repositories(&page, since) else {
-            return scan_failed(Request::Repositories);
-        };
-        let room = REVIEW_REPOS - repos.len();
-        repos.extend(
-            recent
-                .into_iter()
-                .filter(|repo| {
-                    !hidden.contains(&format!("{workspace}/{repo}").to_ascii_lowercase())
-                })
-                .take(room)
-                .map(|repo| (workspace.as_str(), repo)),
-        );
+        let mut next = Some(build_repositories_url(workspace));
+        // Counted, as the workspace listing is: the bound is the loop's own.
+        for page in 0..=REVIEW_EXTRA_PAGES {
+            let Some(url) = next.take() else {
+                break;
+            };
+            if page > 0 && !another_page(&mut extra_pages) {
+                break;
+            }
+            let body = match scan_body(
+                get(&excluding(url, hidden, workspace, "full_name")),
+                Request::Repositories,
+            ) {
+                Ok(Some(body)) => body,
+                Ok(None) => break,
+                Err(failed) => return failed,
+            };
+            let Some((recent, following)) = parse_recent_repositories(&body, since) else {
+                return scan_failed(Request::Repositories);
+            };
+            for repo in recent {
+                if repos.len() == REVIEW_REPOS {
+                    break;
+                }
+                // A listing that moves between two pages can repeat one.
+                let kept = repos
+                    .iter()
+                    .any(|(theirs, slug)| *theirs == workspace.as_str() && *slug == repo);
+                if !kept && !hidden.contains(&format!("{workspace}/{repo}").to_ascii_lowercase()) {
+                    repos.push((workspace.as_str(), repo));
+                }
+            }
+            if repos.len() == REVIEW_REPOS {
+                break;
+            }
+            next = following;
+        }
     }
 
     let mut rows = Vec::new();
     let mut authors = Vec::new();
     for (workspace, repo) in repos {
-        let url = build_review_requests_url(workspace, &repo, &filter);
-        let page = match scan_body(get(&url), Request::ReviewRequests) {
-            Ok(Some(body)) => body,
-            Ok(None) => continue,
-            Err(failed) => return failed,
-        };
-        let Some((more, their_authors)) = parse_review_requests(&page) else {
-            return scan_failed(Request::ReviewRequests);
-        };
-        rows.push(more);
-        authors.extend(their_authors);
+        // A list that moves between two pages can repeat a pull request.
+        let mut listed = BTreeSet::new();
+        let mut theirs = Vec::new();
+        for page in 1..=MAX_PULL_REQUEST_PAGES {
+            if page > 1 && !another_page(&mut extra_pages) {
+                break;
+            }
+            let url = build_review_requests_url(workspace, &repo, &filter, page);
+            let body = match scan_body(get(&url), Request::ReviewRequests) {
+                Ok(Some(body)) => body,
+                Ok(None) => break,
+                Err(failed) => return failed,
+            };
+            let Some((more, more_pages)) = parse_review_requests(&body) else {
+                return scan_failed(Request::ReviewRequests);
+            };
+            for (row, author) in more {
+                if listed.insert(row.id) {
+                    theirs.push(row);
+                    authors.push(author);
+                }
+            }
+            if !more_pages {
+                break;
+            }
+        }
+        rows.push(theirs);
     }
     ReviewScan::Done {
         rows: merge_newest_first(rows),
         authors,
     }
+}
+
+/// Whether the scan may request one more page past a first one, counting it
+/// against [`REVIEW_EXTRA_PAGES`] when it may.
+fn another_page(extra_pages: &mut usize) -> bool {
+    if *extra_pages >= REVIEW_EXTRA_PAGES {
+        return false;
+    }
+    *extra_pages += 1;
+    true
 }
 
 /// A scan reply's body; `None` for a 403 or 404, which skips what it named;
@@ -1602,7 +1654,7 @@ fn refresh_due(last_poll: Option<Instant>, held: bool, interval: Duration, now: 
 /// (`bitbucket-pull-requests`: *Reviewer Scan Cadence*): when the rows it
 /// would carry forward cannot be carried (`carried` is false: the snapshot is
 /// not ok and fresh, or was read under another credential), when no scan has
-/// succeeded yet, or once the larger of ten minutes and `interval` has passed
+/// succeeded yet, or once the larger of twenty minutes and `interval` has passed
 /// since the last that did.
 fn scan_due(last_scan: Option<Instant>, carried: bool, interval: Duration, now: Instant) -> bool {
     let wait = interval.max(Duration::from_secs(REVIEW_SCAN_SECS));
@@ -4670,10 +4722,10 @@ mod tests {
         let refreshes_an_hour = (3_600 / MIN_REFRESH_SECS) as usize;
         let poller = refreshes_an_hour * (2 + BUDGET_WORKSPACES);
         let scans_an_hour = (3_600 / REVIEW_SCAN_SECS) as usize;
-        let scan = scans_an_hour * (BUDGET_WORKSPACES + REVIEW_REPOS);
-        assert_eq!((overshoot, poller, scan), (45, 540, 132));
+        let scan = scans_an_hour * (BUDGET_WORKSPACES + REVIEW_REPOS + REVIEW_EXTRA_PAGES);
+        assert_eq!((overshoot, poller, scan), (45, 540, 165));
         assert!(DETAIL_BUDGET + overshoot + poller + scan <= 1_000);
-        assert_eq!(DETAIL_BUDGET, 280);
+        assert_eq!(DETAIL_BUDGET, 250);
     }
 
     /// The overshoot the budget leaves room for: two reads admitted just
@@ -4858,6 +4910,12 @@ mod tests {
             json!({ "values": values })
         }
 
+        /// `page` naming a next page at `next_path`.
+        fn paged(mut page: Value, next_path: &str) -> Value {
+            page["next"] = json!(format!("{API_BASE}{next_path}"));
+            page
+        }
+
         fn recent_repos(count: usize) -> Value {
             repos(
                 (0..count)
@@ -4922,7 +4980,7 @@ mod tests {
         fn reviewer_queries(requested: &[String]) -> Vec<String> {
             requested
                 .iter()
-                .filter(|url| url.contains("/pullrequests?q="))
+                .filter(|url| url.contains("/pullrequests?page="))
                 .map(|url| {
                     url.trim_start_matches(API_BASE)
                         .split('?')
@@ -4946,11 +5004,11 @@ mod tests {
         // ------------------------------------------------------------ URLs
 
         #[test]
-        fn the_repository_listing_is_one_page_of_the_most_recently_updated() {
+        fn the_repository_listing_starts_with_the_most_recently_updated() {
             assert_eq!(
                 build_repositories_url("my ws"),
                 "https://api.bitbucket.org/2.0/repositories/my%20ws\
-                 ?sort=-updated_on&pagelen=15&fields=values.slug%2Cvalues.updated_on"
+                 ?sort=-updated_on&pagelen=40&fields=values.slug%2Cvalues.updated_on%2Cnext"
             );
         }
 
@@ -4975,9 +5033,9 @@ mod tests {
         fn the_reviewer_query_encodes_its_filter_and_the_review_fields() {
             let filter = reviewer_filter(&identity_of_uuid("{me}")).unwrap();
             assert_eq!(
-                build_review_requests_url("a ws", "a/b", &filter),
+                build_review_requests_url("a ws", "a/b", &filter, 3),
                 "https://api.bitbucket.org/2.0/repositories/a%20ws/a%2Fb/pullrequests\
-                 ?q=state%3D%22OPEN%22%20AND%20reviewers.uuid%3D%22%7Bme%7D%22\
+                 ?page=3&q=state%3D%22OPEN%22%20AND%20reviewers.uuid%3D%22%7Bme%7D%22\
                  &sort=-updated_on&pagelen=50\
                  &fields=%2Bvalues.participants%2C%2Bvalues.reviewers"
             );
@@ -4998,9 +5056,40 @@ mod tests {
             ]);
             assert_eq!(
                 parse_recent_repositories(&body.to_string(), since),
-                Some(vec!["edge".to_string(), "new".to_string()])
+                Some((vec!["edge".to_string(), "new".to_string()], None))
             );
             assert_eq!(parse_recent_repositories("{}", since), None);
+        }
+
+        #[test]
+        fn a_repository_page_names_the_next_one_only_while_every_repository_is_recent() {
+            let since = NOW - REVIEW_WINDOW_SECS;
+            let next = format!("{API_BASE}/repositories/w1?page=2");
+            let page = |values: Vec<Value>, next: &str| {
+                let body = json!({ "values": values, "next": next });
+                parse_recent_repositories(&body.to_string(), since).map(|(_, next)| next)
+            };
+            let recent = || repo("new", TWO_DAYS_AGO);
+            assert_eq!(
+                page(vec![recent(), recent()], &next),
+                Some(Some(next.clone()))
+            );
+            assert_eq!(
+                page(vec![recent(), repo("old", BEFORE_SINCE)], &next),
+                Some(None)
+            );
+            assert_eq!(
+                page(vec![recent(), json!({ "slug": "undated" })], &next),
+                Some(None)
+            );
+            assert_eq!(
+                page(
+                    vec![recent()],
+                    "https://elsewhere.example/2.0/repositories/w1"
+                ),
+                Some(None),
+                "a link off the API is never followed"
+            );
             assert_eq!(parse_recent_repositories("nope", since), None);
         }
 
@@ -5013,7 +5102,16 @@ mod tests {
                 json!({ "title": "no id" }),
                 anonymous,
             ]);
-            let (rows, authors) = parse_review_requests(&body.to_string()).unwrap();
+            let (listed, more_pages) = parse_review_requests(&body.to_string()).unwrap();
+            assert!(!more_pages);
+            let mut paged = body.clone();
+            paged["next"] = json!(format!(
+                "{API_BASE}/repositories/acme/api/pullrequests?page=2"
+            ));
+            assert!(parse_review_requests(&paged.to_string()).unwrap().1);
+            paged["next"] = json!("https://elsewhere.example/2.0/next");
+            assert!(!parse_review_requests(&paged.to_string()).unwrap().1);
+            let (rows, authors): (Vec<_>, Vec<_>) = listed.into_iter().unzip();
             assert_eq!(
                 rows.iter().map(|row| row.id).collect::<Vec<_>>(),
                 vec![12, 13]
@@ -5183,11 +5281,12 @@ mod tests {
         }
 
         #[test]
-        fn the_scan_queries_at_most_fifteen_repositories_across_workspaces() {
+        fn the_scan_queries_at_most_forty_repositories_across_workspaces() {
+            assert_eq!(REVIEW_REPOS, 40);
             let mut api = api(&["w1", "w2", "w3"])
                 .route("/repositories/w1/", 200, a_page(vec![]))
                 .route("/repositories/w2/", 200, a_page(vec![]))
-                .route("/repositories/w1?", 200, recent_repos(10))
+                .route("/repositories/w1?", 200, recent_repos(35))
                 .route("/repositories/w2?", 200, recent_repos(10));
             done(scan_of(api.fetch()));
             let queries = reviewer_queries(&api.requested);
@@ -5211,10 +5310,143 @@ mod tests {
         fn a_full_first_workspace_takes_every_query() {
             let mut api = api(&["w1", "w2"])
                 .route("/repositories/w1/", 200, a_page(vec![]))
-                .route("/repositories/w1?", 200, recent_repos(16));
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    paged(recent_repos(REVIEW_REPOS + 1), "/repositories/w1?page=2"),
+                );
             done(scan_of(api.fetch()));
             assert_eq!(reviewer_queries(&api.requested).len(), REVIEW_REPOS);
-            assert_eq!(listings(&api.requested), vec!["w1"]);
+            assert_eq!(
+                listings(&api.requested),
+                vec!["w1"],
+                "a full scan follows no further page and lists no further workspace"
+            );
+        }
+
+        #[test]
+        fn repository_pages_are_followed_while_every_repository_is_recent() {
+            let mut api = api(&["w1"])
+                .route("/repositories/w1/", 200, a_page(vec![]))
+                .route(
+                    "/repositories/w1?page=2",
+                    200,
+                    paged(
+                        repos(vec![repo("c", TWO_DAYS_AGO), repo("old", NINETY_DAYS_AGO)]),
+                        "/repositories/w1?page=3",
+                    ),
+                )
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    paged(
+                        repos(vec![repo("a", TWO_DAYS_AGO), repo("b", TWO_DAYS_AGO)]),
+                        "/repositories/w1?page=2",
+                    ),
+                );
+            done(scan_of(api.fetch()));
+            assert_eq!(listings(&api.requested), vec!["w1", "w1"]);
+            assert_eq!(
+                reviewer_queries(&api.requested),
+                ["a", "b", "c"].map(|repo| format!("/repositories/w1/{repo}/pullrequests"))
+            );
+        }
+
+        #[test]
+        fn reviewer_query_pages_are_followed_by_page_number() {
+            let mut api = api(&["w1"])
+                .route(
+                    "/repositories/w1/api/pullrequests?page=2&q=",
+                    200,
+                    a_page(vec![review_pr(13, "w1/api", SINCE)]),
+                )
+                .route(
+                    "/repositories/w1/api/pullrequests?page=1&q=",
+                    200,
+                    paged(
+                        a_page(vec![review_pr(12, "w1/api", TWO_DAYS_AGO)]),
+                        "/anything",
+                    ),
+                )
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![repo("api", TWO_DAYS_AGO)]),
+                );
+            let (rows, authors) = done(scan_of(api.fetch()));
+            assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [12, 13]);
+            assert_eq!(authors.len(), 2);
+            assert_eq!(reviewer_queries(&api.requested).len(), 2);
+        }
+
+        /// Every page names a next one, so only the bound ends the paging:
+        /// each first page is sent, and [`REVIEW_EXTRA_PAGES`] more in all.
+        #[test]
+        fn repository_pages_past_the_first_are_bounded_across_the_scan() {
+            assert_eq!(REVIEW_EXTRA_PAGES, 8);
+            let endless = |slug: &str| {
+                paged(
+                    repos(vec![repo("a", TWO_DAYS_AGO)]),
+                    &format!("/repositories/{slug}?again"),
+                )
+            };
+            let mut api = api(&["w1", "w2"])
+                .route("/repositories/w1/", 200, a_page(vec![]))
+                .route("/repositories/w2/", 200, a_page(vec![]))
+                .route("/repositories/w1?", 200, endless("w1"))
+                .route("/repositories/w2?", 200, endless("w2"));
+            done(scan_of(api.fetch()));
+            let listed = listings(&api.requested);
+            assert_eq!(listed.iter().filter(|slug| *slug == "w1").count(), 9);
+            assert_eq!(listed.iter().filter(|slug| *slug == "w2").count(), 1);
+            assert_eq!(
+                reviewer_queries(&api.requested),
+                ["w1", "w2"].map(|slug| format!("/repositories/{slug}/a/pullrequests")),
+                "a repository a later page repeats is queried once"
+            );
+        }
+
+        #[test]
+        fn reviewer_query_pages_past_the_first_are_bounded_across_the_scan() {
+            let mut api = api(&["w1"])
+                .route(
+                    "/repositories/w1/",
+                    200,
+                    paged(
+                        a_page(vec![review_pr(12, "w1/a", TWO_DAYS_AGO)]),
+                        "/anything",
+                    ),
+                )
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![
+                        repo("a", TWO_DAYS_AGO),
+                        repo("b", TWO_DAYS_AGO),
+                        repo("c", TWO_DAYS_AGO),
+                    ]),
+                );
+            let (rows, authors) = done(scan_of(api.fetch()));
+            let pages = |repo: &str| -> Vec<String> {
+                api.requested
+                    .iter()
+                    .filter_map(|url| {
+                        url.strip_prefix(&format!(
+                            "{API_BASE}/repositories/w1/{repo}/pullrequests?page="
+                        ))
+                    })
+                    .map(|rest| rest.split('&').next().unwrap().to_string())
+                    .collect()
+            };
+            assert_eq!(pages("a"), ["1", "2", "3", "4", "5"]);
+            assert_eq!(pages("b"), ["1", "2", "3", "4", "5"]);
+            assert_eq!(pages("c"), ["1"], "a first page is never held back");
+            assert_eq!(
+                rows.len(),
+                3,
+                "a pull request a later page repeats is listed once"
+            );
+            assert_eq!(authors.len(), 3);
         }
 
         #[test]
@@ -5724,17 +5956,18 @@ mod tests {
         }
 
         #[test]
-        fn a_scan_is_due_every_ten_minutes_or_interval() {
-            let now = Instant::now();
+        fn a_scan_is_due_every_twenty_minutes_or_interval() {
+            // Ahead of the clock, so subtracting never passes its origin.
+            let now = Instant::now() + Duration::from_secs(7_200);
             let ago = |secs: u64| now.checked_sub(Duration::from_secs(secs));
             let two_minutes = Duration::from_secs(120);
             assert!(scan_due(None, true, two_minutes, now));
-            assert!(!scan_due(ago(599), true, two_minutes, now));
-            assert!(scan_due(ago(600), true, two_minutes, now));
+            assert!(!scan_due(ago(1_199), true, two_minutes, now));
+            assert!(scan_due(ago(1_200), true, two_minutes, now));
             assert!(scan_due(ago(1), false, two_minutes, now));
-            let fifteen_minutes = Duration::from_secs(900);
-            assert!(!scan_due(ago(899), true, fifteen_minutes, now));
-            assert!(scan_due(ago(900), true, fifteen_minutes, now));
+            let half_an_hour = Duration::from_secs(1_800);
+            assert!(!scan_due(ago(1_799), true, half_an_hour, now));
+            assert!(scan_due(ago(1_800), true, half_an_hour, now));
         }
 
         #[test]
