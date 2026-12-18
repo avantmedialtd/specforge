@@ -189,7 +189,7 @@ export function suggestionFenceLines(node: Element | undefined): string[] | null
 }
 
 /// What a comment's host knows about the lines a suggested change in it would
-/// replace (`pull-request-viewer`: *Suggested Changes Render as Changes*;
+/// replace (`pull-request-viewer`: *Suggested Changes Show as Changes*;
 /// design D4). Outside any host, a `suggestion` fence is a fence like any
 /// other.
 interface SuggestionHostValue {
@@ -201,8 +201,7 @@ interface SuggestionHostValue {
 const SuggestionHostContext = createContext<SuggestionHostValue | null>(null)
 
 /// Makes `children` a host of suggested changes against `lines`: a review
-/// thread, a draft comment, or a Finish review entry. `lines` null still
-/// makes it one, whose suggestions show their own lines alone.
+/// thread. `lines` null still makes it one, whose suggestions show their own lines alone.
 export function SuggestionHost({
     lines,
     children,
@@ -274,56 +273,6 @@ function SuggestionFence({ lines, fallback }: { lines: readonly string[]; fallba
     const host = useContext(SuggestionHostContext)
     if (host === null) { return fallback }
     return <SuggestionChange added={lines} replaced={host.replaced} />
-}
-
-/// One fenced block of a comment's Markdown, as `suggestionBlocks` reads it.
-interface OpenFence {
-    marker: string
-    indent: number
-    suggestion: boolean
-    lines: string[]
-}
-
-/// A comment's `suggestion` fences, each as its lines, and its text with them
-/// taken out, for a place that shows a comment as an excerpt rather than
-/// rendered, as the Finish review sheet does. It reads fences as CommonMark
-/// does at the top level of a body (up to three spaces of indent, three or
-/// more backticks or tildes, closed by a run of the same character at least
-/// as long, or by the end of the body), so a `suggestion` fence quoted inside
-/// another fence is not one. Its info string is the renderer's: micromark
-/// ends the language at the first space or tab, and the code element takes
-/// the first word of that, split on any white space (U+2028 included).
-export function suggestionBlocks(body: string): { prose: string; suggestions: string[][] } {
-    const prose: string[] = []
-    const suggestions: string[][] = []
-    let open: OpenFence | null = null
-    for (const line of body.split(LINE_ENDING)) {
-        if (open === null) {
-            const start = /^( {0,3})(`{3,}|~{3,})([^]*)$/.exec(line)
-            if (start && !(start[2][0] === "`" && start[3].includes("`"))) {
-                const language = /^[ \t]*([^ \t]*)/.exec(start[3])?.[1] ?? ""
-                const info = language.split(/\s+/)[0] ?? ""
-                open = { marker: start[2], indent: start[1].length, suggestion: info === "suggestion", lines: [] }
-                if (!open.suggestion) { prose.push(line) }
-                continue
-            }
-            prose.push(line)
-            continue
-        }
-        const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
-        if (close && close[1][0] === open.marker[0] && close[1].length >= open.marker.length) {
-            if (open.suggestion) { suggestions.push(open.lines) } else { prose.push(line) }
-            open = null
-            continue
-        }
-        if (open.suggestion) {
-            open.lines.push(line.replace(new RegExp(`^ {0,${open.indent}}`), ""))
-        } else {
-            prose.push(line)
-        }
-    }
-    if (open?.suggestion) { suggestions.push(open.lines) }
-    return { prose: prose.join("\n").trim(), suggestions }
 }
 
 // ---- Component overrides -------------------------------------------------

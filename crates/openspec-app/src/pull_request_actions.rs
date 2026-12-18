@@ -1,12 +1,14 @@
 //! Immediate pull-request actions (`pull-request-actions`: *Immediate
 //! Pull-Request Actions*): resolving or reopening one review thread,
-//! merging, closing or reopening the pull request itself, and adding,
-//! editing or deleting one conversation comment (*Conversation Comment
-//! Actions*).
+//! merging, closing or reopening the pull request itself, adding, editing
+//! or deleting one conversation comment (*Conversation Comment Actions*),
+//! commenting on lines of the diff, replying to a review thread (*Review
+//! Comments Post at Once*), and approving or requesting changes (*The
+//! Review Decision Is Its Own Action*).
 //!
-//! Unlike a review, none of these is drafted, frozen or journalled. One
-//! action is one provider request, sent at once through the same cleared
-//! transports a review's steps use (`crate::review_action_io`): a fresh
+//! Nothing is drafted, frozen or journalled. One action is one provider
+//! request, sent at once through the cleared transports
+//! (`crate::review_action_io`): a fresh
 //! credential resolution and the identity gate before the header is
 //! written, the provider's shared deadlines, and on BitBucket the official
 //! host guard. A request that ends without a readable answer is reported as
@@ -20,13 +22,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::bitbucket_review::{pull_request_url, CommitRead};
+use crate::bitbucket::{encode, API_BASE};
 use crate::events::PullRequestProvider;
-use crate::github_review::request;
-use crate::pull_request_detail::{ConversationEntry, PullRequestReference};
+use crate::pull_request_detail::{ConversationEntry, DiffSide, PullRequestReference};
 use crate::review_action_io::{permission_reason, ActionFlow, ActionVerdict, CredentialRefused};
-use crate::review_actions::BlockedReason;
-use crate::review_actions::CommitBasis;
+use crate::review_actions::{BlockedReason, CommitBasis, ReviewCapabilityName};
 
 /// How a merge combines the pull request's commits. BitBucket names the
 /// third one fast-forward; GitHub names it rebase.
@@ -40,6 +40,15 @@ pub enum MergeMethod {
     /// The commits replayed on the base: GitHub's rebase, BitBucket's
     /// fast-forward.
     Rebase,
+}
+
+/// What a reviewer decides about a pull request. A plain comment is no
+/// decision: it is posted as a comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReviewDecision {
+    Approve,
+    RequestChanges,
 }
 
 /// One immediate action, as the frontend asks for it.
@@ -72,6 +81,28 @@ pub enum PullRequestAction {
     EditComment { comment_id: String, body: String },
     /// Delete one conversation comment.
     DeleteComment { comment_id: String },
+    /// Comment on one line of the diff as last read, or on the lines from
+    /// `start_line` to `line` of one side within one hunk. `path` is the
+    /// file's current identity: its new path, or its old path when deleted.
+    AddInlineComment {
+        path: String,
+        side: DiffSide,
+        line: u32,
+        #[serde(default)]
+        start_line: Option<u32>,
+        body: String,
+    },
+    /// Reply to one review thread the pull request as last read reports
+    /// replyable.
+    ReplyToThread { thread_id: String, body: String },
+    /// Approve the pull request or request changes on it. GitHub takes a
+    /// note with either and needs one to request changes; BitBucket's
+    /// decisions carry none.
+    SubmitReview {
+        decision: ReviewDecision,
+        #[serde(default)]
+        body: Option<String>,
+    },
 }
 
 impl PullRequestAction {
@@ -82,6 +113,25 @@ impl PullRequestAction {
                 Some(thread_id)
             }
             _ => None,
+        }
+    }
+
+    /// The capability current state must offer for this action: the two
+    /// decisions and the two kinds of review comment have their own, and
+    /// everything else needs only that the reviewer may act at all.
+    pub fn capability(&self) -> ReviewCapabilityName {
+        match self {
+            Self::AddInlineComment { .. } => ReviewCapabilityName::InlineComment,
+            Self::ReplyToThread { .. } => ReviewCapabilityName::Reply,
+            Self::SubmitReview {
+                decision: ReviewDecision::Approve,
+                ..
+            } => ReviewCapabilityName::Approve,
+            Self::SubmitReview {
+                decision: ReviewDecision::RequestChanges,
+                ..
+            } => ReviewCapabilityName::RequestChanges,
+            _ => ReviewCapabilityName::Comment,
         }
     }
 
@@ -104,7 +154,12 @@ impl PullRequestAction {
 pub fn check_body(action: &PullRequestAction) -> Result<(), PullRequestActionRefusal> {
     let body = match action {
         PullRequestAction::AddComment { body, .. }
-        | PullRequestAction::EditComment { body, .. } => body,
+        | PullRequestAction::EditComment { body, .. }
+        | PullRequestAction::AddInlineComment { body, .. }
+        | PullRequestAction::ReplyToThread { body, .. }
+        | PullRequestAction::SubmitReview {
+            body: Some(body), ..
+        } => body,
         _ => return Ok(()),
     };
     if body.trim().is_empty() {
@@ -138,6 +193,9 @@ pub enum PullRequestActionRefusal {
     NotPermitted,
     /// The comment's body cannot be sent; nothing was.
     InvalidBody { reason: String },
+    /// The line, range or thread is not one the pull request as last read
+    /// shows, or the thread takes no reply; nothing was sent.
+    StaleAnchor,
     /// The provider offers no such action; nothing was sent.
     Unsupported { reason: String },
     /// The provider refused the credential, or its permission.
@@ -151,6 +209,9 @@ pub enum PullRequestActionRefusal {
     /// No readable answer arrived: the action may or may not have taken
     /// effect.
     Uncertain,
+    /// GitHub took the reply into the account's pending review, where
+    /// nobody else sees it until that review is submitted on GitHub.
+    HeldPending,
 }
 
 /// The most characters of a provider's message a refusal carries.
@@ -243,6 +304,38 @@ pub const UPDATE_REVIEW_MUTATION: &str = r#"mutation SpecForgeUpdateReview($inpu
 pub const DELETE_COMMENT_MUTATION: &str = r#"mutation SpecForgeDeleteComment($input: DeleteIssueCommentInput!) {
   deleteIssueComment(input: $input) { clientMutationId }
 }"#;
+
+/// Posts one review that is submitted at once: a single comment on lines of
+/// the diff, pinned to the commit the reviewer saw, or a decision with its
+/// note. With no `event` GitHub would keep the review pending, so the event
+/// is always sent.
+pub const ADD_REVIEW_MUTATION: &str = r#"mutation SpecForgeAddReview($input: AddPullRequestReviewInput!) {
+  addPullRequestReview(input: $input) { pullRequestReview { id state } }
+}"#;
+
+/// Replies to one review thread by its node id. With no review named the
+/// reply is published at once, unless the account holds a pending review on
+/// the pull request, which GitHub then adds it to: the answer's `state` says
+/// which.
+pub const ADD_THREAD_REPLY_MUTATION: &str = r#"mutation SpecForgeAddThreadReply($input: AddPullRequestReviewThreadReplyInput!) {
+  addPullRequestReviewThreadReply(input: $input) { comment { id state } }
+}"#;
+
+/// The wire body one GitHub request carries: its fixed document beside its
+/// variables object. The document is never edited at runtime, and a runtime
+/// value is never spelt into it (`github-pull-requests`: *GitHub Privacy and
+/// Safety*).
+pub fn request(document: &str, variables: Value) -> String {
+    json!({ "query": document, "variables": variables }).to_string()
+}
+
+/// The side of a line as GitHub's GraphQL names it.
+fn github_side(side: DiffSide) -> &'static str {
+    match side {
+        DiffSide::Old => "LEFT",
+        DiffSide::New => "RIGHT",
+    }
+}
 
 /// What a conversation entry an action names is on GitHub, as the cached
 /// detail says: a comment, or a submitted review's summary. It decides which
@@ -353,16 +446,77 @@ pub fn github_request(
                 return Err(PullRequestActionRefusal::NotPermitted)
             }
         },
+        PullRequestAction::AddInlineComment {
+            path,
+            side,
+            line,
+            start_line,
+            body,
+        } => {
+            let mut thread = json!({
+                "path": path,
+                "line": line,
+                "side": github_side(*side),
+                "body": body,
+            });
+            if let Some(start) = start_line {
+                thread["startLine"] = json!(start);
+                thread["startSide"] = json!(github_side(*side));
+            }
+            (
+                request(
+                    ADD_REVIEW_MUTATION,
+                    json!({ "input": {
+                        "pullRequestId": node()?,
+                        "commitOID": head,
+                        "event": "COMMENT",
+                        "threads": [thread],
+                    } }),
+                ),
+                "addPullRequestReview",
+            )
+        }
+        PullRequestAction::ReplyToThread { thread_id, body } => (
+            request(
+                ADD_THREAD_REPLY_MUTATION,
+                json!({ "input": { "pullRequestReviewThreadId": thread_id, "body": body } }),
+            ),
+            "addPullRequestReviewThreadReply",
+        ),
+        PullRequestAction::SubmitReview { decision, body } => {
+            let mut input = json!({
+                "pullRequestId": node()?,
+                "commitOID": head,
+                "event": match decision {
+                    ReviewDecision::Approve => "APPROVE",
+                    ReviewDecision::RequestChanges => "REQUEST_CHANGES",
+                },
+            });
+            if let Some(body) = body {
+                input["body"] = json!(body);
+            }
+            (
+                request(ADD_REVIEW_MUTATION, json!({ "input": input })),
+                "addPullRequestReview",
+            )
+        }
     })
 }
 
 /// What GitHub refuses before anything is authorised: a threaded reply,
-/// which its conversation does not have.
+/// which its conversation does not have, and a request for changes that
+/// says nothing, which GitHub does not take.
 pub fn github_precheck(action: &PullRequestAction) -> Result<(), PullRequestActionRefusal> {
     match action {
         PullRequestAction::AddComment {
             reply_to: Some(_), ..
         } => Err(github_threadless()),
+        PullRequestAction::SubmitReview {
+            decision: ReviewDecision::RequestChanges,
+            body: None,
+        } => Err(PullRequestActionRefusal::InvalidBody {
+            reason: "GitHub needs a note to request changes".to_string(),
+        }),
         _ => Ok(()),
     }
 }
@@ -440,12 +594,36 @@ pub fn read_github(flow: ActionFlow, field: &str) -> Result<(), PullRequestActio
         }
     }
     match value.pointer(&format!("/data/{field}")) {
+        // A reply GitHub answered as pending went into the account's
+        // pending review, and is published only when that is submitted.
+        Some(Value::Object(answer))
+            if answer
+                .get("comment")
+                .and_then(|comment| comment.get("state"))
+                .and_then(Value::as_str)
+                == Some("PENDING") =>
+        {
+            Err(PullRequestActionRefusal::HeldPending)
+        }
         Some(Value::Object(_)) => Ok(()),
         _ => Err(PullRequestActionRefusal::Uncertain),
     }
 }
 
 // ---- BitBucket ----
+
+/// The pull request's own resource beneath BitBucket's API, from the
+/// canonical reference the trusted snapshot row named: owner and repository
+/// as path segments, the number as the last. Nothing else spells a
+/// destination.
+pub fn pull_request_url(reference: &PullRequestReference) -> String {
+    format!(
+        "{API_BASE}/repositories/{}/{}/pullrequests/{}",
+        encode(&reference.owner),
+        encode(&reference.repo),
+        reference.number,
+    )
+}
 
 /// The HTTP method one BitBucket action sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -530,15 +708,137 @@ pub fn bitbucket_request(
             format!("{base}/comments/{}", comment_number(comment_id)?),
             String::new(),
         ),
+        PullRequestAction::AddInlineComment {
+            path,
+            side,
+            line,
+            start_line,
+            body,
+        } => {
+            // BitBucket anchors the new side with `to` and the old with
+            // `from`; a range adds its first line on the same side.
+            let (end, start) = match side {
+                DiffSide::Old => ("from", "start_from"),
+                DiffSide::New => ("to", "start_to"),
+            };
+            let mut inline = json!({ "path": path });
+            inline[end] = json!(line);
+            if let Some(first) = start_line {
+                inline[start] = json!(first);
+            }
+            (
+                BitbucketMethod::Post,
+                format!("{base}/comments"),
+                json!({ "content": { "raw": body }, "inline": inline }).to_string(),
+            )
+        }
+        PullRequestAction::ReplyToThread { thread_id, body } => {
+            // A thread's id is its root comment's number.
+            if thread_id.is_empty() || !thread_id.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(PullRequestActionRefusal::UnknownThread);
+            }
+            let parent = thread_id
+                .parse::<u64>()
+                .map_err(|_| PullRequestActionRefusal::UnknownThread)?;
+            (
+                BitbucketMethod::Post,
+                format!("{base}/comments"),
+                json!({ "content": { "raw": body }, "parent": { "id": parent } }).to_string(),
+            )
+        }
+        PullRequestAction::SubmitReview { body: Some(_), .. } => {
+            return Err(PullRequestActionRefusal::Unsupported {
+                reason: "BitBucket's approval and request for changes carry no note".to_string(),
+            })
+        }
+        PullRequestAction::SubmitReview {
+            decision,
+            body: None,
+        } => (
+            BitbucketMethod::Post,
+            match decision {
+                ReviewDecision::Approve => format!("{base}/approve"),
+                ReviewDecision::RequestChanges => format!("{base}/request-changes"),
+            },
+            "{}".to_string(),
+        ),
     })
 }
 
-/// Whether a BitBucket merge may go ahead, from one read of the pull
-/// request's live commits made just before it. BitBucket's merge takes no
-/// expected head, so this read is what pins it to the commits last read: a
-/// push in between refuses as stale commits, and a read that proves nothing
-/// refuses too. Nothing is merged on any refusal.
-pub fn bitbucket_merge_guard(
+/// What one read of a BitBucket pull request's commits answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitRead {
+    /// Both remote commits, as the resource named them.
+    Read {
+        /// The source branch's head commit.
+        head: String,
+        /// The destination branch's commit.
+        base: String,
+    },
+    /// The provider is limiting requests.
+    RateLimited,
+    /// The provider refused the credential.
+    Permission(CredentialRefused),
+    /// The clearance refused: nothing was sent.
+    Refused(BlockedReason),
+    /// Anything else the reply or its body named: no proof of the commits.
+    Unresolved,
+}
+
+impl CommitRead {
+    /// Whether the read proves both remote commits are exactly `basis`.
+    pub fn matches(&self, basis: &CommitBasis) -> bool {
+        matches!(
+            self,
+            Self::Read { head, base } if head == &basis.head && base == &basis.base
+        )
+    }
+}
+
+/// What a GET of the pull request's own resource says its commits are.
+pub fn read_bitbucket_commits(flow: ActionFlow) -> CommitRead {
+    let body = match flow {
+        ActionFlow::Sent(ActionVerdict::Read { body }) => body,
+        ActionFlow::Sent(ActionVerdict::RateLimited { .. }) => return CommitRead::RateLimited,
+        ActionFlow::Sent(ActionVerdict::Permission { insufficient }) => {
+            return CommitRead::Permission(insufficient)
+        }
+        ActionFlow::Refused { reason } => return CommitRead::Refused(reason),
+        _ => return CommitRead::Unresolved,
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&body) else {
+        return CommitRead::Unresolved;
+    };
+    let head = value.pointer("/source/commit/hash").and_then(Value::as_str);
+    let base = value
+        .pointer("/destination/commit/hash")
+        .and_then(Value::as_str);
+    match (head, base) {
+        (Some(head), Some(base)) => CommitRead::Read {
+            head: head.to_string(),
+            base: base.to_string(),
+        },
+        _ => CommitRead::Unresolved,
+    }
+}
+
+/// Whether `action` is pinned to the commits last read by a read of the
+/// live ones first: BitBucket's merge takes no expected head, and its
+/// comments no commit, so a merge and a comment on lines of the diff are
+/// sent only while the pull request still stands on the commits the
+/// reviewer saw.
+pub fn bitbucket_needs_commit_guard(action: &PullRequestAction) -> bool {
+    matches!(
+        action,
+        PullRequestAction::Merge { .. } | PullRequestAction::AddInlineComment { .. }
+    )
+}
+
+/// Whether a guarded BitBucket action may go ahead, from one read of the
+/// pull request's live commits made just before it: a push in between
+/// refuses as stale commits, and a read that proves nothing refuses too.
+/// Nothing is sent on any refusal.
+pub fn bitbucket_commit_guard(
     read: &CommitRead,
     basis: Option<&CommitBasis>,
 ) -> Result<(), PullRequestActionRefusal> {
@@ -552,15 +852,13 @@ pub fn bitbucket_merge_guard(
         CommitRead::Read { .. } => Err(PullRequestActionRefusal::Blocked {
             reason: BlockedReason::StaleCommits,
         }),
-        CommitRead::RateLimited { .. } => {
-            Err(PullRequestActionRefusal::RateLimited { until_unix: None })
-        }
+        CommitRead::RateLimited => Err(PullRequestActionRefusal::RateLimited { until_unix: None }),
         CommitRead::Permission(refused) => Err(PullRequestActionRefusal::Permission {
             reason: permission_reason(*refused).to_string(),
         }),
         CommitRead::Refused(reason) => Err(PullRequestActionRefusal::Blocked { reason: *reason }),
         CommitRead::Unresolved => Err(PullRequestActionRefusal::Provider {
-            message: "the pull request's current commits could not be read, so nothing was merged"
+            message: "the pull request's current commits could not be read, so nothing was sent"
                 .to_string(),
         }),
     }
@@ -901,35 +1199,29 @@ mod tests {
             base: base.to_string(),
         };
         assert_eq!(
-            bitbucket_merge_guard(&read("h1", "b1"), Some(&basis)),
+            bitbucket_commit_guard(&read("h1", "b1"), Some(&basis)),
             Ok(())
         );
         for moved in [read("h2", "b1"), read("h1", "b2")] {
             assert_eq!(
-                bitbucket_merge_guard(&moved, Some(&basis)),
+                bitbucket_commit_guard(&moved, Some(&basis)),
                 Err(PullRequestActionRefusal::Blocked {
                     reason: BlockedReason::StaleCommits
                 })
             );
         }
         assert_eq!(
-            bitbucket_merge_guard(&read("h1", "b1"), None),
+            bitbucket_commit_guard(&read("h1", "b1"), None),
             Err(PullRequestActionRefusal::Blocked {
                 reason: BlockedReason::DetailRequired
             })
         );
         assert_eq!(
-            bitbucket_merge_guard(
-                &CommitRead::RateLimited {
-                    delay_secs: None,
-                    secondary: false
-                },
-                Some(&basis)
-            ),
+            bitbucket_commit_guard(&CommitRead::RateLimited, Some(&basis)),
             Err(PullRequestActionRefusal::RateLimited { until_unix: None })
         );
         assert_eq!(
-            bitbucket_merge_guard(
+            bitbucket_commit_guard(
                 &CommitRead::Permission(CredentialRefused::NotPermitted),
                 Some(&basis)
             ),
@@ -938,7 +1230,7 @@ mod tests {
             })
         );
         assert_eq!(
-            bitbucket_merge_guard(
+            bitbucket_commit_guard(
                 &CommitRead::Refused(BlockedReason::CredentialChanged),
                 Some(&basis)
             ),
@@ -947,7 +1239,7 @@ mod tests {
             })
         );
         assert!(matches!(
-            bitbucket_merge_guard(&CommitRead::Unresolved, Some(&basis)),
+            bitbucket_commit_guard(&CommitRead::Unresolved, Some(&basis)),
             Err(PullRequestActionRefusal::Provider { .. })
         ));
     }
@@ -1094,6 +1386,7 @@ mod tests {
     #[test]
     fn a_body_must_hold_something_and_fit() {
         let limit = crate::review_actions::MAX_BODY_BYTES;
+        assert_eq!(limit, 30_720, "30 KiB");
         let empty = Err(PullRequestActionRefusal::InvalidBody {
             reason: "a comment cannot be empty".to_string(),
         });
@@ -1309,5 +1602,419 @@ mod tests {
         assert!(!may_change(&edit("1", "b"), &gone, bitbucket, "me"));
         assert!(!may_change(&delete("1"), &gone, bitbucket, "me"));
         assert!(may_change(&add("b", Some("1")), &other, bitbucket, "me"));
+    }
+
+    // ---- review comments and the decision ----
+
+    fn inline(side: DiffSide, start_line: Option<u32>, line: u32) -> PullRequestAction {
+        PullRequestAction::AddInlineComment {
+            path: "src/api.ts".to_string(),
+            side,
+            line,
+            start_line,
+            body: "Why?".to_string(),
+        }
+    }
+
+    fn reply(thread: &str) -> PullRequestAction {
+        PullRequestAction::ReplyToThread {
+            thread_id: thread.to_string(),
+            body: "Agreed.".to_string(),
+        }
+    }
+
+    fn decide(decision: ReviewDecision, body: Option<&str>) -> PullRequestAction {
+        PullRequestAction::SubmitReview {
+            decision,
+            body: body.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn review_actions_cross_the_wire_in_camel_case() {
+        let ranged: PullRequestAction = serde_json::from_value(json!({
+            "kind": "addInlineComment", "path": "src/api.ts", "side": "new",
+            "line": 27, "startLine": 24, "body": "Why?"
+        }))
+        .unwrap();
+        assert_eq!(ranged, inline(DiffSide::New, Some(24), 27));
+        let single: PullRequestAction = serde_json::from_value(json!({
+            "kind": "addInlineComment", "path": "src/api.ts", "side": "old", "line": 3, "body": "Why?"
+        }))
+        .unwrap();
+        assert_eq!(single, inline(DiffSide::Old, None, 3));
+        let answered: PullRequestAction = serde_json::from_value(
+            json!({ "kind": "replyToThread", "threadId": "PRRT_1", "body": "Agreed." }),
+        )
+        .unwrap();
+        assert_eq!(answered, reply("PRRT_1"));
+        let approved: PullRequestAction =
+            serde_json::from_value(json!({ "kind": "submitReview", "decision": "approve" }))
+                .unwrap();
+        assert_eq!(approved, decide(ReviewDecision::Approve, None));
+        let changes: PullRequestAction = serde_json::from_value(
+            json!({ "kind": "submitReview", "decision": "requestChanges", "body": "Fix it." }),
+        )
+        .unwrap();
+        assert_eq!(
+            changes,
+            decide(ReviewDecision::RequestChanges, Some("Fix it."))
+        );
+        assert_eq!(
+            serde_json::to_value(PullRequestActionRefusal::StaleAnchor).unwrap(),
+            json!({ "kind": "staleAnchor" })
+        );
+        assert_eq!(
+            serde_json::to_value(PullRequestActionRefusal::HeldPending).unwrap(),
+            json!({ "kind": "heldPending" })
+        );
+    }
+
+    #[test]
+    fn each_action_asks_for_its_own_capability() {
+        assert_eq!(
+            inline(DiffSide::New, None, 1).capability(),
+            ReviewCapabilityName::InlineComment
+        );
+        assert_eq!(reply("1").capability(), ReviewCapabilityName::Reply);
+        assert_eq!(
+            decide(ReviewDecision::Approve, None).capability(),
+            ReviewCapabilityName::Approve
+        );
+        assert_eq!(
+            decide(ReviewDecision::RequestChanges, None).capability(),
+            ReviewCapabilityName::RequestChanges
+        );
+        for action in [
+            PullRequestAction::Close,
+            add("b", None),
+            PullRequestAction::ResolveThread {
+                thread_id: "1".to_string(),
+            },
+        ] {
+            assert_eq!(action.capability(), ReviewCapabilityName::Comment);
+        }
+    }
+
+    #[test]
+    fn a_review_comment_needs_a_body_and_a_decision_takes_none_or_a_real_one() {
+        let invalid = |action: &PullRequestAction| {
+            matches!(
+                check_body(action),
+                Err(PullRequestActionRefusal::InvalidBody { .. })
+            )
+        };
+        let mut blank = inline(DiffSide::New, None, 1);
+        if let PullRequestAction::AddInlineComment { body, .. } = &mut blank {
+            *body = " \n".to_string();
+        }
+        assert!(invalid(&blank));
+        assert_eq!(check_body(&inline(DiffSide::New, None, 1)), Ok(()));
+        assert!(invalid(&PullRequestAction::ReplyToThread {
+            thread_id: "1".to_string(),
+            body: String::new(),
+        }));
+        assert_eq!(check_body(&reply("1")), Ok(()));
+        assert_eq!(check_body(&decide(ReviewDecision::Approve, None)), Ok(()));
+        assert_eq!(
+            check_body(&decide(ReviewDecision::Approve, Some("Nice."))),
+            Ok(())
+        );
+        assert!(invalid(&decide(ReviewDecision::Approve, Some("  "))));
+        let long = "x".repeat(crate::review_actions::MAX_BODY_BYTES + 1);
+        assert!(invalid(&decide(
+            ReviewDecision::RequestChanges,
+            Some(&long)
+        )));
+    }
+
+    #[test]
+    fn a_github_comment_on_lines_is_one_review_submitted_at_the_head_read() {
+        let (body, field) = github_request(
+            &inline(DiffSide::New, Some(24), 27),
+            Some("PR_1"),
+            "abc123",
+            ConversationTarget::Comment,
+        )
+        .unwrap();
+        assert_eq!(field, "addPullRequestReview");
+        let sent = wire(&body);
+        assert_eq!(sent["query"], ADD_REVIEW_MUTATION);
+        assert_eq!(
+            sent["variables"]["input"],
+            json!({
+                "pullRequestId": "PR_1",
+                "commitOID": "abc123",
+                "event": "COMMENT",
+                "threads": [{
+                    "path": "src/api.ts", "line": 27, "side": "RIGHT",
+                    "startLine": 24, "startSide": "RIGHT", "body": "Why?"
+                }]
+            })
+        );
+        let (body, _) = github_request(
+            &inline(DiffSide::Old, None, 3),
+            Some("PR_1"),
+            "abc123",
+            ConversationTarget::Comment,
+        )
+        .unwrap();
+        assert_eq!(
+            wire(&body)["variables"]["input"]["threads"],
+            json!([{ "path": "src/api.ts", "line": 3, "side": "LEFT", "body": "Why?" }])
+        );
+    }
+
+    #[test]
+    fn a_github_reply_names_its_thread_and_no_review() {
+        let (body, field) = github_request(
+            &reply("PRRT_1"),
+            None,
+            "abc123",
+            ConversationTarget::Comment,
+        )
+        .unwrap();
+        assert_eq!(field, "addPullRequestReviewThreadReply");
+        let sent = wire(&body);
+        assert_eq!(sent["query"], ADD_THREAD_REPLY_MUTATION);
+        assert_eq!(
+            sent["variables"]["input"],
+            json!({ "pullRequestReviewThreadId": "PRRT_1", "body": "Agreed." })
+        );
+    }
+
+    #[test]
+    fn a_github_decision_is_a_review_of_its_event_with_its_note() {
+        let (body, field) = github_request(
+            &decide(ReviewDecision::Approve, None),
+            Some("PR_1"),
+            "abc123",
+            ConversationTarget::Comment,
+        )
+        .unwrap();
+        assert_eq!(field, "addPullRequestReview");
+        assert_eq!(
+            wire(&body)["variables"]["input"],
+            json!({ "pullRequestId": "PR_1", "commitOID": "abc123", "event": "APPROVE" })
+        );
+        let (body, _) = github_request(
+            &decide(ReviewDecision::RequestChanges, Some("Fix it.")),
+            Some("PR_1"),
+            "abc123",
+            ConversationTarget::Comment,
+        )
+        .unwrap();
+        assert_eq!(
+            wire(&body)["variables"]["input"],
+            json!({
+                "pullRequestId": "PR_1", "commitOID": "abc123",
+                "event": "REQUEST_CHANGES", "body": "Fix it."
+            })
+        );
+        for action in [
+            decide(ReviewDecision::Approve, None),
+            inline(DiffSide::New, None, 1),
+        ] {
+            assert_eq!(
+                github_request(&action, None, "abc123", ConversationTarget::Comment),
+                Err(PullRequestActionRefusal::Blocked {
+                    reason: BlockedReason::NotListed
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn github_takes_no_request_for_changes_without_a_note() {
+        assert!(matches!(
+            github_precheck(&decide(ReviewDecision::RequestChanges, None)),
+            Err(PullRequestActionRefusal::InvalidBody { .. })
+        ));
+        assert_eq!(
+            github_precheck(&decide(ReviewDecision::RequestChanges, Some("Fix it."))),
+            Ok(())
+        );
+        assert_eq!(
+            github_precheck(&decide(ReviewDecision::Approve, None)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_github_reply_held_in_a_pending_review_says_so() {
+        let answer = |state: &str| {
+            read(json!({ "data": { "addPullRequestReviewThreadReply": {
+                "comment": { "id": "C_1", "state": state }
+            } } }))
+        };
+        assert_eq!(
+            read_github(answer("PENDING"), "addPullRequestReviewThreadReply"),
+            Err(PullRequestActionRefusal::HeldPending)
+        );
+        assert_eq!(
+            read_github(answer("SUBMITTED"), "addPullRequestReviewThreadReply"),
+            Ok(())
+        );
+        // A review's own answer has no comment and took effect.
+        assert_eq!(
+            read_github(
+                read(json!({ "data": { "addPullRequestReview": {
+                    "pullRequestReview": { "id": "R_1", "state": "COMMENTED" }
+                } } })),
+                "addPullRequestReview"
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn bitbucket_review_comments_post_to_the_pull_requests_comments() {
+        let base = "https://api.bitbucket.org/2.0/repositories/acme/api/pullrequests/7";
+        let sent = |action: &PullRequestAction| {
+            let (method, url, body) = bitbucket_request(action, &reference()).unwrap();
+            assert_eq!(method, BitbucketMethod::Post);
+            assert_eq!(url, format!("{base}/comments"));
+            wire(&body)
+        };
+        assert_eq!(
+            sent(&inline(DiffSide::New, Some(24), 27)),
+            json!({
+                "content": { "raw": "Why?" },
+                "inline": { "path": "src/api.ts", "to": 27, "start_to": 24 }
+            })
+        );
+        assert_eq!(
+            sent(&inline(DiffSide::Old, Some(2), 3)),
+            json!({
+                "content": { "raw": "Why?" },
+                "inline": { "path": "src/api.ts", "from": 3, "start_from": 2 }
+            })
+        );
+        assert_eq!(
+            sent(&inline(DiffSide::New, None, 27)),
+            json!({ "content": { "raw": "Why?" }, "inline": { "path": "src/api.ts", "to": 27 } })
+        );
+        assert_eq!(
+            sent(&reply("41")),
+            json!({ "content": { "raw": "Agreed." }, "parent": { "id": 41 } })
+        );
+        for id in ["", "+41", "PRRT_1", "99999999999999999999999"] {
+            assert_eq!(
+                bitbucket_request(&reply(id), &reference()),
+                Err(PullRequestActionRefusal::UnknownThread),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bitbucket_decision_is_its_own_endpoint_and_carries_no_note() {
+        let base = "https://api.bitbucket.org/2.0/repositories/acme/api/pullrequests/7";
+        assert_eq!(
+            bitbucket_request(&decide(ReviewDecision::Approve, None), &reference()).unwrap(),
+            (
+                BitbucketMethod::Post,
+                format!("{base}/approve"),
+                "{}".to_string()
+            )
+        );
+        assert_eq!(
+            bitbucket_request(&decide(ReviewDecision::RequestChanges, None), &reference()).unwrap(),
+            (
+                BitbucketMethod::Post,
+                format!("{base}/request-changes"),
+                "{}".to_string()
+            )
+        );
+        assert!(matches!(
+            bitbucket_request(
+                &decide(ReviewDecision::Approve, Some("Nice.")),
+                &reference()
+            ),
+            Err(PullRequestActionRefusal::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn a_commit_read_names_both_commits_or_proves_nothing() {
+        assert_eq!(
+            read_bitbucket_commits(read(json!({
+                "source": { "commit": { "hash": "h1" } },
+                "destination": { "commit": { "hash": "b1" } }
+            }))),
+            CommitRead::Read {
+                head: "h1".to_string(),
+                base: "b1".to_string()
+            }
+        );
+        for partial in [
+            json!({ "source": { "commit": { "hash": "h1" } } }),
+            json!({ "destination": { "commit": { "hash": "b1" } } }),
+            json!({}),
+        ] {
+            assert_eq!(
+                read_bitbucket_commits(read(partial)),
+                CommitRead::Unresolved
+            );
+        }
+        assert_eq!(
+            read_bitbucket_commits(ActionFlow::Sent(ActionVerdict::Read {
+                body: b"not json".to_vec()
+            })),
+            CommitRead::Unresolved
+        );
+        assert_eq!(
+            read_bitbucket_commits(ActionFlow::Sent(ActionVerdict::RateLimited {
+                delay_secs: None,
+                secondary: false
+            })),
+            CommitRead::RateLimited
+        );
+        assert_eq!(
+            read_bitbucket_commits(ActionFlow::Sent(ActionVerdict::Permission {
+                insufficient: CredentialRefused::NotPermitted
+            })),
+            CommitRead::Permission(CredentialRefused::NotPermitted)
+        );
+        assert_eq!(
+            read_bitbucket_commits(ActionFlow::Refused {
+                reason: BlockedReason::NotListed
+            }),
+            CommitRead::Refused(BlockedReason::NotListed)
+        );
+        assert_eq!(
+            read_bitbucket_commits(ActionFlow::OffHost),
+            CommitRead::Unresolved
+        );
+    }
+
+    #[test]
+    fn a_merge_and_a_comment_on_lines_are_pinned_to_the_commits_read() {
+        assert!(bitbucket_needs_commit_guard(&PullRequestAction::Merge {
+            method: MergeMethod::Merge
+        }));
+        assert!(bitbucket_needs_commit_guard(&inline(
+            DiffSide::New,
+            None,
+            1
+        )));
+        for action in [
+            reply("1"),
+            decide(ReviewDecision::Approve, None),
+            PullRequestAction::Close,
+            add("b", None),
+        ] {
+            assert!(!bitbucket_needs_commit_guard(&action), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn a_bitbucket_pull_request_is_named_by_encoded_segments() {
+        let mut odd = reference();
+        odd.owner = "ac me".to_string();
+        assert_eq!(
+            pull_request_url(&odd),
+            "https://api.bitbucket.org/2.0/repositories/ac%20me/api/pullrequests/7"
+        );
     }
 }

@@ -18,14 +18,12 @@ fn test_router() -> (axum::Router, tempfile::TempDir) {
     (specforge_web::router(svc), dir)
 }
 
-/// The commands that stay off the web transport, with the argument shapes the
-/// desktop frontend sends: the two credential setters, and the desktop's
-/// native `submit_review`, which takes a window and shows an operating-system
-/// dialog. The web transport must answer every one of them as an unknown
-/// command, under every trust mode (`web-ui`: *Read-Only Parity With the
-/// Desktop Frontend*; `settings-view`: *Provider Credential Editing Is
-/// Desktop-Only*; `pull-request-actions`: *Pull-Request Reviews in the Desktop
-/// App and the Browser Skin* — the browser confirms in the page instead).
+/// The commands that stay off the web transport, with the argument shapes a
+/// desktop frontend sends: the two credential setters, and the retired
+/// `submit_review`, which no transport answers any more. The web transport
+/// must answer every one of them as an unknown command, under every trust
+/// mode (`web-ui`: *Read-Only Parity With the Desktop Frontend*;
+/// `settings-view`: *Provider Credential Editing Is Desktop-Only*).
 const DESKTOP_ONLY_COMMANDS: [(&str, &str); 3] = [
     ("set_github_token", r#"{"token":"ghp_s3cret"}"#),
     (
@@ -38,16 +36,31 @@ const DESKTOP_ONLY_COMMANDS: [(&str, &str); 3] = [
     ),
 ];
 
-/// The eight review-action commands the web transport shares with the
-/// desktop, with the argument shapes the frontend sends, and what a server
-/// that has never listed the pull request answers each: the state read
-/// succeeds, and each mutation reaches the service and is refused by it with
-/// this structured kind. A refusal by the service is the proof the command
-/// ran; an unknown command or a boundary refusal would mean it did not.
-const SHARED_REVIEW_COMMANDS: [(&str, &str, Option<&str>); 8] = [
+/// The review-action commands the web transport shares with the desktop,
+/// with the argument shapes the frontend sends, and what a server that has
+/// never listed the pull request answers each: the state read succeeds, and
+/// each action reaches the service and is refused by it with this structured
+/// kind. A refusal by the service is the proof the command ran; an unknown
+/// command or a boundary refusal would mean it did not.
+const SHARED_REVIEW_COMMANDS: [(&str, &str, Option<&str>); 5] = [
     (
         "act_on_pull_request",
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"action":{"kind":"close"}}"#,
+        Some("blocked"),
+    ),
+    (
+        "act_on_pull_request",
+        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"action":{"kind":"addInlineComment","path":"a.rs","side":"new","line":3,"body":"Here."}}"#,
+        Some("blocked"),
+    ),
+    (
+        "act_on_pull_request",
+        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"action":{"kind":"replyToThread","threadId":"PRRT_1","body":"Agreed."}}"#,
+        Some("blocked"),
+    ),
+    (
+        "act_on_pull_request",
+        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"action":{"kind":"submitReview","decision":"approve"}}"#,
         Some("blocked"),
     ),
     (
@@ -55,61 +68,13 @@ const SHARED_REVIEW_COMMANDS: [(&str, &str, Option<&str>); 8] = [
         r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
         None,
     ),
-    (
-        "create_review_draft",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
-        Some("blocked"),
-    ),
-    (
-        "edit_review_draft",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1,"decision":"comment","summary":null,"items":[]}"#,
-        Some("noDraft"),
-    ),
-    (
-        "recover_review_draft",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1}"#,
-        Some("noDraft"),
-    ),
-    (
-        "start_review_draft_over",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
-        Some("noDraft"),
-    ),
-    (
-        "resume_review_operation",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
-        Some("noOperation"),
-    ),
-    (
-        "abandon_review_operation",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42}}"#,
-        Some("noOperation"),
-    ),
 ];
 
-/// The web transport's own submission commands, which stand where the
-/// desktop's native `submit_review` does.
-const SUBMISSION_COMMANDS: [(&str, &str); 3] = [
-    (
-        "prepare_review_submission",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1}"#,
-    ),
-    (
-        "confirm_review_submission",
-        r#"{"id":"5f0c9a0e-0000-4000-8000-000000000000"}"#,
-    ),
-    (
-        "cancel_review_submission",
-        r#"{"id":"5f0c9a0e-0000-4000-8000-000000000000"}"#,
-    ),
-];
-
-/// All ten review-action commands this transport answers, with arguments.
+/// Every review-action command this transport answers, with arguments.
 fn every_review_command() -> Vec<(&'static str, &'static str)> {
     SHARED_REVIEW_COMMANDS
         .iter()
         .map(|(command, args, _)| (*command, *args))
-        .chain(SUBMISSION_COMMANDS)
         .collect()
 }
 
@@ -168,9 +133,8 @@ async fn assert_desktop_only_refused(
 }
 
 /// Nothing behind the router moved: settings are byte-for-byte what they
-/// were, no credential became available, and the review-action journal was
-/// never opened (`pull-request-actions`: *Interrupted Operations Reconcile
-/// Without Automatic Mutation* — a served surface must not even create it).
+/// were, no credential became available, and the retired review-action
+/// journal was never created.
 fn assert_desktop_only_left_state_alone(
     svc: &openspec_app::AppService,
     settings_before: &serde_json::Value,
@@ -409,7 +373,7 @@ async fn desktop_only_command_is_rejected_with_a_clear_message() {
     assert!(value["error"].as_str().unwrap().contains("launch-on-login"));
 }
 
-/// Every credential setter, and the desktop's native `submit_review`, is
+/// Every credential setter, and the retired `submit_review`, is
 /// unknown over HTTP, exactly as it is in the dispatch table, with or without
 /// an `Origin` — and nothing behind the router moves: no credential becomes
 /// available, no settings file appears, and the review-action journal is never
@@ -755,7 +719,7 @@ async fn a_forged_loopback_host_does_not_skip_the_login_gate() {
 }
 
 /// The same forgery aimed at a review action is turned away by the guard,
-/// before the review module is reached and before the action store is opened
+/// before the review module is reached
 /// (`pull-request-actions`: *Browser Review Actions Hold to the Trusted
 /// Boundary*).
 #[tokio::test]
@@ -779,48 +743,6 @@ async fn a_forged_loopback_host_reaches_no_review_action() {
         !dir.path().join("pull-request-actions.json").exists(),
         "a refused request must not create the action journal"
     );
-}
-
-/// A whole-draft edit resends every item, and a draft the service accepts may
-/// hold about 3 MiB of prose: the endpoint takes a body that size (the service
-/// answers it, here with a refusal) and still refuses one past its limit.
-#[tokio::test]
-async fn the_invoke_endpoint_takes_the_largest_draft_and_no_more() {
-    let (app, _dir) = test_router();
-    let reference = r#"{"provider":"github","owner":"acme","repo":"widgets","number":7}"#;
-    let edit = |bytes: usize| {
-        format!(
-            r#"{{"command":"edit_review_draft","args":{{"reference":{reference},"expectedRevision":1,"decision":"comment","summary":"{}","items":[]}}}}"#,
-            "x".repeat(bytes)
-        )
-    };
-
-    let res = app
-        .clone()
-        .oneshot(invoke_request_as(
-            "localhost:4317",
-            Some("http://localhost:4317"),
-            None,
-            &edit(4 * 1024 * 1024),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(
-        res.status(),
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "a 4 MiB edit reaches the service, which refuses it in its own words"
-    );
-
-    let res = app
-        .oneshot(invoke_request_as(
-            "localhost:4317",
-            Some("http://localhost:4317"),
-            None,
-            &edit(21 * 1024 * 1024),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 /// Tailscale Serve access changes who may reach the endpoint, never what the
@@ -1798,8 +1720,8 @@ async fn invoke_as(
     (status, value)
 }
 
-/// Each of the eight shared review commands reaches the service through this
-/// authority: the state read answers the state, and each mutation is refused
+/// Each shared review command reaches the service through this
+/// authority: the state read answers the state, and each action is refused
 /// by the service itself, as a 422 whose envelope carries the structured
 /// refusal beside its words.
 async fn assert_shared_review_commands_answered(
@@ -1820,11 +1742,9 @@ async fn assert_shared_review_commands_answered(
                     }),
                     "{command}: {body}"
                 );
-                assert!(body["draft"].is_null(), "{command}: {body}");
                 assert!(body["capabilities"].is_array(), "{command}: {body}");
                 assert!(body["blockedReason"].is_string(), "{command}: {body}");
-                assert!(body["operation"].is_null(), "{command}: {body}");
-                assert_eq!(body["staleBasis"], false, "{command}: {body}");
+                assert_eq!(body.as_object().unwrap().len(), 3, "{command}: {body}");
             }
             Some(kind) => {
                 assert_eq!(
@@ -1847,7 +1767,7 @@ async fn assert_shared_review_commands_answered(
 /// `pull-request-actions`: *Pull-Request Reviews in the Desktop App and the
 /// Browser Skin*; `web-ui`: the review-action commands on the web transport.
 /// On a loopback bind, a request from the served page (it carries the page's
-/// `Origin`) is answered by every one of the eight shared commands.
+/// `Origin`) is answered by both review commands.
 #[tokio::test]
 async fn a_loopback_server_answers_the_shared_review_commands() {
     let (app, _svc, _dir) = router_and_service();
@@ -1855,50 +1775,6 @@ async fn a_loopback_server_answers_the_shared_review_commands() {
         .await;
     assert_shared_review_commands_answered(&app, "127.0.0.1:4317", "http://127.0.0.1:4317", None)
         .await;
-}
-
-/// The web-only submission commands answer too. With no draft there is
-/// nothing to freeze, so prepare is the service's structured refusal; a
-/// confirmation that was never prepared is a plain error that reaches no
-/// service method and creates no journal; cancelling it is a no-op that
-/// succeeds.
-#[tokio::test]
-async fn a_loopback_server_answers_the_submission_commands() {
-    let (app, _svc, dir) = router_and_service();
-    let host = "localhost:4317";
-    let origin = Some("http://localhost:4317");
-    let id = r#"{"id":"5f0c9a0e-0000-4000-8000-000000000000"}"#;
-
-    let (status, body) = invoke_as(&app, host, origin, None, "confirm_review_submission", id).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    let error = body["error"].as_str().expect("a plain error");
-    assert!(error.contains("no longer open"), "{error}");
-    assert!(
-        body.get("refusal").is_none(),
-        "an unknown confirmation is not a service refusal: {body}"
-    );
-
-    let (status, body) = invoke_as(&app, host, origin, None, "cancel_review_submission", id).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.is_null(), "{body}");
-
-    assert!(
-        !dir.path().join("pull-request-actions.json").exists(),
-        "an unknown confirmation reached the action journal"
-    );
-
-    let (status, body) = invoke_as(
-        &app,
-        host,
-        origin,
-        None,
-        "prepare_review_submission",
-        r#"{"reference":{"provider":"github","owner":"acme","repo":"api","number":42},"expectedRevision":1}"#,
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["refusal"], serde_json::json!({ "kind": "noDraft" }));
-    assert!(body.get("id").is_none() && body.get("text").is_none());
 }
 
 /// Every review-action command, refused through this authority with a 403 and
@@ -1922,10 +1798,9 @@ async fn assert_every_review_action_forbidden(
 
 /// `pull-request-actions`: *Browser Review Actions Hold to the Trusted
 /// Boundary*. A server bound to a non-loopback address accepts any authority
-/// and is unauthenticated, so it refuses all ten review-action commands,
-/// whatever `Origin` the request carries, before any service method runs: the
-/// journal is never created, and a journal an interrupted run left is neither
-/// normalised nor locked.
+/// and is unauthenticated, so it refuses every review-action command,
+/// whatever `Origin` the request carries, before any service method runs. A
+/// journal an older version left is never read, rewritten or locked.
 #[tokio::test]
 async fn a_network_bind_refuses_every_review_action() {
     let dir = tempfile::tempdir().unwrap();
@@ -1944,7 +1819,7 @@ async fn a_network_bind_refuses_every_review_action() {
 
     let interrupted = tempfile::tempdir().unwrap();
     let path = interrupted.path().join("pull-request-actions.json");
-    seed_live_operation(&path);
+    seed_old_journal(&path);
     let before = std::fs::read(&path).unwrap();
     let svc = openspec_app::AppService::bootstrap(interrupted.path().to_path_buf());
     let app = specforge_web::router_with_bind(svc, "0.0.0.0".parse().unwrap());
@@ -1958,7 +1833,7 @@ async fn a_network_bind_refuses_every_review_action() {
     assert_eq!(
         std::fs::read(&path).unwrap(),
         before,
-        "a refused review action normalised an interrupted operation"
+        "a refused review action rewrote the retired journal"
     );
     assert_no_action_sidecars(interrupted.path());
 }
@@ -1975,7 +1850,7 @@ async fn a_request_without_an_origin_is_refused_every_review_action() {
 
     let interrupted = tempfile::tempdir().unwrap();
     let path = interrupted.path().join("pull-request-actions.json");
-    seed_live_operation(&path);
+    seed_old_journal(&path);
     let before = std::fs::read(&path).unwrap();
     let svc = openspec_app::AppService::bootstrap(interrupted.path().to_path_buf());
     let app = specforge_web::router(svc);
@@ -1983,7 +1858,7 @@ async fn a_request_without_an_origin_is_refused_every_review_action() {
     assert_eq!(
         std::fs::read(&path).unwrap(),
         before,
-        "a refused review action normalised an interrupted operation"
+        "a refused review action rewrote the retired journal"
     );
     assert_no_action_sidecars(interrupted.path());
 }
@@ -2011,95 +1886,33 @@ async fn a_cross_origin_review_action_is_refused_by_the_guard() {
     assert!(!dir.path().join("pull-request-actions.json").exists());
 }
 
-/// A draft in the action store, as a review started in the desktop app leaves
-/// one, with prose in its summary.
-fn seed_draft(svc: &openspec_app::AppService, revision: u64) -> openspec_app::ReviewDraft {
-    use openspec_app::review_action_store::reference_key;
-    use openspec_app::{
-        ActionAuthorisationStamp, ActionDraft, CommitBasis, PullRequestProvider,
-        PullRequestReference, ReviewDecision, ReviewDraft,
-    };
-
-    let reference = PullRequestReference {
-        provider: PullRequestProvider::Github,
-        owner: "acme".to_string(),
-        repo: "api".to_string(),
-        number: 42,
-    };
-    let draft = ReviewDraft {
-        id: "draft-1".to_string(),
-        reference: reference.clone(),
-        revision,
-        basis: CommitBasis {
-            head: "0".repeat(40),
-            base: "1".repeat(40),
-        },
-        decision: ReviewDecision::Comment,
-        summary: "Private prose of the draft.".to_string(),
-        items: Vec::new(),
-    };
-    let stored = ActionDraft {
-        draft: draft.clone(),
-        stamp: ActionAuthorisationStamp {
-            fingerprint: "f".repeat(64),
-            actor: "U_viewer".to_string(),
-        },
-    };
-    svc.action_store
-        .transact(|documents| {
-            documents.drafts.insert(reference_key(&reference), stored);
-            ((), true)
-        })
-        .expect("the draft is stored");
-    draft
-}
-
-/// `web-ui`: structured refusals in the error envelope. The composer depends
-/// on the refusal itself, so a review command the service refuses is answered
-/// 422 with `{ error, refusal }`: a revision conflict carries the current
-/// draft in `refusal`, in the wire shape the desktop command rejects with, and
-/// only words in `error`. Malformed arguments keep the plain envelope.
+/// `web-ui`: structured refusals in the error envelope. The view words a
+/// refused action from the refusal itself, so an action the service refuses
+/// is answered 422 with `{ error, refusal }`, in the wire shape the desktop
+/// command rejects with. Malformed arguments keep the plain envelope.
 #[tokio::test]
 async fn a_refused_review_command_carries_its_structured_refusal() {
-    let (app, svc, _dir) = router_and_service();
-    let draft = seed_draft(&svc, 3);
+    let (app, _svc, _dir) = router_and_service();
     let host = "localhost:4317";
     let origin = Some("http://localhost:4317");
     let reference = r#"{"provider":"github","owner":"acme","repo":"api","number":42}"#;
 
-    // The state read shows the draft the desktop left, to a tab.
+    // This host lists no such pull request and holds no credential, so the
+    // gate blocks the reply with its reason.
     let (status, body) = invoke_as(
         &app,
         host,
         origin,
         None,
-        "get_review_action_state",
-        &format!(r#"{{"reference":{reference}}}"#),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["draft"], serde_json::to_value(&draft).unwrap());
-
-    // Freezing a revision that has moved on: nothing is held, and the
-    // conflict hands back the current draft.
-    let (status, body) = invoke_as(
-        &app,
-        host,
-        origin,
-        None,
-        "prepare_review_submission",
-        &format!(r#"{{"reference":{reference},"expectedRevision":2}}"#),
+        "act_on_pull_request",
+        &format!(
+            r#"{{"reference":{reference},"action":{{"kind":"replyToThread","threadId":"PRRT_1","body":"Private prose."}}}}"#
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(
-        body["refusal"],
-        serde_json::json!({
-            "kind": "staleRevision",
-            "current": serde_json::to_value(&draft).unwrap(),
-        })
-    );
-    assert_eq!(body["refusal"]["current"]["revision"], 3);
+    assert_eq!(body["refusal"]["kind"], "blocked");
+    assert!(body["refusal"]["reason"].is_string(), "{body}");
     let error = body["error"].as_str().expect("the refusal is worded");
     assert!(!error.is_empty());
     assert!(!error.contains("Private prose"), "{error}");
@@ -2109,22 +1922,20 @@ async fn a_refused_review_command_carries_its_structured_refusal() {
         "exactly `error` and `refusal`: {body}"
     );
 
-    // An authorisation refusal is structured too: this host lists no such
-    // pull request, so the gate blocks the edit with its reason.
+    // A body that is blank is refused before the gate, as its own kind.
     let (status, body) = invoke_as(
         &app,
         host,
         origin,
         None,
-        "edit_review_draft",
+        "act_on_pull_request",
         &format!(
-            r#"{{"reference":{reference},"expectedRevision":3,"decision":"approve","items":[]}}"#
+            r#"{{"reference":{reference},"action":{{"kind":"replyToThread","threadId":"PRRT_1","body":" "}}}}"#
         ),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body["refusal"]["kind"], "blocked");
-    assert!(body["refusal"]["reason"].is_string(), "{body}");
+    assert_eq!(body["refusal"]["kind"], "invalidBody");
 
     // Malformed arguments are not a refusal by the service.
     let (status, body) = invoke_as(
@@ -2132,7 +1943,7 @@ async fn a_refused_review_command_carries_its_structured_refusal() {
         host,
         origin,
         None,
-        "prepare_review_submission",
+        "act_on_pull_request",
         &format!(r#"{{"reference":{reference}}}"#),
     )
     .await;
@@ -2142,72 +1953,20 @@ async fn a_refused_review_command_carries_its_structured_refusal() {
         .unwrap()
         .starts_with("invalid arguments: "));
     assert!(body.get("refusal").is_none(), "{body}");
-
-    // None of it changed the draft.
-    assert_eq!(
-        svc.action_store
-            .draft(&draft.reference)
-            .unwrap()
-            .unwrap()
-            .draft,
-        draft
-    );
 }
 
-/// A journal left by a run that crashed mid-write: one operation in a live
-/// phase. A review-action state read would normalise it to `paused`, rewrite
-/// the file and take the operation's execution lock (creating its sidecar).
-fn seed_live_operation(path: &std::path::Path) {
-    use openspec_app::{
-        ActionAuthorisationStamp, ActionOperation, CommitBasis, OperationPhase,
-        PullRequestProvider, PullRequestReference, ReviewActionStore, ReviewDecision, ReviewDraft,
-    };
-
-    let draft = ReviewDraft {
-        id: "draft-1".to_string(),
-        reference: PullRequestReference {
-            provider: PullRequestProvider::Github,
-            owner: "acme".to_string(),
-            repo: "api".to_string(),
-            number: 42,
-        },
-        revision: 1,
-        basis: CommitBasis {
-            head: "0".repeat(40),
-            base: "1".repeat(40),
-        },
-        decision: ReviewDecision::Comment,
-        summary: String::new(),
-        items: Vec::new(),
-    };
-    let operation = ActionOperation {
-        id: "operation-1".to_string(),
-        draft_id: draft.id.clone(),
-        frozen_revision: draft.revision,
-        frozen_draft: draft,
-        stamp: ActionAuthorisationStamp {
-            fingerprint: "f".repeat(64),
-            actor: "U_viewer".to_string(),
-        },
-        phase: OperationPhase::Running,
-        ledger: Vec::new(),
-        last_error: None,
-        pending_review_id: None,
-        receipt: None,
-        sequence: 0,
-        prior_bitbucket_comments: None,
-    };
-    ReviewActionStore::open(path.to_path_buf())
-        .transact(|documents| {
-            documents.operations.insert(operation.id.clone(), operation);
-            ((), true)
-        })
-        .expect("the interrupted journal is written");
+/// A journal an older version of the app left behind, when reviews were
+/// drafted and submitted. Nothing reads it any more.
+fn seed_old_journal(path: &std::path::Path) {
+    std::fs::write(
+        path,
+        br#"{"drafts":{},"operations":{"operation-1":{"phase":"running"}}}"#,
+    )
+    .expect("the old journal is written");
 }
 
-/// An operation-execution lock file is the observable trace of normalising or
-/// reconciling an operation; the web server creates one only while answering
-/// a review command, never by starting, streaming or refusing.
+/// An operation-execution lock file was the trace of the retired submission
+/// workflow touching its journal; nothing creates one any more.
 fn assert_no_action_sidecars(dir: &std::path::Path) {
     let names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
@@ -2217,13 +1976,11 @@ fn assert_no_action_sidecars(dir: &std::path::Path) {
     assert!(names.is_empty(), "action execution sidecars: {names:?}");
 }
 
-/// `pull-request-actions`: *Interrupted Operations Reconcile Without Automatic
-/// Mutation* and *Review Action State Synchronises Every Review Surface*.
-/// Starting the web server and opening its event stream — which now
-/// subscribes to the review-action broadcast — opens, normalises and requests
-/// no action state: no journal is created, and an interrupted run's journal
-/// stays byte-for-byte as it was, with no execution sidecar. Only a review
-/// command the boundary admits reads action state.
+/// `pull-request-actions`: *Review Action State Synchronises Every Review
+/// Surface*. Starting the web server and opening its event stream, which
+/// subscribes to the review-action broadcast, keeps no action state on disk:
+/// no journal is created, and one an older version left stays byte-for-byte
+/// as it was.
 #[tokio::test]
 async fn starting_the_web_server_opens_and_normalises_no_action_journal() {
     // A fresh configuration directory: the server never creates the journal.
@@ -2235,10 +1992,10 @@ async fn starting_the_web_server_opens_and_normalises_no_action_journal() {
     assert_no_action_sidecars(dir.path());
     drop(body);
 
-    // A journal a crashed desktop run left live: unchanged, and unlocked.
+    // A journal an older version left: unchanged, and unlocked.
     let interrupted = tempfile::tempdir().unwrap();
     let path = interrupted.path().join("pull-request-actions.json");
-    seed_live_operation(&path);
+    seed_old_journal(&path);
     let before = std::fs::read(&path).unwrap();
 
     let svc = openspec_app::AppService::bootstrap(interrupted.path().to_path_buf());
@@ -2250,17 +2007,17 @@ async fn starting_the_web_server_opens_and_normalises_no_action_journal() {
     assert_eq!(
         std::fs::read(&path).unwrap(),
         before,
-        "the web server normalised an interrupted operation"
+        "the web server rewrote the retired journal"
     );
     assert_no_action_sidecars(interrupted.path());
     drop(body);
 }
 
-/// The browser skin's provider-write surface is one file. Every review-action
-/// service method is called from `review.rs` alone, behind its boundary: the
+/// The browser skin's provider-write surface is one file. Both review-action
+/// service methods are called from `review.rs` alone, behind its boundary: the
 /// command table (`dispatch.rs`), the server's wiring (`lib.rs`) and the event
-/// stream (`sse.rs`) call none of them, so no second path can reach a draft,
-/// a freeze or an operation without the allowlist and the `Origin` check
+/// stream (`sse.rs`) call neither, so no second path can reach a provider
+/// write without the allowlist and the `Origin` check
 /// (`pull-request-actions`: *Browser Review Actions Hold to the Trusted
 /// Boundary*). The event stream's part is the subscription alone, mapped
 /// through the shared envelope (*Review Action State Synchronises Every Review
@@ -2268,19 +2025,7 @@ async fn starting_the_web_server_opens_and_normalises_no_action_journal() {
 /// module.
 #[test]
 fn review_action_service_calls_live_in_the_review_module_alone() {
-    const SERVICE_CALLS: [&str; 11] = [
-        ".act_on_pull_request(",
-        ".review_action_state(",
-        ".create_review_draft(",
-        ".edit_review_draft(",
-        ".recover_review_draft_stale_basis(",
-        ".start_review_draft_over(",
-        ".freeze_review_draft(",
-        ".submit_review_confirmation(",
-        ".accept_review_confirmation(",
-        ".resume_review_operation(",
-        ".abandon_review_operation(",
-    ];
+    const SERVICE_CALLS: [&str; 2] = [".act_on_pull_request(", ".review_action_state("];
     let production = |source: &'static str| source.split("mod tests").next().unwrap_or(source);
 
     for (file, source) in [
@@ -2295,12 +2040,6 @@ fn review_action_service_calls_live_in_the_review_module_alone() {
                 "{file} calls `{call}` outside review.rs"
             );
         }
-        // Nor the store those methods guard, which is a public field of the
-        // service: reading a draft through it would skip the boundary too.
-        assert!(
-            !production(source).contains(".action_store"),
-            "{file} reaches the action store outside review.rs"
-        );
         // Only the event stream hears the review-action broadcast.
         assert_eq!(
             production(source).contains(".subscribe_action_notices("),
@@ -2310,15 +2049,10 @@ fn review_action_service_calls_live_in_the_review_module_alone() {
     }
 
     // And the review module does make them, so the scan above is looking for
-    // the right spellings. `accept_review_confirmation` is the service's own
-    // inner step; nothing on this transport calls it directly.
+    // the right spellings.
     let review = production(include_str!("../src/review.rs"));
     for call in SERVICE_CALLS {
-        assert_eq!(
-            review.contains(call),
-            call != ".accept_review_confirmation(",
-            "review.rs and `{call}`"
-        );
+        assert!(review.contains(call), "review.rs and `{call}`");
     }
 
     // The handler reaches the review module before the command table.

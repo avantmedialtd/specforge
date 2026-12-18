@@ -362,7 +362,7 @@ Field-level tolerance SHALL be unchanged. A settings file that a version predati
 
 GitHub and BitBucket credential fields, active/stored source state, save actions, clear actions and legacy re-save prompts SHALL render only in the native desktop Settings view. The browser skin SHALL keep the integrations' enabled switches and descriptions, but SHALL render no credential value, source state, field or mutation control. It SHALL state that provider credentials are managed in the desktop app when guidance is needed. The terminal frontend SHALL retain only its existing provider enabled toggles and SHALL expose no credential source, field, save or clear operation.
 
-This host boundary SHALL apply whether the active credential comes from the environment, the operating-system credential store or legacy plaintext settings. Hiding the controls SHALL be backed by absent web-dispatch operations and native-only API guards (see the *Command Transport Mirrors the In-Process Command Surface* requirement in the `web-ui` capability), not by CSS alone.
+This host boundary SHALL apply whether the active credential comes from the environment, the operating-system credential store or legacy plaintext settings. Hiding the controls SHALL be backed by absent web-dispatch operations and native-only API guards (see the *Command Transport Mirrors the Desktop Command Surface* requirement in the `web-ui` capability), not by CSS alone.
 
 #### Scenario: Browser integrations have no credential editor
 

@@ -1,5 +1,5 @@
 // The pull-request view's decisions (`pull-request-viewer`: *Pull-Request
-// View*, *Changed Files in the Pull-Request View*, *Linked Change in the
+// View*, *Changed Files of the Pull Request*, *Linked Change in the
 // Pull-Request View*, *Detail Reads Are Scoped to the Snapshot*, *Shared
 // Backoff and Detail Budget*, *Review Progress*; design D5, D8, D9 and D11).
 //
@@ -30,8 +30,6 @@ import type {
     FileReadFailure,
     FileReviewProgress,
     Hunk,
-    PlacedInlineItem,
-    PlacedReplyItem,
     PullRequestCheckState,
     PullRequestDetail,
     PullRequestDetailOutcome,
@@ -41,11 +39,9 @@ import type {
     PullRequestReference,
     PullRequestState,
     PullRequestSummary,
-    ReviewActionState,
     ReviewProgress,
     ReviewState,
     ReviewThread,
-    UnplacedInlineItem,
     WorkspaceView,
 } from "./types"
 
@@ -260,16 +256,16 @@ function withShownFiles(shown: PullRequestDetail | null, next: PullRequestDetail
 /// - `fileRefused` — the service refused a withheld file the view asked for,
 ///   because the cached detail moved on from the one the view shows;
 /// - `manual` — the reader asked for a refresh;
-/// - `submitted` — a review of this pull request was submitted while the view
-///   was open, in this window or another, so the provider now holds threads
-///   the view has not read (`pull-request-actions`: the completed submission
-///   returns its threads through an ordinary detail read).
+/// - `acted` — an action took effect on this pull request while the view was
+///   open, in this window or another, so the provider now holds something
+///   the view has not read (`pull-request-actions`: *Review Action State
+///   Synchronises Every Review Surface*).
 export type ReadTrigger =
     | { kind: "open" }
     | { kind: "announcement"; row: PullRequestSummary; nowUnix: number }
     | { kind: "fileRefused" }
     | { kind: "manual" }
-    | { kind: "submitted" }
+    | { kind: "acted" }
 
 const AUTOMATIC = { manual: false } as const
 const MANUAL = { manual: true } as const
@@ -281,28 +277,13 @@ export function readFor(read: ViewRead, trigger: ReadTrigger): { manual: boolean
     switch (trigger.kind) {
         case "open":
         case "fileRefused":
-        case "submitted":
+        case "acted":
             return AUTOMATIC
         case "manual":
             return MANUAL
         case "announcement":
             return announcementCallsForRead(read, trigger.row, trigger.nowUnix) ? AUTOMATIC : null
     }
-}
-
-/// Whether the action state moved from `previous` to `next` by a submission:
-/// `next`'s operation is submitted and `previous` did not already show that
-/// same operation submitted. The first state a view reads is no move, so
-/// opening a pull request whose last review was submitted earlier reads
-/// nothing extra.
-export function reviewNewlySubmitted(
-    previous: ReviewActionState | null,
-    next: ReviewActionState | null,
-): boolean {
-    const operation = next?.operation ?? null
-    if (previous === null || operation === null || operation.phase !== "submitted") { return false }
-    const before = previous.operation
-    return !(before !== null && before.id === operation.id && before.phase === "submitted")
 }
 
 /// Whether an announcement whose row is `row` calls for a read: the row's
@@ -559,7 +540,7 @@ export function textFailureText(
 }
 
 /// Whether an image file's read leaves it linking to its diff on the host
-/// (`pull-request-viewer`: *Changed Files in the Pull-Request View*): a
+/// (`pull-request-viewer`: *Changed Files of the Pull Request*): a
 /// version it read is refused, or the read failed as `redirected` or
 /// `unavailable`. A file whose pointer's diff reads "Stored in Git LFS", and
 /// one with a version the web view cannot draw, link too; the view knows
@@ -801,17 +782,6 @@ export function filesLeftWords(counts: FileCounts | null): { text: string; label
     }
 }
 
-/// The Finish review sheet's progress line: `1 of 5 files viewed · 4 left ·
-/// 2 skipped` (*Persistent Finish-Review Sheet*), the files left said only
-/// while there are files to view and the skipped only while any is.
-export function sheetProgressText(counts: FileCounts | null): string {
-    if (counts?.total === 0) { return "This pull request changes no files." }
-    const words = progressWords(counts)
-    if (!words) { return "Review progress unavailable." }
-    const left = (counts?.review?.toView ?? 0) > 0 ? `${counts?.review?.left} left` : null
-    return [words.viewed, left, words.skipped].filter(Boolean).join(" · ")
-}
-
 /// The unresolved thread `n` (direction 1) or `p` (direction -1) goes to
 /// from the thread last reached: the next or previous one in `order`, the
 /// order *Discussion Index and Contextual Jumps* gives, wrapping once and
@@ -914,13 +884,6 @@ export function omittedText(count: number, noun: "comment" | "thread"): string |
     return count === 1
         ? `1 ${noun} is not shown.`
         : `${count} ${noun}s are not shown.`
-}
-
-/// A draft's comments and replies, counted for the Finish review sheet's
-/// heading and Start over's question: "1 pending comment or reply", "3
-/// pending comments and replies", and so "0 pending comments and replies".
-export function pendingItemsText(count: number): string {
-    return count === 1 ? "1 pending comment or reply" : `${count} pending comments and replies`
 }
 
 /// Overview's count of the teams whose review is still awaited, after any
@@ -1265,12 +1228,10 @@ export interface FileSlotInputs {
     failed: ReadonlyMap<string, string>
     /// Review threads, by file key (`splitThreads`).
     threads: ReadonlyMap<string, readonly ReviewThread[]>
-    /// Placed draft replies, by the thread they answer (`anchorDraftItems`).
-    repliesByThread: ReadonlyMap<string, readonly PlacedReplyItem[]>
     /// Image files that link to their diff on the host once read.
     linked: ReadonlySet<string>
-    /// Whether every rendered line carries a comment affordance: the draft
-    /// editor offers inline comments and the draft has room for one.
+    /// Whether every rendered line carries a comment affordance: current
+    /// state offers a comment on lines.
     inlineAffordances: boolean
     /// The one line whose new-comment editor is open, if any, by file key,
     /// side and line, with the first line of the range it covers.
@@ -1278,11 +1239,6 @@ export interface FileSlotInputs {
     /// The range a drag on one file's comment controls has chosen so far,
     /// before it opens a comment over it; null while no drag is under way.
     selecting: { path: string; side: DiffSide; startLine: number; line: number } | null
-    /// Placed inline draft comments, by file key (`anchorDraftItems`).
-    inlineDrafts: ReadonlyMap<string, readonly PlacedInlineItem[]>
-    /// Unplaced inline draft comments whose former path belongs to a listed
-    /// file, by that file's key (`anchorDraftItems`).
-    unplacedInline: ReadonlyMap<string, readonly UnplacedInlineItem[]>
 }
 
 /// The hunk states of the file at `path`, as `hunkStates` gives them, read
@@ -1323,23 +1279,6 @@ function hunkPendingOf(hunkPending: ReadonlyMap<string, boolean>, path: string):
 /// hunk states keep theirs across equal progress reads because the view
 /// passes every reply through `shareStructure`. The reference appears as its
 /// four fields, since a caller may rebuild an equal one.
-/// The placed draft replies a file's threads show, as a value-stable string.
-/// `repliesByThread` is shared across files and rebuilt whenever any item
-/// changes, so a file keys on the replies to its own threads rather than on
-/// the map's identity: a reply on one file leaves every other file's slots
-/// cached.
-function replySignature(inputs: FileSlotInputs, key: string): string {
-    const threads = inputs.threads.get(key)
-    if (threads === undefined) { return "" }
-    let signature = ""
-    for (const thread of threads) {
-        for (const reply of inputs.repliesByThread.get(thread.id) ?? []) {
-            signature += `${thread.id}\u0000${reply.id}\u0000${reply.body}\u0000`
-        }
-    }
-    return signature
-}
-
 export function fileSlotSignature(file: DiffFile, inputs: FileSlotInputs): readonly unknown[] {
     const key = fileKey(file)
     const { reference } = inputs
@@ -1352,7 +1291,6 @@ export function fileSlotSignature(file: DiffFile, inputs: FileSlotInputs): reado
         inputs.includePending.get(key),
         inputs.failed.get(key),
         inputs.threads.get(key),
-        replySignature(inputs, key),
         inputs.linked.has(key),
         inputs.inlineAffordances,
         // Only the file holding the open editor rebuilds when it moves or
@@ -1364,8 +1302,6 @@ export function fileSlotSignature(file: DiffFile, inputs: FileSlotInputs): reado
         inputs.selecting?.path === key ? inputs.selecting.side : null,
         inputs.selecting?.path === key ? inputs.selecting.startLine : null,
         inputs.selecting?.path === key ? inputs.selecting.line : null,
-        inputs.inlineDrafts.get(key),
-        inputs.unplacedInline.get(key),
         reference.provider,
         reference.owner,
         reference.repo,

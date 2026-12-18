@@ -1008,13 +1008,10 @@ export function worldCommands(overrides: StoryCommands = {}): StoryCommands {
 
     const actionState: ReviewActionState = {
         reference: PULL_REQUEST,
-        draft: null,
         capabilities: (["comment", "approve", "requestChanges", "inlineComment", "reply"] as const).map(
             (name) => ({ name, available: true, reason: null }),
         ),
         blockedReason: null,
-        operation: null,
-        staleBasis: false,
     }
 
     const commands: StoryCommands = {

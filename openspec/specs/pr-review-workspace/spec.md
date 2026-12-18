@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the pull-request review workspace across main and detached presentations: resumable working views and Files-tab progress, review-aware file navigation, a native finish-review sheet, actionable status and discussion jumps, and accessible responsive controls without additional provider reads.
+Defines the pull-request review workspace across main and detached presentations: resumable working views and Files-tab progress, review-aware file navigation, a review outcome control, actionable status and discussion jumps, and accessible responsive controls without additional provider reads.
 
 ## Requirements
 
@@ -80,7 +80,7 @@ On a pane at least 1080 pixels wide, Overview SHALL place reviews and checks in 
 
 #### Scenario: Every count agrees
 - **WHEN** a PR lists seven files, two of them skipped and one viewed, and 37 more files are not listed
-- **THEN** the Files tab shows "1/5", the header "1 of 5 files viewed · 2 skipped", the toolbar "4 left" and the Finish review sheet "1 of 5 files viewed · 4 left · 2 skipped"
+- **THEN** the Files tab shows "1/5", the header "1 of 5 files viewed · 2 skipped", and the toolbar "4 left"
 - **AND** the tab's accessible name and tooltip still give the total of 44 changed files and the 37 not listed
 
 #### Scenario: Unknown progress shows the total
@@ -182,40 +182,6 @@ The compact presentation SHALL apply in main and detached PR views, in desktop a
 - **THEN** its review-state icon is passive and carries no control
 - **AND** clicking it selects the file as the rest of the row does
 
-### Requirement: Persistent Finish-Review Sheet
-
-PR presentations, native and in the browser skin, SHALL expose a Finish review control while reading any working view, labelled with the pending draft-item count. It SHALL sit at the trailing edge of the tab bar, which pins (see *Pinned Tab Bar*), so it stays in reach at any scroll depth, and nowhere else in the header. It SHALL open a sheet with pending comments/replies, local progress worded as "1 of 5 files viewed · 4 left · 2 skipped" (see *PR Working Views and Resumption*), summary, explicit decision, existing action status and Submit. Loading or unavailable action state SHALL remain inspectable through the sheet. The browser SHALL render the control and the sheet and SHALL read draft/action state through the web transport's review-action commands. Where its server refuses those commands, the sheet SHALL say that the review state could not be read, with the server's reason, and SHALL offer no draft control.
-
-The sheet SHALL share the existing draft editor with inline controls. Opening or closing SHALL NOT create, discard or submit a draft; closing SHALL invoke the existing save path, retain unsaved editor state and leave save failures discoverable from the persistent control. Draft-item navigation SHALL reveal the corresponding Files anchor; unplaced items SHALL lead to existing placement controls without inventing a location. Remaining files SHALL be informational and SHALL NOT add a submission eligibility restriction. Submission SHALL retain the *A Submission Freezes One Exact Draft Revision* requirement in the `pull-request-actions` capability. In the browser skin the sheet SHALL show that requirement's confirmation in place of Submit, as an alert-dialog region holding the confirmation's text, a Submit review action and a Cancel action, with focus placed on Cancel and the draft form locked until the reviewer answers. The byte limit SHALL remain enforced, with its indicator shown at 90% of the limit or on validation failure.
-
-#### Scenario: Finishing from a deep diff
-- **WHEN** a native reviewer opens Finish review while reading a diff far below its beginning
-- **THEN** the sheet shows the same draft as inline editors without requiring a scroll to Overview
-- **AND** submitting freezes and submits that draft's stored revision without a further prompt
-
-#### Scenario: Closing while a save fails
-- **WHEN** the sheet is dismissed and saving the edited summary fails
-- **THEN** the unsaved editor content survives reopening and the failure remains discoverable outside the closed sheet
-
-#### Scenario: An unplaced draft item
-- **WHEN** the reviewer activates an unplaced draft item in the sheet
-- **THEN** the sheet closes and Files reveals its existing placement controls
-- **AND** no line is automatically assigned
-
-#### Scenario: Browser presentation
-- **WHEN** the PR is opened in the browser skin
-- **THEN** the working views are available with the Finish review control and its sheet, showing the draft the desktop app shows
-- **AND** Submit asks for confirmation in the sheet, with focus on Cancel, before anything is posted
-
-#### Scenario: A server that refuses review actions
-- **WHEN** the PR is opened in the browser skin of a server bound to a non-loopback address
-- **THEN** the sheet says the review state could not be read, with the server's reason, and offers no draft control
-- **AND** the working views remain readable
-
-#### Scenario: Finish review stays in reach
-- **WHEN** the reviewer has scrolled a long diff until only the tab bar is pinned
-- **THEN** Finish review, with its pending count, is visible at the bar's trailing edge
-
 ### Requirement: Actionable PR Status
 
 The detail header SHALL show readable review and check summaries with explicit unknown states and no inferred merge-readiness claim. Loaded check counts SHALL derive from the displayed detail and identify their last-read nature by how long ago that detail was read ("read just now" under a minute, then "read 4 min ago", "read 3 h ago", "read 2 d ago"), kept current at least once a minute while shown, with the exact read time in the tooltip; before detail loads, row signals SHALL remain the fallback. Clicking checks SHALL reveal Overview checks; clicking reviews SHALL reveal the Overview review-count summary. The Discussion tab SHALL carry the unresolved count instead of a duplicate header link.
@@ -266,12 +232,12 @@ Thread jumps SHALL switch to Files and reveal the existing side-qualified anchor
 
 ### Requirement: Accessible and Responsive Review Workspace
 
-Tabs SHALL expose selected state, associated panels and conventional keyboard navigation. Hidden panels SHALL be excluded from keyboard and assistive-technology navigation. The review sheet SHALL have an accessible name, contain focus while open, support Escape dismissal and restore focus to its invoking control or the explicit navigation destination.
+Tabs SHALL expose selected state, associated panels and conventional keyboard navigation. Hidden panels SHALL be excluded from keyboard and assistive-technology navigation. The review outcome sheet SHALL have an accessible name, contain focus while open, support Escape dismissal and restore focus to its invoking control.
 
 At narrow widths the navigator SHALL remain reachable through a disclosure containing search, filters and jump controls. All essential controls SHALL be reachable without hover, preserve existing coarse-pointer targets and macOS titlebar clearance, and keep sticky file headings below the pinned part of the workspace header (see *Pinned Tab Bar*). Non-PR diff hosts SHALL retain their existing behavior when optional PR navigation metadata is absent.
 
 #### Scenario: Keyboard-only review
-- **WHEN** a reviewer changes tabs and opens then dismisses Finish review using the keyboard
+- **WHEN** a reviewer changes tabs and opens then dismisses the review outcome sheet using the keyboard
 - **THEN** selection and focus are announced correctly, hidden panels are skipped, and dismissal restores focus
 
 #### Scenario: Narrow detached view
@@ -281,7 +247,7 @@ At narrow widths the navigator SHALL remain reachable through a disclosure conta
 
 ### Requirement: Single-File Review Presentation
 
-PR Files SHALL show one selected file at a time in both presentations and hosts. Tree activation SHALL select any file, including viewed or skipped files. Existing loads, folds and editors SHALL survive selection changes. Reopening SHALL restore the saved file, a skipped one included. With no saved file, or one no longer listed, the view SHALL open on the first file that is not skipped, in the order the navigator lists files with no query (see *File Tree Sections*), or on the first file when every file is skipped or review progress is unknown; until the reader selects a file, that opening file SHALL follow review progress as it becomes known and SHALL NOT change with the search text or the filter. Explicit discussion and draft jumps SHALL select and reveal their target without changing filters.
+PR Files SHALL show one selected file at a time in both presentations and hosts. Tree activation SHALL select any file, including viewed or skipped files. Existing loads, folds and editors SHALL survive selection changes. Reopening SHALL restore the saved file, a skipped one included. With no saved file, or one no longer listed, the view SHALL open on the first file that is not skipped, in the order the navigator lists files with no query (see *File Tree Sections*), or on the first file when every file is skipped or review progress is unknown; until the reader selects a file, that opening file SHALL follow review progress as it becomes known and SHALL NOT change with the search text or the filter. Explicit discussion jumps SHALL select and reveal their target without changing filters.
 
 **Marking advances.** When the reader marks the selected file viewed in this view, through its Viewed control, its review-state icon in the tree or the shortcut of *Single-Key Review*, the view SHALL at once select the next unreviewed file, the one the toolbar's Next would select (see *Bidirectional Unreviewed File Controls*). With no such file the selection SHALL stay. A hunk's mark that completes the selected file (see *Completing a file* in the `pull-request-viewer` capability) SHALL move on the same way once the progress read that follows shows the file viewed, provided the file is still the selected one. Unmarking a file, marking a file other than the selected one, a mark arriving from another window or tab, an inclusion or exclusion, and filtering SHALL NOT change selection. Moving on SHALL add no read and no write beyond the mark.
 
@@ -360,11 +326,11 @@ Files SHALL offer visible Previous and Next controls, outside the narrow navigat
 
 ### Requirement: Pinned Tab Bar
 
-Scrolling a pull request SHALL keep only the tab bar pinned at the top of the pane: the title row, the description row and the status strip SHALL scroll away with the page and return when it is scrolled back to its top. The header's height SHALL NOT change as it pins, so pinning SHALL never move the content being read. The bar SHALL end with the Finish review control wherever the review is offered (see *Persistent Finish-Review Sheet*). While pinned, the bar SHALL show the pull request's number and title between the tabs and that control, truncated to one line and hidden from assistive technology, which already has the heading; the title SHALL give way first when the bar is narrow, and neither the tabs nor the control SHALL move when it appears. Sticky file headings, the pinned navigator, section jumps and resumption SHALL measure from the pinned bar, and on macOS the bar SHALL keep the titlebar clearance with nothing showing through above it.
+Scrolling a pull request SHALL keep only the tab bar pinned at the top of the pane: the title row, the description row and the status strip SHALL scroll away with the page and return when it is scrolled back to its top. The header's height SHALL NOT change as it pins, so pinning SHALL never move the content being read. The bar SHALL end with the Review control wherever a review outcome is offered (see *Review Outcome Control*). While pinned, the bar SHALL show the pull request's number and title between the tabs and that control, truncated to one line and hidden from assistive technology, which already has the heading; the title SHALL give way first when the bar is narrow, and neither the tabs nor the control SHALL move when it appears. Sticky file headings, the pinned navigator, section jumps and resumption SHALL measure from the pinned bar, and on macOS the bar SHALL keep the titlebar clearance with nothing showing through above it.
 
 #### Scenario: Reading a long diff
 - **WHEN** the reviewer scrolls down in Files
-- **THEN** the title, description and status rows scroll away and the tab bar stays at the top with the number and title before Finish review
+- **THEN** the title, description and status rows scroll away and the tab bar stays at the top with the number and title before Review
 - **AND** the file heading pins directly below the bar, and no content jumps as the bar pins
 
 #### Scenario: Returning to the top
@@ -494,31 +460,6 @@ Each thread index entry SHALL show every comment the thread holds, in order, eac
 - **THEN** its index entry shows all three comments in order, with their authors
 - **AND** it names two replies and offers Jump to thread
 
-### Requirement: Resolved Threads Start Collapsed
-
-A resolved review thread SHALL render collapsed to its heading in Files and in the thread index, as GitHub and BitBucket show one, with Show conversation to reveal its comments and controls and Hide conversation to collapse it again. A resolved thread holding the reader's draft replies SHALL start shown, and a jump to one SHALL show it. An unresolved thread SHALL always show its conversation. A read that changes a thread's resolution SHALL give it its new resolution's starting state.
-
-#### Scenario: Resolving collapses the thread
-- **WHEN** the reader activates Resolve conversation on a thread and the view reads the pull request again
-- **THEN** the thread shows its heading (its location, resolved state and how many comments it holds, and its path where *A Thread in Its File Names No Path* does not apply) with Show conversation, and none of its comments
-
-#### Scenario: A draft reply keeps its thread shown
-- **WHEN** a resolved thread holds one of the reader's draft replies
-- **THEN** it starts shown, with the reply and Hide conversation
-
-#### Scenario: Showing a resolved conversation
-- **WHEN** the reader activates Show conversation on a resolved thread
-- **THEN** every comment shows, followed by Unresolve conversation
-- **AND** Hide conversation collapses the thread again
-
-#### Scenario: Unresolving shows the thread
-- **WHEN** a read answers that a collapsed thread is unresolved
-- **THEN** the thread shows its whole conversation, with no control that hides it
-
-#### Scenario: A jump shows a resolved thread
-- **WHEN** the reader jumps from the thread index to a resolved thread
-- **THEN** Files shows that thread's conversation
-
 ### Requirement: Thread Controls Follow the Conversation
 
 In Files and in the thread index, a thread's Reply and Resolve or Unresolve conversation controls SHALL follow its last comment, never sit in its heading. The thread index SHALL separate one entry from the next, and SHALL draw no separator between the comments of one thread or inside a comment's body.
@@ -526,27 +467,6 @@ In Files and in the thread index, a thread's Reply and Resolve or Unresolve conv
 #### Scenario: Resolve follows the conversation
 - **WHEN** the thread index shows an unresolved thread
 - **THEN** Resolve conversation follows the thread's last comment, after its heading's Jump to thread
-
-### Requirement: A Submitted Review Closes Its Sheet
-
-When a submission started from the Finish review sheet ends with the review submitted, the sheet SHALL close, saving nothing further, and focus SHALL return to the Finish review control, which SHALL announce the submitted review to assistive technology. A submission that stops paused, is refused or cancelled, or whose result cannot be read SHALL leave the sheet open with its status.
-
-#### Scenario: Submitting closes the sheet
-- **WHEN** a native reviewer submits from the sheet and the provider confirms the review
-- **THEN** the sheet closes and focus returns to Finish review
-- **AND** the submitted review and its decision are announced, and Overview reads the pull request again
-
-#### Scenario: Confirming in the browser closes the sheet
-- **WHEN** a reviewer in the browser skin answers Submit review in the sheet's confirmation and the review is submitted
-- **THEN** the sheet closes and focus returns to Finish review
-
-#### Scenario: A paused submission keeps the sheet open
-- **WHEN** a submission stops paused before the provider confirmed every write
-- **THEN** the sheet stays open, showing the partial result with Resume and Abandon
-
-#### Scenario: Cancelling keeps the sheet open
-- **WHEN** a reviewer in the browser skin answers Cancel in the sheet's confirmation
-- **THEN** the sheet stays open with Submit, and nothing is posted
 
 ### Requirement: A Default File Filter
 
@@ -622,28 +542,6 @@ Nothing of the scrolling content SHALL show between the pinned tab bar and a fil
 - **WHEN** the reviewer scrolls Files to its end on a file too short for its heading to pin
 - **THEN** none of the toolbar shows between the tab bar and the file heading or the navigator
 
-### Requirement: Start Over Is Offered When It Changes Something
-
-The review status SHALL offer Start over only when the draft holds something (at least one item, a summary that is not blank, or a decision other than Comment) or when the action state blocks the draft, where Start over is the way out of a fenced draft. The existing conditions under which Start over is unavailable SHALL still apply.
-
-#### Scenario: An empty draft offers no Start over
-- **WHEN** the reviewer opens Finish review over a draft with no item, a blank summary and the Comment decision, and nothing blocks it
-- **THEN** the sheet shows no Start over
-
-#### Scenario: A fenced empty draft still starts over
-- **WHEN** the credential changed since an empty draft was created, so the action state blocks it
-- **THEN** Start over is offered and runs without asking
-
-### Requirement: Start Over Asks Before Discarding
-
-Over a draft that holds something, activating Start over SHALL ask in place before anything is discarded: a note that the draft's summary, decision and pending comments are deleted and nothing is sent to the provider, a Discard draft action and a Keep draft action, with focus on Keep draft. Keep draft SHALL leave the draft as it was and return focus to Start over. Discard draft SHALL run Start over as the `pull-request-actions` capability defines it.
-
-#### Scenario: Start over asks first
-- **WHEN** the reviewer activates Start over on a draft holding two pending comments
-- **THEN** the draft is unchanged and the status asks whether to discard it, with focus on Keep draft
-- **AND** Keep draft leaves the two comments in place and returns focus to Start over
-- **AND** Discard draft replaces the draft with an empty Comment draft
-
 ### Requirement: Review Marks Take the Theme's Colours
 
 A file's Viewed box and each hunk's Viewed box SHALL take the colour of the tree's viewed mark as their checked colour and SHALL follow the resolved scheme. Every review state the tree marks SHALL take a colour from the theme, partly viewed included, never an engine default. A file row not yet viewed SHALL name its file in the text's full ink, and a viewed or skipped file's name SHALL recede below it.
@@ -656,28 +554,6 @@ A file's Viewed box and each hunk's Viewed box SHALL take the colour of the tree
 #### Scenario: Unviewed files lead
 - **WHEN** the tree lists an unviewed file above a viewed one
 - **THEN** the unviewed file's name is drawn in the text's full ink and the viewed file's in a fainter one
-
-### Requirement: The Thread Index Acts as Files Does
-
-Every action Files offers on a review thread SHALL be offered on that thread in the thread index, from the same draft editor and under the same conditions: the reader's draft replies with Edit, Delete and Move, then Reply or Place reply here, then Resolve or Unresolve conversation, after its last comment. Draft replies without an available thread SHALL be listed after the index. No provider read SHALL be added.
-
-#### Scenario: Replying from Discussion
-- **WHEN** the reader activates Reply on an unresolved thread in the thread index, writes a body and activates Add reply
-- **THEN** the reply joins the draft and shows under that thread's comments in the index, with Edit, Delete and Move
-- **AND** the same draft reply shows under the thread in Files
-
-#### Scenario: Placing a reply from Discussion
-- **WHEN** a draft reply is being placed
-- **THEN** each replyable thread in the index offers Place reply here in place of Reply
-- **AND** activating it moves the reply onto that thread
-
-#### Scenario: A blocked review offers no reply in Discussion
-- **WHEN** the action state names a blocking reason
-- **THEN** no thread in the index offers Reply, while Resolve and Unresolve conversation stay as the thread allows
-
-#### Scenario: A thread-less draft reply in Discussion
-- **WHEN** the draft holds a reply whose thread is gone or not in the displayed detail
-- **THEN** it is listed after the thread index with Choose a replyable thread
 
 ### Requirement: The Conversation Takes Comments
 
@@ -822,7 +698,7 @@ The title, metadata, status, tab strip and Overview SHALL share a horizontal fra
 
 #### Scenario: A wide review
 - **WHEN** a pull request opens in a pane wide enough for the side column
-- **THEN** the description starts under the title and tabs, and the side column ends in line with the header controls and Finish review
+- **THEN** the description starts under the title and tabs, and the side column ends in line with the header controls and Review
 - **AND** switching tabs keeps the header controls in place
 
 #### Scenario: No review decisions
@@ -834,3 +710,62 @@ The title, metadata, status, tab strip and Overview SHALL share a horizontal fra
 - **WHEN** the pane narrows to a single column
 - **THEN** the sections follow the description, with counts and actions readable without scrolling the page sideways
 - **AND** the folded header line and tabs can still scroll independently
+
+### Requirement: Review Outcome Control
+
+PR presentations, native and in the browser skin, SHALL expose a Review control while reading any working view, once the review-action state is read and while it reports no blocking reason. It SHALL sit at the trailing edge of the tab bar, which pins (see *Pinned Tab Bar*), so it stays in reach at any scroll depth, and nowhere else in the header. It SHALL open a sheet holding the two outcomes, Approve and Request changes, each with the reason it is unavailable when it is, a note where the provider takes one, and one control named after the chosen outcome that sends it (see the *The Review Decision Is Its Own Action* requirement in the `pull-request-actions` capability).
+
+The sheet SHALL hold no comment, reply or progress: comments are posted where they are written. Opening or closing it SHALL send nothing. A sent outcome SHALL close the sheet and return focus to the Review control, which SHALL announce the outcome to assistive technology. A refusal SHALL keep the sheet open with the note as written and the refusal's words. While another action of the pull request is in flight the sheet SHALL send nothing. With neither outcome available the sheet SHALL offer no sending control. The note's byte limit SHALL be enforced, with its indicator shown from 90% of the limit.
+
+#### Scenario: Deciding from a deep diff
+- **WHEN** the reviewer has scrolled a long diff until only the tab bar is pinned
+- **THEN** Review is visible at the bar's trailing edge
+- **AND** opening it and sending Approve needs no scroll to Overview
+
+#### Scenario: A sent outcome closes the sheet
+- **WHEN** the reviewer sends an outcome and the provider accepts it
+- **THEN** the sheet closes and focus returns to Review
+- **AND** the control announces the outcome
+
+#### Scenario: A refused outcome keeps the sheet open
+- **WHEN** the provider refuses the outcome
+- **THEN** the sheet stays open with the note and shows the refusal
+
+#### Scenario: A blocked review shows no control
+- **WHEN** the action state reports a blocking reason, or has not been read, or the server refuses review actions
+- **THEN** the tab bar shows no Review control
+- **AND** the working views remain readable
+
+### Requirement: Resolved Threads Collapse to Their Heading
+
+A resolved review thread SHALL render collapsed to its heading in Files and in the thread index, as GitHub and BitBucket show one, with Show conversation to reveal its comments and controls and Hide conversation to collapse it again. A jump to a resolved thread SHALL show it. An unresolved thread SHALL always show its conversation. A read that changes a thread's resolution SHALL give it its new resolution's starting state.
+
+#### Scenario: Resolving collapses the thread
+- **WHEN** the reader activates Resolve conversation on a thread and the view reads the pull request again
+- **THEN** the thread shows its heading (its location, resolved state and how many comments it holds, and its path where *A Thread in Its File Names No Path* does not apply) with Show conversation, and none of its comments
+
+#### Scenario: Showing a resolved conversation
+- **WHEN** the reader activates Show conversation on a resolved thread
+- **THEN** every comment shows, followed by Unresolve conversation
+- **AND** Hide conversation collapses the thread again
+
+#### Scenario: Unresolving shows the thread
+- **WHEN** a read answers that a collapsed thread is unresolved
+- **THEN** the thread shows its whole conversation, with no control that hides it
+
+#### Scenario: A jump shows a resolved thread
+- **WHEN** the reader jumps from the thread index to a resolved thread
+- **THEN** Files shows that thread's conversation
+
+### Requirement: The Thread Index Offers What Files Offers
+
+Every action Files offers on a review thread SHALL be offered on that thread in the thread index, from the same comment controls and under the same conditions: Reply, then Resolve or Unresolve conversation, after its last comment. A reply sent from the index SHALL be posted at once, as one sent from Files is (see the *Review Comments Post at Once* requirement in the `pull-request-actions` capability). No provider read SHALL be added beyond the read that follows an action.
+
+#### Scenario: Replying from Discussion
+- **WHEN** the reader activates Reply on an unresolved thread in the thread index, writes a body and sends it
+- **THEN** the reply is posted to that thread at once
+- **AND** after the view reads the pull request again it shows under that thread's comments in the index and in Files
+
+#### Scenario: A blocked review offers no reply in Discussion
+- **WHEN** the action state names a blocking reason
+- **THEN** no thread in the index offers Reply

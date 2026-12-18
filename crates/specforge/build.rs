@@ -15,7 +15,7 @@
 /// Every application command, in the registration order of `src/lib.rs`.
 ///
 /// The first 85 are the 83 that predate `pull-request-actions` and the
-/// appearance pair `theme-system` added beside the reading width; the eight
+/// appearance pair `theme-system` added beside the reading width; the two
 /// review-action handlers follow the pull-request reads and precede the
 /// detached-window operations. Names are the handler functions' snake-case
 /// identifiers, which is what Tauri's generated permissions slugify.
@@ -110,14 +110,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_review_file_groups",
     "open_pull_request_link",
     "get_review_action_state",
-    "create_review_draft",
-    "edit_review_draft",
-    "recover_review_draft",
     "act_on_pull_request",
-    "start_review_draft_over",
-    "submit_review",
-    "resume_review_operation",
-    "abandon_review_operation",
     "open_pull_request_window",
     "open_image_window",
     "set_pull_request_window_size",

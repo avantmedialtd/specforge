@@ -1,10 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { getReviewActionState, onReviewActionChanged } from "../api"
-import { draftRefusal, refusalText } from "../reviewActions"
 import { sameReference } from "../routing/address"
 import { createRequestSequence } from "../refreshSignals"
 import { shareStructure } from "../structuralShare"
-import type { PullRequestReference, ReviewActionState, ReviewDraft } from "../types"
+import type { PullRequestReference, ReviewActionState } from "../types"
 
 // `pull-request-actions`. One pull request's action state, read on mount and
 // re-read after an action invalidation for that pull request, in a desktop
@@ -22,17 +21,11 @@ export interface PullRequestActions {
     /// Reads the state again, and resolves with what the service said, or
     /// null when it could not be read or a newer read superseded this one.
     reload: () => Promise<ReviewActionState | null>
-    /// A revision conflict's authoritative draft: adopt it now, so the next
-    /// edit names the revision the service holds, and re-read the rest of the
-    /// state a conflict cannot carry — capabilities, the blocking reason and
-    /// any operation.
-    resolveConflict: (current: ReviewDraft) => Promise<ReviewActionState | null>
 }
 
 /// The action state one pull request's presentations share. `PullRequestView`
 /// provides the one hook's value, so its center-pane and detached-window
-/// presentations — and the composer inside either — read one state, one
-/// revision and one blocking reason.
+/// presentations read one state and one blocking reason.
 export const PullRequestActionsContext = createContext<PullRequestActions | null>(null)
 
 /// The enclosing pull request's action state. Throws outside a
@@ -44,13 +37,10 @@ export function useReviewActions(): PullRequestActions {
     return actions
 }
 
-/// Why a state read failed, in words. Either transport rejects a refused read
-/// with the structured refusal, which is worded as the composer words any
-/// other; the web transport rejects everything else with an `Error`, whose
-/// message is the server's reason; the desktop's rejection is its own text.
+/// Why a state read failed, in words. The web transport rejects with an
+/// `Error`, whose message is the server's reason (a non-loopback bind
+/// offers no review actions); the desktop's rejection is its own text.
 export function readFailureText(err: unknown): string {
-    const refusal = draftRefusal(err)
-    if (refusal) { return refusalText(refusal) }
     if (err instanceof Error) { return err.message }
     return String(err)
 }
@@ -65,10 +55,17 @@ export function readFailureText(err: unknown): string {
 /// one. Replies are newest-first-wins, and an equal reply keeps the state's
 /// identity, so nothing derived from it renders again.
 ///
+/// An invalidation for this reference also calls `onActed`: an action took
+/// effect on the pull request, in this window or another view of the same
+/// service, so the view reads the pull request itself again.
+///
 /// A server that does not offer review actions refuses the read, so `state`
-/// stays null and `error` carries the server's reason; the composer shows it
-/// and offers no draft control.
-export function usePullRequestActions(reference: PullRequestReference): PullRequestActions {
+/// stays null and `error` carries the server's reason; no action control is
+/// offered.
+export function usePullRequestActions(
+    reference: PullRequestReference,
+    onActed?: () => void,
+): PullRequestActions {
     const [state, setState] = useState<ReviewActionState | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [sequence] = useState(createRequestSequence)
@@ -76,6 +73,8 @@ export function usePullRequestActions(reference: PullRequestReference): PullRequ
     // rebuilds an equal reference does not re-subscribe and re-read.
     const referenceRef = useRef(reference)
     referenceRef.current = reference
+    const onActedRef = useRef(onActed)
+    onActedRef.current = onActed
 
     const reload = useCallback((): Promise<ReviewActionState | null> => {
         const request = sequence.next()
@@ -93,20 +92,13 @@ export function usePullRequestActions(reference: PullRequestReference): PullRequ
         )
     }, [sequence])
 
-    const resolveConflict = useCallback(
-        (current: ReviewDraft): Promise<ReviewActionState | null> => {
-            setState((previous) => (previous ? { ...previous, draft: current } : previous))
-            return reload()
-        },
-        [reload],
-    )
-
     useEffect(() => {
         void reload()
         const subscription = onReviewActionChanged((invalidation) => {
             // An unparseable frame arrives as `undefined`.
             if (invalidation && sameReference(invalidation.reference, referenceRef.current)) {
                 void reload()
+                onActedRef.current?.()
             }
         })
         return () => {
@@ -119,8 +111,5 @@ export function usePullRequestActions(reference: PullRequestReference): PullRequ
         }
     }, [reload, sequence])
 
-    return useMemo(
-        () => ({ state, error, reload, resolveConflict }),
-        [state, error, reload, resolveConflict],
-    )
+    return useMemo(() => ({ state, error, reload }), [state, error, reload])
 }

@@ -140,7 +140,7 @@ pub fn listed_row(
 // and each string-valued enum's values.
 
 /// Which side of a diff a review thread is anchored on (`pull-request-viewer`:
-/// *Changed Files in the Pull-Request View*). GitHub's `diffSide` gives it,
+/// *Changed Files of the Pull Request*). GitHub's `diffSide` gives it,
 /// `LEFT` old and `RIGHT` new, and BitBucket's anchor gives it, `inline.from`
 /// old and `inline.to` new. A bare line number could be in either column of
 /// a side-by-side diff, so a thread always names its side.
@@ -269,7 +269,7 @@ pub struct PullRequestCheck {
 /// One review thread: a GitHub review thread, or a BitBucket inline comment
 /// with its replies. Its anchor is kept whole, side included, so a later
 /// change can place it in the diff, and `id` is the stable provider reply
-/// target a draft reply names: GitHub's review-thread node id, or
+/// target a reply names: GitHub's review-thread node id, or
 /// BitBucket's root comment id, which its replies name as their parent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

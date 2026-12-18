@@ -10,10 +10,10 @@ import { readWorkspace, workspaceKey, workspaceTabs, writeWorkspace, type Review
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
 import { MAX_BODY_BYTES } from "../reviewActions"
 import {
-    DraftItemsEditorContext,
-    type DraftAnchor,
-    type ReviewDraftEditor,
-} from "../hooks/useReviewDraftEditor"
+    ReviewCommentsContext,
+    type CommentAnchor,
+    type ReviewComments,
+} from "../hooks/useReviewComments"
 import { DIFF_LAYOUT_STORAGE_KEY } from "../diffLayout"
 import type { PullRequestAddress } from "../routing/address"
 import type { PullRequestResolution } from "../routing/resolve"
@@ -22,23 +22,17 @@ import type {
     ChangeData,
     ChangeInstance,
     DiffFile,
-    DraftItem,
     FileFilter,
     FileReviewProgress,
     Hunk,
     Line,
-    PlacedInlineItem,
-    PlacedReplyItem,
     PullRequestComment,
     PullRequestDetail,
     PullRequestLinks,
     PullRequestReference,
     PullRequestSummary,
-    ReviewDraft,
     ReviewProgress,
     ReviewThread,
-    UnplacedInlineItem,
-    UnplacedReplyItem,
     WorkspaceView,
 } from "../types"
 import { PullRequestAtAddress, PullRequestFiles, type PaneNavigation } from "./PullRequestView"
@@ -178,61 +172,44 @@ test("the discussion list folds a resolved thread to its heading", () => {
     expect(html).toMatch(/<div class="pr-thread-body" id="[^"]+" hidden="">/)
 })
 
-/// The thread index under a draft editor, as the view renders it.
-function discussionWith(threads: ReviewThread[], editor: ReviewDraftEditor): string {
-    return renderToStaticMarkup(<DraftItemsEditorContext.Provider value={editor}>
+/// The thread index under the view's comment controls.
+function discussionWith(threads: ReviewThread[], editor: ReviewComments): string {
+    return renderToStaticMarkup(<ReviewCommentsContext.Provider value={editor}>
         <PullRequestDiscussion threads={threads} files={[changedFile("src/a.ts")]}
             reference={REFERENCE} filter="all" onFilter={() => {}} onJump={() => {}}>
             <p>General conversation</p>
         </PullRequestDiscussion>
-    </DraftItemsEditorContext.Provider>)
+    </ReviewCommentsContext.Provider>)
 }
 
-test("the discussion list offers Reply and the reader's draft replies as Files does", () => {
+test("the discussion list offers Reply after a replyable thread's comments, as Files does", () => {
     const html = discussionWith(
         [thread("t1", { comments: [comment("c1", { body: "Why a mutex here?" })] }),
             thread("t2", { replyable: false })],
-        fakeEditor({ draft: draftWith([placedReplyItem("r1", "t1")]) }),
+        fakeEditor(),
     )
-    const draft = html.indexOf("Reply r1")
-    expect(draft).toBeGreaterThan(html.indexOf("Why a mutex here?"))
-    expect(html).toContain("Your reply")
-    for (const control of [">Edit</button>", ">Delete</button>", ">Move</button>"]) {
-        expect(html).toContain(control)
-    }
-    // Reply follows the thread's draft replies; a thread the detail does not
-    // report as replyable offers none.
+    // A thread the detail does not report as replyable offers none.
     const replies = html.match(/aria-label="Reply to thread on src\/a\.ts, new line 22"/g) ?? []
     expect(replies).toHaveLength(1)
-    expect(html.indexOf('aria-label="Reply to thread on')).toBeGreaterThan(draft)
+    expect(html.indexOf('aria-label="Reply to thread on')).toBeGreaterThan(html.indexOf("Why a mutex here?"))
+    // Nothing is held back for later: no pending reply, no placement.
+    for (const gone of ["Your reply", "Pending", ">Move</button>", "Place reply here"]) {
+        expect(html).not.toContain(gone)
+    }
 })
 
 test("the discussion list withholds Reply where Files does", () => {
-    const threads = [thread("t1")]
-    for (const editor of [fakeEditor({ canReply: false }), fakeEditor({ atItemLimit: true })]) {
-        expect(discussionWith(threads, editor)).not.toContain('aria-label="Reply to thread on')
-    }
+    expect(discussionWith([thread("t1")], fakeEditor({ canReply: false })))
+        .not.toContain('aria-label="Reply to thread on')
 })
 
-test("the discussion list offers Place reply here while a reply is placed", () => {
-    const html = discussionWith([thread("t1"), thread("t2", { replyable: false })], fakeEditor({
-        draft: draftWith([unplacedReplyItem("u1", "gone")]),
-        placing: { kind: "reply", itemId: "u1" },
-    }))
-    expect(html.match(/>Place reply here</g) ?? []).toHaveLength(1)
-    expect(html).not.toContain('aria-label="Reply to thread on')
-})
-
-test("the discussion list shows a resolved thread holding a draft reply, and thread-less replies after it", () => {
+test("the discussion list keeps a resolved thread folded", () => {
     const html = discussionWith(
         [thread("t1", { resolved: true, comments: [comment("c1", { body: "Settled." })] })],
-        fakeEditor({ draft: draftWith([placedReplyItem("r1", "t1"), unplacedReplyItem("u1", "gone")]) }),
+        fakeEditor(),
     )
-    expect(html).toContain(">Hide conversation</button>")
-    expect(html).not.toMatch(/<div class="pr-thread-body" id="[^"]+" hidden="">/)
-    expect(html).toContain("Draft replies without a thread")
-    expect(html.indexOf("Former reply u1")).toBeGreaterThan(html.indexOf("Reply r1"))
-    expect(html).toContain("Choose a replyable thread")
+    expect(html).toContain(">Show conversation</button>")
+    expect(html).toMatch(/<div class="pr-thread-body" id="[^"]+" hidden="">/)
 })
 
 test("the discussion list keeps minimized bodies collapsed and deleted bodies out", () => {
@@ -405,20 +382,13 @@ describe("a listed pull request, before its first read answers", () => {
         }
     })
 
-    // *The header posts nothing by itself*: the browser skin's header offers
-    // the review sheet's control, as the desktop's does, and every review
-    // control lives in that sheet, which is closed. The control ends the tab
-    // bar, after its pinned title, and is nowhere in the title row
-    // (*Persistent Finish-Review Sheet*, *Pinned Tab Bar*).
-    test("the tab bar ends with Finish review, and no control there comments, approves, requests changes or merges", () => {
+    // *The header posts nothing by itself*: with the action state unread
+    // (a server render runs no effect) the tab bar carries no review
+    // control, and nothing in the header comments, decides or merges.
+    test("before the action state is read, no control comments, approves, requests changes or merges", () => {
         const html = render(listed(), { pane: PANE })
-        expect(html.replace(/<[^>]*>/g, "")).toContain("Finish review (0)")
-        const bar = html.slice(html.indexOf('class="pr-workspace-bar"'))
-        expect(bar.indexOf("pr-workspace-bar-title")).toBeGreaterThan(bar.indexOf('role="tablist"'))
-        expect(bar.indexOf("pr-finish-review")).toBeGreaterThan(bar.indexOf("pr-workspace-bar-title"))
-        expect(html.match(/pr-finish-review"/g)).toHaveLength(1)
-        const identity = html.slice(html.indexOf("pull-request-view-identity"), html.indexOf("pull-request-view-meta"))
-        expect(identity).not.toContain("pr-finish-review")
+        expect(html).not.toContain("Finish review")
+        expect(html).not.toContain("pr-review-outcome")
         const lower = html.toLowerCase()
         for (const action of ["approve", "merge", "request changes", "reply", "comment"]) {
             expect(lower).not.toContain(`>${action}`)
@@ -492,7 +462,7 @@ describe("the linked change", () => {
 // Review thread placement, rendered
 // -------------------------------------------------------------------------
 
-// `pull-request-viewer`: *Changed Files in the Pull-Request View*; design D11.
+// `pull-request-viewer`: *Changed Files of the Pull Request*; design D11.
 // The files section is mounted for real, through `react-dom/client` on the
 // fake DOM, so the slots `buildFileSlots` builds and `DiffView`'s line slots
 // take part.
@@ -639,99 +609,20 @@ function thread(id: string, overrides: Partial<ReviewThread> = {}): ReviewThread
     }
 }
 
-function draftWith(items: DraftItem[], overrides: Partial<ReviewDraft> = {}): ReviewDraft {
-    return {
-        id: "draft-1",
-        reference: REFERENCE,
-        revision: 1,
-        basis: { head: "head1", base: "base1" },
-        decision: "comment",
-        summary: "",
-        items,
-        ...overrides,
-    }
-}
-
-function placedInlineItem(
-    id: string,
-    path: string,
-    side: "old" | "new",
-    line: number,
-): PlacedInlineItem {
-    return { kind: "placedInline", id, body: `Draft ${id}`, path, side, line }
-}
-
-function unplacedInlineItem(
-    id: string,
-    path: string,
-    side: "old" | "new",
-    line: number,
-): UnplacedInlineItem {
-    return {
-        kind: "unplacedInline",
-        id,
-        body: `Former ${id}`,
-        path,
-        side,
-        line,
-        basis: { head: "old-head", base: "old-base" },
-    }
-}
-
-function placedReplyItem(id: string, target: string): PlacedReplyItem {
-    return { kind: "placedReply", id, body: `Reply ${id}`, target }
-}
-
-function unplacedReplyItem(id: string, target: string): UnplacedReplyItem {
-    return { kind: "unplacedReply", id, body: `Former reply ${id}`, target }
-}
-
-function fakeEditor(overrides: Partial<ReviewDraftEditor> = {}): ReviewDraftEditor {
+function fakeEditor(overrides: Partial<ReviewComments> = {}): ReviewComments {
     const refuse = () => Promise.resolve(false)
     return {
-        state: null,
-        error: null,
-        reload: () => Promise.resolve(null),
-        draft: null,
-        summary: "",
-        decision: "comment",
-        setSummary: () => {},
-        setDecision: () => {},
-        saveForm: () => {},
-        notice: null,
-        saving: false,
-        submitting: false,
-        submit: async () => false,
-        confirmation: null,
-        answerConfirmation: () => {},
-        formLocked: false,
-        editable: true,
         canInline: true,
         canReply: true,
-        inlineUnavailable: null,
-        replyUnavailable: null,
-        atItemLimit: false,
-        placing: null,
-        beginPlacing: () => {},
-        cancelPlacing: () => {},
         composing: null,
         beginComposing: () => {},
         rangeComposing: () => {},
         composingBody: { current: "" },
         cancelComposing: () => {},
-        itemBusy: null,
-        itemError: null,
+        busy: false,
+        errorFor: () => null,
         addInline: refuse,
         addReply: refuse,
-        editItem: refuse,
-        removeItem: refuse,
-        moveInline: refuse,
-        moveReply: refuse,
-        actionBusy: null,
-        recover: refuse,
-        startOver: refuse,
-        resume: refuse,
-        abandon: refuse,
         ...overrides,
     }
 }
@@ -796,7 +687,7 @@ function viewedHunk(path: string): FileReviewProgress {
 async function mountFiles(
     detail: PullRequestDetail,
     progress: ReviewProgress | null = null,
-    editor: ReviewDraftEditor | null = null,
+    editor: ReviewComments | null = null,
     onFileRefused: () => void = () => {},
     options: {
         initialPath?: string
@@ -836,9 +727,9 @@ async function mountFiles(
         return currentEditor === null ? (
             files
         ) : (
-            <DraftItemsEditorContext.Provider value={currentEditor}>
+            <ReviewCommentsContext.Provider value={currentEditor}>
                 {files}
-            </DraftItemsEditorContext.Provider>
+            </ReviewCommentsContext.Provider>
         )
     }
     await act(async () => root.render(view(detail, progress)))
@@ -847,9 +738,9 @@ async function mountFiles(
         async rerender(nextDetail: PullRequestDetail, nextProgress: ReviewProgress | null) {
             await act(async () => root.render(view(nextDetail, nextProgress)))
         },
-        /// Renders the same detail and progress under another editor state,
-        /// as another window's edit or a state read would.
-        async setEditor(next: ReviewDraftEditor) {
+        /// Renders the same detail and progress under other comment controls,
+        /// as a state read would.
+        async setEditor(next: ReviewComments) {
             currentEditor = next
             await act(async () => root.render(view(detail, progress)))
         },
@@ -900,8 +791,8 @@ function commentActionLabels(root: FakeElement): string[] {
 /// A fake editor whose gutter action records the line it opens. The test
 /// then renders that line's editor through `setEditor`, as the real editor's
 /// state would.
-function composingEditor(overrides: Partial<ReviewDraftEditor> = {}) {
-    const opened: { anchor: DraftAnchor | null } = { anchor: null }
+function composingEditor(overrides: Partial<ReviewComments> = {}) {
+    const opened: { anchor: CommentAnchor | null } = { anchor: null }
     const editor = fakeEditor({
         ...overrides,
         beginComposing: (anchor) => {
@@ -2655,7 +2546,7 @@ describe("review threads render where their line is", () => {
         }
     })
 
-    // `pull-request-viewer`: *Suggested Changes Render as Changes*.
+    // `pull-request-viewer`: *Suggested Changes Show as Changes*.
     test("a suggestion in a thread on current lines shows those lines removed and its own added", async () => {
         const suggesting = thread("suggesting", {
             comments: [comment("suggesting-1", { body: "Rename it:\n\n```suggestion\nconst renamed = 1\n```" })],
@@ -2805,7 +2696,7 @@ describe("review threads render where their line is", () => {
 
 
 // -------------------------------------------------------------------------
-// Draft comments, replies and line affordances
+// Comments, replies and line affordances
 // -------------------------------------------------------------------------
 
 function reactProps(element: FakeElement): Record<string, unknown> {
@@ -2856,20 +2747,6 @@ function named(root: FakeElement, label: string): FakeElement | undefined {
     )
 }
 
-function slotCellIndex(section: FakeElement, label: string): number {
-    const slot = byClass(section, "diff-line-slot").find(
-        (element) => element.getAttribute("aria-label") === label,
-    )
-    if (slot === undefined) { throw new Error(`no slot for ${label}`) }
-    const cell = slot.parentNode as FakeElement
-    const row = cell.parentNode as FakeElement
-    const cells = row.childNodes.filter(
-        (node): node is FakeElement =>
-            node instanceof FakeElement && classesOf(node).includes("diff-line-slot-cell"),
-    )
-    return cells.indexOf(cell)
-}
-
 function useSplitLayout(): void {
     g.localStorage = {
         getItem: (key: string) => (key === DIFF_LAYOUT_STORAGE_KEY ? "split" : null),
@@ -2877,16 +2754,15 @@ function useSplitLayout(): void {
     }
 }
 
-describe("draft comments and replies render where their anchor is", () => {
+describe("comments and replies are written where their anchor is", () => {
     for (const layout of ["unified", "split"] as const) {
-        test(`a loaded large diff offers comments and places its threads and drafts on their lines, ${layout}`, async () => {
+        test(`a loaded large diff offers comments and places its threads on their lines, ${layout}`, async () => {
             if (layout === "split") { useSplitLayout() }
             const path = "src/big.ts"
             const withheld = changedFile(path, { content: { kind: "withheld" } })
             const loaded = changedFile(path)
             const waiting = thread("waiting", { path })
-            const item = placedInlineItem("existing", path, "old", 21)
-            const { editor, opened } = composingEditor({ draft: draftWith([item]) })
+            const { editor, opened } = composingEditor()
             const transport = installFakeTransport((command) => {
                 if (command !== "get_pull_request_file") { throw new Error(`unexpected ${command}`) }
                 return { kind: "file", file: loaded }
@@ -2896,7 +2772,7 @@ describe("draft comments and replies render where their anchor is", () => {
             try {
                 const big = sectionOf(mounted.container, path)
                 expect(commentActionLabels(big)).toEqual([])
-                expect(byClass(big, "diff-file-preamble")[0].textContent).toContain("Draft existing")
+                expect(byClass(big, "diff-file-preamble")[0].textContent).toContain("Body of waiting-1")
                 await press(big.findAll("button").find(button => button.textContent === "Load diff")!)
                 expect(big.textContent).toContain("added line")
                 expect(commentActionLabels(big)).toEqual([
@@ -2904,13 +2780,13 @@ describe("draft comments and replies render where their anchor is", () => {
                     `Comment on old line 21 of ${path}`,
                     `Comment on new line 22 of ${path}`,
                 ])
-                expect(slotLabels(big)).toEqual(["old line 21", "new line 22"])
+                expect(slotLabels(big)).toEqual(["new line 22"])
                 expect(byClass(big, "diff-file-preamble")).toHaveLength(0)
 
                 const label = `Comment on new line 22 of ${path}`
                 await press(named(big, label)!)
                 expect(opened.anchor).toEqual({ path, side: "new", line: 22 })
-                await mounted.setEditor(fakeEditor({ draft: editor.draft, composing: opened.anchor }))
+                await mounted.setEditor(fakeEditor({ composing: opened.anchor }))
                 const composer = byClass(big, "pull-request-composer-line")[0]
                 expect(composer).toBeDefined()
                 await type(composer.findAll("textarea")[0], "Check this large diff")
@@ -2926,53 +2802,6 @@ describe("draft comments and replies render where their anchor is", () => {
             }
         })
     }
-
-    test("a placed draft comment sits in its new-side line slot, unified", async () => {
-        const item = placedInlineItem("d1", "src/a.ts", "new", 22)
-        const editor = fakeEditor({ draft: draftWith([item]), canInline: false })
-        const mounted = await mountFiles(
-            detailWith([], [changedFile("src/a.ts")]),
-            null,
-            editor,
-        )
-        try {
-            const a = sectionOf(mounted.container, "src/a.ts")
-            expect(slotLabels(a)).toEqual(["new line 22"])
-            expect(slotTexts(a)[0]).toContain("Pending")
-            expect(slotTexts(a)[0]).toContain("new line 22 of src/a.ts")
-            expect(slotTexts(a)[0]).toContain("Draft d1")
-            expect(byClass(a, "pull-request-view-draft-item")).toHaveLength(1)
-            expect(byClass(a, "diff-file-preamble")).toHaveLength(0)
-        } finally {
-            await mounted.unmount()
-        }
-    })
-
-    test("a removed line's draft sits under the old half, a context line's sides each under theirs", async () => {
-        useSplitLayout()
-        const removed = placedInlineItem("removed", "src/a.ts", "old", 21)
-        const oldContext = placedInlineItem("old-context", "src/a.ts", "old", 20)
-        const newContext = placedInlineItem("new-context", "src/a.ts", "new", 20)
-        const editor = fakeEditor({
-            draft: draftWith([removed, oldContext, newContext]),
-            canInline: false,
-        })
-        const mounted = await mountFiles(
-            detailWith([], [changedFile("src/a.ts")]),
-            null,
-            editor,
-        )
-        try {
-            expect(byClass(mounted.container, "diff-split")).toHaveLength(1)
-            const a = sectionOf(mounted.container, "src/a.ts")
-            expect(slotLabels(a)).toEqual(["old line 20", "new line 20", "old line 21"])
-            expect(slotCellIndex(a, "old line 20")).toBe(0)
-            expect(slotCellIndex(a, "new line 20")).toBe(1)
-            expect(slotCellIndex(a, "old line 21")).toBe(0)
-        } finally {
-            await mounted.unmount()
-        }
-    })
 
     test("every rendered row offers one gutter comment action and no row of its own", async () => {
         // A line offers its comment as a gutter action, shown on hover; it
@@ -3012,10 +2841,7 @@ describe("draft comments and replies render where their anchor is", () => {
         }
     })
 
-    test("a gutter action opens one editor beneath its line, which survives affordances turning off", async () => {
-        // Another window's edit reaching the item limit turns inline
-        // affordances off; the open editor lives in the draft editor's
-        // state, so the text being typed is not thrown away.
+    test("a gutter action opens one editor beneath its line, which a blocked review closes", async () => {
         const label = "Comment on new line 22 of src/a.ts"
         const { editor, opened } = composingEditor()
         const mounted = await mountFiles(
@@ -3041,8 +2867,10 @@ describe("draft comments and replies render where their anchor is", () => {
             // Far from the limit, the editor shows no byte count.
             expect(sectionOf(mounted.container, "src/a.ts").textContent).not.toContain("bytes")
 
-            await mounted.setEditor(fakeEditor({ composing: opened.anchor, atItemLimit: true }))
-            expect(editorOpen()).toBe(true)
+            // The real controls close the editor with the affordances; a
+            // state that offers no comment on lines draws neither.
+            await mounted.setEditor(fakeEditor({ canInline: false }))
+            expect(editorOpen()).toBe(false)
             expect(commentActionLabels(sectionOf(mounted.container, "src/a.ts"))).toEqual([])
         } finally {
             await mounted.unmount()
@@ -3051,8 +2879,8 @@ describe("draft comments and replies render where their anchor is", () => {
 
     // `pull-request-actions`: *A Range Is Chosen on Its Lines*.
     test("shift-clicking a line of the open comment's side re-ranges it; the other side is ignored", async () => {
-        const ranged: DraftAnchor[] = []
-        const opened: DraftAnchor[] = []
+        const ranged: CommentAnchor[] = []
+        const opened: CommentAnchor[] = []
         const open = { path: "src/a.ts", side: "new" as const, line: 20 }
         const editor = fakeEditor({
             composing: open,
@@ -3140,9 +2968,9 @@ describe("draft comments and replies render where their anchor is", () => {
         /// A mounted file with its controls, the lines under each `clientY`
         /// (the number cell of new line `y`, or of old line 21 at 21), and
         /// what the editor was asked.
-        async function dragging(editorOverrides: Partial<ReviewDraftEditor> = {}) {
-            const begun: DraftAnchor[] = []
-            const ranged: DraftAnchor[] = []
+        async function dragging(editorOverrides: Partial<ReviewComments> = {}) {
+            const begun: CommentAnchor[] = []
+            const ranged: CommentAnchor[] = []
             const editor = fakeEditor({
                 beginComposing: (anchor) => { begun.push(anchor) },
                 rangeComposing: (anchor) => { ranged.push(anchor) },
@@ -3364,9 +3192,8 @@ describe("draft comments and replies render where their anchor is", () => {
                 await drag.send(from, "onPointerMove", { clientY: 22 })
                 await flushFrames()
                 expect(drag.highlighted()).toEqual(["20", "22"])
-                // Placing a comment keeps the control mounted, drawing the
-                // place action (or, with no such item, nothing) in its stead.
-                await drag.mounted.setEditor({ ...drag.editor, placing: { kind: "inline", itemId: "gone" } })
+                // A blocked review keeps the control mounted, drawing nothing.
+                await drag.mounted.setEditor({ ...drag.editor, canInline: false })
                 expect(drag.highlighted()).toEqual([])
                 await drag.mounted.setEditor(drag.editor)
                 expect(drag.highlighted()).toEqual([])
@@ -3464,30 +3291,57 @@ describe("draft comments and replies render where their anchor is", () => {
         }
     })
 
-    test("a reply renders with its target thread and only replyable threads offer one", async () => {
+    test("only replyable threads offer a reply, after their comments", async () => {
         const replyable = thread("t1")
         const closed = thread("t2", { replyable: false })
-        const editor = fakeEditor({
-            draft: draftWith([placedReplyItem("r1", "t1"), placedReplyItem("r2", "t2")]),
-            canInline: false,
-        })
         const mounted = await mountFiles(
             detailWith([replyable, closed], [changedFile("src/a.ts")]),
             null,
-            editor,
+            fakeEditor({ canInline: false }),
         )
         try {
             const a = sectionOf(mounted.container, "src/a.ts")
-            const text = slotTexts(a)[0]!
-            expect(text).toContain("Your reply")
-            expect(text).toContain("Reply r1")
-            expect(text).toContain("Reply r2")
             const replies = allElements(a).filter(
                 (element) =>
                     element.getAttribute("aria-label") ===
                     "Reply to thread on src/a.ts, new line 22",
             )
             expect(replies).toHaveLength(1)
+            expect(slotTexts(a)[0]).not.toContain("Your reply")
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("a reply is posted from its thread, and the editor closes once the provider holds it", async () => {
+        const sent: { thread: string; body: string }[] = []
+        let answer = false
+        const editor = fakeEditor({
+            canInline: false,
+            errorFor: (key) => (key === "reply:t1" && !answer && sent.length > 0 ? "GitHub refused: no." : null),
+            addReply: (target, body) => {
+                sent.push({ thread: target.id, body })
+                return Promise.resolve(answer)
+            },
+        })
+        const mounted = await mountFiles(detailWith([thread("t1")], [changedFile("src/a.ts")]), null, editor)
+        try {
+            const a = sectionOf(mounted.container, "src/a.ts")
+            const label = "Reply to thread on src/a.ts, new line 22"
+            await press(named(a, label)!)
+            const save = () => byClass(a, "pull-request-composer-item-save")[0]!
+            expect(save().textContent).toBe("Reply")
+            await type(a.findAll("textarea")[0]!, "Agreed.")
+            // A refusal keeps the editor and what was typed, and says why.
+            await press(save())
+            expect(sent).toEqual([{ thread: "t1", body: "Agreed." }])
+            expect(a.findAll("textarea")[0]!.value).toBe("Agreed.")
+            await mounted.setEditor({ ...editor })
+            expect(a.textContent).toContain("GitHub refused: no.")
+            answer = true
+            await press(save())
+            expect(sent).toHaveLength(2)
+            expect(a.findAll("textarea")).toHaveLength(0)
         } finally {
             await mounted.unmount()
         }
@@ -3546,134 +3400,6 @@ describe("draft comments and replies render where their anchor is", () => {
         }
     })
 
-    test("a resolved thread holding the reader's draft reply starts shown", async () => {
-        const editor = fakeEditor({
-            draft: draftWith([placedReplyItem("r1", "t1")]),
-            canInline: false,
-        })
-        const mounted = await mountFiles(
-            detailWith([thread("t1", { resolved: true }), thread("t2", { resolved: true })], [changedFile("src/a.ts")]),
-            null,
-            editor,
-        )
-        try {
-            expect(threadParts(mounted.container, "t1").toggle?.textContent).toBe("Hide conversation")
-            expect(threadParts(mounted.container, "t1").body?.hidden).toBe(false)
-            expect(threadParts(mounted.container, "t2").toggle?.textContent).toBe("Show conversation")
-            expect(threadParts(mounted.container, "t2").body?.hidden).toBe(true)
-        } finally {
-            await mounted.unmount()
-        }
-    })
-
-    test("an unplaced comment keeps its old locator in its former renamed file's preamble", async () => {
-        const renamed = changedFile("src/new.ts", {
-            oldPath: "src/old.ts",
-            status: { kind: "renamed", similarity: null },
-        })
-        const former = unplacedInlineItem("u1", "src/old.ts", "new", 22)
-        const editor = fakeEditor({ draft: draftWith([former]), canInline: false })
-        const mounted = await mountFiles(detailWith([], [renamed]), null, editor)
-        try {
-            const file = sectionOf(mounted.container, "src/new.ts")
-            expect(byClass(file, "diff-line-slot")).toHaveLength(0)
-            const preamble = byClass(file, "diff-file-preamble")[0]!
-            expect(preamble.textContent).toContain(
-                "Former comment on new line 22 of src/old.ts",
-            )
-            expect(preamble.textContent).toContain("Former u1")
-            expect(preamble.textContent).toContain("old-base…old-head")
-            expect(named(preamble, "Former comment on new line 22 of src/old.ts")).toBeDefined()
-            expect(preamble.textContent).toContain("Choose a current line")
-        } finally {
-            await mounted.unmount()
-        }
-    })
-
-    test("unplaced inline and former reply prose with no listed former file follows the files", async () => {
-        const formerComment = unplacedInlineItem("u1", "src/gone.ts", "old", 5)
-        const formerReply = unplacedReplyItem("u2", "gone-thread")
-        const editor = fakeEditor({
-            draft: draftWith([formerComment, formerReply]),
-            canInline: false,
-        })
-        const mounted = await mountFiles(
-            detailWith([], [changedFile("src/a.ts")]),
-            null,
-            editor,
-        )
-        try {
-            expect(byClass(mounted.container, "diff-line-slot")).toHaveLength(0)
-            const after = byClass(mounted.container, "pull-request-view-detached-drafts")[0]!
-            expect(after.textContent).toContain("Draft comments to place")
-            expect(after.textContent).toContain("Former comment on old line 5 of src/gone.ts")
-            expect(after.textContent).toContain("Former u1")
-            expect(after.textContent).toContain("Draft replies without a thread")
-            expect(after.textContent).toContain("Former reply to thread gone-thread")
-            expect(after.textContent).toContain("Former reply u2")
-            expect(after.textContent).toContain("Choose a replyable thread")
-        } finally {
-            await mounted.unmount()
-        }
-    })
-
-    test("a placed reply whose thread has left this detail follows the files", async () => {
-        const orphan = placedReplyItem("r1", "gone-thread")
-        const editor = fakeEditor({ draft: draftWith([orphan]) })
-        const mounted = await mountFiles(
-            detailWith([], [changedFile("src/a.ts")]),
-            null,
-            editor,
-        )
-        try {
-            const after = byClass(mounted.container, "pull-request-view-detached-drafts")[0]!
-            expect(after.textContent).toContain("Draft replies whose thread is not here")
-            expect(after.textContent).toContain("Reply r1")
-            expect(after.textContent).toContain("gone-thread")
-        } finally {
-            await mounted.unmount()
-        }
-    })
-
-    test("a placed comment on an absent line waits in the file's preamble", async () => {
-        const absent = placedInlineItem("d1", "src/a.ts", "new", 99)
-        const editor = fakeEditor({ draft: draftWith([absent]), canInline: false })
-        const mounted = await mountFiles(
-            detailWith([], [changedFile("src/a.ts")]),
-            null,
-            editor,
-        )
-        try {
-            const a = sectionOf(mounted.container, "src/a.ts")
-            expect(byClass(a, "diff-line-slot")).toHaveLength(0)
-            expect(byClass(a, "diff-file-preamble")[0]?.textContent).toContain(
-                "new line 99 of src/a.ts",
-            )
-        } finally {
-            await mounted.unmount()
-        }
-    })
-
-    test("a folded hunk keeps its draft comment in the file's preamble", async () => {
-        const folded = placedInlineItem("d1", "src/a.ts", "new", 22)
-        const editor = fakeEditor({ draft: draftWith([folded]), canInline: false })
-        const mounted = await mountFiles(
-            detailWith([], [changedFile("src/a.ts")]),
-            progressFor([viewedHunk("src/a.ts")]),
-            editor,
-        )
-        try {
-            const a = sectionOf(mounted.container, "src/a.ts")
-            expect(byClass(a, "diff-hunk-fold")[0]?.textContent).toBe("Show 3 lines")
-            expect(byClass(a, "diff-line-slot")).toHaveLength(0)
-            expect(byClass(a, "diff-file-preamble")[0]?.textContent).toContain(
-                "new line 22 of src/a.ts",
-            )
-        } finally {
-            await mounted.unmount()
-        }
-    })
-
     test("the line editor refuses an empty or over-30-KiB body before asking the service", async () => {
         const added: { anchor: unknown; body: string }[] = []
         const addInline = (anchor: unknown, body: string) => {
@@ -3709,6 +3435,7 @@ describe("draft comments and replies render where their anchor is", () => {
 
             await type(field, "A useful comment")
             expect(save.hasAttribute("disabled")).toBe(false)
+            expect(save.textContent).toBe("Comment")
             await press(save)
             expect(added).toEqual([
                 { anchor: { path: "src/a.ts", side: "new", line: 22 }, body: "A useful comment" },
@@ -3718,15 +3445,28 @@ describe("draft comments and replies render where their anchor is", () => {
         }
     })
 
-    test("at the item limit no line or reply affordance renders", async () => {
-        const editor = fakeEditor({
-            draft: draftWith([placedReplyItem("r1", "t1")]),
-            atItemLimit: true,
-        })
+    test("while another action is in flight an editor waits its turn, and says why its last try failed", async () => {
+        const open = { path: "src/a.ts", side: "new" as const, line: 22 }
+        const mounted = await mountFiles(
+            detailWith([], [changedFile("src/a.ts")]),
+            null,
+            fakeEditor({ composing: open, busy: true, errorFor: (key) => (key === "comment:new" ? "No answer arrived from GitHub." : null) }),
+        )
+        try {
+            const a = sectionOf(mounted.container, "src/a.ts")
+            await type(a.findAll("textarea")[0]!, "A useful comment")
+            expect(byClass(a, "pull-request-composer-item-save")[0]!.hasAttribute("disabled")).toBe(true)
+            expect(a.textContent).toContain("No answer arrived from GitHub.")
+        } finally {
+            await mounted.unmount()
+        }
+    })
+
+    test("a state that offers neither renders no line or reply affordance", async () => {
         const mounted = await mountFiles(
             detailWith([thread("t1")], [changedFile("src/a.ts")]),
             null,
-            editor,
+            fakeEditor({ canInline: false, canReply: false }),
         )
         try {
             const a = sectionOf(mounted.container, "src/a.ts")
@@ -3738,36 +3478,15 @@ describe("draft comments and replies render where their anchor is", () => {
         }
     })
 
-    test("the draft controls offer no multiline, suggestion, resolution, reopening, merge, close or decline action", async () => {
-        const editor = fakeEditor({ draft: draftWith([placedInlineItem("d1", "src/a.ts", "new", 22)]) })
-        const mounted = await mountFiles(
-            detailWith([thread("t1")], [changedFile("src/a.ts")]),
-            null,
-            editor,
-        )
-        try {
-            const labels = allElements(mounted.container)
-                .filter((element) => element.localName === "button")
-                .map((element) => `${element.textContent} ${element.getAttribute("aria-label") ?? ""}`)
-                .join(" ")
-            expect(labels).not.toMatch(
-                /multiline|range|suggest|resolve|reopen|merge|close|decline/i,
-            )
-        } finally {
-            await mounted.unmount()
-        }
-    })
-
-    // The draft controls come from the editor above the files, whichever host
-    // the view runs in; every test above renders them with no Tauri shell.
-    test("files with no draft editor above them render the thread but no draft control", async () => {
+    // The comment controls come from the view above the files, whichever
+    // host it runs in; every test above renders them with no Tauri shell.
+    test("files with no comment controls above them render the thread but no control", async () => {
         const mounted = await mountFiles(detailWith([thread("t1")]))
         try {
             const a = sectionOf(mounted.container, "src/a.ts")
             expect(a.textContent).toContain("Body of t1-1")
             expect(commentActionLabels(a)).toEqual([])
             expect(byClass(a, "pull-request-composer-reply")).toHaveLength(0)
-            expect(byClass(a, "pull-request-view-draft-item")).toHaveLength(0)
         } finally {
             await mounted.unmount()
         }

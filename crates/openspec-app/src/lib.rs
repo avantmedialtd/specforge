@@ -12,7 +12,6 @@
 
 pub mod bitbucket;
 pub(crate) mod bitbucket_detail;
-pub mod bitbucket_review;
 pub mod chatgpt_quota;
 pub mod config;
 pub mod credential_store;
@@ -21,7 +20,6 @@ pub mod file_lock;
 pub(crate) mod gitattributes;
 pub mod github;
 pub(crate) mod github_detail;
-pub mod github_review;
 pub mod proxy;
 pub mod pull_request_actions;
 pub mod pull_request_cache;
@@ -33,7 +31,6 @@ pub(crate) mod pull_request_read;
 pub mod pull_requests;
 pub mod quota;
 pub mod review_action_io;
-pub mod review_action_store;
 pub mod review_actions;
 pub mod review_groups;
 pub mod review_progress;
@@ -62,6 +59,7 @@ pub use events::{
 };
 pub use github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};
 pub use proxy::ProxyConfigView;
+pub use pull_request_actions::ReviewDecision;
 pub use pull_request_content_images::{ContentImageFailure, PullRequestContentImageOutcome};
 pub use pull_request_detail::{
     ConversationEntry, DiffSide, FileLines, FileReadFailure, FileTextOutcome, ImageSide,
@@ -76,14 +74,9 @@ pub use pull_request_links::{
 };
 pub use pull_requests::{ChecksState, PullRequestSummary, PullRequestsStatus, ReviewSummary};
 pub use quota::{ClaudeQuotaState, QuotaHandle, QuotaStatus, QuotaWindow, ScopedQuotaWindow};
-pub use review_action_store::{
-    ActionAuthorisationStamp, ActionDocuments, ActionDraft, ActionOperation, ActionStoreFailure,
-    ReviewActionStore,
-};
 pub use review_actions::{
-    BlockedReason, CommitBasis, DraftItem, LedgerEntry, LedgerOutcome, LedgerStep, OperationPhase,
-    PartialResult, ReviewActionState, ReviewCapability, ReviewCapabilityName, ReviewDecision,
-    ReviewDraft, ReviewOperationState, ReviewReceipt,
+    ActionInvalidation, BlockedReason, CommitBasis, ReviewActionState, ReviewCapability,
+    ReviewCapabilityName,
 };
 pub use review_groups::{
     FileGroupsOutcome, GroupError, RepositoryFileGroups, ReviewFileGroup, ReviewFileGroups,

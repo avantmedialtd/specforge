@@ -89,6 +89,7 @@ use openspec_app::events::{
     PullRequestProviderChangedPayload, ReviewSkipPatternsChangedPayload, WorkspaceRemovedPayload,
 };
 use openspec_app::github::GithubPullRequestsState;
+use openspec_app::pull_request_actions::ReviewDecision;
 use openspec_app::pull_request_detail::{
     ConversationEntry, DetailReviewer, DiffSide, FileLines, FileReadFailure, FileTextOutcome,
     ImageSide, ImageVersions, PullRequestCheck, PullRequestCheckState, PullRequestComment,
@@ -105,10 +106,8 @@ use openspec_app::pull_requests::{
 };
 use openspec_app::quota::{ClaudeQuotaState, QuotaStatus, QuotaWindow, ScopedQuotaWindow};
 use openspec_app::review_actions::{
-    ActionInvalidation, BlockedReason, CommitBasis, DraftItem, DraftItemInput,
-    DraftMutationRefusal, LedgerEntry, LedgerOutcome, LedgerStep, OperationPhase, PartialResult,
-    ReviewActionState, ReviewCapability, ReviewCapabilityName, ReviewDecision, ReviewDraft,
-    ReviewOperationState, ReviewReceipt,
+    ActionInvalidation, BlockedReason, CommitBasis, ReviewActionState, ReviewCapability,
+    ReviewCapabilityName,
 };
 use openspec_app::review_groups::{
     FileGroupsOutcome, GroupError, RepositoryFileGroups, ReviewFileGroup, ReviewFileGroups,
@@ -2026,171 +2025,51 @@ fn pull_request_role_matches_the_declared_union() {
 
 // ------------------------------------------------------------ review actions
 
-/// A fully-populated review-action state: every `DraftItem` and `LedgerStep`
-/// kind, every `LedgerOutcome` kind, all five capabilities, a blocked
-/// reason, and the partial buckets (see `pull-request-actions`: *Draft
-/// Items and Decisions Are Explicit and Valid*).
+/// A review-action state with all five capabilities, one unavailable for a
+/// reason, and a blocking reason (`pull-request-actions`: *Current State
+/// Authorises Every Action*).
 fn review_action_state() -> ReviewActionState {
-    let former_basis = CommitBasis {
-        head: "9".repeat(40),
-        base: "8".repeat(40),
+    let capability = |name, available: bool| ReviewCapability {
+        name,
+        available,
+        reason: (!available).then(|| "This is your own pull request".to_string()),
     };
-    let ledger = vec![
-        LedgerEntry {
-            step: LedgerStep::InlineComment {
-                item: "i1".to_string(),
-            },
-            outcome: LedgerOutcome::Confirmed {
-                provider_id: Some("1002".to_string()),
-            },
-        },
-        LedgerEntry {
-            step: LedgerStep::Reply {
-                item: "i3".to_string(),
-            },
-            outcome: LedgerOutcome::Uncertain,
-        },
-        LedgerEntry {
-            step: LedgerStep::Summary,
-            outcome: LedgerOutcome::Failed {
-                reason: "the provider refused the summary write".to_string(),
-            },
-        },
-        LedgerEntry {
-            step: LedgerStep::Decision,
-            outcome: LedgerOutcome::Confirmed { provider_id: None },
-        },
-    ];
     ReviewActionState {
         reference: pull_request_reference(),
-        draft: Some(ReviewDraft {
-            id: "d1".to_string(),
-            reference: pull_request_reference(),
-            revision: 9,
-            basis: CommitBasis {
-                head: "c".repeat(40),
-                base: "b".repeat(40),
-            },
-            decision: ReviewDecision::RequestChanges,
-            summary: "Looks broken under today's commits.".to_string(),
-            items: vec![
-                DraftItem::PlacedInline {
-                    id: "i1".to_string(),
-                    body: "This line lies.".to_string(),
-                    path: "src/api.ts".to_string(),
-                    side: DiffSide::New,
-                    line: 27,
-                    start_line: Some(24),
-                },
-                DraftItem::UnplacedInline {
-                    id: "i2".to_string(),
-                    body: "It was line 9 before the push.".to_string(),
-                    path: "src/api.ts".to_string(),
-                    side: DiffSide::Old,
-                    line: 9,
-                    start_line: Some(7),
-                    basis: former_basis,
-                },
-                DraftItem::PlacedReply {
-                    id: "i3".to_string(),
-                    body: "Agreed, replying.".to_string(),
-                    target: "PRRT_1".to_string(),
-                },
-                DraftItem::UnplacedReply {
-                    id: "i4".to_string(),
-                    body: "Formerly threaded.".to_string(),
-                    target: "PRRT_1".to_string(),
-                },
-            ],
-        }),
         capabilities: vec![
-            ReviewCapability {
-                name: ReviewCapabilityName::Comment,
-                available: true,
-                reason: None,
-            },
-            ReviewCapability {
-                name: ReviewCapabilityName::Approve,
-                available: false,
-                reason: Some("the pull request is the reviewer's own".to_string()),
-            },
-            ReviewCapability {
-                name: ReviewCapabilityName::RequestChanges,
-                available: false,
-                reason: Some("the pull request is the reviewer's own".to_string()),
-            },
-            ReviewCapability {
-                name: ReviewCapabilityName::InlineComment,
-                available: true,
-                reason: None,
-            },
-            ReviewCapability {
-                name: ReviewCapabilityName::Reply,
-                available: false,
-                reason: Some("no current thread is replyable".to_string()),
-            },
+            capability(ReviewCapabilityName::Comment, true),
+            capability(ReviewCapabilityName::Approve, false),
+            capability(ReviewCapabilityName::RequestChanges, false),
+            capability(ReviewCapabilityName::InlineComment, true),
+            capability(ReviewCapabilityName::Reply, true),
         ],
         blocked_reason: Some(BlockedReason::StaleCommits),
-        operation: Some(ReviewOperationState {
-            id: "o1".to_string(),
-            phase: OperationPhase::Paused,
-            ledger,
-            partial: Some(PartialResult {
-                succeeded: vec![LedgerEntry {
-                    step: LedgerStep::InlineComment {
-                        item: "i1".to_string(),
-                    },
-                    outcome: LedgerOutcome::Confirmed {
-                        provider_id: Some("1002".to_string()),
-                    },
-                }],
-                unresolved: vec![LedgerEntry {
-                    step: LedgerStep::Reply {
-                        item: "i3".to_string(),
-                    },
-                    outcome: LedgerOutcome::Uncertain,
-                }],
-                failed: vec![LedgerEntry {
-                    step: LedgerStep::Summary,
-                    outcome: LedgerOutcome::Failed {
-                        reason: "the provider refused the summary write".to_string(),
-                    },
-                }],
-            }),
-            receipt: None,
-        }),
-        stale_basis: true,
     }
 }
 
 #[test]
 fn review_action_types_are_camel_case() {
     assert_camel_case("ReviewActionState", review_action_state());
-    // The receipt is terminal-only, so the paused state above carries none:
-    // as its own root it is asserted here.
     assert_camel_case(
-        "ReviewReceipt",
-        ReviewReceipt {
-            review_id: Some("PRR_1".to_string()),
-            decision: Some(ReviewDecision::Approve),
-            remaining_pending_review: None,
+        "CommitBasis",
+        CommitBasis {
+            head: "9".repeat(40),
+            base: "8".repeat(40),
         },
     );
 }
 
-/// The review-action enums and their `kind` discriminants, by exact wire
-/// value: `src/types.ts` declares each as one of these unions.
+/// The review-action enums by exact wire value: `src/types.ts` declares each
+/// as one of these unions.
 #[test]
 fn review_action_values_match_the_declared_unions() {
     for (decision, expected) in [
-        (ReviewDecision::Comment, "comment"),
         (ReviewDecision::Approve, "approve"),
         (ReviewDecision::RequestChanges, "requestChanges"),
     ] {
         assert_wire_value("ReviewDecision", decision, expected);
     }
     for (reason, expected) in [
-        (BlockedReason::ActionStoreCorrupt, "actionStoreCorrupt"),
         (BlockedReason::NotListed, "notListed"),
         (BlockedReason::DetailRequired, "detailRequired"),
         (BlockedReason::StaleCommits, "staleCommits"),
@@ -2201,16 +2080,6 @@ fn review_action_values_match_the_declared_unions() {
     ] {
         assert_wire_value("BlockedReason", reason, expected);
     }
-    for (phase, expected) in [
-        (OperationPhase::Running, "running"),
-        (OperationPhase::Attempting, "attempting"),
-        (OperationPhase::Reconciling, "reconciling"),
-        (OperationPhase::Paused, "paused"),
-        (OperationPhase::Submitted, "submitted"),
-        (OperationPhase::Abandoned, "abandoned"),
-    ] {
-        assert_wire_value("OperationPhase", phase, expected);
-    }
     for (name, expected) in [
         (ReviewCapabilityName::Comment, "comment"),
         (ReviewCapabilityName::Approve, "approve"),
@@ -2220,42 +2089,6 @@ fn review_action_values_match_the_declared_unions() {
     ] {
         assert_wire_value("ReviewCapabilityName", name, expected);
     }
-    let kinds = |wire: &Value| wire["kind"].as_str().unwrap().to_string();
-    let state = serde_json::to_value(review_action_state()).unwrap();
-    let items = state["draft"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(kinds)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        items,
-        [
-            "placedInline",
-            "unplacedInline",
-            "placedReply",
-            "unplacedReply"
-        ]
-    );
-    let wire = serde_json::to_value(review_action_state()).unwrap();
-    let ledger = wire["operation"]["ledger"].as_array().unwrap();
-    let step_kinds = ledger
-        .iter()
-        .map(|entry| kinds(&entry["step"]))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        step_kinds,
-        ["inlineComment", "reply", "summary", "decision"]
-    );
-    let outcome_kinds = ledger
-        .iter()
-        .map(|entry| kinds(&entry["outcome"]))
-        .collect::<Vec<_>>();
-    // Confirmed inline, uncertain reply, failed summary, confirmed decision.
-    assert_eq!(
-        outcome_kinds,
-        ["confirmed", "uncertain", "failed", "confirmed"]
-    );
 }
 
 /// The review-action keys by identity, as `src/types.ts` reads them. A
@@ -2276,396 +2109,27 @@ fn review_action_keys_match_the_declared_mirror() {
     let wire = serde_json::to_value(review_action_state()).unwrap();
     assert_eq!(
         keys(&wire),
-        sorted(&[
-            "reference",
-            "draft",
-            "capabilities",
-            "blockedReason",
-            "operation",
-            "staleBasis",
-        ])
-    );
-    assert_eq!(
-        keys(&wire["draft"]),
-        sorted(&[
-            "id",
-            "reference",
-            "revision",
-            "basis",
-            "decision",
-            "summary",
-            "items",
-        ])
-    );
-    assert_eq!(keys(&wire["draft"]["basis"]), sorted(&["head", "base"]));
-    // One entry per name, decision names first, the five the spec names.
-    assert_eq!(
-        wire["capabilities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|capability| capability["name"].as_str().unwrap().to_string())
-            .collect::<Vec<_>>(),
-        [
-            "comment",
-            "approve",
-            "requestChanges",
-            "inlineComment",
-            "reply"
-        ]
+        sorted(&["reference", "capabilities", "blockedReason"])
     );
     assert_eq!(
         keys(&wire["capabilities"][0]),
         sorted(&["name", "available", "reason"])
     );
-    assert_eq!(
-        keys(&wire["operation"]),
-        sorted(&["id", "phase", "ledger", "partial", "receipt"])
-    );
-    assert_eq!(
-        keys(&wire["operation"]["ledger"][0]),
-        sorted(&["step", "outcome"])
-    );
-    assert_eq!(
-        keys(&wire["operation"]["partial"]),
-        sorted(&["succeeded", "unresolved", "failed"])
-    );
-    let item_keys = |at: usize| keys(&wire["draft"]["items"][at]);
-    assert_eq!(
-        item_keys(0),
-        sorted(&["kind", "id", "body", "path", "side", "line", "startLine"])
-    );
-    assert_eq!(
-        item_keys(1),
-        sorted(&[
-            "kind",
-            "id",
-            "body",
-            "path",
-            "side",
-            "line",
-            "startLine",
-            "basis"
-        ])
-    );
-    assert_eq!(item_keys(2), sorted(&["kind", "id", "body", "target"]));
-    assert_eq!(item_keys(3), sorted(&["kind", "id", "body", "target"]));
-    assert_eq!(
-        keys(&wire["operation"]["ledger"][0]["step"]),
-        sorted(&["kind", "item"])
-    );
-    // The summary names only its kind, the ledger step that carries the
-    // review's body, identified by none of an item's data.
-    assert_eq!(
-        keys(&wire["operation"]["ledger"][2]["step"]),
-        sorted(&["kind"])
-    );
-    assert_eq!(
-        keys(&wire["operation"]["ledger"][0]["outcome"]),
-        sorted(&["kind", "providerId"])
-    );
-    // An uncertain outcome names only its kind.
-    assert_eq!(
-        keys(&wire["operation"]["ledger"][1]["outcome"]),
-        sorted(&["kind"])
-    );
-    assert_eq!(
-        keys(&wire["operation"]["ledger"][2]["outcome"]),
-        sorted(&["kind", "reason"])
-    );
-}
+    assert_eq!(wire["blockedReason"], "staleCommits");
 
-/// No review-action wire type carries a credential fingerprint, a credential
-/// or a provider response body (`pull-request-actions`: *Persisted action
-/// state contains no credential*): every key of a fully-populated action
-/// state names none, and no value carries a credential-shaped sample.
-#[test]
-fn review_actions_carry_no_credential_derived_value() {
-    let state = serde_json::to_value(review_action_state()).unwrap();
-    let mut keys = Vec::new();
-    fn collect(value: &Value, keys: &mut Vec<String>) {
-        match value {
-            Value::Object(map) => {
-                keys.extend(map.keys().cloned());
-                map.values().for_each(|child| collect(child, keys));
-            }
-            Value::Array(items) => items.iter().for_each(|item| collect(item, keys)),
-            _ => {}
-        }
-    }
-    collect(&state, &mut keys);
-    for key in &keys {
-        for forbidden in ["fingerprint", "token", "credential", "password"] {
-            assert!(
-                !key.contains(forbidden),
-                "key {key} names a credential-derived value"
-            );
-        }
-    }
-    let wire = state.to_string();
-    for sample in ["ghp_", "github_pat_", "Bearer "] {
-        assert!(!wire.contains(sample), "{sample} reached the wire");
-    }
-}
-
-/// The draft-mutation vocabulary — `DraftItemInput` and
-/// `DraftMutationRefusal` — on the wire: camelCase throughout and each
-/// variant's exact kind and key set, as `src/types.ts` declares them
-/// (`pull-request-actions`: *Draft Items and Decisions Are Explicit and
-/// Valid*).
-#[test]
-fn draft_mutation_wire_matches_the_declared_mirror() {
-    let sorted = |names: &[&str]| -> Vec<String> {
-        let mut names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
-        names.sort();
-        names
+    // The invalidation names the pull request and nothing else: the
+    // receiver reads again for the rest (`pull-request-actions`: *Review
+    // Action State Synchronises Every Review Surface*).
+    let invalidation = ActionInvalidation {
+        reference: pull_request_reference(),
     };
-    let keys = |value: &Value| -> Vec<String> {
-        let mut keys: Vec<String> = value
-            .as_object()
-            .expect("a tagged variant is an object")
-            .keys()
-            .cloned()
-            .collect();
-        keys.sort();
-        keys
-    };
-    let draft = review_action_state().draft.unwrap();
-    // Reusing the fixture's items keeps the carried example realistic: the
-    // first is a placed inline item, exactly what an edit carries back.
-    let inputs = [
-        DraftItemInput::Carried {
-            item: draft.items[0].clone(),
-        },
-        DraftItemInput::NewInline {
-            body: "A thought.".to_string(),
-            path: "src/api.ts".to_string(),
-            side: DiffSide::New,
-            line: 9,
-            start_line: Some(8),
-        },
-        DraftItemInput::NewReply {
-            body: "Agreed.".to_string(),
-            target: "PRRT_1".to_string(),
-        },
-    ];
-    for (at, input) in inputs.iter().enumerate() {
-        assert_camel_case(&format!("DraftItemInput[{at}]"), input.clone());
-    }
-    let wire = serde_json::to_value(&inputs).unwrap();
-    let kinds: Vec<String> = wire
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|input| input["kind"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(kinds, ["carried", "newInline", "newReply"]);
+    assert_camel_case("ActionInvalidation", invalidation.clone());
+    let wire = serde_json::to_value(invalidation).unwrap();
+    assert_eq!(keys(&wire), sorted(&["reference"]));
     assert_eq!(
-        keys(&wire[0]),
-        sorted(&["kind", "item"]),
-        "a carried item names only the item it carries"
-    );
-    assert_eq!(
-        keys(&wire[1]),
-        sorted(&["kind", "body", "path", "side", "line", "startLine"]),
-        "a new inline item has no id: the service generates one"
-    );
-    assert_eq!(
-        keys(&wire[2]),
-        sorted(&["kind", "body", "target"]),
-        "a new reply has no id: the service generates one"
-    );
-
-    // One specimen per refusal kind, every Option filled, each against the
-    // mirror's kind and keys. `staleRevision` carries the current draft —
-    // never a stamp, never a fingerprint.
-    let refusals = [
-        DraftMutationRefusal::StoreCorrupt {
-            reason: "the action file does not parse".to_string(),
-        },
-        DraftMutationRefusal::StoreFailure {
-            reason: "the action file lock is held elsewhere".to_string(),
-        },
-        DraftMutationRefusal::Blocked {
-            reason: BlockedReason::DetailRequired,
-        },
-        DraftMutationRefusal::NoDraft,
-        DraftMutationRefusal::OperationUnfinished,
-        DraftMutationRefusal::NoOperation,
-        DraftMutationRefusal::OperationLive,
-        DraftMutationRefusal::OperationFinished,
-        DraftMutationRefusal::OperationNotEligible {
-            reason: "the first unresolved step is not eligible".to_string(),
-        },
-        DraftMutationRefusal::StaleRevision {
-            current: Box::new(draft.clone()),
-        },
-        DraftMutationRefusal::RevisionClaimed {
-            current: Box::new(draft),
-        },
-        DraftMutationRefusal::ContentTooLarge,
-        DraftMutationRefusal::StaleAnchor { at: 3 },
-        DraftMutationRefusal::EmptyContent { at: Some(4) },
-        DraftMutationRefusal::NoContent,
-    ];
-    for (at, refusal) in refusals.iter().enumerate() {
-        assert_camel_case(&format!("DraftMutationRefusal[{at}]"), refusal.clone());
-    }
-    let wire = serde_json::to_value(&refusals).unwrap();
-    let refuser = |at: usize| wire.as_array().unwrap()[at].clone();
-    let kws = [
-        (&["storeCorrupt"][..], &["kind", "reason"][..]),
-        (&["storeFailure"], &["kind", "reason"]),
-        (&["blocked"], &["kind", "reason"]),
-        (&["noDraft"], &["kind"]),
-        (&["operationUnfinished"], &["kind"]),
-        (&["noOperation"], &["kind"]),
-        (&["operationLive"], &["kind"]),
-        (&["operationFinished"], &["kind"]),
-        (&["operationNotEligible"], &["kind", "reason"]),
-        (&["staleRevision"], &["kind", "current"]),
-        (&["revisionClaimed"], &["kind", "current"]),
-        (&["contentTooLarge"], &["kind"]),
-        (&["staleAnchor"], &["kind", "at"]),
-        (&["emptyContent"], &["kind", "at"]),
-        (&["noContent"], &["kind"]),
-    ];
-    for (at, (kind, expected_keys)) in kws.iter().enumerate() {
-        let kind = kind[0];
-        let variant = refuser(at);
-        assert_eq!(
-            variant["kind"].as_str().unwrap(),
-            kind,
-            "refusal {at} drifted from the kind src/types.ts declares"
-        );
-        assert_eq!(
-            keys(&variant),
-            sorted(expected_keys),
-            "refusal {kind} drifted from the keys src/types.ts declares"
-        );
-    }
-    // The stale-revision draft is complete, and the empty-content position
-    // rides as a number, not a string.
-    assert_eq!(
-        keys(&refuser(9)["current"]),
-        sorted(&[
-            "id",
-            "reference",
-            "revision",
-            "basis",
-            "decision",
-            "summary",
-            "items"
-        ])
-    );
-    assert!(
-        refuser(12)["at"].is_number() && refuser(13)["at"].is_number(),
-        "staleAnchor's and emptyContent's positions ride as numbers"
-    );
-}
-
-/// The action invalidation — `ActionInvalidation` — on the wire, as
-/// `src/types.ts` declares it: the camelCase roots `draft` and `operation`,
-/// keys exactly kind/reference/revision and kind/reference/phase, and
-/// never a draft-prose, receipt, ledger or credential-derived key
-/// (`pull-request-actions`: *Review Action State Synchronises Every Review
-/// Surface*). Deliberately absent from `notice_envelope`:
-/// that mapping is exhaustive over `ServiceNotice`, so an action variant
-/// would not compile in. It has an envelope of its own, `action_envelope`,
-/// which the desktop's action forwarder and the web server's event stream
-/// both emit through.
-#[test]
-fn action_invalidation_wire_matches_the_declared_mirror() {
-    let sorted = |names: &[&str]| -> Vec<String> {
-        let mut names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
-        names.sort();
-        names
-    };
-    let reference = PullRequestReference {
-        provider: PullRequestProvider::Github,
-        owner: "acme".to_string(),
-        repo: "api".to_string(),
-        number: 7,
-    };
-    let invalidations = [
-        ActionInvalidation::Draft {
-            reference: reference.clone(),
-            revision: 4,
-        },
-        ActionInvalidation::Operation {
-            reference: reference.clone(),
-            phase: OperationPhase::Running,
-        },
-    ];
-    for (at, invalidation) in invalidations.iter().enumerate() {
-        assert_camel_case(&format!("ActionInvalidation[{at}]"), invalidation.clone());
-    }
-    let wire = serde_json::to_value(&invalidations).unwrap();
-    let keys = |value: &Value| -> Vec<String> {
-        let mut keys: Vec<String> = value
-            .as_object()
-            .expect("a tagged variant is an object")
-            .keys()
-            .cloned()
-            .collect();
-        keys.sort();
-        keys
-    };
-    let kinds: Vec<String> = wire
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["kind"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(kinds, ["draft", "operation"]);
-    assert_eq!(
-        keys(&wire[0]),
-        sorted(&["kind", "reference", "revision"]),
-        "a draft invalidation names the reference and nothing but its revision"
-    );
-    assert_eq!(
-        keys(&wire[1]),
-        sorted(&["kind", "reference", "phase"]),
-        "an operation invalidation names the reference and nothing but its phase"
-    );
-    // The reference is the canonical pull-request keys and nothing more.
-    assert_eq!(
-        keys(&wire[0]["reference"]),
+        keys(&wire["reference"]),
         sorted(&["provider", "owner", "repo", "number"])
     );
-    assert!(wire[0]["revision"].is_number());
-    assert_eq!(wire[1]["phase"], "running");
-
-    // No prose, receipt or credential-derived key rides an invalidation:
-    // it names only what is stale, and the receiver re-reads for the rest.
-    let mut names = Vec::new();
-    fn collect(value: &Value, names: &mut Vec<String>) {
-        match value {
-            Value::Object(map) => {
-                names.extend(map.keys().cloned());
-                map.values().for_each(|child| collect(child, names));
-            }
-            Value::Array(items) => items.iter().for_each(|item| collect(item, names)),
-            _ => {}
-        }
-    }
-    collect(&wire, &mut names);
-    for name in &names {
-        for forbidden in [
-            "fingerprint",
-            "token",
-            "credential",
-            "summary",
-            "body",
-            "items",
-            "receipt",
-        ] {
-            assert!(
-                !name.eq_ignore_ascii_case(forbidden),
-                "key {name} must never ride an action invalidation"
-            );
-        }
-    }
 }
 
 /// The row's keys by identity, not just by spelling: the four GitHub signals

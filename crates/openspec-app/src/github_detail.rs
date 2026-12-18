@@ -2773,7 +2773,7 @@ mod tests {
             ("src/api.ts", DiffSide::New, None, None, None)
         );
         // Replyability is reported explicitly (`pull-request-actions`:
-        // *Draft Items and Decisions Are Explicit and Valid*), and is not
+        // *Review Comments Post at Once*), and is not
         // gated by resolution or by the thread being outdated: GitHub accepts
         // a reply on every thread it lists, whose target is its node id.
         assert_eq!((threads[0].id.as_str(), threads[0].replyable), ("t1", true));

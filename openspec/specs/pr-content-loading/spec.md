@@ -100,7 +100,7 @@ Switching automation off SHALL stop new automatic work of that kind, without dis
 
 ### Requirement: Automatic Preview Loads Preserve Review State
 
-Automatic withheld-file and changed-image loads SHALL use the existing commit-pinned readers and their cache, provider backoff, admission and credential rules. They SHALL retain original counts and fallback links. Automatic loading SHALL NOT alter the eager line/byte budgets, the 8 MiB requested-file ceiling, image ceilings, review marks, skip rules, draft contents or submission eligibility.
+Automatic withheld-file and changed-image loads SHALL use the existing commit-pinned readers and their cache, provider backoff, admission and credential rules. They SHALL retain original counts and fallback links. Automatic loading SHALL NOT alter the eager line/byte budgets, the 8 MiB requested-file ceiling, image ceilings, review marks, skip rules or an open comment editor's text.
 
 Loading SHALL NOT expand a collapsed section, mark a file/hunk viewed, include a skipped file or remove rendered file sections through filtering. Explicitly opening a skipped section SHALL allow eligible automatic previews without changing its skipped state. New text hunks SHALL receive the same progress reconciliation and line-slot anchoring as a manual load, with concurrent progress reads coalesced without losing the final state.
 
@@ -109,7 +109,7 @@ Automatic insertions SHALL preserve the reader's visible content anchor, focus, 
 #### Scenario: A cached withheld diff loads without network
 - **WHEN** automatic large diffs are on and a cache-backed withheld file becomes eligible
 - **THEN** it loads through the existing per-file reader without a provider request
-- **AND** counts, progress marks and draft editors remain unchanged
+- **AND** counts, progress marks and open comment editors remain unchanged
 
 #### Scenario: Truly too-large content is not retried automatically
 - **WHEN** a file is too large to preview or a withheld file's load discovers the hard ceiling

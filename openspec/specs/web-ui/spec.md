@@ -68,88 +68,11 @@ When bound to a non-loopback interface the server SHALL announce, at startup, th
 - **WHEN** the standalone server binary is started with a non-loopback bind address requested on the command line
 - **THEN** it prints, before serving, that review actions are not offered on this bind
 
-### Requirement: Command Transport Mirrors the In-Process Command Surface
-
-The web server SHALL expose a single command endpoint accepting a command name and an arguments object, dispatching supported requests to the same `AppService` / settings / watcher operations the desktop frontend invokes, and returning the operation's result or a structured error. The wire shape SHALL mirror the corresponding `invoke(command, args)` contract so the frontend's shared command layer differs only in transport where an operation is deliberately supported.
-
-The mirror contract SHALL cover reads, local review-progress operations, non-secret configuration operations and the review-action commands named below. Operations whose effect acts on the serving host's own machine — such as the artifact-link open operation (see *Link Handling in the Browser Skin*) — SHALL be deliberately absent from the dispatch surface rather than mirrored. Provider credential setters and clearers, the desktop's `submit_review`, and every provider mutation other than a review submitted through the review-action commands SHALL likewise be absent. Requests naming any absent operation SHALL be rejected as unsupported before action-store initialisation or any application-service mutation runs.
-
-**Review-action commands.** The server SHALL answer eight commands under the desktop's names, with the desktop's argument keys and results: `get_review_action_state`, `create_review_draft`, `edit_review_draft`, `recover_review_draft`, `start_review_draft_over`, `resume_review_operation`, `abandon_review_operation` and `act_on_pull_request`. It SHALL answer three more that exist on this transport alone and stand in for `submit_review`: `prepare_review_submission`, `confirm_review_submission` and `cancel_review_submission` (see the *A Submission Freezes One Exact Draft Revision* requirement in the `pull-request-actions` capability). All eleven SHALL be answered only inside the boundary of the *Browser Review Actions Hold to the Trusted Boundary* requirement in that capability. Outside it the server SHALL answer 403 with a plain error before any application-service method runs and before the action store is opened.
-
-**Refusals.** A refused review action SHALL keep its structure over HTTP. The error envelope of a review-action refusal SHALL be `{ "error": <text>, "refusal": <the refusal> }`, the refusal serialised as the desktop command rejects with it, so that a revision conflict still carries the current draft. Every other error SHALL keep the envelope `{ "error": <text> }`. The shared frontend's web transport SHALL throw the `refusal` object itself when a response carries one, which is what a rejected desktop command hands the same code.
-
-The shared frontend's wrappers for provider credential commands and for `submit_review` SHALL check that the host is Tauri and SHALL refuse locally before transport selection when it is not. Its wrappers for the three web-only commands SHALL refuse locally on Tauri, and its wrappers for the eight shared review-action commands SHALL make no host check. These frontend guards are defence in depth; the Rust dispatch surface and the review-action boundary SHALL remain the server boundary.
-
-#### Scenario: A command is dispatched and its result returned
-
-- **WHEN** the browser sends a command request naming a supported read, local-progress or non-secret configuration command with its arguments
-- **THEN** the server invokes the corresponding shared operation
-- **AND** returns its result serialized identically to the desktop frontend's result for that command
-
-#### Scenario: A failing command returns a structured error
-
-- **WHEN** a dispatched command returns an error
-- **THEN** the server responds with an error envelope the frontend can surface
-- **AND** does not crash the server or the stream for other requests
-
-#### Scenario: An unknown command is rejected
-
-- **WHEN** the browser sends a request naming a command the dispatch table does not know
-- **THEN** the server responds with an error indicating the command is unsupported
-- **AND** no operation is performed
-
-#### Scenario: A host-side effectful command is not mirrored
-
-- **WHEN** the browser sends a command request naming the artifact-link open operation
-- **THEN** the server rejects it as unsupported
-- **AND** no file or URL is opened on the serving host
-
-#### Scenario: A provider credential setter is not mirrored
-
-- **WHEN** the browser sends a command request naming the GitHub token setter or BitBucket credential setter
-- **THEN** the server rejects it as unsupported
-- **AND** neither application settings nor the operating-system credential store changes
-
-#### Scenario: A review action is not mirrored
-
-- **WHEN** the browser sends a command request naming the desktop's `submit_review`
-- **THEN** the server rejects it as unsupported
-- **AND** the action store is not opened or normalised and no provider request is created
-
-#### Scenario: Native-only wrappers fail before HTTP
-
-- **WHEN** browser code calls a credential API wrapper or the `submit_review` wrapper directly
-- **THEN** the wrapper reports that the operation requires the desktop app
-- **AND** it sends no HTTP command request
-
-#### Scenario: A shared review-action command answers as the desktop's does
-
-- **WHEN** a browser on a loopback-bound server sends `create_review_draft` with the desktop's arguments
-- **THEN** the server runs the application-service operation the desktop command runs
-- **AND** returns the draft serialized identically to the desktop command's result
-
-#### Scenario: A refusal keeps its structure
-
-- **WHEN** `edit_review_draft` expects revision 8 while the current draft is at revision 9
-- **THEN** the error envelope holds `error` and a `refusal` carrying the current draft
-- **AND** the frontend's web transport throws that refusal object, as a rejected desktop command does
-
-#### Scenario: A review-action command outside the boundary answers 403
-
-- **WHEN** a server bound to a non-loopback interface receives any of the eleven review-action commands
-- **THEN** it answers 403 with a plain error
-- **AND** no application-service method runs and the action store is not opened
-
-#### Scenario: The web-only wrappers refuse on the desktop
-
-- **WHEN** desktop code calls the `prepare_review_submission`, `confirm_review_submission` or `cancel_review_submission` wrapper
-- **THEN** the wrapper refuses locally and invokes no command
-
 ### Requirement: Event Transport Reproduces the Frontend Event Contract
 
 The web server SHALL stream the shared cache-change and service-notice events that belong to the browser frontend contract as a one-way server-to-client stream (Server-Sent Events). Each streamed event's name and payload SHALL be identical to the corresponding named event the desktop frontend listens for, so shared event handlers require no change beyond their subscription transport.
 
-The web server SHALL also subscribe to the review-action broadcast defined by the *Review Action State Synchronises Every Review Surface* requirement in the `pull-request-actions` capability and SHALL stream each invalidation as `review-action-changed`, with the name and payload the desktop forwards to its windows, both taken from one envelope in the application layer. That broadcast stays separate from the shared cache events and service notices. The streamed event SHALL carry the pull-request reference and the draft revision or operation phase only, never draft prose, and the server SHALL retain none of it. It SHALL reach every client the event stream serves: the boundary of the *Browser Review Actions Hold to the Trusted Boundary* requirement governs the review-action commands, not the stream.
+The web server SHALL also subscribe to the review-action broadcast defined by the *Action Invalidations Reach Every Review Surface* requirement in the `pull-request-actions` capability and SHALL stream each invalidation as `review-action-changed`, with the name and payload the desktop forwards to its windows, both taken from one envelope in the application layer. That broadcast stays separate from the shared cache events and service notices. The streamed event SHALL carry the pull-request reference only, never what was written, and the server SHALL retain none of it. It SHALL reach every client the event stream serves: the boundary of the *Browser Review Actions Hold to the Trusted Boundary* requirement governs the review-action commands, not the stream.
 
 #### Scenario: A filesystem change reaches the browser as the same event
 
@@ -164,10 +87,9 @@ The web server SHALL also subscribe to the review-action broadcast defined by th
 - **AND** the two transports emit identical wire shapes for the same shared event
 
 #### Scenario: Review-action events are not shared events
-
-- **WHEN** a review draft or operation changes while browser clients are connected
+- **WHEN** an action takes effect on a pull request while browser clients are connected
 - **THEN** the SSE stream emits `review-action-changed` from the review-action broadcast's own envelope, not as a cache event or service notice
-- **AND** the event carries the pull-request reference and the revision or phase, and no draft content
+- **AND** the event carries the pull-request reference and nothing else
 
 #### Scenario: The stream reconnects without losing the session
 
@@ -394,7 +316,7 @@ Provider enabled switches, review skip patterns and other non-secret integration
 
 ### Requirement: Read-Only Parity With the Desktop Frontend
 
-The web UI SHALL preserve read parity with the desktop frontend for OpenSpec state and provider data, together with the existing local configuration and local review-progress operations explicitly mirrored by *Command Transport Mirrors the In-Process Command Surface*. It SHALL NOT introduce write operations against OpenSpec artifacts or local git state. Its one provider write SHALL be the desktop's provider-review capability, reached through the review-action commands of that requirement: a review the reviewer drafted and explicitly confirmed. Reading a pull request in the browser SHALL never post, edit or delete a provider comment, reply, review or decision.
+The web UI SHALL preserve read parity with the desktop frontend for OpenSpec state and provider data, together with the existing local configuration and local review-progress operations explicitly mirrored by *Command Transport Mirrors the Desktop Command Surface*. It SHALL NOT introduce write operations against OpenSpec artifacts or local git state. Its provider writes SHALL be the desktop's pull-request actions, reached through the review-action commands of that requirement: each one an action the reviewer explicitly sends. Reading a pull request in the browser SHALL never post, edit or delete a provider comment, reply, review or decision.
 
 Review actions SHALL be offered on a loopback bind, which includes a server reached through Tailscale Serve, and SHALL be refused on a non-loopback bind (see the *Browser Review Actions Hold to the Trusted Boundary* requirement in the `pull-request-actions` capability). Provider credential setters and clearers SHALL be absent on every bind. Network placement or trusted `Origin`/`Host` validation SHALL not enable them.
 
@@ -408,7 +330,7 @@ Review actions SHALL be offered on a loopback bind, which includes a server reac
 
 - **WHEN** the browser skin shows a pull request and its changed files
 - **THEN** opening, refreshing or marking review progress sends no provider mutation
-- **AND** a comment, reply, approval or request for changes is posted only by a review the reviewer drafted and confirmed
+- **AND** a comment, reply, approval or request for changes is posted only by an action the reviewer explicitly sends
 
 #### Scenario: Publishing the server does not widen review authority
 
@@ -430,7 +352,7 @@ Where the bundle is running as an installed standalone application there is no s
 
 A relative link to a workspace file SHALL NOT navigate and SHALL NOT be fetched from the server; the UI SHALL instead present the link's target path in a non-navigating way (for example a tooltip or inline affordance), because the target exists on the serving host's filesystem, not necessarily the viewer's machine.
 
-Notwithstanding *Command Transport Mirrors the In-Process Command Surface*, the web transport SHALL NOT expose any operation that opens files or URLs on the serving host: the desktop open operation is absent from the web dispatch surface, so no browser request can cause the server machine to launch an application.
+Notwithstanding *Command Transport Mirrors the Desktop Command Surface*, the web transport SHALL NOT expose any operation that opens files or URLs on the serving host: the desktop open operation is absent from the web dispatch surface, so no browser request can cause the server machine to launch an application.
 
 #### Scenario: An external link opens in a new tab
 
@@ -611,7 +533,7 @@ The report that the bundle must be built, and the not-found response for a missi
 
 ### Requirement: Compressed Responses Except the Event Stream
 
-The web server SHALL compress response bodies with an encoding the client advertises in `Accept-Encoding`, at least gzip and Brotli, and SHALL mark such responses as varying by `Accept-Encoding`. This covers the bundle's scripts, stylesheets and shell, and the results of the command endpoint. A client that advertises no supported encoding SHALL receive the uncompressed body. A body too small to gain from compression MAY be sent uncompressed. Compression SHALL NOT change any response's status, content type or decoded body, and SHALL NOT change the command endpoint's wire shape or error envelope (see *Command Transport Mirrors the In-Process Command Surface*).
+The web server SHALL compress response bodies with an encoding the client advertises in `Accept-Encoding`, at least gzip and Brotli, and SHALL mark such responses as varying by `Accept-Encoding`. This covers the bundle's scripts, stylesheets and shell, and the results of the command endpoint. A client that advertises no supported encoding SHALL receive the uncompressed body. A body too small to gain from compression MAY be sent uncompressed. Compression SHALL NOT change any response's status, content type or decoded body, and SHALL NOT change the command endpoint's wire shape or error envelope (see *Command Transport Mirrors the Desktop Command Surface*).
 
 The event stream (see *Event Transport Reproduces the Frontend Event Contract*) SHALL NOT be compressed, so that each event reaches the browser when it is emitted rather than when a compressor flushes. Image types that are already compressed SHALL NOT be compressed again.
 
@@ -644,3 +566,70 @@ The event stream (see *Event Transport Reproduces the Frontend Event Contract*) 
 
 - **WHEN** a browser that advertises gzip requests a raster icon
 - **THEN** the response carries no `Content-Encoding`
+
+### Requirement: Command Transport Mirrors the Desktop Command Surface
+
+The web server SHALL expose a single command endpoint accepting a command name and an arguments object, dispatching supported requests to the same `AppService` / settings / watcher operations the desktop frontend invokes, and returning the operation's result or a structured error. The wire shape SHALL mirror the corresponding `invoke(command, args)` contract so the frontend's shared command layer differs only in transport where an operation is deliberately supported.
+
+The mirror contract SHALL cover reads, local review-progress operations, non-secret configuration operations and the review-action commands named below. Operations whose effect acts on the serving host's own machine — such as the artifact-link open operation (see *Link Handling in the Browser Skin*) — SHALL be deliberately absent from the dispatch surface rather than mirrored. Provider credential setters and clearers, and every provider mutation other than an action sent through the review-action commands, SHALL likewise be absent. Requests naming any absent operation SHALL be rejected as unsupported before any application-service mutation runs.
+
+**Review-action commands.** The server SHALL answer two commands under the desktop's names, with the desktop's argument keys and results: `get_review_action_state` and `act_on_pull_request`. It SHALL answer none of its own, and none of the retired draft and submission commands. Both SHALL be answered only inside the boundary of the *Browser Review Actions Hold to the Trusted Boundary* requirement in the `pull-request-actions` capability. Outside it the server SHALL answer 403 with a plain error before any application-service method runs.
+
+**Refusals.** A refused review action SHALL keep its structure over HTTP. The error envelope of a review-action refusal SHALL be `{ "error": <text>, "refusal": <the refusal> }`, the refusal serialised as the desktop command rejects with it. Every other error SHALL keep the envelope `{ "error": <text> }`. The shared frontend's web transport SHALL throw the `refusal` object itself when a response carries one, which is what a rejected desktop command hands the same code.
+
+The shared frontend's wrappers for provider credential commands SHALL check that the host is Tauri and SHALL refuse locally before transport selection when it is not. Its wrappers for the two review-action commands SHALL make no host check. These frontend guards are defence in depth; the Rust dispatch surface and the review-action boundary SHALL remain the server boundary.
+
+#### Scenario: A command is dispatched and its result returned
+
+- **WHEN** the browser sends a command request naming a supported read, local-progress or non-secret configuration command with its arguments
+- **THEN** the server invokes the corresponding shared operation
+- **AND** returns its result serialized identically to the desktop frontend's result for that command
+
+#### Scenario: A failing command returns a structured error
+
+- **WHEN** a dispatched command returns an error
+- **THEN** the server responds with an error envelope the frontend can surface
+- **AND** does not crash the server or the stream for other requests
+
+#### Scenario: An unknown command is rejected
+
+- **WHEN** the browser sends a request naming a command the dispatch table does not know
+- **THEN** the server responds with an error indicating the command is unsupported
+- **AND** no operation is performed
+
+#### Scenario: A host-side effectful command is not mirrored
+
+- **WHEN** the browser sends a command request naming the artifact-link open operation
+- **THEN** the server rejects it as unsupported
+- **AND** no file or URL is opened on the serving host
+
+#### Scenario: A provider credential setter is not mirrored
+
+- **WHEN** the browser sends a command request naming the GitHub token setter or BitBucket credential setter
+- **THEN** the server rejects it as unsupported
+- **AND** neither application settings nor the operating-system credential store changes
+
+#### Scenario: A review action is not mirrored
+- **WHEN** the browser sends a command request naming a retired draft or submission command, such as `submit_review` or `create_review_draft`
+- **THEN** the server rejects it as unsupported
+- **AND** no provider request is created
+
+#### Scenario: Native-only wrappers fail before HTTP
+- **WHEN** browser code calls a credential API wrapper directly
+- **THEN** the wrapper reports that the operation requires the desktop app
+- **AND** it sends no HTTP command request
+
+#### Scenario: A shared review-action command answers as the desktop's does
+- **WHEN** a browser on a loopback-bound server sends `act_on_pull_request` with the desktop's arguments
+- **THEN** the server runs the application-service operation the desktop command runs
+- **AND** returns its result serialized identically to the desktop command's result
+
+#### Scenario: A refusal keeps its structure
+- **WHEN** `act_on_pull_request` names a line the cached detail does not show
+- **THEN** the error envelope holds `error` and a `refusal` naming the stale anchor
+- **AND** the frontend's web transport throws that refusal object, as a rejected desktop command does
+
+#### Scenario: A review-action command outside the boundary answers 403
+- **WHEN** a server bound to a non-loopback interface receives either review-action command
+- **THEN** it answers 403 with a plain error
+- **AND** no application-service method runs

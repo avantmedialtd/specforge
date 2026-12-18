@@ -19,7 +19,6 @@ import {
     awaitedTeamsText,
     isReviewEvent,
     omittedText,
-    pendingItemsText,
     reviewEventWords,
     stateChipText,
     announcementCallsForRead,
@@ -62,9 +61,7 @@ import {
     readFor,
     referenceKey,
     resolutionNotice,
-    reviewNewlySubmitted,
     reviewStateLabel,
-    sheetProgressText,
     shownRow,
     newlyGenerated,
     skipMark,
@@ -91,14 +88,11 @@ import type {
     FileReadFailure,
     FileReviewProgress,
     Hunk,
-    PlacedInlineItem,
     PullRequestDetail,
     PullRequestLinks,
     PullRequestSummary,
-    ReviewActionState,
     ReviewProgress,
     ReviewThread,
-    UnplacedInlineItem,
     WorkspaceView,
 } from "./types"
 
@@ -171,32 +165,6 @@ function thread(overrides: Partial<ReviewThread> = {}): ReviewThread {
         replyable: true,
         comments: [],
         ...overrides,
-    }
-}
-
-function placedInline(
-    id: string,
-    path: string,
-    side: "old" | "new",
-    line: number,
-): PlacedInlineItem {
-    return { kind: "placedInline", id, body: `Body of ${id}`, path, side, line }
-}
-
-function unplacedInline(
-    id: string,
-    path: string,
-    side: "old" | "new",
-    line: number,
-): UnplacedInlineItem {
-    return {
-        kind: "unplacedInline",
-        id,
-        body: `Body of ${id}`,
-        path,
-        side,
-        line,
-        basis: { head: "oldhead", base: "oldbase" },
     }
 }
 
@@ -331,61 +299,13 @@ describe("whether an announcement calls for a read", () => {
     })
 })
 
-describe("reviewNewlySubmitted", () => {
-    function state(operation: { id: string; phase: "running" | "paused" | "submitted" } | null) {
-        const shown: ReviewActionState = {
-            reference: { provider: "github", owner: "acme", repo: "api", number: 7 },
-            draft: null,
-            capabilities: [],
-            blockedReason: null,
-            operation:
-                operation === null
-                    ? null
-                    : { ...operation, ledger: [], partial: null, receipt: null },
-            staleBasis: false,
-        }
-        return shown
-    }
-
-    test("an operation reaching submitted while the view holds a state is a submission", () => {
-        expect(reviewNewlySubmitted(state(null), state({ id: "a", phase: "submitted" }))).toBe(true)
-        expect(
-            reviewNewlySubmitted(
-                state({ id: "a", phase: "running" }),
-                state({ id: "a", phase: "submitted" }),
-            ),
-        ).toBe(true)
-        expect(
-            reviewNewlySubmitted(
-                state({ id: "a", phase: "submitted" }),
-                state({ id: "b", phase: "submitted" }),
-            ),
-        ).toBe(true)
-    })
-
-    test("the first state read, a repeat, and any other phase are not", () => {
-        expect(reviewNewlySubmitted(null, state({ id: "a", phase: "submitted" }))).toBe(false)
-        expect(
-            reviewNewlySubmitted(
-                state({ id: "a", phase: "submitted" }),
-                state({ id: "a", phase: "submitted" }),
-            ),
-        ).toBe(false)
-        expect(
-            reviewNewlySubmitted(state(null), state({ id: "a", phase: "paused" })),
-        ).toBe(false)
-        expect(reviewNewlySubmitted(state({ id: "a", phase: "running" }), state(null))).toBe(false)
-        expect(reviewNewlySubmitted(state(null), null)).toBe(false)
-    })
-})
-
 describe("readFor", () => {
     test("opening, a refused withheld file and a manual refresh each ask, and only the refresh is manual", () => {
         const read = readAfterAsking(row())
         expect(readFor(read, { kind: "open" })).toEqual({ manual: false })
         expect(readFor(read, { kind: "fileRefused" })).toEqual({ manual: false })
         expect(readFor(read, { kind: "manual" })).toEqual({ manual: true })
-        expect(readFor(read, { kind: "submitted" })).toEqual({ manual: false })
+        expect(readFor(read, { kind: "acted" })).toEqual({ manual: false })
     })
 
     test("an announcement asks by the freshness rule", () => {
@@ -793,7 +713,6 @@ describe("one count model", () => {
         const header = progressWords(counts)!
         expect([header.viewed, header.skipped].join(" · ")).toBe("1 of 5 files viewed · 2 skipped")
         expect(filesLeftWords(counts)).toEqual({ text: "4 left", label: "4 files left to view" })
-        expect(sheetProgressText(counts)).toBe("1 of 5 files viewed · 4 left · 2 skipped")
     })
 
     // *Unknown progress shows the total*.
@@ -807,11 +726,9 @@ describe("one count model", () => {
             const counts = fileCounts(listing(7, 37), progress)
             expect(counts).toEqual({ listed: 7, unlisted: 37, total: 44, review: null })
             expect(filesLeftWords(counts)).toBeNull()
-            expect(sheetProgressText(counts)).toBe("Review progress unavailable.")
             expect(fileTabStatus(listing(7, 37), progress)).toMatchObject({ count: 44, review: null })
         }
         expect(filesLeftWords(null)).toBeNull()
-        expect(sheetProgressText(null)).toBe("Review progress unavailable.")
     })
 
     test("files left say one in the singular, and none once every file is viewed", () => {
@@ -819,7 +736,6 @@ describe("one count model", () => {
             .toEqual({ text: "1 left", label: "1 file left to view" })
         const done = fileCounts(listing(7), read({ viewed: 5, skipped: 2 }))
         expect(filesLeftWords(done)).toEqual({ text: "All viewed", label: "All files viewed" })
-        expect(sheetProgressText(done)).toBe("5 of 5 files viewed · 0 left · 2 skipped")
         // Files not listed were never seen: every listed one viewed is not all.
         const listedDone = fileCounts(listing(7, 37), read({ viewed: 5, skipped: 2 }))
         expect(filesLeftWords(listedDone)).toEqual({ text: "0 left", label: "All listed files viewed" })
@@ -829,23 +745,13 @@ describe("one count model", () => {
         const skipped = fileCounts(listing(3), read({ total: 3, skipped: 3 }))
         expect(skipped.review?.toView).toBe(0)
         expect(filesLeftWords(skipped)).toBeNull()
-        // Every count site words it alike: the header, the sheet and the tab.
+        // Every count site words it alike: the header and the tab.
         const header = progressWords(skipped)!
         expect([header.viewed, header.skipped].join(" · ")).toBe("No files to view · 3 skipped")
-        expect(sheetProgressText(skipped)).toBe("No files to view · 3 skipped")
         expect(fileTabStatus(listing(3), read({ total: 3, skipped: 3 }))?.label)
             .toContain("No files to view; 3 skipped")
         const empty = fileCounts(listing(0), read({ total: 0 }))
         expect(filesLeftWords(empty)).toBeNull()
-        expect(sheetProgressText(empty)).toBe("This pull request changes no files.")
-        // No progress read yet changes nothing about there being no files.
-        expect(sheetProgressText(fileCounts(listing(0), null))).toBe("This pull request changes no files.")
-        // Every changed file unlisted is not "no files".
-        expect(sheetProgressText(fileCounts(listing(0, 4), read({ total: 0 }))))
-            .toBe("Review progress unavailable.")
-        // Nothing skipped: the sheet leaves the skipped count out.
-        expect(sheetProgressText(fileCounts(listing(2), read({ total: 2, viewed: 1 }))))
-            .toBe("1 of 2 files viewed · 1 left")
     })
 })
 
@@ -1068,17 +974,6 @@ describe("omittedText", () => {
         expect(omittedText(1, "thread")).toBe("1 thread is not shown.")
         expect(omittedText(0, "comment")).toBeNull()
         expect(omittedText(-1, "thread")).toBeNull()
-    })
-})
-
-// `pull-request-actions`: the Finish review sheet's heading and Start over's
-// question count a draft's items in one wording.
-describe("pendingItemsText", () => {
-    test("is singular for one item and plural for every other count", () => {
-        expect(pendingItemsText(1)).toBe("1 pending comment or reply")
-        expect(pendingItemsText(0)).toBe("0 pending comments and replies")
-        expect(pendingItemsText(2)).toBe("2 pending comments and replies")
-        expect(pendingItemsText(21)).toBe("21 pending comments and replies")
     })
 })
 
@@ -1810,13 +1705,10 @@ describe("fileSlotSignature", () => {
             includePending: new Map(),
             failed: new Map(),
             threads: new Map(),
-            repliesByThread: new Map(),
             linked: new Set(),
             inlineAffordances: false,
             composing: null,
             selecting: null,
-            inlineDrafts: new Map(),
-            unplacedInline: new Map(),
             ...overrides,
         }
     }
@@ -1891,24 +1783,6 @@ describe("fileSlotSignature", () => {
             "a drag choosing its lines",
             (base) => ({ ...base, selecting: { path: "src/a.ts", side: "new", startLine: 20, line: 22 } }),
         ],
-        [
-            "its placed draft comments",
-            (base) => ({
-                ...base,
-                inlineDrafts: new Map([
-                    ["src/a.ts", [placedInline("draft-1", "src/a.ts", "new", 22)]],
-                ]),
-            }),
-        ],
-        [
-            "its unplaced draft comments",
-            (base) => ({
-                ...base,
-                unplacedInline: new Map([
-                    ["src/a.ts", [unplacedInline("draft-2", "src/a.ts", "old", 9)]],
-                ]),
-            }),
-        ],
     ]
     for (const [name, change] of own) {
         test(`${name} changes that file's signature alone`, () => {
@@ -1922,34 +1796,6 @@ describe("fileSlotSignature", () => {
     test("widening the open comment's range changes its file's signature alone", () => {
         const base = inputs({ composing: { path: "src/a.ts", side: "new", line: 22 } })
         const after = { ...base, composing: { path: "src/a.ts", side: "new" as const, line: 22, startLine: 20 } }
-        expect(changed(A, base, after)).toBe(true)
-        expect(changed(B, base, after)).toBe(false)
-    })
-
-    test("a draft reply changes only the signatures of the files whose threads it answers", () => {
-        const base = {
-            ...inputs(),
-            threads: new Map([
-                ["src/a.ts", [thread({ path: "src/a.ts" })]],
-                ["src/b.ts", [thread({ id: "t2", path: "src/b.ts" })]],
-            ]),
-        }
-        const after = {
-            ...base,
-            repliesByThread: new Map([
-                [
-                    "t1",
-                    [
-                        {
-                            kind: "placedReply" as const,
-                            id: "reply-1",
-                            body: "A reply",
-                            target: "t1",
-                        },
-                    ],
-                ],
-            ]),
-        }
         expect(changed(A, base, after)).toBe(true)
         expect(changed(B, base, after)).toBe(false)
     })

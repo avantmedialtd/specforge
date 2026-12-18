@@ -131,12 +131,11 @@ pub const EVENT_REVIEW_PROGRESS_CHANGED: &str = "review-progress-changed";
 /// *Provider Enabled Flags Stay Current*). A [`ServiceNotice`], for the reason
 /// [`EVENT_REVIEW_PROGRESS_CHANGED`] gives.
 pub const EVENT_PULL_REQUEST_PROVIDER_CHANGED: &str = "pull-request-provider-changed";
-/// Emitted when a pull request's review-action state moved on: a draft was
-/// created, edited, recovered or started over, or an operation changed phase.
-/// It carries the [`ActionInvalidation`] itself, which is the canonical
-/// reference plus the draft's revision or the operation's phase and never
-/// prose, so a receiver re-reads `get_review_action_state` rather than trust
-/// the event as a payload.
+/// Emitted when an immediate action took effect on a pull request: a comment,
+/// a reply, a decision, a thread's resolution, a merge or a close. It
+/// carries the [`ActionInvalidation`] itself, which is the canonical
+/// reference and never prose, so a receiver reads the pull request again
+/// rather than trust the event as a payload.
 ///
 /// Neither a [`CacheEvent`] nor a [`ServiceNotice`]: the service raises it on
 /// a broadcast of its own (`AppService::subscribe_action_notices`), and both
@@ -340,7 +339,7 @@ pub fn notice_envelope(notice: &ServiceNotice) -> (&'static str, Value) {
 /// twin of [`notice_envelope`] for the service's action broadcast. Both
 /// transports consume this one mapping, so a desktop window and a served tab
 /// hear the same frame: [`EVENT_REVIEW_ACTION_CHANGED`] carrying the
-/// invalidation as it serializes, tagged `draft` or `operation`.
+/// invalidation as it serializes.
 pub fn action_envelope(invalidation: &ActionInvalidation) -> (&'static str, Value) {
     (EVENT_REVIEW_ACTION_CHANGED, to_value(invalidation))
 }
@@ -549,51 +548,24 @@ mod tests {
         }
     }
 
-    /// A draft move names the event, the reference and the new revision, and
+    /// An action that took effect names the event and the reference, and
     /// nothing else: the exact frame both transports emit.
     #[test]
-    fn a_draft_invalidation_maps_to_the_action_event_with_its_revision() {
-        let (name, payload) = action_envelope(&ActionInvalidation::Draft {
+    fn an_invalidation_maps_to_the_action_event_with_its_reference() {
+        let (name, payload) = action_envelope(&ActionInvalidation {
             reference: action_reference(),
-            revision: 12,
         });
         assert_eq!(name, "review-action-changed");
         assert_eq!(name, EVENT_REVIEW_ACTION_CHANGED);
         assert_eq!(
             payload,
             serde_json::json!({
-                "kind": "draft",
                 "reference": {
                     "provider": "github",
                     "owner": "acme",
                     "repo": "api",
                     "number": 7
-                },
-                "revision": 12
-            })
-        );
-    }
-
-    /// An operation move names the same event, the reference and the new
-    /// phase.
-    #[test]
-    fn an_operation_invalidation_maps_to_the_action_event_with_its_phase() {
-        let (name, payload) = action_envelope(&ActionInvalidation::Operation {
-            reference: action_reference(),
-            phase: crate::review_actions::OperationPhase::Attempting,
-        });
-        assert_eq!(name, "review-action-changed");
-        assert_eq!(
-            payload,
-            serde_json::json!({
-                "kind": "operation",
-                "reference": {
-                    "provider": "github",
-                    "owner": "acme",
-                    "repo": "api",
-                    "number": 7
-                },
-                "phase": "attempting"
+                }
             })
         );
     }
@@ -601,7 +573,7 @@ mod tests {
     /// The action event is its own name: not a cache event, and not one of
     /// the service notices, whose envelope never produces it. A receiver that
     /// confused it with `review-progress-changed` would re-read viewed marks
-    /// when a draft moved, and never re-read the draft.
+    /// when a comment was posted, and never the pull request.
     #[test]
     fn the_action_event_is_no_cache_event_and_no_service_notice() {
         assert!(!CACHE_EVENT_NAMES.contains(&EVENT_REVIEW_ACTION_CHANGED));

@@ -1,7 +1,7 @@
 //! The transport every provider review request goes through
-//! (`pull-request-actions`: *Review Operations Respect Provider Failure
-//! Boundaries*; design D9): the I/O each step's request touches, and the
-//! discipline every request is admitted under.
+//! (`pull-request-actions`: *Immediate Pull-Request Actions*): the I/O an
+//! action's request touches, and the discipline every request is admitted
+//! under.
 //!
 //! Which request goes where is the provider protocols' own business: the
 //! GitHub review capability reads and writes GraphQL documents fixed at
@@ -15,15 +15,15 @@
 //!    path under `https://api.bitbucket.org/2.0/`. Nothing reachable through
 //!    a dot segment, a backslash or any other host is ever requested.
 //! 2. **cleared** — through [`GithubAuthority::clear_to_send`] or
-//!    [`BitbucketAuthority::clear_to_send`], which the operation runner
+//!    [`BitbucketAuthority::clear_to_send`], which the service
 //!    provides: fresh durable credential resolution, the enabled flag and
 //!    credential generation, the current snapshot's row, trusted identifiers
-//!    and actor, fingerprint and actor against the operation's stamp —
+//!    and actor, fingerprint and actor against the action's stamp —
 //!    asked again before every request, so a credential another process
 //!    saved or cleared is fenced at the next request no matter what this
 //!    process's own memory said a moment ago
-//!    (`pull-request-actions`: *Current State Authorises Every Draft and
-//!    Submission Boundary*). A refused clearance sends nothing, and is
+//!    (`pull-request-actions`: *Current State Authorises Every
+//!    Action*). A refused clearance sends nothing, and is
 //!    answered with the gate's structured reason.
 //! 3. **admitted** — by its provider's limits
 //!    ([`crate::pull_request_limits`]), which the poller's and a detail
@@ -35,12 +35,11 @@
 //! 4. **sent** — through `usage_http`'s agents, which follow no redirect and
 //!    configure no ambient proxy, so the credential goes to exactly the one
 //!    URL the call was given. A reply's body is read only as its status and
-//!    the reconciliation byte bound make sense of it.
+//!    the byte bound make sense of it.
 //!
-//! The reply reduces to an [`ActionVerdict`], and what the run journals is
-//! what that types, never a raw body: the whole of one rides
-//! [`ActionVerdict::Read`] to the protocol parser that asked for it, and
-//! never past it into a journal, an event or a log line.
+//! The reply reduces to an [`ActionVerdict`], never a raw body: the whole of
+//! one rides [`ActionVerdict::Read`] to the protocol parser that asked for
+//! it, and never past it into an event or a log line.
 //!
 //! The real I/O is [`LiveActionIo`]; every test passes its own, so every
 //! boundary decision is made over an injected transport and clock.
@@ -54,17 +53,9 @@ use crate::pull_request_limits::ActionAdmission;
 use crate::review_actions::BlockedReason;
 use crate::usage_http::{self, Auth};
 
-/// The pages one reconciliation pass reads, in total: a bound reached is
-/// uncertainty, never proof of what a further page might have held.
-pub const MAX_RECONCILIATION_PAGES: usize = 10;
-
-/// The objects one page of a reconciliation pass carries: how many a page's
-/// own reply is trusted to say it holds.
-pub const RECONCILIATION_PAGE_OBJECTS: usize = 100;
-
-/// The bytes one reconciliation response body may be read whole; a body that
-/// reaches past it is uncertain, and is read no further.
-pub const MAX_RECONCILIATION_BYTES: usize = 10 * 1024 * 1024;
+/// The bytes one response body may be read whole; a body that reaches past
+/// it is uncertain, and is read no further.
+pub const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 
 /// The one endpoint a GitHub review request may go to. It is fixed here so
 /// the token in its header can only ever pass over `https`, to GitHub's API
@@ -232,7 +223,7 @@ pub enum ActionBody {
     Unread,
     /// The body, whole and within its bound.
     Complete(Vec<u8>),
-    /// The body filled the reconciliation byte bound: read no further, and
+    /// The body filled the byte bound: read no further, and
     /// trusted with nothing.
     Filled,
 }
@@ -241,7 +232,7 @@ impl ActionBody {
     /// A body read whole, as its bound answers it: within the byte bound it
     /// is what arrived, past it, it is overrun and stands for nothing.
     pub fn read(bytes: Vec<u8>) -> Self {
-        if bytes.len() > MAX_RECONCILIATION_BYTES {
+        if bytes.len() > MAX_RESPONSE_BYTES {
             Self::Filled
         } else {
             Self::Complete(bytes)
@@ -281,7 +272,7 @@ fn reply_of(mut response: ureq::http::Response<ureq::Body>) -> Option<ActionRepl
         response
             .body_mut()
             .as_reader()
-            .take(MAX_RECONCILIATION_BYTES as u64 + 1)
+            .take(MAX_RESPONSE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .ok()?;
         ActionBody::read(bytes)
@@ -308,7 +299,7 @@ pub trait GithubAuthority: Send + Sync {
     /// Asks everything a request's send holds — fresh durable credential
     /// resolution, the enabled flag and credential generation, the current
     /// snapshot's row, trusted identifiers, fingerprint and actor against
-    /// the operation's stamp — and answers the token of whichever
+    /// the action's stamp — and answers the token of whichever
     /// credential this fresh resolution resolved. It exists no longer than
     /// the request does, and the only place it can go is the one header.
     /// `Err` is the gate's structured reason, and no request is asked of
@@ -383,8 +374,8 @@ pub enum ActionVerdict {
     Stale,
     /// Nothing a status could decide — a transport failure any other status
     /// a provider gives an action request, and a 2xx whose body filled the
-    /// byte bound: the provider's reconciliation read decides, and until
-    /// then this step is unresolved.
+    /// byte bound: nothing says whether the request took effect, so the
+    /// action is reported uncertain.
     Unresolved,
 }
 
@@ -427,45 +418,6 @@ pub fn classify(reply: Option<ActionReply>, now_unix: u64) -> ActionVerdict {
         },
         _ => ActionVerdict::Unresolved,
     }
-}
-
-// ---- the bounds ----
-
-/// One reconciliation pass's pages, as its budget counts them: at most
-/// [`MAX_RECONCILIATION_PAGES`] per pass, whatever the pass is looking
-/// for. Any bound struck ends the pass uncertain rather than prove what a
-/// further page might have held.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PageBudget(usize);
-
-impl PageBudget {
-    /// A fresh pass, within all its pages.
-    pub fn full() -> Self {
-        Self(MAX_RECONCILIATION_PAGES)
-    }
-
-    /// The pages still to be read.
-    pub fn remaining(&self) -> usize {
-        self.0
-    }
-
-    /// One page for one read: `false` once none are left, the pass then
-    /// ending uncertain rather than prove a marker absent.
-    pub fn spend(&mut self) -> bool {
-        if self.0 == 0 {
-            return false;
-        }
-        self.0 -= 1;
-        true
-    }
-}
-
-/// The objects one page's reply lists, as the per-page bound answers them:
-/// `None` when it named more than a page's [`RECONCILIATION_PAGE_OBJECTS`],
-/// a page that answered beyond what its pass asked for saying nothing the
-/// pass may trust.
-pub fn page_objects(listed: usize) -> Option<usize> {
-    (listed <= RECONCILIATION_PAGE_OBJECTS).then_some(listed)
 }
 
 // ---- the transports ----
@@ -595,7 +547,7 @@ impl<'a> BitbucketTransport<'a> {
         }
     }
 
-    /// One GET of `url` — a reconciliation pass's page — that nothing may
+    /// One GET of `url` — a read before a write — that nothing may
     /// bend a redirect nor a spent budget on.
     pub fn get(&self, url: &str) -> ActionFlow {
         self.send(url, |username, token, url| {
@@ -932,7 +884,7 @@ mod tests {
             assert_eq!(
                 classify(reply(status, None, None, None, ActionBody::Unread), NOW),
                 ActionVerdict::Unresolved,
-                "status {status} is unresolved until its reconciliation read"
+                "status {status} is unresolved"
             );
         }
         // A 2xx whose body filled the bound is unresolved: a body beyond
@@ -953,7 +905,7 @@ mod tests {
     }
 
     /// Nothing but [`ActionVerdict::Read`] carries what a body carried, so
-    /// nothing a journal consumes may hold one: the same statuses with very
+    /// nothing downstream may hold one: the same statuses with very
     /// different bodies answer identical verdicts.
     #[test]
     fn no_unread_verdict_causes_a_body_other_than_read() {
@@ -980,18 +932,19 @@ mod tests {
         );
     }
 
-    /// The body bound answers as the reconciliation bounds require: a body
+    /// The body bound: a body
     /// right at it arrives whole, one past it is overrun, and nothing read
     /// past the bound is trusted with text.
     #[test]
     fn a_body_beyond_its_bound_is_overrun() {
-        let at = vec![b'x'; MAX_RECONCILIATION_BYTES];
+        assert_eq!(MAX_RESPONSE_BYTES, 10_485_760, "10 MiB");
+        let at = vec![b'x'; MAX_RESPONSE_BYTES];
         assert_eq!(
             ActionBody::read(at.clone()),
             ActionBody::Complete(at),
-            "{MAX_RECONCILIATION_BYTES} bytes, whole"
+            "{MAX_RESPONSE_BYTES} bytes, whole"
         );
-        let beyond = vec![b'x'; MAX_RECONCILIATION_BYTES + 1];
+        let beyond = vec![b'x'; MAX_RESPONSE_BYTES + 1];
         assert_eq!(
             ActionBody::read(beyond),
             ActionBody::Filled,
@@ -1002,29 +955,6 @@ mod tests {
             ActionBody::read(Vec::new()).text(),
             None,
             "an empty body is not a body to read"
-        );
-    }
-
-    /// The reconciliation bounds, demanded everywhere the pass might go:
-    /// ten pages, one hundred objects a page.
-    #[test]
-    fn the_page_bounds_are_exactly_ten_pages_of_a_hundred_objects() {
-        assert_eq!(MAX_RECONCILIATION_PAGES, 10);
-        assert_eq!(RECONCILIATION_PAGE_OBJECTS, 100);
-        assert_eq!(MAX_RECONCILIATION_BYTES, 10 * 1024 * 1024);
-        let mut budget = PageBudget::full();
-        assert_eq!(budget.remaining(), 10);
-        for spent in 1..=10 {
-            assert!(budget.spend(), "page {spent} is within the bound");
-            assert_eq!(budget.remaining(), 10 - spent);
-        }
-        assert!(!budget.spend(), "an eleventh page is uncertain, not absent");
-        assert_eq!(page_objects(100), Some(100));
-        assert_eq!(page_objects(0), Some(0));
-        assert_eq!(
-            page_objects(101),
-            None,
-            "a page beyond the bound says nothing"
         );
     }
 
@@ -1216,6 +1146,40 @@ mod tests {
         );
         assert!(io.sents().is_empty());
         assert_eq!(authority.asked(), 2, "clearance precedes admission");
+    }
+
+    /// A BitBucket request the clearance refuses sends nothing, and a
+    /// rate-limited reply sets the provider's shared deadline, which holds
+    /// the next request back unsent.
+    #[test]
+    fn a_bitbucket_request_is_refused_uncleared_and_held_back_when_rate_limited() {
+        let io = TestIo::new(NOW);
+        let limits = BitbucketLimits::new();
+        let url = "https://api.bitbucket.org/2.0/repositories/ws/repo/pullrequests/7/comments";
+        let refused = TestBitbucketAuthority::grant("user", "tok");
+        *refused.cleared.lock().unwrap() = Err(BlockedReason::CredentialChanged);
+        assert_eq!(
+            bitbucket_transport(&io, &limits, &refused).get(url),
+            ActionFlow::Refused {
+                reason: BlockedReason::CredentialChanged
+            }
+        );
+        assert!(io.sents().is_empty(), "a refused clearance sends nothing");
+
+        let authority = TestBitbucketAuthority::grant("user", "tok");
+        io.hand_bitbucket(reply(429, Some("60"), None, None, ActionBody::Unread));
+        assert_eq!(
+            bitbucket_transport(&io, &limits, &authority).get(url),
+            ActionFlow::Sent(ActionVerdict::RateLimited {
+                delay_secs: Some(60),
+                secondary: false
+            })
+        );
+        assert_eq!(
+            bitbucket_transport(&io, &limits, &authority).get(url),
+            ActionFlow::Deferred { until: NOW + 60 }
+        );
+        assert_eq!(io.sents().len(), 1, "the held request sent nothing");
     }
 
     /// A rate-limited GraphQL reply sets its provider's shared deadline, as a
@@ -1439,18 +1403,18 @@ mod tests {
         );
     }
 
-    /// A body is read up to one byte past the reconciliation bound and no
+    /// A body is read up to one byte past the bound and no
     /// further: one right at the bound arrives whole, and one past it is
     /// overrun rather than cut down to a body that looks complete.
     #[test]
     fn a_reply_body_is_read_to_one_past_its_bound() {
-        let at = vec![b'x'; MAX_RECONCILIATION_BYTES];
+        let at = vec![b'x'; MAX_RESPONSE_BYTES];
         assert_eq!(
             reply_of(usage_http::test_response(200, &[], at.clone())).map(|reply| reply.body),
             Some(ActionBody::Complete(at)),
             "a body at the bound is whole"
         );
-        let beyond = vec![b'x'; MAX_RECONCILIATION_BYTES + 1];
+        let beyond = vec![b'x'; MAX_RESPONSE_BYTES + 1];
         assert_eq!(
             reply_of(usage_http::test_response(200, &[], beyond)).map(|reply| reply.body),
             Some(ActionBody::Filled),

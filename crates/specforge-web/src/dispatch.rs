@@ -21,8 +21,7 @@
 //! surface is `review.rs`, which the invoke handler consults before this
 //! table, behind its own boundary (*Browser Review Actions Hold to the
 //! Trusted Boundary*). Called directly, this table still answers
-//! `unknown command` for every one of them. The desktop's native
-//! `submit_review` has no arm in either file.
+//! `unknown command` for every one of them.
 //!
 //! Argument keys are camelCase, matching what the frontend sends (Tauri maps
 //! snake_case Rust params to camelCase on the JS side; the web transport sends
@@ -212,12 +211,9 @@ pub async fn dispatch(
         // (`pull-request-actions`: *Pull-Request Reviews in the Desktop App
         // and the Browser Skin*): the invoke handler hands them to
         // `review.rs` before it ever reaches this table, so the browser
-        // skin's provider-write surface, its boundary and its pending
-        // confirmations are one file. A direct call of this function with
-        // one of their names is an unknown command, and so is the desktop's
-        // native `submit_review` on every path: the web transport confirms
-        // in the page, through `review.rs`'s own prepare and confirm
-        // commands.
+        // skin's provider-write surface and its boundary are one file. A
+        // direct call of this function with one of their names is an
+        // unknown command.
 
         // ---- Dashboard / garden -----------------------------------------
         "get_dashboard" => to_val(svc.dashboard().await?)?,
@@ -2064,11 +2060,12 @@ mod tests {
 
     /// The command table has no arm for a credential setter or for any
     /// review-action command, so a direct call refuses each as an unknown
-    /// command before settings, the action journal or a provider transport is
-    /// touched. For the credential setters and the desktop's native
-    /// `submit_review` that is the whole story: they are off this transport
-    /// (`settings-view`: *Provider Credential Editing Is Desktop-Only*). The
-    /// other review commands are answered, but only by `review.rs`, which the
+    /// command before settings or a provider transport is touched. For the
+    /// credential setters that is the whole story: they are off this
+    /// transport (`settings-view`: *Provider Credential Editing Is
+    /// Desktop-Only*), and so are the retired draft and submission commands
+    /// on every path. The two review commands are answered, but only by
+    /// `review.rs`, which the
     /// invoke handler consults first and which holds them to its boundary
     /// (`pull-request-actions`: *Pull-Request Reviews in the Desktop App and
     /// the Browser Skin*, *Browser Review Actions Hold to the Trusted
@@ -2164,7 +2161,7 @@ mod tests {
         );
         assert!(
             !cfg.path().join("pull-request-actions.json").exists(),
-            "no review command reached the action journal"
+            "no retired command wrote the old action journal"
         );
         assert!(
             !cfg.path().join("settings.json").exists(),

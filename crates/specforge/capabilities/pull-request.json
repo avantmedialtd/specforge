@@ -9,10 +9,7 @@
         "core:event:allow-listen",
         "core:event:allow-unlisten",
         "core:window:allow-close",
-        "allow-abandon-review-operation",
         "allow-act-on-pull-request",
-        "allow-create-review-draft",
-        "allow-edit-review-draft",
         "allow-get-appearance",
         "allow-get-bitbucket-config",
         "allow-get-bitbucket-pull-requests",
@@ -34,13 +31,9 @@
         "allow-open-image-window",
         "allow-open-pull-request",
         "allow-open-pull-request-link",
-        "allow-recover-review-draft",
-        "allow-resume-review-operation",
         "allow-set-file-included",
         "allow-set-file-viewed",
         "allow-set-hunk-viewed",
-        "allow-set-pull-request-window-size",
-        "allow-start-review-draft-over",
-        "allow-submit-review"
+        "allow-set-pull-request-window-size"
     ]
 }
