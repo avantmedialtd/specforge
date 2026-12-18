@@ -897,12 +897,17 @@ Each BitBucket row SHALL carry its pull request's head commit, from the listing'
 
 ### Requirement: BitBucket Discovery Exclusions
 
-Every authored page and reviewer repository listing SHALL request exclusion of hidden BitBucket destinations in its workspace. A reviewer scan SHALL skip hidden slugs before counting candidates or requesting their pull requests, even if returned despite the filter.
+Every authored page and reviewer repository listing SHALL request exclusion of hidden BitBucket destinations in its workspace. An authored page's exclusion filter SHALL also restrict the page to open pull requests, because BitBucket ignores the `state` parameter once a query filter is present. A reviewer scan SHALL skip hidden slugs before counting candidates or requesting their pull requests, even if returned despite the filter.
 
 #### Scenario: A workspace has hidden destinations
 
 - **WHEN** `acme/app` is hidden and an authored next link drops the query filter
 - **THEN** the first and following pages both exclude `acme/app` and other workspaces retain their own filters
+
+#### Scenario: An exclusion filter keeps merged and declined pull requests out
+
+- **WHEN** `acme/app` is hidden and the account has merged and declined pull requests in `acme`
+- **THEN** every authored page's query filter names the open state, and no merged or declined pull request is requested or listed
 
 #### Scenario: A repository page includes a hidden slug
 

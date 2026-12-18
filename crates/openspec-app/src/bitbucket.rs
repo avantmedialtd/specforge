@@ -634,15 +634,28 @@ fn with_review_fields(next: &str) -> String {
 
 /// Scope a workspace listing before Bitbucket applies its page limit.
 /// Reapply our q on every authored page: a next link may drop or echo it.
-fn excluding(url: String, hidden: &BTreeSet<String>, workspace: &str, field: &str) -> String {
+///
+/// `open_only` is for a pull-request listing: BitBucket ignores the URL's
+/// `state=OPEN` once a `q` is present and answers with merged and declined
+/// pull requests too, so the filter has to say it again.
+fn excluding(
+    url: String,
+    hidden: &BTreeSet<String>,
+    workspace: &str,
+    field: &str,
+    open_only: bool,
+) -> String {
     let prefix = format!("{}/", workspace.to_ascii_lowercase());
-    let clauses: Vec<_> = hidden
+    let mut clauses: Vec<_> = hidden
         .iter()
         .filter(|repo| repo.starts_with(&prefix))
         .map(|repo| format!("{field}!=\"{repo}\""))
         .collect();
     if clauses.is_empty() {
         return url;
+    }
+    if open_only {
+        clauses.insert(0, "state=\"OPEN\"".to_string());
     }
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     let mut params: Vec<_> = query
@@ -1175,6 +1188,7 @@ fn fetch_snapshot_with(
             hidden,
             &slug,
             "destination.repository.full_name",
+            true,
         ));
         // A workspace the token cannot read is skipped and named; the others
         // still list.
@@ -1258,7 +1272,7 @@ fn scan_review_requests(
                 break;
             }
             let body = match scan_body(
-                get(&excluding(url, hidden, workspace, "full_name")),
+                get(&excluding(url, hidden, workspace, "full_name", false)),
                 Request::Repositories,
             ) {
                 Ok(Some(body)) => body,
@@ -1405,6 +1419,7 @@ fn follow_pull_request_pages(
                 hidden,
                 workspace,
                 "destination.repository.full_name",
+                true,
             )) {
                 Ok(Reply::Read(body)) => body,
                 Ok(Reply::Status {
@@ -5148,10 +5163,26 @@ mod tests {
             let hidden = ["w1/app".into()].into();
             for suffix in ["", "?q=old"] {
                 assert_eq!(
-                    excluding(format!("{path}{suffix}"), &hidden, "w1", "full_name"),
+                    excluding(format!("{path}{suffix}"), &hidden, "w1", "full_name", false),
                     format!("{path}?q={}", encode("full_name!=\"w1/app\""))
                 );
             }
+        }
+
+        /// BitBucket ignores `state=OPEN` beside a `q`, so a pull-request
+        /// listing's filter names the state itself; with nothing hidden there
+        /// is no `q` and the URL's own `state=OPEN` stands.
+        #[test]
+        fn a_pull_request_filter_asks_for_open_pull_requests_only() {
+            let url = format!("{API_BASE}/workspaces/w1/pullrequests/me?state=OPEN");
+            assert_eq!(
+                excluding(url.clone(), &["w1/app".into()].into(), "w1", "f", true),
+                format!("{url}&q={}", encode("state=\"OPEN\" AND f!=\"w1/app\""))
+            );
+            assert_eq!(
+                excluding(url.clone(), &["w2/app".into()].into(), "w1", "f", true),
+                url
+            );
         }
 
         #[test]
@@ -5189,7 +5220,7 @@ mod tests {
                 api.fetch_excluding(&["w1/app".into(), "w1/lib".into()].into()),
             ));
             let urls = &api.requested;
-            let filter = encode("destination.repository.full_name!=\"w1/app\" AND destination.repository.full_name!=\"w1/lib\"");
+            let filter = encode("state=\"OPEN\" AND destination.repository.full_name!=\"w1/app\" AND destination.repository.full_name!=\"w1/lib\"");
             for index in [2, 4, 5] {
                 assert!(urls[index].ends_with(&format!("&q={filter}")));
                 assert_eq!(urls[index].matches("&q=").count(), 1);
