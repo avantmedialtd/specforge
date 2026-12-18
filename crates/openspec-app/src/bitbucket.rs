@@ -629,7 +629,7 @@ fn with_review_fields(next: &str) -> String {
 
 /// Scope a workspace listing before Bitbucket applies its page limit.
 /// Reapply our q on every authored page: a next link may drop or echo it.
-fn excluding(mut url: String, hidden: &BTreeSet<String>, workspace: &str, field: &str) -> String {
+fn excluding(url: String, hidden: &BTreeSet<String>, workspace: &str, field: &str) -> String {
     let prefix = format!("{}/", workspace.to_ascii_lowercase());
     let clauses: Vec<_> = hidden
         .iter()
@@ -639,11 +639,14 @@ fn excluding(mut url: String, hidden: &BTreeSet<String>, workspace: &str, field:
     if clauses.is_empty() {
         return url;
     }
-    if let Some((path, query)) = url.split_once('?') {
-        let params: Vec<_> = query.split('&').filter(|p| !p.starts_with("q=")).collect();
-        url = format!("{path}?{}", params.join("&"));
-    }
-    format!("{url}&q={}", encode(&clauses.join(" AND ")))
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let mut params: Vec<_> = query
+        .split('&')
+        .filter(|p| !p.is_empty() && !p.starts_with("q="))
+        .collect();
+    let filter = format!("q={}", encode(&clauses.join(" AND ")));
+    params.push(&filter);
+    format!("{path}?{}", params.join("&"))
 }
 
 /// The first page of the workspace listing.
@@ -5087,6 +5090,18 @@ mod tests {
             for row in wire.as_array().unwrap() {
                 assert_eq!(row["review"]["approvals"], 1);
                 assert_eq!(row["review"]["pending"], 1);
+            }
+        }
+
+        #[test]
+        fn a_repository_filter_can_start_or_replace_the_query() {
+            let path = format!("{API_BASE}/repositories/w1");
+            let hidden = ["w1/app".into()].into();
+            for suffix in ["", "?q=old"] {
+                assert_eq!(
+                    excluding(format!("{path}{suffix}"), &hidden, "w1", "full_name"),
+                    format!("{path}?q={}", encode("full_name!=\"w1/app\""))
+                );
             }
         }
 
