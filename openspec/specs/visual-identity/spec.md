@@ -3,7 +3,9 @@
 ## Purpose
 
 Defines the **Mycelium** theme of the `theme-system` capability — the indigo identity SpecForge shipped before themes were selectable — together with the design-token vocabulary every theme shares. It covers the token layer (color, type, space, radii, borders), the typography system, the single accent color, the row-selection model, the outlined chip / status-dot vocabulary, the inline SVG icon set, the macOS hidden inset titlebar layout, and the markdown-body type pass. The colours, depth and treatments pinned here hold when Mycelium is active; its type sizes, line heights and spacing are the Forge theme's, and its type families are Inter for interface and prose with Meslo for code and identifiers (see the *Pinned Values Describe the Mycelium Theme* requirement, which also says which older pixel figures in this capability are superseded). The other themes are not constrained by these values; what they share is the token names and the legibility floors of `theme-system`.
+
 ## Requirements
+
 ### Requirement: Design Token Layer
 
 The application SHALL expose a single vocabulary of design tokens as CSS custom properties. The *names* are shared by every theme of the `theme-system` capability; the *values* SHALL be supplied by the active theme, with that theme's dark-scheme values applied when the resolved scheme is dark (see the *The Scheme Is a Selectable Preference* requirement in the `theme-system` capability). All UI chrome (sidebar, tree rows, detail pane, settings, badges, buttons, dividers) SHALL consume these tokens rather than inline literal color, size, spacing, or radius values, and rules that are not part of a theme SHALL contain no identity value of their own.
@@ -285,17 +287,19 @@ All list-row-like surfaces in the application — including but not limited to t
 
 The vertical padding of list-row-like surfaces SHALL be set so that rows read comfortably on a 4K display at 100% OS scale (one CSS px = one device px) without losing the dense-browser character of the sidebar. Specifically:
 
-- The workspace tree row (`.tree-row`) SHALL use 5px vertical padding (top and bottom).
+- The workspace tree row (`.tree-row`) SHALL use `--space-2` (8px) vertical padding (top and bottom), and the two lines of a two-line row SHALL sit `--space-1` (4px) apart.
 - The settings workspaces row (`.workspace-row`) SHALL use `--space-4` (16px) vertical padding.
 - The settings row (`.settings-row`) SHALL use `--space-3` (12px) vertical padding. It is the row every setting other than a registered workspace renders in (see the *Settings Rows* requirement in the `settings-view` capability).
 
-The horizontal padding of these rows is unchanged by this requirement; only vertical rhythm is constrained.
+The workspace tree row's inline padding SHALL be `--space-2` at its start, after the 2px selection reserve, and `--space-3` at its end, so that its trailing content ends on the edge the sidebar's header and footer buttons use.
+
+The rows beneath an open top-level row SHALL end `--space-2` short of the next top-level row's hairline. That room SHALL follow the last group of rows only: the workspace-colour rail SHALL stay unbroken between the branch groups of one repository.
 
 #### Scenario: Tree row breathes at the retuned padding
 
 - **WHEN** a workspace tree row is rendered
-- **THEN** the row's computed `padding-top` and `padding-bottom` are both 5px
-- **AND** the row's horizontal padding values are unchanged from the existing layout
+- **THEN** the row's computed `padding-top` and `padding-bottom` both resolve from `--space-2`
+- **AND** the row's computed `padding-right` resolves from `--space-3`
 
 #### Scenario: Settings workspaces row tracks the tree row
 
@@ -307,6 +311,12 @@ The horizontal padding of these rows is unchanged by this requirement; only vert
 
 - **WHEN** a settings row is rendered
 - **THEN** the row's computed `padding-top` and `padding-bottom` both resolve from `--space-3`
+
+#### Scenario: The last row of a repository clears the next hairline
+
+- **WHEN** an open repository with several branch groups is followed by another top-level row
+- **THEN** `--space-2` of room separates its last row from the next top-level row's hairline
+- **AND** no gap separates one of its branch groups from the next
 
 ### Requirement: Inline SVG Icon Set
 
@@ -736,3 +746,25 @@ Parts of this capability that are not a matter of identity apply under every the
 - **WHEN** the desktop application runs on macOS in any theme with the sidebar hidden
 - **THEN** the detail pane reserves the traffic-light clearance this capability specifies
 
+### Requirement: Dashboard Section Rhythm
+
+The Dashboard SHALL lay its sections (the hero, the haul, each card, the heatmap and the commit garden) out as one column with one gap between them, `--space-5` (24px), and no section SHALL set a block margin of its own. Cards and haul tiles SHALL take `--space-5` padding.
+
+In a window 720px wide or narrower the section gap and the card and tile padding SHALL be `--space-4` (16px), and the Dashboard's inline padding SHALL be `--space-4`.
+
+Inside a card, the title, a group heading and the text of a row SHALL share one leading edge. A row's hover wash SHALL extend past that edge into the card's padding rather than indenting the row's text. A row SHALL never extend past its card's padding, whether it renders as a button or as a link.
+
+#### Scenario: Sections are evenly spaced
+
+- **WHEN** the Dashboard renders its hero, haul and cards in a window wider than 720px
+- **THEN** each section is `--space-5` from the next
+
+#### Scenario: Card content shares one edge
+
+- **WHEN** the Waiting on you card renders a group of pull requests
+- **THEN** the card's title, the group's heading and each row's glyph start at the same inline position
+
+#### Scenario: A link row stays inside its card
+
+- **WHEN** a queue row renders as a link in the browser skin
+- **THEN** the row's trailing content ends at the card's padding edge, where a ships row's does
