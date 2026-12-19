@@ -1852,7 +1852,7 @@ In the **read-only form** the switcher offers the archived change's **copies**, 
 
 When the worktree an active change's artifact is read from is linked to one or more pull requests (see the *Matching a Pull Request to a Worktree* requirement in the `pull-request-worktree-links` capability), the identity row of the change header (see *Change Identity Header in the Detail Pane*) SHALL show a **pull-request chip** for each linked pull request, following the branch chip, up to two; any further linked pull requests SHALL be summarised by one passive `+N` chip whose tooltip lists them.
 
-A pull-request chip SHALL read `#` followed by the pull request's number, and SHALL carry the pull request's draft marker, its checks state and its conflicting marker using the same treatments the pull-request rows of the workspace tree use (see *Pull-Request Rows in the Workspace Tree*). Its tooltip and accessible name SHALL state the provider, the destination repository, the title, whether it is the viewer's own or awaiting their review, the review summary in words, and the checks state in words. The chip SHALL be an outlined chip in neutral ink, never tinted with the workspace's palette colour, so it is not mistaken for the branch chip.
+A pull-request chip SHALL read `#` followed by the pull request's number, and SHALL carry the pull request's draft marker, its checks state and its conflicting marker using the same treatments the pull-request rows of the workspace tree use (see *Pull-Request Rows in the Workspace Tree*). Its tooltip and accessible name SHALL state the provider, the destination repository, the title, whether it is the viewer's own or awaiting their review, the review summary in words, and the checks state in words. The chip SHALL be an outlined chip in neutral ink, never tinted with the workspace's palette colour, so it is not mistaken for the branch chip. A chip whose pull request's checks are passing SHALL carry the passing wash behind its number and no build mark, as that pull request's row does (see *Build Mark*).
 
 A pull-request chip is a **control**: activating it SHALL open the pull request exactly as activating its row in the workspace tree does (see the *Opening a GitHub Pull Request* requirement in the `github-pull-requests` capability and the *Opening a Pull Request* requirement in the `bitbucket-pull-requests` capability):
 
@@ -1914,6 +1914,12 @@ An archived change, a change in a flat workspace, and a change whose worktree ha
 - **THEN** the chip is a link whose target is SpecForge's own path for the pull request's address, not the provider's page
 - **AND** opening that link in a new tab through the browser gives a SpecForge tab at that address
 - **AND** pressing Space on the focused chip shows the pull request in the detail pane, as Enter does
+
+#### Scenario: A chip with passing checks is washed
+
+- **WHEN** the worktree is linked to pull request 42, whose checks are passing
+- **THEN** the chip reading `#42` carries the passing wash and no build mark
+- **AND** its accessible name states that the checks are passing
 
 ### Requirement: Pull-Request Marker in the Instance Switcher
 
@@ -2128,16 +2134,16 @@ The pull-request snapshots and the links snapshot are separate reads that arrive
 
 **Content.** A pull-request row SHALL render as a title line and a line of signals within a single row, in one layout shared by both providers:
 
-- **Line 1** SHALL show a pull-request glyph and the pull request's title and, at its trailing edge, the **build mark** (see *Build Mark*) when the row has a checks state, after the Updated badge where the row carries one (see *Pull-Request Update Badges*). The build mark SHALL be the last cell of line 1 on every row that has one, whether or not the row has a favorite toggle, so the builds of a column of rows sit on one edge. A row with neither a badge nor a checks state SHALL keep no empty cell there. The title is the row's label, the text first-letter typeahead matches (see *Workspace Tree Keyboard Navigation*), and it SHALL ellipsize when it exceeds the available width.
+- **Line 1** SHALL show a pull-request glyph and the pull request's title and, at its trailing edge, the **build mark** (see *Build Mark*) when the row's checks are failing or pending, after the Updated badge where the row carries one (see *Pull-Request Update Badges*). The build mark SHALL be the last cell of line 1 on every row that has one, whether or not the row has a favorite toggle, so the builds of a column of rows sit on one edge. A row with neither a badge nor a build mark SHALL keep no empty cell there. A row whose checks are passing SHALL draw no build mark: the whole row SHALL carry the passing wash instead (see *Build Mark*), so the marks on that edge are the builds that ask for something or are still running. The title is the row's label, the text first-letter typeahead matches (see *Workspace Tree Keyboard Navigation*), and it SHALL ellipsize when it exceeds the available width.
 - **Line 2** SHALL show, in this order: `#` followed by the pull request's number; the **target**, an arrow followed by the destination branch, only when the destination branch is not the default branch of the repository the row is listed under; the draft marker and the conflict marker, where they apply; on a row awaiting the viewer's review, a "Review" tag; the review cell and the open-task count or the unresolved-conversation count; on a row awaiting the viewer's review, the author's login, last; and, at the trailing edge of its first line, the updated time relative to now. Which of these a provider's rows carry, and when each is omitted, is stated by that provider's requirement.
 
 A pull request into its repository's default branch is the expected case, so naming that branch says nothing, and a pull request into any other branch stands out. Under an other-repository row, whose default branch is not known, the target SHALL always be shown. Branch names SHALL be compared exactly. The row's tooltip SHALL name the destination branch whether or not line 2 does.
 
 When line 2's items do not fit the row's width they SHALL wrap beneath the number, and the row grows by a line; no item SHALL be clipped or dropped. The review cell and the count SHALL wrap together, as one unit. Only the target and the author's login MAY ellipsize. The author's login is the last item and the one that gives up width: it SHALL take the room the line has left and be cut short there, and SHALL move to a further line only when not even a few characters of it fit, so the items before it keep their places from row to row.
 
-The row SHALL state its build once, as the build mark on line 1, and SHALL NOT repeat it as a word or a dot among line 2's cells. No two states SHALL differ by colour alone. The updated time SHALL take the primary ink while it is within the last hour, as a change row's time does (see *Two-Line Change-Row Layout*). The "Review" tag and the conflict marker SHALL share one outlined shape in every theme.
+The row SHALL state its build once, as the build mark on line 1 or as the passing wash, and SHALL NOT repeat it as a word or a dot among line 2's cells. Failing and pending SHALL NOT differ from each other, or from a row with no mark, by colour alone. A passing row differs from a row with no checks state by its wash, and SHALL say so in words in its tooltip and its accessible name. The updated time SHALL take the primary ink while it is within the last hour, as a change row's time does (see *Two-Line Change-Row Layout*). The "Review" tag and the conflict marker SHALL share one outlined shape in every theme.
 
-The signals and markers SHALL use the same treatments as the pull-request view's header and the change header's chip (see the *Pull-Request View* requirement in the `pull-request-viewer` capability and the *Pull-Request Chip in the Change Header* requirement), so one pull request does not read two ways on one screen. The draft marker SHALL be a plain label with no outline; of a row's markers, the conflict marker alone SHALL be outlined, since it alone asks for action. The row SHALL name neither its head branch nor its repository on its lines. The row's tooltip SHALL name the provider and the full `owner/repo#number`, and SHALL NOT carry the provider's URL. A row of a stale snapshot SHALL be de-emphasised and SHALL remain operable. De-emphasis SHALL NOT take the row's text under the legibility floor the rest of the tree is held to: the title steps down to the muted ink and the row's lines slant, and nothing is faded.
+The signals and markers SHALL use the same treatments as the pull-request view's header and the change header's chip (see the *Pull-Request View* requirement in the `pull-request-viewer` capability and the *Pull-Request Chip in the Change Header* requirement), so one pull request does not read two ways on one screen. The draft marker SHALL be a plain label with no outline; of a row's markers, the conflict marker alone SHALL be outlined, since it alone asks for action. The row SHALL name neither its head branch nor its repository on its lines. The row's tooltip SHALL name the provider and the full `owner/repo#number`, SHALL say "Checks passing" when they are, and SHALL NOT carry the provider's URL. A row of a stale snapshot SHALL be de-emphasised and SHALL remain operable. De-emphasis SHALL NOT take the row's text under the legibility floor the rest of the tree is held to: the title steps down to the muted ink and the row's lines slant, and nothing is faded.
 
 **Opening.** A pull-request row SHALL open its pull request the way a document opens (see the *Opening a Pull Request Like a Document* requirement in the `pull-request-viewer` capability): a click, Enter or Space shows it in the center pane at its address, and a click held with the platform's new-window modifier opens its pull-request window. In the browser skin the row's title SHALL also be a link whose target is the pull request's SpecForge address, never the provider's page, so the browser's own middle-click, "Open Link in New Tab" and Copy Link work on it. That link SHALL NOT be a Tab stop: the row is reached through the tree's roving focus. In the desktop application the row SHALL carry no link. A row whose pull request has no web URL SHALL still be listed, SHALL NOT be opened by a click, a key or the new-window gesture, and SHALL say in its tooltip that it cannot be opened.
 
@@ -2297,14 +2303,26 @@ A pull-request row is not a favoritable row: it SHALL render no favorite toggle,
 #### Scenario: Failing checks are a word
 
 - **WHEN** one row's checks are failing, another's pending and a third's passing
-- **THEN** line 1 of the first ends with a cross in the warning ink, of the second with a ring around a dot in the accent, and of the third with a check in the done green
-- **AND** none of them reads "Failing" or "Pending" on its lines, and no two of them differ by colour alone
+- **THEN** line 1 of the first ends with a cross in the warning ink and of the second with a ring around a dot in the accent
+- **AND** the third shows no build mark and carries the passing wash
+- **AND** none of them reads "Failing" or "Pending" on its lines, and the first two do not differ by colour alone
 
 #### Scenario: Builds sit on one edge
 
-- **WHEN** a pull-request row with an Updated badge, a merged row with a favorite toggle and a plain pull-request row each have a checks state
+- **WHEN** a pull-request row with an Updated badge, a merged row with a favorite toggle and a plain pull-request row each have failing or pending checks
 - **THEN** each row's build mark is the last cell of its line 1, on the same trailing edge
-- **AND** a row whose provider reports no checks state shows no build mark and keeps no empty cell on line 1
+- **AND** a row whose provider reports no checks state, or whose checks pass, shows no build mark and keeps no empty cell on line 1
+
+#### Scenario: Passing checks wash the row
+
+- **WHEN** a pull-request row's checks are passing
+- **THEN** the row carries the passing wash across its whole width and line 1 ends with no build mark
+- **AND** its tooltip and its accessible name say "Checks passing"
+
+#### Scenario: Selection outranks the passing wash
+
+- **WHEN** a pull-request row whose checks are passing is selected
+- **THEN** the row shows the selection fill and edge, and no passing wash
 
 ### Requirement: Pull-Request Update Badges
 
@@ -2883,11 +2901,15 @@ A row with nothing to say beyond its label SHALL be named by its label alone. Th
 
 ### Requirement: Build Mark
 
-A pull request's build SHALL be shown by one mark, drawn the same wherever the graphical frontends show it: its row in the workspace tree, the pull-request view's header and the pull-request chip in a change header. The mark SHALL be one glyph per checks state, as the providers draw them: a **check** for passing, a **cross** for failing, and a **ring around a dot** for pending. Each state SHALL have its own shape, so that no state is told from another by colour alone; the ink reinforces the shape: the done green (`--ok-strong`) for passing, the warning ink for failing, drawn with a heavier stroke since it is the state that asks for something, and the accent for pending. The mark SHALL be static.
+A pull request's build SHALL be shown the same way wherever the graphical frontends show it: its row in the workspace tree, the pull-request view's header and the pull-request chip in a change header.
 
-The mark SHALL be named for assistive technology and in its tooltip by its state in words ("Checks passing", "Checks failing", "Checks pending"), except inside a control whose own label already says so, where it is decoration. Where a surface has room, the pull-request view's header, the state's word ("Passing", "Failing", "Pending") SHALL follow the glyph in the same ink; the tree's rows and the chip SHALL show the glyph alone. A pull request with no checks state SHALL show no mark.
+**Failing and pending** SHALL be shown by the build mark, one glyph per state, as the providers draw them: a **cross** for failing and a **ring around a dot** for pending. Each SHALL have its own shape, so that neither is told from the other by colour alone; the ink reinforces the shape: the warning ink for failing, drawn with a heavier stroke since it is the state that asks for something, and the accent for pending. The mark SHALL be static.
 
-On a workspace-tree row a check, a cross or a ring SHALL mean the row's build and nothing else: task completion is the task-progress meter (see *Change-Row Completion Glyph*), and a dot is working-tree state (see *Working-Tree Status Indicators*).
+**Passing** SHALL be shown on a tree row and on a chip by the **passing wash** and no mark: a faint fill in the done green behind the whole row, or behind the chip, so that a pull request with nothing wrong with its build carries no mark and the marks left in a column of rows are the ones to look at. The wash SHALL be the theme's `--ok-tint` thinned to three fifths of its strength, SHALL deepen to the full `--ok-tint` under the pointer, and SHALL give way to the selection fill on a selected row. Body text on the full `--ok-tint` SHALL clear 4.5:1 in every theme. The pull-request view's header, which has room for words and no row to wash, SHALL show passing as a **check** in the done green (`--ok-strong`) followed by the word.
+
+The mark SHALL be named for assistive technology and in its tooltip by its state in words ("Checks failing", "Checks pending", and in the header "Checks passing"), except inside a control whose own label already says so, where it is decoration. A washed row and a washed chip SHALL say "Checks passing" in their tooltip and their accessible name, since the wash has neither of its own. Where a surface has room, the pull-request view's header, the state's word ("Passing", "Failing", "Pending") SHALL follow the glyph in the same ink; the tree's rows and the chip SHALL show the glyph alone. A pull request with no checks state SHALL show no mark and no wash.
+
+On a workspace-tree row a cross or a ring SHALL mean the row's build and nothing else: task completion is the task-progress meter (see *Change-Row Completion Glyph*), and a dot is working-tree state (see *Working-Tree Status Indicators*).
 
 #### Scenario: One mark on three surfaces
 
@@ -2904,6 +2926,17 @@ On a workspace-tree row a check, a cross or a ring SHALL mean the row's build an
 
 - **WHEN** a pull-request chip whose accessible name already states that the checks are failing renders the build mark
 - **THEN** the mark is hidden from assistive technology
+
+#### Scenario: Passing is a wash on a row and a chip, a worded check in the header
+
+- **WHEN** a pull request whose checks are passing is listed in the tree, linked from a change header and open in the pull-request view
+- **THEN** its row and its chip carry the passing wash and no build mark
+- **AND** the view's header shows a check in the done green followed by "Passing"
+
+#### Scenario: No checks state is neither marked nor washed
+
+- **WHEN** a pull request's provider reports no checks state
+- **THEN** its row and its chip show no build mark and carry no passing wash
 
 ### Requirement: Failing-Build Rollup on a Repository Row
 
