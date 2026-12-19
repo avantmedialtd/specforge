@@ -416,9 +416,9 @@ body[data-platform="mac"] .titlebar-drag-region {
 .sidebar-footer-button {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-3);
     width: 100%;
-    padding: var(--space-2) var(--space-3);
+    padding: 10px var(--space-3);
     border: none;
     border-top: var(--border-width) solid var(--border);
     background: transparent;
@@ -446,10 +446,10 @@ body[data-platform="mac"] .titlebar-drag-region {
 .sidebar-header-button {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-3);
     width: 100%;
     flex-shrink: 0;
-    padding: var(--space-2) var(--space-3);
+    padding: 10px var(--space-3);
     border: none;
     border-bottom: var(--border-width) solid var(--border);
     background: transparent;
@@ -665,7 +665,7 @@ body[data-platform="mac"] .pane-restore-far {
 .tree-row {
     display: flex;
     align-items: center;
-    padding: 5px var(--space-2) 5px var(--space-1);
+    padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2);
     cursor: pointer;
     user-select: none;
     white-space: nowrap;
@@ -705,6 +705,13 @@ body[data-platform="mac"] .pane-restore-far {
 
 .tree > div:first-child > .tree-row--top-level {
     border-top: 0;
+}
+
+/* An open top-level row's rows end a little short of the next row's hairline,
+   so the last change does not sit on the rule that starts the next
+   repository. */
+.tree > div > [role="group"]:last-child {
+    padding-bottom: var(--space-2);
 }
 
 /* Workspace-colour rail: a two-line change row tints its inline-start border —
@@ -896,7 +903,7 @@ body[data-platform="mac"] .pane-restore-far {
     min-width: 0;
     /* Breathing room between the change name and the worktree-identity line —
        1px read as cramped; this gives the two lines a clear baseline gap. */
-    gap: 3px;
+    gap: var(--space-1);
 }
 
 .row-line {
@@ -1026,8 +1033,8 @@ body[data-platform="mac"] .pane-restore-far {
 .quota-strip {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: var(--space-2) var(--space-3);
+    gap: var(--space-1);
+    padding: var(--space-3);
     border-top: var(--border-width) solid var(--border);
     font-size: var(--text-2xs);
     color: var(--text-muted);
@@ -9124,8 +9131,22 @@ body[data-doc-width="full"] .pull-request-view {
    detail pane; the task meter reuses the --ok meter grammar.
    ===================================================================== */
 
+/* One column with one gap: every section of the Dashboard (the hero, the
+   haul, each card, the heatmap, the garden) sits the same distance from the
+   next, so no section sets a margin of its own. */
 .dashboard {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
     padding: var(--space-6);
+}
+
+/* A narrow pane gives its width to the content, not to the page's margins. */
+@media (max-width: 720px) {
+    .dashboard {
+        gap: var(--space-4);
+        padding: var(--space-5) var(--space-4);
+    }
 }
 
 .dashboard-header {
@@ -9152,16 +9173,21 @@ body[data-doc-width="full"] .pull-request-view {
 }
 
 .dashboard-panel {
-    padding: var(--space-4);
+    padding: var(--space-5);
     background: var(--surface);
     border: var(--border-width) solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-1);
-    margin-bottom: var(--space-3);
+}
+
+@media (max-width: 720px) {
+    .dashboard-panel {
+        padding: var(--space-4);
+    }
 }
 
 .dashboard-panel-title {
-    margin: 0 0 var(--space-3);
+    margin: 0 0 var(--space-4);
     font-size: var(--text-sm);
     text-transform: var(--label-transform);
     letter-spacing: var(--label-tracking-wider);
@@ -9171,7 +9197,9 @@ body[data-doc-width="full"] .pull-request-view {
 
 .dashboard-ships {
     list-style: none;
-    margin: 0;
+    /* A row's own padding is room for its hover wash: pulled out by that
+       much, its text starts on the panel title's edge. */
+    margin: 0 calc(-1 * var(--space-2));
     padding: 0;
     display: flex;
     flex-direction: column;
@@ -9180,9 +9208,9 @@ body[data-doc-width="full"] .pull-request-view {
 .dashboard-ships-row {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-1);
     width: 100%;
-    padding: var(--space-2);
+    padding: 10px var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -9265,7 +9293,7 @@ body[data-doc-width="full"] .pull-request-view {
 }
 
 .dashboard-queue-group + .dashboard-queue-group {
-    margin-top: var(--space-3);
+    margin-top: var(--space-4);
 }
 
 .dashboard-queue-heading {
@@ -9273,7 +9301,7 @@ body[data-doc-width="full"] .pull-request-view {
     align-items: baseline;
     gap: var(--space-2);
     margin: 0;
-    padding: 0 var(--space-2) var(--space-1);
+    padding: 0 0 var(--space-1);
     font-size: var(--text-2xs);
     font-weight: 600;
     letter-spacing: var(--label-tracking-wider);
@@ -9289,7 +9317,8 @@ body[data-doc-width="full"] .pull-request-view {
 
 .dashboard-queue {
     list-style: none;
-    margin: 0;
+    /* As the ships list: the rows' text on the title's edge. */
+    margin: 0 calc(-1 * var(--space-2));
     padding: 0;
     display: flex;
     flex-direction: column;
@@ -9298,9 +9327,13 @@ body[data-doc-width="full"] .pull-request-view {
 .dashboard-queue-row {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-1);
+    /* The row is a button on the desktop and a link in the browser skin; a
+       link's width would otherwise exclude its padding and run the row past
+       the card's edge. */
+    box-sizing: border-box;
     width: 100%;
-    padding: var(--space-2);
+    padding: 10px var(--space-2);
     border: none;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -9402,7 +9435,7 @@ body[data-doc-width="full"] .pull-request-view {
     display: grid;
     gap: var(--space-1);
     margin: var(--space-2) 0 0;
-    padding: 0 var(--space-2);
+    padding: 0;
     list-style: none;
     font-size: var(--text-2xs);
     color: var(--text-muted);
@@ -9413,8 +9446,8 @@ body[data-doc-width="full"] .pull-request-view {
 }
 
 .dashboard-queue-group + .dashboard-queue-notices {
-    margin-top: var(--space-3);
-    padding-top: var(--space-2);
+    margin-top: var(--space-4);
+    padding-top: var(--space-3);
     border-top: var(--border-width) solid var(--border);
 }
 
@@ -9468,14 +9501,13 @@ body[data-doc-width="full"] .pull-request-view {
     justify-content: space-between;
     gap: var(--space-4);
     flex-wrap: wrap;
-    margin-bottom: var(--space-5);
 }
 
 .dashboard-hero-greeting {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--space-4);
 }
 
 .dashboard-hero-greeting-text {
@@ -9502,6 +9534,8 @@ body[data-doc-width="full"] .pull-request-view {
     margin: 0;
     font-size: var(--text-2xl);
     font-weight: 600;
+    /* A greeting that wraps (a long name, a narrow pane) stays one block. */
+    line-height: 1.2;
 }
 
 .dashboard-streak {
@@ -9574,18 +9608,18 @@ body[data-doc-width="full"] .pull-request-view {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    margin-bottom: var(--space-5);
 }
 
 .dashboard-haul {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: var(--space-3);
+    gap: var(--space-4);
 }
 
 @media (max-width: 720px) {
     .dashboard-haul {
         grid-template-columns: repeat(2, 1fr);
+        gap: var(--space-3);
     }
 }
 
@@ -9595,7 +9629,7 @@ body[data-doc-width="full"] .pull-request-view {
     flex-direction: column;
     align-items: flex-start;
     gap: var(--space-1);
-    padding: var(--space-4);
+    padding: var(--space-5);
     border: var(--border-width) solid var(--border);
     border-radius: var(--radius);
     background: var(--surface);
@@ -9603,7 +9637,14 @@ body[data-doc-width="full"] .pull-request-view {
     overflow: hidden;
 }
 
+@media (max-width: 720px) {
+    .haul-tile {
+        padding: var(--space-4);
+    }
+}
+
 .haul-glyph {
+    margin-bottom: var(--space-1);
     font-size: var(--text-lg);
     line-height: 1;
     opacity: 0.85;
@@ -9658,7 +9699,6 @@ body[data-doc-width="full"] .pull-request-view {
 /* Contribution heatmap */
 .dashboard-heatmap-panel {
     overflow-x: auto;
-    margin-bottom: var(--space-5);
 }
 
 .heatmap-grid {
@@ -9670,7 +9710,6 @@ body[data-doc-width="full"] .pull-request-view {
        collapsing on narrow windows, where the panel scrolls instead. */
     grid-auto-columns: minmax(7px, 1fr);
     gap: 3px;
-    margin-top: var(--space-3);
     width: 100%;
     /* Bound total width by the actual column count so a sparse grid (few weeks,
        e.g. a short history) stays compact and left-aligned
@@ -9721,7 +9760,7 @@ body[data-doc-width="full"] .pull-request-view {
     display: flex;
     align-items: baseline;
     gap: var(--space-3);
-    margin-top: var(--space-3);
+    margin-top: var(--space-4);
     padding-top: var(--space-3);
     border-top: var(--border-width) solid var(--border);
     font-size: var(--text-sm);
@@ -9748,7 +9787,6 @@ body[data-doc-width="full"] .pull-request-view {
 
 .dashboard-footnote {
     align-self: flex-end;
-    margin-top: var(--space-4);
 }
 
 /* Live celebration — confetti overlay */
@@ -10124,23 +10162,28 @@ body[data-doc-width="full"] .pull-request-view {
    at the bottom of the Dashboard. Rail-style lanes / nodes / edges; nodes are
    author-coloured, edges neutral. Read-only. ---------------------------------- */
 .dashboard-garden-section {
-    margin-top: var(--space-5);
-    margin-bottom: var(--space-5);
+    margin: 0;
 }
 
 .garden-plots {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
+    gap: var(--space-4);
 }
 
 .garden-plot {
     margin: 0;
-    padding: var(--space-3);
+    padding: var(--space-4) var(--space-5);
     background: var(--surface);
     border: var(--border-width) solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-1);
+}
+
+@media (max-width: 720px) {
+    .garden-plot {
+        padding: var(--space-3) var(--space-4);
+    }
 }
 
 .garden-plot-head {
@@ -10148,7 +10191,7 @@ body[data-doc-width="full"] .pull-request-view {
     align-items: baseline;
     justify-content: space-between;
     gap: var(--space-2);
-    margin-bottom: var(--space-2);
+    margin-bottom: var(--space-3);
 }
 
 /* The caption's two halves compete for one line, and the label is the half
