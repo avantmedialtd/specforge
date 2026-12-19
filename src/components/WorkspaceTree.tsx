@@ -826,14 +826,15 @@ interface RowProps {
     /// selection + hover span both lines because both live inside one
     /// `.tree-row`.
     detail?: ReactNode
-    /// A glyph leading line 1 of a two-line row, before the label: a document
-    /// on a change row, the pull-request mark on a pull-request row or a
-    /// merged row, so the two kinds tell apart at a glance. Line 2 is
-    /// indented to the label, so the glyph hangs beside both lines.
+    /// A glyph leading the row, before the label: a document on a change row,
+    /// the pull-request mark on a pull-request row or a merged row, so the two
+    /// kinds tell apart at a glance. Line 2, where there is one, is indented
+    /// to the label, so the glyph hangs beside both lines.
     /// Decorative: hidden from assistive technology.
     glyph?: ReactNode
-    /// A change row, whose line 2 keeps its cells centred; a pull-request
-    /// row's line 2 sits on the baseline.
+    /// A change row: it carries the rail whether it is one line or two, and
+    /// its line 2 keeps its cells centred, where a pull-request row's sits on
+    /// the baseline.
     change?: boolean
     /// `false` for a row that resting keyboard focus must not open. A
     /// pull-request row opens on a click, Enter or Space only, because
@@ -858,10 +859,10 @@ interface RowProps {
     /// Optional `title` attribute for the row — used to surface the path on
     /// renamed top-level rows so they remain disambiguatable.
     title?: string
-    /// Marks a completed two-line change row: its inline-start rail switches
-    /// from the workspace-colour rail to the --ok completion rail (mutually
-    /// exclusive with the swatch rail). No effect on single-line rows, which
-    /// carry no rail. Selection still overrides the rail to --accent.
+    /// Marks a completed change row: its inline-start rail switches from the
+    /// workspace-colour rail to the --ok completion rail (mutually exclusive
+    /// with the swatch rail). No effect on top-level rows, which carry no
+    /// rail. Selection still overrides the rail to --accent.
     complete?: boolean
     /// Favorite-toggle wiring — change rows only. Renders the star button in
     /// a reserved slot at the primary line's extreme trailing edge, after any
@@ -909,13 +910,14 @@ function Row({
         (change ? " tree-row--change" : "") +
         (stale ? " tree-row--stale" : "") +
         (inert ? " tree-row--inert" : "")
-    /// Inline-start rail (only on two-line change rows). A completed change
+    /// Inline-start rail (change rows and two-line rows). A completed change
     /// takes the --ok completion rail; otherwise it takes its workspace-colour
     /// rail. Selection overrides either to --accent via higher specificity.
     let railClass = ""
-    if (detail != null && complete) {
+    const railed = detail != null || change
+    if (railed && complete) {
         railClass = " tree-row--complete"
-    } else if (detail != null && primarySwatch) {
+    } else if (railed && primarySwatch) {
         railClass = ` tree-row--rail-${primarySwatch}`
     }
     const swatchClass = swatch ? `row-swatch row-swatch--${swatch}` : "row-swatch-slot"
@@ -951,8 +953,6 @@ function Row({
     return (
         <div
             className={`tree-row${isSelected ? " selected" : ""}${topLevelClass}${twoLineClass}${railClass}${stateClass}`}
-            // A second-level row's glyph starts on its top-level row's label.
-            style={{ paddingLeft: depth === 0 ? 8 : 28 }}
             onClick={onSelect}
             title={title}
             role="treeitem"
@@ -995,9 +995,16 @@ function Row({
                 </span>
             ) : (
                 <>
+                    {glyph != null && (
+                        <span className="row-glyph" aria-hidden="true">
+                            {glyph}
+                        </span>
+                    )}
                     <span className="row-label">{label}</span>
-                    {meta != null && <span className="row-meta">{meta}</span>}
+                    {/* Before the status, so a one-line change row's time
+                        ends on the edge a two-line row's does. */}
                     {favoriteButton}
+                    {meta != null && <span className="row-meta">{meta}</span>}
                 </>
             )}
             {favorite?.active && (
@@ -1417,43 +1424,50 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
     const isMulti = count > 1
     const complete = allTasksDone(instance.change)
 
-    // Line 2 keeps its status on the trailing edge. Its leading edge is empty
-    // on a single-instance row, which carries no branch chip.
-    const detail = (
+    const status = (
         <>
+            {instance.change.artifacts.tasks &&
+                instance.change.totalTasks > 0 &&
+                !complete && (
+                    <TaskProgress
+                        completed={instance.change.completedTasks}
+                        total={instance.change.totalTasks}
+                    />
+                )}
+            {complete && <CompletionMark />}
+            <RowTime unixSeconds={instance.modifiedAt} />
+            {/* Divergence is a property of an INSTANCE, so a row naming
+                several names none of them: it is shown per instance in
+                the change header's switcher instead
+                (`spec-browser`: *Per-Instance Divergence Label*). */}
+            {!isMulti && instance.divergence && (
+                <DivergenceChip label={instance.divergence} />
+            )}
+            <SpecStateChip state={instance.specCommitState} />
+        </>
+    )
+    // A single-instance row has nothing for line 2's leading edge (it names no
+    // branch). With no more to say than its progress and its time it has no
+    // line 2: they end line 1. An instance count, a divergence label or an
+    // uncommitted spec state is worth the line, and would crowd the title.
+    const twoLine =
+        isMulti || instance.divergence != null || instance.specCommitState !== "committed"
+    const detail = twoLine ? (
+        <>
+            {/* The instance-count chip, in the outlined-chip treatment of
+                an identifier but UNTINTED and naming no branch: the
+                instances' branches are named in the change header's
+                switcher. The class list is built by the shared helper, not
+                spelled out here, so the detail pane's chip cannot drift
+                from this one — see `identChipClass`. */}
             {isMulti && (
-                // The instance-count chip, in the outlined-chip treatment of
-                // an identifier but UNTINTED and naming no branch: the
-                // instances' branches are named in the change header's
-                // switcher. The class list is built by the shared helper, not
-                // spelled out here, so the detail pane's chip cannot drift
-                // from this one — see `identChipClass`.
                 <span className={identChipClass(null, "row-worktree")}>
                     {count} worktrees
                 </span>
             )}
-            <span className="row-meta">
-                {instance.change.artifacts.tasks &&
-                    instance.change.totalTasks > 0 &&
-                    !complete && (
-                        <TaskProgress
-                            completed={instance.change.completedTasks}
-                            total={instance.change.totalTasks}
-                        />
-                    )}
-                {complete && <CompletionMark />}
-                <RowTime unixSeconds={instance.modifiedAt} />
-                {/* Divergence is a property of an INSTANCE, so a row naming
-                    several names none of them: it is shown per instance in
-                    the change header's switcher instead
-                    (`spec-browser`: *Per-Instance Divergence Label*). */}
-                {!isMulti && instance.divergence && (
-                    <DivergenceChip label={instance.divergence} />
-                )}
-                <SpecStateChip state={instance.specCommitState} />
-            </span>
+            <span className="row-meta">{status}</span>
         </>
-    )
+    ) : undefined
 
     return (
         <Row
@@ -1465,6 +1479,7 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
             change
             primarySwatch={color}
             complete={complete}
+            meta={twoLine ? undefined : status}
             detail={detail}
             favorite={favorite}
             onSelect={(e) =>

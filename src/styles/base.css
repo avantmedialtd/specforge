@@ -935,8 +935,15 @@ body[data-platform="mac"] .pane-restore-far {
 /* The change name anchors the row: the workspace-colour dot sits in the gutter
    (reusing .row-swatch) and the name carries a touch more weight than its
    artifact-row siblings, so line 1 reads as the heading. */
-.row-line--primary .row-label {
+.row-line--primary .row-label,
+.tree-row--change > .row-label {
     font-weight: 500;
+}
+
+/* A change row with nothing for line 2's leading edge is one line: its status
+   ends the line the title starts, at line 2's size. */
+.tree-row--change > .row-meta {
+    font-size: var(--text-2xs);
 }
 
 /* Worktree/branch label on a change row. Appearance and tint come from
