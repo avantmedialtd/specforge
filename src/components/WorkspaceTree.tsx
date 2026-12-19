@@ -69,10 +69,8 @@ import {
     BitbucketMark,
     ChangeDocument,
     CompletionMark,
-    Folder,
     GitHubMark,
     PullRequest as PullRequestGlyph,
-    Repository,
     Star,
 } from "./icons"
 import { partitionFavorites, type RowFavorite } from "./favorites"
@@ -977,6 +975,9 @@ interface RowProps {
     /// undefined = no colour: the glyph keeps the muted ink every other
     /// glyph has, so the row still leads with a mark.
     swatch?: PaletteColor | null
+    /// A registered top-level row: it starts its workspace's rail, with a
+    /// thicker head in the workspace's colour (`swatch`).
+    head?: boolean
     /// Optional `title` attribute for the row — used to surface the path on
     /// renamed top-level rows so they remain disambiguatable.
     title?: string
@@ -1016,6 +1017,7 @@ function Row({
     primarySwatch,
     onSelect,
     swatch,
+    head,
     title,
     complete,
     favorite,
@@ -1049,6 +1051,8 @@ function Row({
         railClass = " tree-row--complete"
     } else if (railed) {
         railClass = ` tree-row--rail-${primarySwatch ?? "none"}`
+    } else if (head) {
+        railClass = ` tree-row--head tree-row--head-${swatch ?? "none"}`
     }
     // The row's accessible name: its label and its status in words.
     const labelId = useId()
@@ -1056,7 +1060,6 @@ function Row({
     // A row with a status of no words is named by its label alone.
     let labelledBy: string | undefined
     if (status !== undefined) { labelledBy = status ? `${labelId} ${statusId}` : labelId }
-    const glyphClass = `row-glyph${swatch ? ` row-glyph--${swatch}` : ""}`
     // Screen-reader-only description target for the treeitem-level favorite
     // state (aria-describedby has universal AT support; the draft
     // aria-description does not). useId because node IDs may contain spaces
@@ -1119,7 +1122,7 @@ function Row({
                 <span className="row-stack">
                     <span className="row-line row-line--primary">
                         {glyph != null && (
-                            <span className={glyphClass} aria-hidden="true">
+                            <span className="row-glyph" aria-hidden="true">
                                 {glyph}
                             </span>
                         )}
@@ -1134,7 +1137,7 @@ function Row({
             ) : (
                 <>
                     {glyph != null && (
-                        <span className={glyphClass} aria-hidden="true">
+                        <span className="row-glyph" aria-hidden="true">
                             {glyph}
                         </span>
                     )}
@@ -1285,7 +1288,7 @@ const RepoNode = memo(function RepoNode({
                 grouping
                 label={label}
                 swatch={repo.color}
-                glyph={<Repository width={14} height={14} />}
+                head
                 title={repo.mainWorktree}
                 status={[
                     repo.defaultBranch && `branch ${repo.defaultBranch}`,
@@ -2181,7 +2184,7 @@ const FlatWorkspaceNode = memo(function FlatWorkspaceNode({
                 grouping
                 label={label}
                 swatch={color}
-                glyph={<Folder width={14} height={14} />}
+                head
                 title={workspace.uri}
                 status={countStatus(changes.length, hasOpenSpec)}
                 meta={<RowCount count={changes.length} hasOpenSpec={hasOpenSpec} />}
