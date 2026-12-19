@@ -1,6 +1,6 @@
 import { identChipClass } from "../changeIdentity"
 import { pullRequestAddressFor } from "../pullRequestOpen"
-import { ChecksMark } from "./PullRequestSignals"
+import { ChecksMark, marksBuild } from "./PullRequestSignals"
 import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
 import { PROVIDER_NAMES } from "../pullRequestView"
 import type { PullRequestAddress } from "../routing/address"
@@ -10,7 +10,8 @@ import { PullRequestControl } from "./PullRequestControl"
 // The change header's pull-request chips (`spec-browser`: *Pull-Request Chip in
 // the Change Header*). A chip names a pull request linked to the worktree the
 // artifact is read from, carries the same draft / checks / conflict treatments
-// the tree's rows use, and opens the pull request exactly as its row does.
+// the tree's rows use (a faint green wash for passing checks, the build mark
+// for failing and pending ones), and opens the pull request exactly as its row does.
 
 /// A chip's tooltip and accessible name: the provider, the destination
 /// repository, the number and title, whether it is the viewer's own or awaiting
@@ -56,12 +57,19 @@ export function PullRequestChip({
     onOpen?: (address: PullRequestAddress) => void
 }) {
     const label = pullRequestChipLabel(pr)
-    const className = identChipClass(null, "pull-request-chip")
+    // Passing checks are the chip's wash, as they are the tree row's, and
+    // draw no mark.
+    const className = identChipClass(
+        null,
+        pr.checks === "passing"
+            ? "pull-request-chip pull-request-chip--checks-passing"
+            : "pull-request-chip",
+    )
     const content = (
         <>
             <span className="pull-request-chip-number">#{pr.id}</span>
             {pr.draft && <span className="pull-request-draft">Draft</span>}
-            {pr.checks && <ChecksMark checks={pr.checks} decorative />}
+            {marksBuild(pr.checks) && <ChecksMark checks={pr.checks} decorative />}
             {pr.conflicting && <span className="pull-request-conflict">Conflicts</span>}
         </>
     )

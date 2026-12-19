@@ -270,6 +270,16 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
         backdrop: "--surface",
         why: "faint text on the selected row",
     },
+    // A pull-request row whose checks pass is washed in the done green: its
+    // title, its second line and its faint time must hold on the wash. The
+    // full tint is the hovered row's; the resting wash is thinner.
+    ...["--text", "--text-muted", "--text-faint"].map((fg) => ({
+        fg,
+        bg: "--ok-tint",
+        floor: TEXT_FLOOR,
+        backdrop: "--surface",
+        why: "text on a passing-checks row",
+    })),
     // Inline code, on the reading surfaces and on its own chip.
     ...["--bg", "--surface"].map((bg) => ({ fg: "--code-fg", bg, floor: TEXT_FLOOR, why: "inline code" })),
     { fg: "--code-fg", bg: "--code-bg", floor: TEXT_FLOOR, backdrop: "--bg", why: "inline code on its chip" },
