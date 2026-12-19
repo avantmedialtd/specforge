@@ -295,15 +295,17 @@ describe("branch groups", () => {
         expect(quiet).toMatch(/aria-labelledby="[^" ]+"/)
     })
 
-    test("a top-level row leads with a glyph in its workspace's colour, muted when it has none", () => {
+    test("a top-level row starts its workspace's rail, neutral when it has no colour", () => {
         const [view] = [repoView([ON_MAIN])]
-        const plain = tags(render({ views: [view!] }), "row-glyph")[0]
-        expect(plain).toBe('<span class="row-glyph" aria-hidden="true">')
+        const plain = render({ views: [view!] })
+        expect(tags(plain, "tree-row--top-level")[0]).toContain("tree-row--head tree-row--head-none")
         const tinted = render({ views: [{ ...view!, color: "teal" }] })
-        expect(tags(tinted, "row-glyph")[0]).toBe('<span class="row-glyph row-glyph--teal" aria-hidden="true">')
-        // The colour is the top-level row's alone; the rows beneath carry it as their rail.
-        expect(tags(tinted, "row-glyph--teal")).toHaveLength(1)
+        expect(tags(tinted, "tree-row--top-level")[0]).toContain("tree-row--head tree-row--head-teal")
+        // One head a workspace; the rows beneath continue it as their rail.
+        expect(tags(tinted, "tree-row--head-teal")).toHaveLength(1)
         expect(tags(tinted, '/lc:fix-cache"')[0]).toContain("tree-row--rail-teal")
+        // No icon and no dot leads the row.
+        expect(tags(tinted, "tree-row--top-level")[0]).not.toContain("tree-row--glyph")
         expect(tinted).not.toContain("row-swatch")
     })
 
@@ -311,7 +313,8 @@ describe("branch groups", () => {
         const out = render({ views: [repoView([ON_MAIN])], github: github([spike]), links: links([spike]) })
         expect(tags(out, '/lc:fix-cache"')[0]).toContain("tree-row--rail-none")
         expect(tags(out, "/pr:github:")[0]).toContain("tree-row--rail-none")
-        expect(tags(out, 'aria-level="1"')[0]).not.toContain("tree-row--rail")
+        // The top-level row starts that rail.
+        expect(tags(out, 'aria-level="1"')[0]).toContain("tree-row--head-none")
     })
 
     test("a time within the last hour is marked recent, an older one is not", () => {

@@ -309,15 +309,15 @@ When the row later reports OpenSpec present, the marker SHALL give way to the co
 
 ### Requirement: Top-Level Row Display Name and Swatch
 
-The tree pane SHALL render every top-level row — a flat workspace node or a repository group node — using the row's configured display name when one is set, and using the row's derived default name (the folder basename for a flat workspace, the main worktree's basename for a repository group) when none is set. Every top-level row SHALL lead with a glyph that says what the row is: the repository mark on a repository group, a folder on a flat workspace, and the provider's mark on an other-repository row (see *Other Repositories Section*). The glyph is decorative and hidden from assistive technology, and SHALL fill the leading box a second-level row's glyph fills, so a top-level row's name and the titles of the rows beneath it start on one edge. The row's **swatch** is that glyph drawn in the row's configured palette colour, in the palette's ink for text and strokes, when one is set. When no palette colour is configured the glyph SHALL keep the muted ink of the tree's other glyphs: the row has no swatch and still leads with its mark.
+The tree pane SHALL render every top-level row — a flat workspace node or a repository group node — using the row's configured display name when one is set, and using the row's derived default name (the folder basename for a flat workspace, the main worktree's basename for a repository group) when none is set. A registered top-level row, whether a repository group or a flat workspace, SHALL lead with no glyph. It SHALL instead **start its workspace's rail**: its inline-start edge SHALL carry the rail its second-level rows carry (see *Two-Line Change-Row Layout*), thickened into a solid bar for the height of the row, so the colour reads as one line that begins heavy at the heading and runs down the rows beneath it. The bar is decorative and hidden from assistive technology. The row's name SHALL start on the edge the glyphs of the rows beneath it start on. The row's **swatch** is that bar and rail drawn in the row's configured palette colour when one is set. When no palette colour is configured the bar and rail SHALL take the neutral tone its rows' rail takes: the row has no swatch and still starts a rail. An other-repository row carries no rail and leads with its provider's mark (see *Other Repositories Section*).
 
-The swatch is a glyph and not a filled circle, because circles in the tree are status: the working-tree indicators beside the branch and a pull request's passing checks. A coloured circle leading the row read as one more of them, said nothing about what the row is, and left a row with no colour with no leading mark at all.
+The swatch is the rail and not a separate mark. A coloured circle read as one more of the tree's status dots, and an icon on every heading made the leading column a run of line drawings beside the document and pull-request glyphs under it. The rail already says which rows belong to a workspace; starting it at the heading says whose it is with no further mark.
 
 A top-level row's name SHALL be set heavier than the titles of the rows beneath it. Nothing is indented under a top-level row (see *Two-Line Change-Row Layout*), so the weight of its name is what says it is their heading.
 
 A top-level row's change count SHALL lead with the document glyph a change row leads with, as its pull-request count leads with the pull-request glyph, so neither is a bare number. Its tooltip and its accessible text SHALL read "n active changes" ("1 active change" for one).
 
-The swatch SHALL be applied to the top-level row only. Child rows (logical changes, instances, artifact nodes, sections, tasks, capability spec rows) SHALL NOT render a swatch. The row's background SHALL be the default row background regardless of palette colour. The existing selection treatment (a 2px `--accent` `border-left`) SHALL compose with the swatch without modification: the swatch sits in the row's content area, the selection bar lives in the inline-start border slot, and the two signals do not overlap.
+The swatch SHALL be applied to the top-level row only. Child rows (logical changes, instances, artifact nodes, sections, tasks, capability spec rows) SHALL NOT render a swatch. The row's background SHALL be the default row background regardless of palette colour. The existing selection treatment (a 2px `border-left` in the selection edge colour) SHALL compose with the swatch: while the row is selected the selection edge takes the inline-start border slot, and the bar beside it keeps the palette colour, so the two signals do not overlap.
 
 #### Scenario: Top-level row uses configured display name
 
@@ -333,14 +333,15 @@ The swatch SHALL be applied to the top-level row only. Child rows (logical chang
 #### Scenario: Top-level row shows the configured palette colour as a swatch
 
 - **WHEN** a flat workspace or a repository group has a configured palette colour
-- **THEN** its top-level tree row's leading glyph is drawn in the ink corresponding to that palette token: the repository mark for a repository group, a folder for a flat workspace
+- **THEN** its top-level tree row's inline-start edge carries a solid bar and rail in the colour corresponding to that palette token, continuous with the rail of the rows beneath it
+- **AND** the row leads with no glyph, the same for a repository group and a flat workspace
 - **AND** the row background is the default row background, unchanged by the palette colour
 - **AND** child rows below it render no swatch and the default row background
 
 #### Scenario: Top-level row omits the swatch when no palette colour is configured
 
 - **WHEN** a flat workspace or a repository group has no configured palette colour
-- **THEN** its top-level tree row's leading glyph is drawn in the muted ink, with no palette colour
+- **THEN** its top-level tree row's bar and rail take the neutral tone, with no palette colour
 - **AND** its name starts on the edge a coloured row's name starts on
 - **AND** the row background is the default row background
 
@@ -348,7 +349,7 @@ The swatch SHALL be applied to the top-level row only. Child rows (logical chang
 
 - **WHEN** the user selects a top-level row that has a configured palette colour
 - **THEN** the row renders both the selection edge in its inline-start border slot and the swatch
-- **AND** the two signals do not overlap visually (the bar is in the inline-start border slot; the swatch is in the row's content area)
+- **AND** the two signals do not overlap visually (the selection edge is in the inline-start border slot; the swatch's bar sits beside it)
 - **AND** the row background is unchanged by the selected state
 
 #### Scenario: Presentation update re-renders the row without a manual refresh
@@ -360,7 +361,7 @@ The swatch SHALL be applied to the top-level row only. Child rows (logical chang
 
 - **WHEN** a repository lists a change row and a pull-request row
 - **THEN** the repository's name is set heavier than either row's title
-- **AND** the name and both titles start on one edge, the repository's glyph directly above the two rows' glyphs
+- **AND** the name starts on the edge the two rows' glyphs start on
 
 #### Scenario: The change count says what it counts
 
@@ -2335,7 +2336,7 @@ Pull requests that belong to no registered repository (see the *Pull Requests Be
 
 **Groups.** The section SHALL hold one **other-repository row** per provider and destination repository, comparing the repository's `owner/repo` ignoring ASCII case. An other-repository row is a top-level row that always shows the rows beneath it, as every top-level row does (see *Workspace Tree Hierarchy*). The row SHALL be labelled `owner/repo`, SHALL name its provider in its meta and in its tooltip, and SHALL show the number of pull-request rows beneath it with the accessible name "n pull requests". The rows SHALL be ordered by `owner/repo`, and by provider, BitBucket before GitHub, where both providers list a repository of the same name.
 
-Nothing local stands behind an other-repository row, so it SHALL select nothing and open nothing: a click on it, and Enter or Space while it holds focus, SHALL NOT change the detail pane, the tree's selection or the address, and SHALL leave its rows shown. For the same reason it SHALL show no swatch, no dirty indicator and no change count. It SHALL lead with its provider's mark, in the muted ink, in the box every top-level row's glyph fills (see *Top-Level Row Display Name and Swatch*), so its label starts on the edge every top-level label starts on.
+Nothing local stands behind an other-repository row, so it SHALL select nothing and open nothing: a click on it, and Enter or Space while it holds focus, SHALL NOT change the detail pane, the tree's selection or the address, and SHALL leave its rows shown. For the same reason it SHALL show no swatch, no dirty indicator and no change count. It SHALL carry no rail (see *Top-Level Row Display Name and Swatch*), and SHALL lead with its provider's mark, in the muted ink, in the box a second-level row's glyph fills.
 
 **Rows.** Beneath an other-repository row, its pull requests SHALL be pull-request rows as *Pull-Request Rows in the Workspace Tree* specifies, grouped by head branch as *Workspace Row Ordering by Branch* groups the pull requests that are linked to no worktree: one group per label, the label being the head branch, or `owner:branch` for a pull request from a fork, with groups ordered by label and rows by ascending number. Every such group is not checked out, so its accessible name SHALL be the label alone and it SHALL have no visible heading.
 
@@ -2473,9 +2474,9 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 
 **One line or two.** A change row SHALL have a line 2 only while it has something to show on line 2's leading edge: an instance-count chip, a flat-workspace change's identifier, a divergence label, or an uncommitted spec state. A row with none of these — a git singleton whose spec is committed and whose worktree has not diverged — SHALL be a **one-line row**: it has no line 2 and no space reserved for one, and its status (the task-progress meter or the completion ✓, and the relative modification time) SHALL end line 1 at the row's trailing edge, at line 2's type tier, with the relative time ending on the edge a two-line row's trailing status ends on. A row SHALL change between the two forms as what it has to say changes. Where another requirement says "two-line change row" of the rail, selection or hover, it means a change row in either form.
 
-**No indentation.** A second-level row — a change row, a pull-request row or a merged row — SHALL NOT be indented beneath its top-level row: it SHALL start on the leading edge its top-level row's content starts on, so its glyph sits under the top-level row's glyph and its title starts on the edge the top-level row's name starts on. What tells the two levels apart is the top-level row's hairline, its glyph, its heavier name and its trailing chips, and the second-level row's glyph and rail.
+**No indentation.** A second-level row — a change row, a pull-request row or a merged row — SHALL NOT be indented beneath its top-level row: it SHALL start on the leading edge its top-level row's content starts on, so its glyph starts on the edge the top-level row's name starts on. What tells the two levels apart is the top-level row's hairline, the thicker head of its rail, its heavier name and its trailing chips, and the second-level row's glyph.
 
-**Line 1 (primary).** Line 1 SHALL lead with a **change glyph**: a document mark, decorative and hidden from assistive technology, drawn at the size, in the ink and in the place of a pull-request row's glyph (see *Pull-Request Rows in the Workspace Tree*), so that every second-level row leads with a mark and the mark tells a change from a pull request. The glyph SHALL start on the edge its top-level row's glyph starts on (see **No indentation** above). After the glyph, line 1 SHALL display the change's `proposal.md` title when one is extractable (see *Proposal Title Extraction*) — falling back, for a git singleton, to the logical change name, and for a flat-workspace change row, to its directory name. When a git singleton's line 1 shows the proposal title, the row SHALL expose the logical change name via its hover tooltip so the directory identity stays recoverable. The label SHALL render with slightly heavier weight than the tree's meta text so it reads as the row's heading, and on a two-line row SHALL own the full row width — no trailing branch chip or status meta shares the line — except for the favorite toggle's reserved trailing slot (see *Change-Row Favorite Toggle*); it SHALL ellipsize against that slot when it exceeds the available width. On a one-line row the label SHALL share the line with the favorite toggle's reserved slot and then the status, in that order, and SHALL ellipsize against them. Line 1 carries no worktree identity, swatch, or colour tint on its text.
+**Line 1 (primary).** Line 1 SHALL lead with a **change glyph**: a document mark, decorative and hidden from assistive technology, drawn at the size, in the ink and in the place of a pull-request row's glyph (see *Pull-Request Rows in the Workspace Tree*), so that every second-level row leads with a mark and the mark tells a change from a pull request. The glyph SHALL start on the edge its top-level row's name starts on (see **No indentation** above). After the glyph, line 1 SHALL display the change's `proposal.md` title when one is extractable (see *Proposal Title Extraction*) — falling back, for a git singleton, to the logical change name, and for a flat-workspace change row, to its directory name. When a git singleton's line 1 shows the proposal title, the row SHALL expose the logical change name via its hover tooltip so the directory identity stays recoverable. The label SHALL render with slightly heavier weight than the tree's meta text so it reads as the row's heading, and on a two-line row SHALL own the full row width — no trailing branch chip or status meta shares the line — except for the favorite toggle's reserved trailing slot (see *Change-Row Favorite Toggle*); it SHALL ellipsize against that slot when it exceeds the available width. On a one-line row the label SHALL share the line with the favorite toggle's reserved slot and then the status, in that order, and SHALL ellipsize against them. Line 1 carries no worktree identity, swatch, or colour tint on its text.
 
 **Line 2 (detail).** Where a row has a line 2, it SHALL render at the tree's dense meta type tier, visually subordinate, and SHALL be indented to begin at line 1's text origin (past the glyph) so it reads as belonging to the row above it. Line 2 SHALL place what identifies the row's worktrees or its change on its leading edge, where the row carries any, and status on its trailing edge:
 

@@ -723,7 +723,7 @@ body[data-platform="mac"] .pane-restore-far {
 }
 
 .tree-row:hover {
-    background: var(--surface-2);
+    background-color: var(--surface-2);
 }
 
 /* Selection is a filled state plus an edge: the theme's fill, its 2px edge
@@ -732,7 +732,7 @@ body[data-platform="mac"] .pane-restore-far {
    and the hover wash cannot be mistaken for, so every theme draws one. The
    glow may be clipped by the .sidebar-tree overflow — acceptable. */
 .tree-row.selected {
-    background: var(--selection-fill);
+    background-color: var(--selection-fill);
     border-left-color: var(--selection-edge);
     box-shadow: var(--selection-glow);
 }
@@ -740,7 +740,7 @@ body[data-platform="mac"] .pane-restore-far {
 /* Hover over an already-selected row deepens the wash one notch. Placed AFTER
    .tree-row:hover and .tree-row.selected so it wins. */
 .tree-row.selected:hover {
-    background: var(--selection-fill-hover);
+    background-color: var(--selection-fill-hover);
 }
 
 /* Top-level workspace/repo rows render a 1px hairline above each one
@@ -796,23 +796,35 @@ body[data-platform="mac"] .pane-restore-far {
     border-left-color: var(--ok-strong);
 }
 
-/* Workspace identity: a top-level row's glyph is drawn in its workspace's
-   palette colour, in the ink tuned for text and strokes (the fill tones are
-   the rail's). A row with no colour keeps the glyph's muted ink, so every
-   top-level row leads with a mark and its name starts on one edge. */
-.row-glyph.row-glyph--indigo { color: var(--ws-text-indigo); }
-.row-glyph.row-glyph--blue { color: var(--ws-text-blue); }
-.row-glyph.row-glyph--teal { color: var(--ws-text-teal); }
-.row-glyph.row-glyph--green { color: var(--ws-text-green); }
-.row-glyph.row-glyph--amber { color: var(--ws-text-amber); }
-.row-glyph.row-glyph--orange { color: var(--ws-text-orange); }
-.row-glyph.row-glyph--rose { color: var(--ws-text-rose); }
-.row-glyph.row-glyph--purple { color: var(--ws-text-purple); }
-
-/* A top-level row's glyph is drawn a touch heavier, as its name is. */
-.tree-row--top-level > .row-glyph svg {
-    stroke-width: 2;
+/* Workspace identity: a registered top-level row starts its workspace's
+   rail with a solid bar, 5px wide for the height of the row, where its rows
+   carry a 2px rail, so the colour reads as one line that begins heavy at the
+   heading and runs down the rows beneath. It is the line and not a separate
+   mark: an icon or a dot at the head of every row was noise beside the glyphs
+   under it. The bar is a background and not a border: a coloured inline-start
+   border shares a corner with the row's top hairline and paints into it,
+   while a background is drawn under the hairline, which crosses it whole. It
+   starts at the border edge, under the 2px reserve the selection edge takes.
+   Hover and selection set `background-color` alone and so leave it standing.
+   The padding leaves the name on the edge the rows' glyphs start on. A
+   workspace with no colour takes a neutral bar. */
+.tree-row--head {
+    padding-left: calc(var(--space-2) + 1px);
+    background-image: linear-gradient(var(--row-head), var(--row-head));
+    background-repeat: no-repeat;
+    background-origin: border-box;
+    background-size: 5px 100%;
 }
+
+.tree-row--head-none { --row-head: var(--border-strong); }
+.tree-row--head-indigo { --row-head: var(--ws-swatch-indigo); }
+.tree-row--head-blue { --row-head: var(--ws-swatch-blue); }
+.tree-row--head-teal { --row-head: var(--ws-swatch-teal); }
+.tree-row--head-green { --row-head: var(--ws-swatch-green); }
+.tree-row--head-amber { --row-head: var(--ws-swatch-amber); }
+.tree-row--head-orange { --row-head: var(--ws-swatch-orange); }
+.tree-row--head-rose { --row-head: var(--ws-swatch-rose); }
+.tree-row--head-purple { --row-head: var(--ws-swatch-purple); }
 
 /* A row's focus ring is drawn INSIDE it. Rows span the scroll port, which
    clips, and the next row's fill paints over anything below, so the outer
