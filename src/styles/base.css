@@ -1043,8 +1043,9 @@ body[data-platform="mac"] .pane-restore-far {
 /* Task-progress meter: an outlined track with an --ok fill. The one
    sanctioned filled element in the row grammar — the fill lives inside the
    outlined track, so the "outlined, never filled" chip rule holds elsewhere.
-   No inline digits; the count is in the title/aria. Hidden at 100% (the ✓
-   takes over) and at zero tasks (the component returns null). */
+   No inline digits; the count is in the title/aria. Absent at zero tasks
+   (the component returns null); at 100% it is the complete state below,
+   unless its host shows the completion disc in its place. */
 /* A slim meter: the outlined track at the low end of its height, so a
    near-full meter in a loud accent is a line in a column of quiet rows and
    not a block. */
@@ -1060,6 +1061,12 @@ body[data-platform="mac"] .pane-restore-far {
     background: transparent;
     overflow: hidden;
     flex-shrink: 0;
+}
+
+/* Every task done: the track and the fill in the done green, whatever ink
+   the theme gives work in progress. */
+.task-progress--complete {
+    border-color: var(--ok-strong);
 }
 
 .task-progress-fill {
@@ -1175,7 +1182,7 @@ body[data-platform="mac"] .pane-restore-far {
     flex: none;
 }
 
-/* The review cell, the checks indicator and the count wrap as one unit, so a count
+/* The review cell and the count wrap as one unit, so a count
    never sits on a line of its own. */
 .row-pr-cells {
     display: inline-flex;
@@ -1309,6 +1316,55 @@ body[data-platform="mac"] .pane-restore-far {
     margin-left: calc(var(--space-1) * -1);
 }
 
+/* A pull-request row's line 1 ends with its build mark, after the Updated
+   badge: one edge for the builds of a column of rows. */
+.row-line--primary > .row-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+/* A count of nothing: the badge keeps its footprint and steps back, so the
+   counts that say something are the ones read. */
+.row-count--zero {
+    color: var(--text-faint);
+    border-color: transparent;
+}
+
+/* A repository with failing builds among its pull requests: how many, in
+   the warn ink, led by the build mark's cross. No box: the boxes are the
+   counts of what the repository holds, and this is a state. */
+.row-count--failing {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--warn);
+    border-color: transparent;
+    font-weight: 600;
+}
+
+.row-count--failing .pull-request-checks-glyph {
+    width: 10px;
+    height: 10px;
+}
+
+/* An uncommitted spec state is led by the mark its repository row carries
+   for the same thing, so the dot above is traced to the row that causes it. */
+.row-spec-state {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.row-spec-state::before {
+    content: "";
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--warn);
+}
+
 /* With nothing to say the hide line's regions stay mounted, for assistive
    technology, and take no room. */
 .tree-hide-notice.tree-hide-notice--empty,
@@ -1428,7 +1484,7 @@ body[data-platform="mac"] .pane-restore-far {
 
 /* =====================================================================
    Pull-request markers and signal cells — the draft and conflict markers,
-   the review cell, the checks dot and the task / conversation counts
+   the review cell, the build mark and the task / conversation counts
    (`PullRequestSignals.tsx`). One treatment wherever a pull request shows
    them: its row in the tree, its chip in a change header, and the
    pull-request view's header. They take their type size from where they sit.
@@ -1480,24 +1536,49 @@ body[data-platform="mac"] .pane-restore-far {
     letter-spacing: var(--label-tracking);
 }
 
-/* Checks are as loud as what they ask for: failing is the word in the warn
-   ink, pending the word in the ink around it, passing a quiet dot. A shape
-   or a word tells each from the others, never the colour alone. */
+/* The build mark: one glyph per checks state, drawn the same wherever a
+   pull request's build is shown. A check, a cross and a ring around a dot:
+   each state has its own shape, and the ink (done green, warn, accent) only
+   reinforces it. The word, where a surface has room for it, follows the
+   glyph in the same ink. */
 .pull-request-checks {
     flex-shrink: 0;
     align-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.pull-request-checks-glyph {
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.pull-request-checks-core {
+    fill: currentColor;
+    stroke: none;
 }
 
 .pull-request-checks--passing {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--ok);
+    color: var(--ok-strong);
+}
+
+.pull-request-checks--pending {
+    color: var(--accent);
 }
 
 .pull-request-checks--failing {
     color: var(--warn);
     font-weight: 600;
+}
+
+/* Failing is the state that asks for something: a heavier stroke. */
+.pull-request-checks--failing .pull-request-checks-glyph {
+    stroke-width: 2.25;
 }
 
 /* Unresolved review conversations — where the BitBucket task count sits. */
@@ -10981,4 +11062,11 @@ body[data-surface="pull-request"] .detail-identity {
 .split-pane--resizing {
     -webkit-user-select: none;
     user-select: none;
+}
+
+/* A theme may give work in progress an ink of its own (Forge's accent); the
+   complete fill outranks that rule by naming the meter's state. */
+.task-progress.task-progress--complete > .task-progress-fill {
+    background: var(--ok-strong);
+    box-shadow: none;
 }

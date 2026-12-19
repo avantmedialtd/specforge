@@ -593,26 +593,26 @@ Two instances SHALL be recognised as instances of the same logical change whethe
 
 ### Requirement: Change-Row Completion Glyph
 
-For change rows that surface task progress — the flat-workspace change row (`FlatChangeNode`) and the logical-change row (`LogicalChangeRow`), see *Two-Line Change-Row Layout* — when every parsed task in the change is complete (`totalTasks > 0` and `completedTasks === totalTasks`), the row SHALL render a trailing `Check` glyph in the row's meta cluster. On the logical-change row, the in-progress task-progress meter is hidden at 100% (see the *Task Progress Meter* requirement in `visual-identity`) and the `Check` occupies the meta position the meter would otherwise hold. When at least one task is incomplete, or when the change has no tasks at all, the row SHALL NOT render the trailing `Check` glyph.
+For change rows that surface task progress — the flat-workspace change row (`FlatChangeNode`) and the logical-change row (`LogicalChangeRow`), see *Two-Line Change-Row Layout* — when every parsed task in the change is complete (`totalTasks > 0` and `completedTasks === totalTasks`), the row SHALL show its completion as the **full task-progress meter** (see the *Task Progress Meter* requirement in `visual-identity`) in the row's trailing meta cluster, where the in-progress meter stands, and SHALL render no `Check` glyph and no completion disc. A check on a workspace-tree row is kept for a pull request's build (see *Build Mark*), so that a row carrying both a change and a pull request never shows two checks that mean different things. When the change has no tasks at all, the row SHALL render no meter.
 
-The `Check` glyph SHALL NOT appear in the row's leading slot on either row type. Pre-existing leading-position completion markers (specifically the leading `Check` on `FlatChangeNode` rendered when all tasks were done) SHALL be removed.
+The `Check` glyph SHALL NOT appear in the row's leading slot on either row type.
 
 #### Scenario: Flat-change row gets a trailing tick when all tasks complete
 
 - **WHEN** a flat-workspace change row is rendered for a change with at least one task and every task complete
-- **THEN** the row's trailing meta cluster contains a `Check` glyph
+- **THEN** the row's trailing meta cluster contains the full task-progress meter and no `Check` glyph
 - **AND** no `Check` glyph appears in the row's leading slot
 
 #### Scenario: Instance row gets a trailing tick when all tasks complete
 
 - **WHEN** a per-instance change row is rendered for an instance with at least one task and every task complete
-- **THEN** the row's trailing meta cluster contains a `Check` glyph and renders no task-progress meter (the meter is hidden at 100%)
-- **AND** the glyph sits where the meter would otherwise be, between the leading meta and the modification-time element
+- **THEN** the row's trailing meta cluster contains the full task-progress meter, in the done green, and no `Check` glyph
+- **AND** the meter sits where the in-progress meter stands, between the leading meta and the modification-time element
 
 #### Scenario: Rows without complete tasks have no trailing tick
 
 - **WHEN** a flat-change row or instance row is rendered for a change with at least one incomplete task, or for a change with no tasks at all
-- **THEN** the row's meta cluster contains no `Check` glyph
+- **THEN** the row's meta cluster contains no `Check` glyph and no full meter
 - **AND** the leading slot also contains no `Check` glyph
 
 ### Requirement: Settings Entrypoint in Sidebar Footer
@@ -840,7 +840,10 @@ state when it is `Modified` or `Untracked`, on the leading edge of the row's
 line 2, after the divergence label where there is one (see *Two-Line Change-Row
 Layout*). Its tooltip SHALL say what the one word means. The state SHALL be a plain label in the row's muted ink, with
 no outline: the row's boxes are kept for identity and for what asks for action.
-A `Committed` instance SHALL render no such label.
+The label SHALL be led by the mark its repository row carries for
+uncommitted specs, a dot in the warning ink, so the repository's dot is traced
+to the row that causes it; the dot is decoration and the word carries the
+meaning. A `Committed` instance SHALL render no such label.
 
 #### Scenario: Repo with an uncommitted spec shows both rollup indicators
 
@@ -884,6 +887,12 @@ A `Committed` instance SHALL render no such label.
 - **WHEN** a repository is dirty and has uncommitted specs
 - **THEN** its dirty indicator is a ring and its specs indicator a dot
 - **AND** each has an accessible name saying which it is
+
+#### Scenario: The spec-state label carries its repository's dot
+
+- **WHEN** a change row shows "modified" or "untracked"
+- **THEN** the word is led by a dot in the warning ink, the mark its repository row shows for uncommitted specs
+- **AND** no other dot appears on a change row or a pull-request row
 
 ### Requirement: Artifact Reads Are Confined to Registered Workspaces
 
@@ -2119,14 +2128,14 @@ The pull-request snapshots and the links snapshot are separate reads that arrive
 
 **Content.** A pull-request row SHALL render as a title line and a line of signals within a single row, in one layout shared by both providers:
 
-- **Line 1** SHALL show a pull-request glyph and the pull request's title. The title is the row's label, the text first-letter typeahead matches (see *Workspace Tree Keyboard Navigation*), and it SHALL ellipsize when it exceeds the available width.
-- **Line 2** SHALL show, in this order: `#` followed by the pull request's number; the **target**, an arrow followed by the destination branch, only when the destination branch is not the default branch of the repository the row is listed under; the draft marker and the conflict marker, where they apply; on a row awaiting the viewer's review, a "Review" tag; the review cell, the checks indicator and the open-task count or the unresolved-conversation count; on a row awaiting the viewer's review, the author's login, last; and, at the trailing edge of its first line, the updated time relative to now. Which of these a provider's rows carry, and when each is omitted, is stated by that provider's requirement.
+- **Line 1** SHALL show a pull-request glyph and the pull request's title and, at its trailing edge, the **build mark** (see *Build Mark*) when the row has a checks state, after the Updated badge where the row carries one (see *Pull-Request Update Badges*). The build mark SHALL be the last cell of line 1 on every row that has one, whether or not the row has a favorite toggle, so the builds of a column of rows sit on one edge. A row with neither a badge nor a checks state SHALL keep no empty cell there. The title is the row's label, the text first-letter typeahead matches (see *Workspace Tree Keyboard Navigation*), and it SHALL ellipsize when it exceeds the available width.
+- **Line 2** SHALL show, in this order: `#` followed by the pull request's number; the **target**, an arrow followed by the destination branch, only when the destination branch is not the default branch of the repository the row is listed under; the draft marker and the conflict marker, where they apply; on a row awaiting the viewer's review, a "Review" tag; the review cell and the open-task count or the unresolved-conversation count; on a row awaiting the viewer's review, the author's login, last; and, at the trailing edge of its first line, the updated time relative to now. Which of these a provider's rows carry, and when each is omitted, is stated by that provider's requirement.
 
 A pull request into its repository's default branch is the expected case, so naming that branch says nothing, and a pull request into any other branch stands out. Under an other-repository row, whose default branch is not known, the target SHALL always be shown. Branch names SHALL be compared exactly. The row's tooltip SHALL name the destination branch whether or not line 2 does.
 
-When line 2's items do not fit the row's width they SHALL wrap beneath the number, and the row grows by a line; no item SHALL be clipped or dropped. The review cell, the checks indicator and the count SHALL wrap together, as one unit. Only the target and the author's login MAY ellipsize. The author's login is the last item and the one that gives up width: it SHALL take the room the line has left and be cut short there, and SHALL move to a further line only when not even a few characters of it fit, so the items before it keep their places from row to row.
+When line 2's items do not fit the row's width they SHALL wrap beneath the number, and the row grows by a line; no item SHALL be clipped or dropped. The review cell and the count SHALL wrap together, as one unit. Only the target and the author's login MAY ellipsize. The author's login is the last item and the one that gives up width: it SHALL take the room the line has left and be cut short there, and SHALL move to a further line only when not even a few characters of it fit, so the items before it keep their places from row to row.
 
-The checks indicator SHALL be as loud as what it asks for: failing checks SHALL read "Failing" in the warning ink, pending checks "Pending" in the ink of the line, and passing checks SHALL be a quiet dot. No two states SHALL differ by colour alone. The updated time SHALL take the primary ink while it is within the last hour, as a change row's time does (see *Two-Line Change-Row Layout*). The "Review" tag and the conflict marker SHALL share one outlined shape in every theme.
+The row SHALL state its build once, as the build mark on line 1, and SHALL NOT repeat it as a word or a dot among line 2's cells. No two states SHALL differ by colour alone. The updated time SHALL take the primary ink while it is within the last hour, as a change row's time does (see *Two-Line Change-Row Layout*). The "Review" tag and the conflict marker SHALL share one outlined shape in every theme.
 
 The signals and markers SHALL use the same treatments as the pull-request view's header and the change header's chip (see the *Pull-Request View* requirement in the `pull-request-viewer` capability and the *Pull-Request Chip in the Change Header* requirement), so one pull request does not read two ways on one screen. The draft marker SHALL be a plain label with no outline; of a row's markers, the conflict marker alone SHALL be outlined, since it alone asks for action. The row SHALL name neither its head branch nor its repository on its lines. The row's tooltip SHALL name the provider and the full `owner/repo#number`, and SHALL NOT carry the provider's URL. A row of a stale snapshot SHALL be de-emphasised and SHALL remain operable. De-emphasis SHALL NOT take the row's text under the legibility floor the rest of the tree is held to: the title steps down to the muted ink and the row's lines slant, and nothing is faded.
 
@@ -2184,7 +2193,8 @@ A pull-request row is not a favoritable row: it SHALL render no favorite toggle,
 
 - **WHEN** GitHub pull request 42 "Add rate limits" into `main`, the default branch of the registered repository it is listed under, a draft with failing checks and two unresolved conversations, is listed as one of the viewer's own
 - **THEN** line 1 of its row shows the pull-request glyph and "Add rate limits"
-- **AND** line 2 shows `#42`, no target, the draft marker, the review cell, the checks indicator reading "Failing", the count two for conversations, and the relative updated time at the trailing edge
+- **AND** line 2 shows `#42`, no target, the draft marker, the review cell, the count two for conversations, and the relative updated time at the trailing edge
+- **AND** line 1 ends with the build mark for failing checks
 - **AND** the row's tooltip names GitHub, `acme/api#42` and the destination branch `main`
 
 #### Scenario: A pull request into another branch names its target
@@ -2199,9 +2209,9 @@ A pull-request row is not a favoritable row: it SHALL render no favorite toggle,
 
 #### Scenario: Signals that do not fit wrap
 
-- **WHEN** a row awaiting the viewer's review carries the conflict marker, the "Review" tag, the author's login, the review cell, a checks indicator and a conversation count, in a sidebar too narrow to hold them on one line
+- **WHEN** a row awaiting the viewer's review carries the conflict marker, the "Review" tag, the author's login, the review cell and a conversation count, in a sidebar too narrow to hold them on one line
 - **THEN** the items that do not fit are shown on a further line beneath the number, the updated time staying at the trailing edge of the first
-- **AND** the review cell, the checks indicator and the count stay together
+- **AND** the review cell and the count stay together
 - **AND** no item is clipped
 
 #### Scenario: A click shows the pull request in the center pane
@@ -2287,8 +2297,14 @@ A pull-request row is not a favoritable row: it SHALL render no favorite toggle,
 #### Scenario: Failing checks are a word
 
 - **WHEN** one row's checks are failing, another's pending and a third's passing
-- **THEN** the first reads "Failing" in the warning ink, the second "Pending" in the ink of its line, and the third shows a dot
-- **AND** no two of them differ by colour alone
+- **THEN** line 1 of the first ends with a cross in the warning ink, of the second with a ring around a dot in the accent, and of the third with a check in the done green
+- **AND** none of them reads "Failing" or "Pending" on its lines, and no two of them differ by colour alone
+
+#### Scenario: Builds sit on one edge
+
+- **WHEN** a pull-request row with an Updated badge, a merged row with a favorite toggle and a plain pull-request row each have a checks state
+- **THEN** each row's build mark is the last cell of its line 1, on the same trailing edge
+- **AND** a row whose provider reports no checks state shows no build mark and keeps no empty cell on line 1
 
 ### Requirement: Pull-Request Update Badges
 
@@ -2472,7 +2488,7 @@ A change row — the **sole row for its change**, since the tree renders exactly
 
 Repo-group and workspace header rows are excluded and SHALL remain single-line. A pull-request row is not a change row: its two lines are specified by *Pull-Request Rows in the Workspace Tree*.
 
-**One line or two.** A change row SHALL have a line 2 only while it has something to show on line 2's leading edge: an instance-count chip, a flat-workspace change's identifier, a divergence label, or an uncommitted spec state. A row with none of these — a git singleton whose spec is committed and whose worktree has not diverged — SHALL be a **one-line row**: it has no line 2 and no space reserved for one, and its status (the task-progress meter or the completion ✓, and the relative modification time) SHALL end line 1 at the row's trailing edge, at line 2's type tier, with the relative time ending on the edge a two-line row's trailing status ends on. A row SHALL change between the two forms as what it has to say changes. Where another requirement says "two-line change row" of the rail, selection or hover, it means a change row in either form.
+**One line or two.** A change row SHALL have a line 2 only while it has something to show on line 2's leading edge: an instance-count chip, a flat-workspace change's identifier, a divergence label, or an uncommitted spec state. A row with none of these — a git singleton whose spec is committed and whose worktree has not diverged — SHALL be a **one-line row**: it has no line 2 and no space reserved for one, and its status (the task-progress meter, and the relative modification time) SHALL end line 1 at the row's trailing edge, at line 2's type tier, with the relative time ending on the edge a two-line row's trailing status ends on. A row SHALL change between the two forms as what it has to say changes. Where another requirement says "two-line change row" of the rail, selection or hover, it means a change row in either form.
 
 **No indentation.** A second-level row — a change row, a pull-request row or a merged row — SHALL NOT be indented beneath its top-level row: it SHALL start on the leading edge its top-level row's content starts on, so its glyph starts on the edge the top-level row's name starts on. What tells the two levels apart is the top-level row's hairline, the thicker head of its rail, its heavier name and its trailing chips, and the second-level row's glyph.
 
@@ -2481,8 +2497,8 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 **Line 2 (detail).** Where a row has a line 2, it SHALL render at the tree's dense meta type tier, visually subordinate, and SHALL be indented to begin at line 1's text origin (past the glyph) so it reads as belonging to the row above it. Line 2 SHALL place what identifies the row's worktrees or its change on its leading edge, where the row carries any, and status on its trailing edge:
 
 - **Leading edge.** For a git singleton row the leading edge SHALL show no branch chip, no worktree folder name and no other worktree identity (see *Workspace Row Ordering by Branch*). It SHALL show the row's divergence label when present (per *Per-Instance Divergence Label*) and then its uncommitted-spec label when present (per *Working-Tree Status Indicators*); these are what give such a row a line 2. For a **logical-change row with two or more rendered instances** the leading edge SHALL show an **instance-count chip** (`2 worktrees`) as an outlined chip (per *visual-identity → Outlined Chip Badges*), untinted, and SHALL name no branch: the instances' branches are named in the change header's instance switcher (see *Instance Switcher in the Change Header*). The default instance's uncommitted-spec label, when present, SHALL follow the chip. A flat-workspace change row has no git worktree identity; in its place the leading edge SHALL show the change's identifier (`changeId`), the same identifier the row shows today, which SHALL give up width only when the line is full.
-- **Status (trailing).** Line 2 SHALL carry the row's existing status elements, with their existing presence rules, on its trailing edge; a one-line row carries them at the trailing edge of line 1. For a **git singleton row** these are the task-progress meter while work is in progress or the completion ✓ when every task is complete (per *Change-Row Completion Glyph* and the *Task Progress Meter* requirement in `visual-identity`), and then the relative modification time. For a **multi-instance logical-change row** the status elements are those of the change's **default instance** (see *Workspace Tree Hierarchy*), and no divergence label is shown on the row: divergence is a per-instance property and is shown per instance in the change header's switcher. For a **flat-workspace change row** the only status element is the completion ✓ when every task is complete; a flat-workspace row carries no progress meter, modification time, or divergence label.
-- **The time ends the line.** On every change row that shows a time, the time SHALL be the last cell of its line, after the progress meter or the completion ✓, and no label SHALL follow it, so the times of a column of rows end on one edge. A time within the last hour SHALL be set in the primary ink, where the others are in the faint ink, so what just moved is found without reading the column.
+- **Status (trailing).** Line 2 SHALL carry the row's existing status elements, with their existing presence rules, on its trailing edge; a one-line row carries them at the trailing edge of line 1. For a **git singleton row** these are the task-progress meter, full and in the done green once every task is complete (per *Change-Row Completion Glyph* and the *Task Progress Meter* requirement in `visual-identity`), and then the relative modification time. For a **multi-instance logical-change row** the status elements are those of the change's **default instance** (see *Workspace Tree Hierarchy*), and no divergence label is shown on the row: divergence is a per-instance property and is shown per instance in the change header's switcher. For a **flat-workspace change row** the only status element is the full task-progress meter when every task is complete; a flat-workspace row carries no in-progress meter, modification time, or divergence label.
+- **The time ends the line.** On every change row that shows a time, the time SHALL be the last cell of its line, after the progress meter, and no label SHALL follow it, so the times of a column of rows end on one edge. A time within the last hour SHALL be set in the primary ink, where the others are in the faint ink, so what just moved is found without reading the column.
 
 **Workspace-colour rail.** A sole change row SHALL tint its inline-start border — the 2px slot the selection bar occupies — with the owning workspace's palette colour, so each change reads as belonging to its workspace. While the row is selected the selection bar (the 2px `--accent` border, per *visual-identity → Tree Row Selection Model*) SHALL take precedence and replace the rail; the rail SHALL reappear when the row is deselected. A row of a workspace with no configured palette colour SHALL render a neutral rail in its place, so it still reads as a row beneath its top-level row. A pull-request row and a merged row carry the same rail. Header rows and the other excluded row types do not render the rail.
 
@@ -2504,7 +2520,7 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 
 - **WHEN** a git singleton instance's worktree is on a named branch
 - **THEN** the row shows no branch chip and no other worktree identity
-- **AND** the row shows the task-progress meter (or completion ✓) and relative modification time on its trailing edge: of line 1 when it is a one-line row, of line 2 otherwise
+- **AND** the row shows the task-progress meter and relative modification time on its trailing edge: of line 1 when it is a one-line row, of line 2 otherwise
 - **AND** no visible branch heading is rendered
 
 #### Scenario: A detached-HEAD singleton is named by its heading
@@ -2517,19 +2533,19 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 
 - **WHEN** a change is rendered as a flat-workspace change row under a non-git workspace node
 - **THEN** line 1 shows the change's title (or its change-id when no title is present)
-- **AND** line 2 shows the change's `changeId` on its leading edge and the completion ✓ (when complete) on its trailing edge, with no branch, worktree folder, progress meter, modification time, or divergence label
+- **AND** line 2 shows the change's `changeId` on its leading edge and the full task-progress meter (when complete) on its trailing edge, with no branch, worktree folder, in-progress meter, modification time, or divergence label
 
 #### Scenario: Multi-instance change renders one row with an instance count
 
 - **WHEN** a logical change has two or more rendered instances
 - **THEN** it renders as exactly one two-line row
 - **AND** line 2's leading edge shows an untinted instance-count chip naming the number of worktrees and no branch
-- **AND** line 2's trailing edge shows the default instance's progress meter (or completion ✓) and then its relative modification time, and the row shows no divergence label
+- **AND** line 2's trailing edge shows the default instance's progress meter and then its relative modification time, and the row shows no divergence label
 
 #### Scenario: Completed sole change row shows its completion glyph on the detail line
 
 - **WHEN** a sole change row's change has at least one task and every task is complete
-- **THEN** the row's trailing status shows the completion ✓ in place of the progress meter, on line 2 or, for a one-line row, on line 1
+- **THEN** the row's trailing status shows the task-progress meter, full and in the done green, and no completion ✓, on line 2 or, for a one-line row, on line 1
 
 #### Scenario: Selection and hover span both lines of a sole change row
 
@@ -2560,7 +2576,7 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 #### Scenario: A change row with nothing more to say is one line
 
 - **WHEN** a git logical change has exactly one instance, its spec is committed and its worktree has not diverged
-- **THEN** its row is one line: the glyph, the title, the favorite toggle's slot, then the progress meter or completion ✓ and the relative time
+- **THEN** its row is one line: the glyph, the title, the favorite toggle's slot, then the progress meter and the relative time
 - **AND** the row is shorter than a two-line row by line 2 and the gap above it
 - **AND** its relative time ends on the edge a two-line row's does
 - **AND** the row keeps its workspace-colour rail, or the completion rail when every task is complete
@@ -2569,7 +2585,7 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 
 - **WHEN** a git singleton's spec is untracked or modified, or its worktree carries a divergence label
 - **THEN** its row is two lines, with the title alone on line 1 and the label on line 2's leading edge
-- **AND** line 2's trailing edge shows the progress meter or the completion ✓ and then the time, which ends the line
+- **AND** line 2's trailing edge shows the progress meter and then the time, which ends the line
 
 #### Scenario: Second-level rows are not indented
 
@@ -2605,9 +2621,9 @@ Every other group SHALL keep a row per change and a row per pull request. A grou
 
 **Content.** The row SHALL render two lines:
 
-- **Line 1** SHALL show the pull-request glyph and the pull request's title, as a pull-request row does. It SHALL NOT show the change's title or name.
+- **Line 1** SHALL show the pull-request glyph and the pull request's title and end with the Updated badge and the build mark, as a pull-request row does, so the row's one check is its build and its tasks are its meter. It SHALL NOT show the change's title or name.
 - **Line 2, leading edge** SHALL show the pull request's number, target, markers, review tag, author and signals, exactly as a pull-request row's line 2 does.
-- **Line 2, trailing edge** SHALL show the change's status, as a single-instance change row's line 2 does (see *Two-Line Change-Row Layout*): the divergence label when present and the uncommitted-spec label when present, then the task-progress meter or the completion ✓, and last one relative time, which ends the line as it does on a change row. The time SHALL be the later of the change's modification time and the pull request's updated time, so the row says when the work last moved.
+- **Line 2, trailing edge** SHALL show the change's status, as a single-instance change row's line 2 does (see *Two-Line Change-Row Layout*): the divergence label when present and the uncommitted-spec label when present, then the task-progress meter, full once every task is complete, and last one relative time, which ends the line as it does on a change row. The time SHALL be the later of the change's modification time and the pull request's updated time, so the row says when the work last moved.
 
 The row SHALL carry the completion rail of a completed change, and otherwise the workspace-colour rail. Its tooltip SHALL state what a pull-request row's tooltip states, then the group's branch label, then the change's name, since no heading names the branch and line 1 does not name the change. When the pull request's snapshot is stale, only the pull request's signals SHALL be de-emphasised: the change's status is not stale.
 
@@ -2864,3 +2880,51 @@ A row with nothing to say beyond its label SHALL be named by its label alone. Th
 
 - **WHEN** a change row shows no meter, no completion mark and no label
 - **THEN** its accessible name is its title alone
+
+### Requirement: Build Mark
+
+A pull request's build SHALL be shown by one mark, drawn the same wherever the graphical frontends show it: its row in the workspace tree, the pull-request view's header and the pull-request chip in a change header. The mark SHALL be one glyph per checks state, as the providers draw them: a **check** for passing, a **cross** for failing, and a **ring around a dot** for pending. Each state SHALL have its own shape, so that no state is told from another by colour alone; the ink reinforces the shape: the done green (`--ok-strong`) for passing, the warning ink for failing, drawn with a heavier stroke since it is the state that asks for something, and the accent for pending. The mark SHALL be static.
+
+The mark SHALL be named for assistive technology and in its tooltip by its state in words ("Checks passing", "Checks failing", "Checks pending"), except inside a control whose own label already says so, where it is decoration. Where a surface has room, the pull-request view's header, the state's word ("Passing", "Failing", "Pending") SHALL follow the glyph in the same ink; the tree's rows and the chip SHALL show the glyph alone. A pull request with no checks state SHALL show no mark.
+
+On a workspace-tree row a check, a cross or a ring SHALL mean the row's build and nothing else: task completion is the task-progress meter (see *Change-Row Completion Glyph*), and a dot is working-tree state (see *Working-Tree Status Indicators*).
+
+#### Scenario: One mark on three surfaces
+
+- **WHEN** a GitHub pull request with failing checks is listed in the tree, linked from a change header and open in the pull-request view
+- **THEN** its row, its chip and the view's header each show the same cross in the warning ink
+- **AND** only the header adds the word "Failing"
+
+#### Scenario: The mark is named
+
+- **WHEN** assistive technology reads a pull-request row whose checks are pending
+- **THEN** the row's name includes "Checks pending"
+
+#### Scenario: A chip's mark is decoration
+
+- **WHEN** a pull-request chip whose accessible name already states that the checks are failing renders the build mark
+- **THEN** the mark is hidden from assistive technology
+
+### Requirement: Failing-Build Rollup on a Repository Row
+
+A Repo group's row SHALL show how many of the pull-request rows listed beneath it have failing checks, when that number is not zero: the build mark's cross and the number, in the warning ink, with no box, before the row's change count and after its working-tree marks. Its tooltip and accessible name SHALL read "n failing builds" ("1 failing build" for one), and the row's accessible name SHALL include it. Passing and pending builds SHALL NOT be rolled up, since neither asks for anything, and a row with no failing build SHALL show nothing in that place. Under the tree's filter the number SHALL count the rows the filter leaves listed, as the row's other counts do.
+
+#### Scenario: Two of four builds fail
+
+- **WHEN** a repository lists four pull requests, two of which have failing checks
+- **THEN** its row shows a cross and "2" in the warning ink before its counts, and its pull-request count still reads four
+- **AND** the row's accessible name includes "2 failing builds"
+
+#### Scenario: Nothing failing
+
+- **WHEN** a repository's pull requests are passing, pending or without a checks state
+- **THEN** its row shows no failing-build mark
+
+### Requirement: A Count of Nothing Steps Back
+
+A top-level row's change count SHALL keep its place and its footprint when it is zero and SHALL step back: the faint ink and no visible box, so that the counts which say something are the ones read. Its tooltip and accessible name SHALL be unchanged ("0 active changes"). A row without OpenSpec SHALL keep its "no OpenSpec" marker as *Workspace Tree Hierarchy* describes it.
+
+#### Scenario: A repository with no active change
+
+- **WHEN** a repository with an OpenSpec folder has no active change
+- **THEN** its count reads `0` in the faint ink with no box, in the place a count of one would stand

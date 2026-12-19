@@ -5,7 +5,7 @@ import {
     reviewCellCounts,
     reviewCellTitle,
 } from "../pullRequestSnapshot"
-import type { PullRequestSummary, ReviewSummary } from "../types"
+import type { ChecksState, PullRequestSummary, ReviewSummary } from "../types"
 import { CommentIcon } from "./icons"
 
 // A pull request's markers and signal cells, as its row in the workspace tree
@@ -57,28 +57,77 @@ function ReviewCell({ review }: { review: ReviewSummary | null }) {
     )
 }
 
-/// A pull request's signal cells: the review cell, the checks indicator, and the
+/// The one-word form of a checks state, beside its mark where there is room.
+const CHECKS_WORDS: Record<ChecksState, string> = {
+    passing: "Passing",
+    failing: "Failing",
+    pending: "Pending",
+}
+
+/// The build mark: one glyph per checks state, the same three wherever a pull
+/// request's build is shown, as the providers draw them: a check for passing,
+/// a cross for failing, a ring around a dot for pending. Each state has its own
+/// shape, so none is told from another by colour alone; the ink reinforces it.
+/// `worded` adds the state's word after the glyph, where the surface has room
+/// (the pull-request view's header); the tree and the chip show the glyph alone.
+export function ChecksMark({
+    checks,
+    worded,
+    decorative,
+}: {
+    checks: ChecksState
+    worded?: boolean
+    /// Inside a control that already names the state in its own label.
+    decorative?: boolean
+}) {
+    const label = checksLabel(checks)
+    return (
+        <span
+            className={`pull-request-checks pull-request-checks--${checks}`}
+            title={decorative ? undefined : label}
+            aria-label={decorative ? undefined : label}
+            aria-hidden={decorative ? true : undefined}
+            role={decorative ? undefined : "img"}
+        >
+            <svg
+                className="pull-request-checks-glyph"
+                viewBox="0 0 12 12"
+                width={12}
+                height={12}
+                aria-hidden="true"
+            >
+                {checks === "passing" && <polyline points="2.5 6.5 5 9 9.5 3.5" />}
+                {checks === "failing" && <path d="M3 3l6 6M9 3l-6 6" />}
+                {checks === "pending" && (
+                    <>
+                        <circle cx="6" cy="6" r="4.25" />
+                        <circle className="pull-request-checks-core" cx="6" cy="6" r="1.75" />
+                    </>
+                )}
+            </svg>
+            {worded && <span aria-hidden="true">{CHECKS_WORDS[checks]}</span>}
+        </span>
+    )
+}
+
+/// A pull request's signal cells: the review cell, the build mark, and the
 /// open-task or unresolved-conversation count when it is not zero. A value a
 /// provider cannot know renders nothing. Phrasing content only.
 ///
-/// The checks indicator is loudest where it asks for something: failing checks
-/// are the word in the warn ink, pending ones the word in the ink around it,
-/// and passing ones a quiet dot. No two states differ by colour alone.
-export function PullRequestSignalCells({ pr }: { pr: PullRequestSummary }) {
+/// `checks` is `false` for a host that shows the build mark in a slot of its
+/// own: the tree's rows, where it ends line 1 so the marks of a column of
+/// rows sit on one edge.
+export function PullRequestSignalCells({
+    pr,
+    checks = true,
+}: {
+    pr: PullRequestSummary
+    checks?: boolean
+}) {
     return (
         <>
             <ReviewCell review={pr.review} />
-            {pr.checks && (
-                <span
-                    className={`pull-request-checks pull-request-checks--${pr.checks}`}
-                    title={checksLabel(pr.checks)}
-                    aria-label={checksLabel(pr.checks)}
-                    role="img"
-                >
-                    {pr.checks === "pending" && "Pending"}
-                    {pr.checks === "failing" && "Failing"}
-                </span>
-            )}
+            {checks && pr.checks && <ChecksMark checks={pr.checks} worded />}
             {pr.openTasks > 0 && (
                 <span
                     className="pull-request-tasks"

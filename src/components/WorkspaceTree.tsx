@@ -62,13 +62,12 @@ import { shareStructure } from "../structuralShare"
 import { changeMatches, filterGroups, filterTree, normalizeQuery } from "../treeFilter"
 import { changeRowId, flatWorkspaceId, logicalChangeId, repoId } from "../treeNodeIds"
 import { EmptyState } from "./EmptyState"
-import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals"
+import { ChecksMark, PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals"
 import { PullRequestUpdateBadge } from "./PullRequestUpdateBadge"
 import { useRelativeTime } from "../hooks/useRelativeTime"
 import {
     BitbucketMark,
     ChangeDocument,
-    CompletionMark,
     GitHubMark,
     PullRequest as PullRequestGlyph,
     Star,
@@ -1127,10 +1126,13 @@ function Row({
                             </span>
                         )}
                         <span className="row-label" id={labelId}>{label}</span>
+                        {/* Before the meta, so the build mark that ends a
+                            pull-request row's line 1 sits on the same edge
+                            whether or not the row has a star. */}
+                        {favoriteButton}
                         {meta != null && (
                             <span className="row-meta">{meta}</span>
                         )}
-                        {favoriteButton}
                     </span>
                     <span className="row-line row-line--detail">{detail}</span>
                 </span>
@@ -1192,7 +1194,10 @@ function RowCount({ count, hasOpenSpec }: { count: number; hasOpenSpec: boolean 
     }
     const label = countStatus(count, true)
     return (
-        <span className="row-count row-count--changes" title={label}>
+        <span
+            className={`row-count row-count--changes${count === 0 ? " row-count--zero" : ""}`}
+            title={label}
+        >
             <span className="row-count-figure" aria-hidden="true">
                 <ChangeDocument width={11} height={11} />
                 {count}
@@ -1223,6 +1228,29 @@ function PullRequestCount({ count }: { count: number }) {
             <span className="sr-only">{label}</span>
         </span>
     )
+}
+
+/// How many of a top-level row's pull requests have a failing build, before
+/// its counts: the build mark's cross and the number, in the warn ink, so the
+/// repository to look at is found without reading every row. Nothing while
+/// none fails; passing and pending builds are not rolled up, since neither
+/// asks for anything.
+function FailingBuilds({ count }: { count: number }) {
+    if (count === 0) { return null }
+    const label = failingBuildsLabel(count)
+    return (
+        <span className="row-count row-count--failing" title={label}>
+            <span className="row-count-figure" aria-hidden="true">
+                <ChecksMark checks="failing" decorative />
+                {count}
+            </span>
+            <span className="sr-only">{label}</span>
+        </span>
+    )
+}
+
+function failingBuildsLabel(count: number): string {
+    return `${count} failing build${count === 1 ? "" : "s"}`
 }
 
 interface RepoNodeProps extends NodeProps {
@@ -1279,6 +1307,8 @@ const RepoNode = memo(function RepoNode({
     const pullRequestCount = filter
         ? groups.reduce((sum, group) => sum + group.pullRequests.length, 0)
         : pullRequests.length
+    const shownPullRequests = filter ? groups.flatMap((group) => group.pullRequests) : pullRequests
+    const failingCount = shownPullRequests.filter((pr) => pr.row.checks === "failing").length
 
     return (
         <div>
@@ -1293,6 +1323,7 @@ const RepoNode = memo(function RepoNode({
                 status={[
                     repo.dirty && "uncommitted changes",
                     repo.hasUncommittedSpecs && "uncommitted spec changes",
+                    failingCount > 0 && failingBuildsLabel(failingCount),
                     countStatus(changeCount, repo.hasOpenSpec),
                     pullRequestCount > 0 && pullRequestCountLabel(pullRequestCount),
                 ]
@@ -1305,6 +1336,7 @@ const RepoNode = memo(function RepoNode({
                             hasUncommittedSpecs={repo.hasUncommittedSpecs}
                             dirtyWorktrees={repo.dirtyWorktrees}
                         />
+                        <FailingBuilds count={failingCount} />
                         <RowCount count={changeCount} hasOpenSpec={repo.hasOpenSpec} />
                         <PullRequestCount count={pullRequestCount} />
                     </>
@@ -1431,7 +1463,7 @@ function PullRequestRowSignals({
                 </span>
             )}
             <span className="row-pr-cells">
-                <PullRequestSignalCells pr={row} />
+                <PullRequestSignalCells pr={row} checks={false} />
             </span>
             {/* Last, and the one cell that gives up width, so the cells
                 before it keep their places from row to row. */}
@@ -1545,6 +1577,20 @@ function changeStatus(
     return parts.join(", ")
 }
 
+/// What ends a pull-request row's line 1: the Updated badge, then the build
+/// mark, which is last so the builds of a column of rows sit on one edge.
+/// `null` with neither, so the row keeps no empty cell.
+function pullRequestLineMeta(pr: TreePullRequest): ReactNode {
+    const { checks } = pr.row
+    if (!pr.update && !checks) { return null }
+    return (
+        <>
+            {pr.update && <PullRequestUpdateBadge reason={pr.update} />}
+            {checks && <ChecksMark checks={checks} />}
+        </>
+    )
+}
+
 const PullRequestRow = memo(function PullRequestRow({
     containerId,
     pr,
@@ -1578,7 +1624,7 @@ const PullRequestRow = memo(function PullRequestRow({
                 )
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
-            meta={pr.update && <PullRequestUpdateBadge reason={pr.update} />}
+            meta={pullRequestLineMeta(pr)}
             title={pullRequestRowTitle(pr)}
             status={pullRequestStatus(pr, defaultBranch)}
             primarySwatch={color}
@@ -1653,7 +1699,8 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
     const complete = allTasksDone(instance.change)
 
     // Trailing status, the same on every change row and in the same order:
-    // progress or the completion mark, then the time, which ends the line.
+    // the task meter, full once the change is complete, then the time, which
+    // ends the line.
     const status = <ChangeStatusCells instance={instance} />
     // What is worth a line of its own, on line 2's leading edge: the instance
     // count, or a singleton's divergence label, and an uncommitted spec state.
@@ -1745,7 +1792,7 @@ interface MergedRowProps {
 /// `PullRequestRow`. The change is reached from the pull-request view's
 /// header. Line 2 leads with the pull request's signals and trails with the
 /// change's status: the divergence label and the spec-state label, then
-/// progress or the completion mark and, last, the time of whichever of the
+/// the task meter and, last, the time of whichever of the
 /// two moved last.
 ///
 /// From the change it keeps what is the change's alone: the completion rail,
@@ -1806,7 +1853,7 @@ const MergedRow = memo(function MergedRow({
                 )
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
-            meta={pr.update && <PullRequestUpdateBadge reason={pr.update} />}
+            meta={pullRequestLineMeta(pr)}
             title={mergedRowTitle(pr, branchLabel, logical.name)}
             status={[
                 pullRequestStatus(pr, defaultBranch),
@@ -1866,8 +1913,8 @@ const DIVERGENCE_TITLES: Record<DivergenceLabel, string> = {
     staleVsArchived: "already archived on the default branch",
 }
 
-/// A change's trailing status: its progress meter while it is in progress, the
-/// completion mark once every task is done, then the time, which is always
+/// A change's trailing status: its task meter, full and in the done green once
+/// every task is done, then the time, which is always
 /// the last cell so the times of a column of rows end on one edge.
 function ChangeStatusCells({
     instance,
@@ -1877,13 +1924,11 @@ function ChangeStatusCells({
     unixSeconds?: number
 }) {
     const { change } = instance
-    const complete = allTasksDone(change)
     return (
         <>
-            {change.artifacts.tasks && change.totalTasks > 0 && !complete && (
+            {change.artifacts.tasks && change.totalTasks > 0 && (
                 <TaskProgress completed={change.completedTasks} total={change.totalTasks} />
             )}
-            {complete && <CompletionMark />}
             <RowTime unixSeconds={unixSeconds} />
         </>
     )
@@ -2225,7 +2270,8 @@ interface FlatChangeNodeProps {
 
 /// A flat-workspace change row — a LEAF, like its git counterpart. Line 2
 /// carries the change's own identifier where a git row carries worktree
-/// identity, and the completion ✓ where a git row carries its status cluster
+/// identity, and the full task meter, once complete, where a git row carries
+/// its status cluster
 /// (*Two-Line Change-Row Layout*).
 ///
 /// Memoized for the same reason as `LogicalChangeRow`.
@@ -2269,7 +2315,7 @@ const FlatChangeNode = memo(function FlatChangeNode({
                     </span>
                     {isCompleted && (
                         <span className="row-meta">
-                            <CompletionMark />
+                            <TaskProgress completed={change.completedTasks} total={change.totalTasks} />
                         </span>
                     )}
                 </>

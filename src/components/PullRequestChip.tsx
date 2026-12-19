@@ -1,5 +1,6 @@
 import { identChipClass } from "../changeIdentity"
 import { pullRequestAddressFor } from "../pullRequestOpen"
+import { ChecksMark } from "./PullRequestSignals"
 import { checksLabel, reviewCellTitle } from "../pullRequestSnapshot"
 import { PROVIDER_NAMES } from "../pullRequestView"
 import type { PullRequestAddress } from "../routing/address"
@@ -60,15 +61,7 @@ export function PullRequestChip({
         <>
             <span className="pull-request-chip-number">#{pr.id}</span>
             {pr.draft && <span className="pull-request-draft">Draft</span>}
-            {pr.checks && (
-                <span
-                    className={`pull-request-checks pull-request-checks--${pr.checks}`}
-                    aria-hidden="true"
-                >
-                    {pr.checks === "pending" && "Pending"}
-                    {pr.checks === "failing" && "Failing"}
-                </span>
-            )}
+            {pr.checks && <ChecksMark checks={pr.checks} decorative />}
             {pr.conflicting && <span className="pull-request-conflict">Conflicts</span>}
         </>
     )

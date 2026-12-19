@@ -14,9 +14,14 @@ import type { DivergenceLabel } from "../types"
 /// Task-progress meter — a fixed-width outlined track with an --ok fill whose
 /// width is completed/total. Renders no inline digits; the exact count lives
 /// in the `title` tooltip and the `progressbar` aria attributes. Renders
-/// nothing when there are no parseable tasks. Callers hide it at 100% (the
-/// trailing ✓ takes over), so the meter only ever depicts in-progress work
-/// (`visual-identity`: *Task Progress Meter*).
+/// nothing when there are no parseable tasks.
+///
+/// A full meter is a state of its own (`task-progress--complete`, the done
+/// green), and an unfinished one never fills past `IN_PROGRESS_CEILING`, so
+/// "one task left" is not drawn as "done". A host that marks completion some
+/// other way (a tab's ✓) still hides the meter at 100%; the tree's rows show
+/// it, so a row's tasks are always the meter and a check on a row is always
+/// its build (`visual-identity`: *Task Progress Meter*).
 export function TaskProgress({
     completed,
     total,
@@ -28,10 +33,13 @@ export function TaskProgress({
     label?: string
 }) {
     if (total <= 0) { return null }
-    const fraction = Math.max(0, Math.min(1, completed / total))
+    const complete = completed >= total
+    const fraction = complete
+        ? 1
+        : Math.max(0, Math.min(IN_PROGRESS_CEILING, completed / total))
     return (
         <span
-            className="task-progress"
+            className={`task-progress${complete ? " task-progress--complete" : ""}`}
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={total}
@@ -46,6 +54,9 @@ export function TaskProgress({
         </span>
     )
 }
+
+/// The widest an unfinished meter is drawn.
+const IN_PROGRESS_CEILING = 0.88
 
 /// The `[diverged]` / `[stale]` label for one instance — on the change row for
 /// a singleton, in the change header's switcher for a change living in several
