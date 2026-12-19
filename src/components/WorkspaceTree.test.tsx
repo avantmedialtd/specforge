@@ -550,11 +550,16 @@ describe("pull-request rows", () => {
             '<span class="pull-request-review-count"><span aria-hidden="true">✓</span>2</span><span class="pull-request-review-count"><span aria-hidden="true">○</span>1</span>',
         )
         expect(row).not.toContain("✗")
-        // Failing checks are a word, not a dot told from a passing one by colour.
-        expect(row).toContain('aria-label="Checks failing" role="img">Failing</span>')
+        // The build mark ends line 1, a glyph named for assistive technology,
+        // and is not repeated among line 2's cells.
+        expect(row).toMatch(/<span class="row-meta"><span class="pull-request-checks pull-request-checks--failing" title="Checks failing" aria-label="Checks failing" role="img"><svg[^>]*><path d="M3 3l6 6M9 3l-6 6"><\/path><\/svg><\/span><\/span><\/span><span class="row-line row-line--detail">/)
+        expect(row.match(/pull-request-checks--/g)).toHaveLength(1)
+        expect(row).not.toContain(">Failing<")
+        // A pull request with no checks state keeps no empty cell on line 1.
+        expect(rowOf(html, 43)).toMatch(/<\/a><\/span><\/span><span class="row-line row-line--detail">/)
         expect(row).toContain('<span class="row-mtime">—</span>')
         // In that order.
-        const order = ["row-glyph", "row-label", "row-pr-number", "pull-request-draft", "pull-request-review", "pull-request-checks", "row-mtime"]
+        const order = ["row-glyph", "row-label", "pull-request-checks", "row-pr-number", "pull-request-draft", "pull-request-review", "row-mtime"]
         const at = order.map((name) => row.indexOf(name))
         expect(at.every((index) => index >= 0)).toBe(true)
         expect([...at].sort((a, b) => a - b)).toEqual(at)
@@ -612,6 +617,39 @@ describe("pull-request rows", () => {
         expect(unread).not.toContain("/pr:")
         expect(unread).not.toContain("Other repositories")
         expect(unread).not.toContain("pull request")
+    })
+})
+
+describe("status marks", () => {
+    const failing = summary({ id: 42, title: "Add rate limits", checks: "failing" })
+    const alsoFailing = summary({ id: 44, title: "Drop the cache", checks: "failing" })
+    const passing = summary({ id: 43, title: "Review me", checks: "passing" })
+    const repoRow = (html: string) => tags(html, 'data-grouping="true"')[0]!
+    const topRow = (html: string) => html.slice(html.indexOf(repoRow(html)), html.indexOf('<div class="tree-branch'))
+
+    test("a repository row counts its failing builds before its counts, and says so", () => {
+        const html = render({
+            views: [repoView([])],
+            github: github([failing, alsoFailing, passing], []),
+            links: links([failing, alsoFailing, passing]),
+        })
+        const top = topRow(html)
+        expect(top).toContain('<span class="row-count row-count--failing" title="2 failing builds">')
+        expect(top.indexOf("row-count--failing")).toBeLessThan(top.indexOf("row-count--changes"))
+        expect(top).toContain("2 failing builds, 0 active changes, 3 pull requests")
+    })
+
+    test("passing and pending builds are not rolled up", () => {
+        const html = render({
+            views: [repoView([])],
+            github: github([passing, summary({ id: 45, checks: "pending" })], []),
+            links: links([passing]),
+        })
+        expect(topRow(html)).not.toContain("row-count--failing")
+    })
+
+    test("a count of no changes steps back; a count of some does not", () => {
+        expect(topRow(render({ views: [repoView([])] }))).toContain("row-count--changes row-count--zero")
     })
 })
 

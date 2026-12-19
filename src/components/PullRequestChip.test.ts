@@ -73,10 +73,17 @@ describe("PullRequestChip checks", () => {
     const chip = (checks: LinkedPullRequest["checks"]) =>
         renderToStaticMarkup(createElement(PullRequestChip, { pr: linked({ checks }) }))
 
-    test("failing and pending checks are words, passing ones the dot, as on the tree's row", () => {
-        expect(chip("failing")).toContain('pull-request-checks--failing" aria-hidden="true">Failing</span>')
-        expect(chip("pending")).toContain('pull-request-checks--pending" aria-hidden="true">Pending</span>')
-        expect(chip("passing")).toContain('pull-request-checks--passing" aria-hidden="true"></span>')
+    test("each state is the build mark's glyph, as on the tree's row, named by the chip's own label", () => {
+        for (const state of ["failing", "pending", "passing"] as const) {
+            const html = chip(state)
+            expect(html).toContain(`pull-request-checks--${state}" aria-hidden="true"><svg class="pull-request-checks-glyph"`)
+            // No word in the chip: the glyph alone, at every state.
+            expect(html).not.toMatch(/Failing<|Pending<|Passing</)
+        }
+        // Three shapes, so no state is told from another by its ink alone.
+        expect(chip("passing")).toContain("<polyline")
+        expect(chip("failing")).toContain('<path d="M3 3l6 6M9 3l-6 6"')
+        expect(chip("pending")).toContain("pull-request-checks-core")
         expect(chip(null)).not.toContain("pull-request-checks")
     })
 })

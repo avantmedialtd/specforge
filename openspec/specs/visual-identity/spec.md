@@ -174,7 +174,7 @@ In every theme the selected row SHALL carry an edge or an outline besides its fi
 
 - **WHEN** a row is both selected and fully complete
 - **THEN** the selection fill and the selection edge are shown, overriding the `--ok-strong` rail
-- **AND** the completion disc stays, so the row still reads as complete
+- **AND** the full task-progress meter stays, so the row still reads as complete
 
 #### Scenario: Keyboard focus uses the shadow-focus recipe
 
@@ -195,9 +195,11 @@ Status badges (e.g., `DIVERGED`, branch-name labels, change-id labels, count bad
 
 Where horizontal space is tight, a status indicator MAY collapse to a 4px circular dot rendered in the same color (`--warn` for problem states, `--ok` for healthy states). A dot indicator SHALL always carry a `title` attribute with the full label for hover disclosure and accessibility.
 
+A pull request's build mark (see *Build Mark* in the `spec-browser` capability) is a stroked glyph, neither a chip nor a status dot, and carries no fill beyond its own lines and no glow.
+
 Informational chips and status dots SHALL remain outlined / transparent and SHALL NOT carry any `box-shadow` glow or halo. The accent and status glow tokens (`--accent-glow`, `--shadow-accent`, `--shadow-accent-strong`, `--glow-ok`) are reserved EXCLUSIVELY for the selected tree row, the primary button, focused inputs, the focus ring, and the in-progress meter.
 
-The row grammar sanctions exactly **three** filled elements. Two are symmetric — the two task-states of a change: the **task-progress meter** (see the *Task Progress Meter* requirement) is the *in-progress* fill, a fill rendered in `--ok` inside an outlined track, and the **completion mark** (see the *Completion Styling* requirement) is the *done* fill, a solid `--ok-strong` disc with a knocked-out check. The third is the **favorite star** (see the *Change-Row Favorite Toggle* requirement in the `spec-browser` capability): a solid star glyph in `--accent` ink marking a favorited change row — a glyph-ink fill like the completion mark. None of these is a chip fill; the selected-row accent wash and the primary-button fill are governed by the *Tree Row Selection Model* and *Accent Color* requirements respectively. No OTHER chip, badge, or status dot SHALL use a filled background. Of the three sanctioned filled elements only the in-progress meter MAY carry a glow (its optional `--glow-ok` halo); the completion mark and the favorite star SHALL carry none, so the reserved-glow set above is unchanged. Outside the row grammar, the markdown view's checked task checkbox (see the *Markdown Task-Checkbox Treatment* requirement) is the document-surface sibling of the completion mark — a sanctioned `--ok-strong` done fill with a knocked-out check, likewise glow-free — so the reserved-glow set above remains unchanged.
+The row grammar sanctions exactly **three** filled elements. Two are symmetric — the two task-states of a change: the **task-progress meter** (see the *Task Progress Meter* requirement) is a fill inside an outlined track, in `--ok` while work is in progress and in `--ok-strong` once every task is complete, which is how a workspace-tree row shows a finished change, and the **completion mark** (see the *Completion Styling* requirement) is the *done* fill, a solid `--ok-strong` disc with a knocked-out check, on the surfaces that mark completion with a glyph (the change header's Tasks tab, a completed section) and on no workspace-tree row. The third is the **favorite star** (see the *Change-Row Favorite Toggle* requirement in the `spec-browser` capability): a solid star glyph in `--accent` ink marking a favorited change row — a glyph-ink fill like the completion mark. None of these is a chip fill; the selected-row accent wash and the primary-button fill are governed by the *Tree Row Selection Model* and *Accent Color* requirements respectively. No OTHER chip, badge, or status dot SHALL use a filled background. Of the three sanctioned filled elements only the in-progress meter MAY carry a glow (its optional `--glow-ok` halo); the completion mark and the favorite star SHALL carry none, so the reserved-glow set above is unchanged. Outside the row grammar, the markdown view's checked task checkbox (see the *Markdown Task-Checkbox Treatment* requirement) is the document-surface sibling of the completion mark — a sanctioned `--ok-strong` done fill with a knocked-out check, likewise glow-free — so the reserved-glow set above remains unchanged.
 
 Missing-artifact rows are NOT represented as outlined chips; they follow the dim-row treatment defined in the spec-browser capability and the *Dim Row Style for Missing Artifacts* requirement.
 
@@ -215,20 +217,22 @@ Missing-artifact rows are NOT represented as outlined chips; they follow the dim
 
 #### Scenario: The meter, completion mark, and favorite star are the only filled row elements
 
-- **WHEN** a tree row renders the task-progress meter or the completion disc or the favorite star alongside outlined chips (change-id, divergence) and status dots
+- **WHEN** a row renders the task-progress meter or the completion disc or the favorite star alongside outlined chips (change-id, divergence) and status dots
 - **THEN** the meter's fill (inside its outlined track), the completion disc, and the favorited row's solid star are the only elements with a filled, non-transparent background within the row grammar
 - **AND** every other chip, badge, and dot in the row remains outlined or transparent-backed
 - **AND** only the in-progress meter carries an `--ok` glow; the completion disc and the favorite star carry none
 
 ### Requirement: Task Progress Meter
 
-Task progress in workspace-tree rows SHALL be rendered as a fixed-width fill meter rather than as a textual `completed/total` count. The meter SHALL consist of an outlined track — `border: var(--border-width) solid var(--border-strong)`, the stronger edge so that an empty track still reads as a meter that has not started, transparent background, `border-radius: var(--radius-sm)`, a fixed inline width (≈56px), and a small fixed block height (≈4–6px) — containing a fill element rendered in `--ok` whose inline width is `completed / total` of the track, clamped to `[0, 1]`. The meter SHALL render no inline digits. In the dark scheme `--ok` is `#34d399` (9.34:1 on `--surface`).
+Task progress in workspace-tree rows SHALL be rendered as a fixed-width fill meter rather than as a textual `completed/total` count. The meter SHALL consist of an outlined track — `border: var(--border-width) solid var(--border-strong)`, the stronger edge so that an empty track still reads as a meter that has not started, transparent background, `border-radius: var(--radius-sm)`, a fixed inline width (≈56px), and a small fixed block height (≈4–6px) — containing a fill element rendered in `--ok` whose inline width is `completed / total` of the track. While at least one task is incomplete the fill SHALL NOT be drawn wider than 88% of the track, so that "one task left" is never drawn as done. The meter SHALL render no inline digits. In the dark scheme `--ok` is `#34d399` (9.34:1 on `--surface`).
 
-The in-progress fill MAY carry a faint `--glow-ok` halo (`box-shadow: 0 0 8px -1px rgba(52, 211, 153, 0.45)` in dark) so that in-progress work reads as live. This is the single sanctioned `--ok` glow; because the meter is not rendered at `total === 0` or at `completed === total`, the halo is inherently omitted on an empty track and at full completion.
+The in-progress fill MAY carry a faint `--glow-ok` halo (`box-shadow: 0 0 8px -1px rgba(52, 211, 153, 0.45)` in dark) so that in-progress work reads as live. This is the single sanctioned `--ok` glow; the meter is not rendered at `total === 0`, and the complete meter SHALL carry no halo, so the halo is omitted on an empty track and at full completion.
 
 The exact count SHALL be exposed non-visually rather than dropped: the meter SHALL carry `role="progressbar"` with `aria-valuemin` `0`, `aria-valuemax` equal to the total task count, `aria-valuenow` equal to the completed task count, and a `title` (and matching `aria-label`) of the form "N of M tasks".
 
-The meter SHALL NOT be rendered when the change has no parseable tasks (`total === 0`), and SHALL NOT be rendered at full completion (`completed === total`). At full completion the consuming row surfaces its trailing `✓` glyph in place of the meter, so the meter only ever depicts genuinely-in-progress work.
+The meter SHALL NOT be rendered when the change has no parseable tasks (`total === 0`).
+
+**Complete.** At full completion (`completed === total`) the meter is a state of its own: the fill SHALL span the whole track, and the fill and the track's edge SHALL take `--ok-strong`, the done green, whatever ink a theme gives work in progress. A workspace-tree row SHALL show this full meter as its completion, and no completion glyph (see *Change-Row Completion Glyph* in the `spec-browser` capability), so a row's tasks are always the meter. A surface that marks completion with the completion disc instead (the change header's Tasks tab) SHALL hide the meter at full completion and show the disc.
 
 The fill width MAY animate via a CSS `transition` so that a watcher-driven completion change visibly nudges the bar. This transition SHALL be disabled under `@media (prefers-reduced-motion: reduce)`.
 
@@ -243,7 +247,7 @@ The fill width MAY animate via a CSS `transition` so that a watcher-driven compl
 
 - **WHEN** the in-progress meter fill is rendered
 - **THEN** it MAY carry the `--glow-ok` halo
-- **AND** the halo is omitted at zero tasks and at full completion because the meter is not rendered in those states
+- **AND** the halo is omitted at zero tasks, where the meter is not rendered, and at full completion, where the complete fill carries none
 
 #### Scenario: Count is exposed via aria and tooltip, not digits
 
@@ -255,13 +259,25 @@ The fill width MAY animate via a CSS `transition` so that a watcher-driven compl
 
 - **WHEN** a change has no parseable tasks (`total === 0`)
 - **THEN** no meter is rendered
-- **WHEN** a change has every task complete (`completed === total`, `total > 0`)
-- **THEN** no meter is rendered and the consuming row shows its trailing `✓` glyph instead
+- **WHEN** a change has every task complete (`completed === total`, `total > 0`) and the surface marks completion with the completion disc
+- **THEN** no meter is rendered and the surface shows the disc instead
 
 #### Scenario: Reduced motion disables the fill transition
 
 - **WHEN** the OS reports `prefers-reduced-motion: reduce`
 - **THEN** the meter's fill width changes without an animated transition
+
+#### Scenario: A full meter is the done state
+
+- **WHEN** a workspace-tree row renders the meter for a change whose every task is complete
+- **THEN** the fill spans the whole track, and the fill and the track's edge are `--ok-strong`, with no glow
+- **AND** the row renders no completion disc
+
+#### Scenario: An unfinished meter never looks full
+
+- **WHEN** the meter is rendered for a change with 19 of 20 tasks complete
+- **THEN** its fill is drawn no wider than 88% of the track
+- **AND** its `aria-valuenow` and its tooltip still state 19 of 20
 
 ### Requirement: Dim Row Style for Missing Artifacts
 
@@ -722,9 +738,9 @@ A dedicated foreground token `--ok-strong` SHALL provide the "done" green for th
 
 A token pair `--ok-tint` / `--ok-tint-strong` SHALL stay defined in every theme as a success wash and its deepened variant, for surfaces that need one; no workspace-tree row uses it (see below). The pair mirrors the `--accent-tint` / `--accent-tint-strong` selection-wash pair: `--ok-tint` SHALL use the `--accent-tint` alpha and `--ok-tint-strong` the `--accent-tint-strong` alpha over the `--ok` hue, in both schemes, so text contrast on it is no worse than on the already-accepted selection wash. These wash tokens SHALL derive from `--ok` (the bright green), not from `--ok-strong` (a foreground colour).
 
-**Milestone completion glyph.** When a Section, the Tasks artifact node, or a whole change/instance is fully complete, the trailing completion glyph SHALL render as a solid `--ok-strong` disc with a knocked-out check (a check in `--surface`, punched through to the surface plane), NOT as a muted outline checkmark. This disc is the *done* fill sanctioned by the *Outlined Chip Badges* requirement. It SHALL carry no `box-shadow` glow or halo. It SHALL be visually distinct from a 4px status dot — larger (on the order of 15px) and carrying an interior check — so it is not mistaken for a status dot.
+**Milestone completion glyph.** When a Section, the Tasks artifact node, or a whole change/instance is fully complete, the trailing completion glyph SHALL render as a solid `--ok-strong` disc with a knocked-out check (a check in `--surface`, punched through to the surface plane), NOT as a muted outline checkmark. This disc is the *done* fill sanctioned by the *Outlined Chip Badges* requirement. It SHALL carry no `box-shadow` glow or halo. It SHALL be visually distinct from a 4px status dot — larger (on the order of 15px) and carrying an interior check — so it is not mistaken for a status dot. A workspace-tree change row is the exception to the disc: its completion is the full task-progress meter in `--ok-strong` (see *Task Progress Meter*), and it renders no disc, because a check on a tree row is kept for a pull request's build (see *Build Mark* in the `spec-browser` capability).
 
-**Completed-change rail.** A completed change row SHALL render its left rail in `--ok-strong`, replacing the workspace-palette-colour rail (`tree-row--rail-{color}`) it would otherwise show. The rail is **additive** reinforcement layered on the milestone completion disc: the disc (a colour-independent shape) remains the primary "done" signal and SHALL NOT be removed or replaced. The row SHALL NOT wash its body: a finished change is the least pressing row in the tree and SHALL NOT be its loudest, and a fill on a tree row is kept for selection and hover (see the *Tree Row Selection Model* requirement). A completed change row therefore hovers and is selected exactly as any other row, and selection overrides its rail.
+**Completed-change rail.** A completed change row SHALL render its left rail in `--ok-strong`, replacing the workspace-palette-colour rail (`tree-row--rail-{color}`) it would otherwise show. The rail is **additive** reinforcement layered on the row's full task-progress meter: the full track (a colour-independent shape, since an unfinished meter is never drawn full) remains the primary "done" signal and SHALL NOT be removed. The row SHALL NOT wash its body: a finished change is the least pressing row in the tree and SHALL NOT be its loudest, and a fill on a tree row is kept for selection and hover (see the *Tree Row Selection Model* requirement). A completed change row therefore hovers and is selected exactly as any other row, and selection overrides its rail.
 
 **Completed leaf task.** A completed leaf task row SHALL render its label in `--ok-strong` and SHALL retain its `text-decoration: line-through`. The line-through is the colour-independent "done" signal for a leaf task (which carries no glyph); the green is reinforcement. A completed leaf task SHALL NOT receive the filled completion disc — the disc is reserved for milestone completion (Section / change), keeping the atom lighter than the milestone.
 
@@ -742,7 +758,7 @@ The foreground green `--ok-strong` covers the disc fill, the rail, and the compl
 - **WHEN** an unselected change row is fully complete
 - **THEN** its left rail renders in `--ok-strong` rather than in the workspace palette colour
 - **AND** the row's body carries no wash
-- **AND** the milestone completion disc remains rendered
+- **AND** the full task-progress meter remains rendered
 
 #### Scenario: Hover over a completed change is the neutral hover
 
@@ -760,7 +776,7 @@ The foreground green `--ok-strong` covers the disc fill, the rail, and the compl
 
 - **WHEN** a fully-complete change's row, Sections, Tasks artifact node and leaf tasks are rendered
 - **THEN** none of them receives an `--ok-tint` background wash
-- **AND** their completion is signalled by the completion disc, the rail or green struck text
+- **AND** their completion is signalled by the full meter, the completion disc, the rail or green struck text
 
 #### Scenario: Completed leaf task is green and struck
 
@@ -771,5 +787,5 @@ The foreground green `--ok-strong` covers the disc fill, the rail, and the compl
 #### Scenario: Done state reads without colour
 
 - **WHEN** any completed item is rendered
-- **THEN** a colour-independent shape signals completion — the check inside the disc for a milestone, the line-through for a leaf task
+- **THEN** a colour-independent shape signals completion — the check inside the disc for a milestone, the full track of a change row's meter, the line-through for a leaf task
 - **AND** the green (`--ok-strong`) reinforces but is not the sole carrier of the completion meaning
