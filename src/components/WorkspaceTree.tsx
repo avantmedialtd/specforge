@@ -1291,7 +1291,6 @@ const RepoNode = memo(function RepoNode({
                 head
                 title={repo.mainWorktree}
                 status={[
-                    repo.defaultBranch && `branch ${repo.defaultBranch}`,
                     repo.dirty && "uncommitted changes",
                     repo.hasUncommittedSpecs && "uncommitted spec changes",
                     countStatus(changeCount, repo.hasOpenSpec),
@@ -1301,11 +1300,6 @@ const RepoNode = memo(function RepoNode({
                     .join(", ")}
                 meta={
                     <>
-                        {repo.defaultBranch && (
-                            <span className="row-branch">
-                                {repo.defaultBranch}
-                            </span>
-                        )}
                         <RepoStatusDots
                             dirty={repo.dirty}
                             hasUncommittedSpecs={repo.hasUncommittedSpecs}
@@ -1376,8 +1370,8 @@ function BranchGroupRows({
     /// False under "Other repositories", where every group is by definition
     /// not checked out and the phrase would only repeat itself.
     sayNotCheckedOut: boolean
-    /// The repository's default branch, which its top-level row names; null
-    /// under "Other repositories", where it is not known.
+    /// The repository's default branch; null under "Other repositories",
+    /// where it is not known.
     defaultBranch: string | null
     color: PaletteColor | null
     onOpenPullRequest: (address: PullRequestAddress) => void

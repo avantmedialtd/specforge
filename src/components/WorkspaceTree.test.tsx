@@ -286,8 +286,9 @@ describe("branch groups", () => {
         const [, label, status] = /aria-labelledby="(\S+) (\S+)"/.exec(row!)!
         expect(out).toContain(`<span class="row-label" id="${label}">fix-cache</span>`)
         expect(out).toContain(`<span id="${status}" class="sr-only">spec files not yet committed</span>`)
-        // The top-level row says its branch and both counts.
-        expect(out).toContain('class="sr-only">branch main, 1 active change, 1 pull request</span>')
+        // The top-level row says both counts, and not its default branch.
+        expect(out).toContain('class="sr-only">1 active change, 1 pull request</span>')
+        expect(out).not.toContain("row-branch")
         // A pull-request row says its signals.
         expect(out).toMatch(/class="sr-only">pull request 51, 2 approved · 1 pending[^<]*<\/span>/)
         // A quiet change row is named by its label alone.
@@ -536,7 +537,7 @@ describe("pull-request rows", () => {
         const row = rowOf(html, 42)
         expect(row).toMatch(/<span class="row-glyph" aria-hidden="true"><svg/)
         expect(row).toContain('<span class="row-pr-number">#42</span>')
-        // Into the repository's default branch, which its top-level row names:
+        // Into the repository's default branch, the expected target:
         // line 2 leaves the target out, and the tooltip still says it.
         expect(row).not.toContain("row-pr-target")
         expect(rowOf(html, 43)).toContain(
