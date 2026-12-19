@@ -189,10 +189,10 @@ A change row is a **leaf**. It SHALL expose no artifact, capability, section or 
 
 The tree SHALL render **active changes only**. Archived logical changes SHALL NOT appear anywhere in the tree — neither in an Active section nor in a separate Archive section. Archived changes are browsed exclusively in the dedicated Archive view (see the *Archive View* requirement in the `archive-browser` capability).
 
-A top-level row is a **disclosure row**, open by default. A top-level row the user closes SHALL stay closed for the rest of the session and SHALL NOT be persisted: no disclosure state of any kind survives a restart, and the tree performs no settings write on a toggle. A top-level row (a Repo group node or a non-git workspace node) with no active changes and no pull-request row SHALL be rendered as a leaf row with no disclosure chevron and no toggle affordance. The row SHALL continue to display its count badge with the value `0` and SHALL remain selectable, where "selectable" means a click on the row updates the tree's selected-node state — applying the same visual selection treatment a non-empty top-level row receives — and opens the workspace file browser for the row's workspace in the detail pane (see the `workspace-file-browser` capability). No placeholder child row SHALL be rendered beneath an empty top-level row. A top-level row whose only changes are archived SHALL therefore render as a leaf with a `0` active count, the same as a row with no changes at all, unless pull-request rows sit beneath it. A Repo group node with no active change and at least one pull-request row is not a leaf: it SHALL be a disclosure row, open by default like any other, showing a change count of `0` beside its pull-request count (see *Pull-Request Rows in the Workspace Tree*).
+A top-level row SHALL always show the rows beneath it. It SHALL carry no disclosure chevron and no toggle affordance, and the tree SHALL hold no disclosure state of any kind: nothing a pointer or the keyboard does hides a top-level row's rows, and nothing about them is written to settings. A row the user does not want to see is removed from the tree by unregistering its workspace, or for an other-repository row by hiding it (see *Hide an Other Repository*). A top-level row (a Repo group node or a non-git workspace node) with no active changes and no pull-request row SHALL be rendered with nothing beneath it. The row SHALL continue to display its count badge with the value `0` and SHALL remain selectable, where "selectable" means a click on the row updates the tree's selected-node state — applying the same visual selection treatment a non-empty top-level row receives — and opens the workspace file browser for the row's workspace in the detail pane (see the `workspace-file-browser` capability). No placeholder child row SHALL be rendered beneath an empty top-level row. A top-level row whose only changes are archived SHALL therefore render with nothing beneath it and a `0` active count, the same as a row with no changes at all, unless pull-request rows sit beneath it. A Repo group node with no active change and at least one pull-request row SHALL show those rows beneath it, and a change count of `0` beside its pull-request count (see *Pull-Request Rows in the Workspace Tree*).
 
 A top-level row that reports no OpenSpec (see the *OpenSpec Presence Is Derived on Every Aggregation* requirement in the `workspace-registry` capability) SHALL render a muted "no OpenSpec" marker **in place of** its count badge, so it is not mistaken for an OpenSpec repository with nothing active. The marker SHALL carry the accessible name "No OpenSpec folder". In every other respect the row is an empty top-level row:
-- it is a leaf with no disclosure chevron, unless pull-request rows sit beneath it, in which case it is a disclosure row and shows its pull-request count beside the marker;
+- it has no row beneath it, unless pull-request rows belong to it, in which case they are listed beneath it and it shows its pull-request count beside the marker;
 - it is selectable and opens the workspace file browser;
 - it keeps its display name, swatch, dirty indicator and position.
 
@@ -245,7 +245,7 @@ When the row later reports OpenSpec present, the marker SHALL give way to the co
 #### Scenario: Empty top-level row renders as a leaf
 
 - **WHEN** a top-level Repo group node or non-git workspace node that reports OpenSpec present has zero active changes and no pull-request row
-- **THEN** the row renders as a leaf with no disclosure chevron and no toggle affordance
+- **THEN** the row renders with no row beneath it, no disclosure chevron and no toggle affordance
 - **AND** the row's count badge displays `0`
 - **AND** clicking the row updates the tree's selected-node state and applies the same visual selection treatment a non-empty top-level row receives
 - **AND** the detail pane shows the workspace file browser for the row's workspace (see the `workspace-file-browser` capability)
@@ -259,16 +259,17 @@ When the row later reports OpenSpec present, the marker SHALL give way to the co
 
 #### Scenario: Empty top-level row becomes non-empty when a change is added
 
-- **WHEN** a top-level row was rendering as a leaf because it had zero active changes
+- **WHEN** a top-level row had no row beneath it because it had zero active changes
 - **AND** the watcher reports a new active change for that workspace
-- **THEN** the row re-renders as an open disclosure parent
+- **THEN** the change's row is rendered beneath it
 - **AND** the count badge advances from `0` to the new count
 
-#### Scenario: Top-level disclosure does not survive a restart
+#### Scenario: A top-level row has no disclosure
 
-- **WHEN** the user closes a top-level row and restarts the application
-- **THEN** the row renders open
-- **AND** no settings write was performed when it was closed
+- **WHEN** a top-level row has rows beneath it
+- **THEN** it renders no disclosure chevron and exposes no expanded or collapsed state
+- **AND** a click on it, and every key the tree answers, leaves its rows shown
+- **AND** the rows are shown again after a restart, with no settings write in between
 
 #### Scenario: A repository without OpenSpec shows the marker instead of a count
 
@@ -294,17 +295,17 @@ When the row later reports OpenSpec present, the marker SHALL give way to the co
 - **THEN** every change row and pull-request row beneath them is a second-level row
 - **AND** no branch heading is rendered
 
-#### Scenario: A repository with pull requests and no change is not a leaf
+#### Scenario: A repository with pull requests and no change shows their rows
 
 - **WHEN** a top-level Repo group node has zero active changes and one pull-request row
-- **THEN** the row renders as an open disclosure row, not a leaf
+- **THEN** the pull request's row is rendered beneath it
 - **AND** it shows the change count `0` and its pull-request count
 
 #### Scenario: A repository without OpenSpec still lists its pull requests
 
 - **WHEN** a top-level Repo group node reports no OpenSpec and a listed pull request belongs to it
 - **THEN** the row shows the "no OpenSpec" marker in place of the change count, and its pull-request count
-- **AND** it is a disclosure row with the pull request's row beneath it
+- **AND** the pull request's row is rendered beneath it
 
 ### Requirement: Top-Level Row Display Name and Swatch
 
@@ -326,7 +327,7 @@ The swatch SHALL be applied to the top-level row only. Child rows (logical chang
 #### Scenario: Top-level row shows the configured palette colour as a swatch
 
 - **WHEN** a flat workspace or a repository group has a configured palette colour
-- **THEN** its top-level tree row renders an 8px filled circular swatch between the chevron and the label, in the colour corresponding to that palette token
+- **THEN** its top-level tree row renders an 8px filled circular swatch before the label, in the colour corresponding to that palette token
 - **AND** the row background is the default row background, unchanged by the palette colour
 - **AND** child rows below it render no swatch and the default row background
 
@@ -700,7 +701,7 @@ The Archive entrypoint SHALL NOT be rendered as a floating button overlaying the
 
 ### Requirement: Workspace Tree Keyboard Navigation
 
-The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree with a roving tabindex over its two levels: the tree occupies exactly one position in the window's Tab order, and within it a single current row carries focus, movable with the keyboard. Keyboard activation SHALL reuse the same selection contract as pointer clicks — a change row activated by keyboard navigates exactly as a click on it does, and a top-level row, whose click is disclosure-only, remains disclosure-only. The rows the keyboard walks are every row of the tree, in rendered order: top-level rows, the other-repository rows among them (see *Other Repositories Section*), change rows and pull-request rows (see *Pull-Request Rows in the Workspace Tree*). A pull-request row activated by keyboard opens its pull request exactly as a click on it does, and an other-repository row activated by keyboard toggles its disclosure. A branch group (see *Workspace Row Ordering by Branch*) and the "Other repositories" label are not rows: they SHALL never take focus, be a typeahead target or be activated, and the roving focus SHALL pass over them. Switching between a change's artifacts is not a tree operation: it is done in the change header's tab strip, whose keyboard model *Artifact Tab Strip in the Change Header* defines.
+The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree with a roving tabindex over its two levels: the tree occupies exactly one position in the window's Tab order, and within it a single current row carries focus, movable with the keyboard. Keyboard activation SHALL reuse the same selection contract as pointer clicks — a change row activated by keyboard navigates exactly as a click on it does, and a top-level row activated by keyboard is selected and opens the workspace file browser exactly as a click on it does. The rows the keyboard walks are every row of the tree, in rendered order: top-level rows, the other-repository rows among them (see *Other Repositories Section*), change rows and pull-request rows (see *Pull-Request Rows in the Workspace Tree*). A pull-request row activated by keyboard opens its pull request exactly as a click on it does, and an other-repository row activated by keyboard does nothing, as a click on it does nothing. A branch group (see *Workspace Row Ordering by Branch*) and the "Other repositories" label are not rows: they SHALL never take focus, be a typeahead target or be activated, and the roving focus SHALL pass over them. Switching between a change's artifacts is not a tree operation: it is done in the change header's tab strip, whose keyboard model *Artifact Tab Strip in the Change Header* defines.
 
 #### Scenario: Tree is a single Tab stop with a roving current row
 
@@ -721,16 +722,16 @@ The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree 
 - **WHEN** the tree has focus and the user presses Home or End
 - **THEN** focus moves to the first or last visible row of the tree
 
-#### Scenario: ArrowRight and ArrowLeft drive disclosure and parent jumps
+#### Scenario: ArrowRight and ArrowLeft step between a top-level row and its rows
 
-- **WHEN** the user presses ArrowRight on a closed top-level row
-- **THEN** the row opens for the session, identically to a chevron click
-- **WHEN** the user presses ArrowRight on an open top-level row
+- **WHEN** the user presses ArrowRight on a top-level row with rows beneath it
 - **THEN** focus moves to the first row beneath it, a change row or a pull-request row
-- **WHEN** the user presses ArrowLeft on an open top-level row
-- **THEN** the row closes
-- **WHEN** the user presses ArrowLeft on a change row or a pull-request row, or on a closed or leaf top-level row
-- **THEN** focus moves to the row's top-level row, or does not move when the row is already top-level
+- **WHEN** the user presses ArrowRight on a top-level row with no row beneath it, or on a change row or a pull-request row
+- **THEN** focus does not move
+- **WHEN** the user presses ArrowLeft on a change row or a pull-request row
+- **THEN** focus moves to the row's top-level row
+- **WHEN** the user presses ArrowLeft on a top-level row
+- **THEN** focus does not move, and the rows beneath it stay shown
 
 #### Scenario: Enter and Space activate the current row
 
@@ -738,10 +739,11 @@ The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree 
 - **THEN** the row is selected and the detail pane renders exactly what a pointer click on that row would render — the change's default artifact of its default instance
 - **WHEN** the user presses Enter or Space on a pull-request row
 - **THEN** the center pane shows that pull request at its address, exactly as a pointer click on that row would
-- **WHEN** the user presses Enter or Space on a top-level row with rows beneath it, an other-repository row included
-- **THEN** the row's disclosure toggles, identically to a chevron click
-- **WHEN** the user presses Enter or Space on a top-level row with no row beneath it
+- **WHEN** the user presses Enter or Space on a Repo group row or a non-git workspace row, with or without rows beneath it
 - **THEN** the row is selected and the detail pane shows the workspace file browser, as a click would
+- **AND** the rows beneath it stay shown
+- **WHEN** the user presses Enter or Space on an other-repository row
+- **THEN** nothing changes
 
 #### Scenario: Debounced follow-focus opens content without per-keystroke reads
 
@@ -763,7 +765,7 @@ The workspace tree SHALL be fully operable from the keyboard as a WAI-ARIA tree 
 #### Scenario: Tree rows expose ARIA tree semantics
 
 - **WHEN** the tree is rendered
-- **THEN** the container exposes `role="tree"`, every row exposes `role="treeitem"` with `aria-level` of `1` for a top-level row and `2` for a change row or a pull-request row, top-level rows with rows beneath them expose `aria-expanded` reflecting their disclosure state, the selected row exposes `aria-selected="true"`, and each top-level row's second-level rows are wrapped in a `role="group"` container
+- **THEN** the container exposes `role="tree"`, every row exposes `role="treeitem"` with `aria-level` of `1` for a top-level row and `2` for a change row or a pull-request row, no row exposes `aria-expanded`, the selected row exposes `aria-selected="true"`, and each top-level row's second-level rows are wrapped in a `role="group"` container
 - **AND** every rendered row responds to activation and exposes no `aria-disabled`, except a pull-request row that cannot be opened because it has no web URL (see *Pull-Request Rows in the Workspace Tree*), which does not respond to activation and MAY expose `aria-disabled`
 - **AND** a branch group and the "Other repositories" label expose no `role="treeitem"`
 
@@ -1316,7 +1318,7 @@ The toggle SHALL present two visual states: while the change is not a favorite, 
 
 On a device that reports no hover capability, the outline star SHALL be visible at rest rather than hidden, because neither hover nor the keyboard chord below is available to reveal it (see the *Essential Controls Are Discoverable Without Hover* requirement in the `touch-input` capability). Its reserved slot SHALL continue to prevent any other row content from shifting.
 
-Activating the toggle SHALL flip the change's favorite state and SHALL NOT select the row, change the tree's selected-node state, or alter the detail pane — mirroring the disclosure chevron's contract that a nested row control never triggers row selection. The toggle SHALL NOT join the tab order: the tree retains its roving-focus, single-Tab-stop keyboard model, and the toggle itself is never focusable. The nested button SHALL expose `aria-pressed` and an accessible label, and the favorite state SHALL additionally be conveyed at the treeitem level (in the row's accessible name or description), so assistive technology that flattens nested-control state still announces it.
+Activating the toggle SHALL flip the change's favorite state and SHALL NOT select the row, change the tree's selected-node state, or alter the detail pane — a nested row control never triggers row selection. The toggle SHALL NOT join the tab order: the tree retains its roving-focus, single-Tab-stop keyboard model, and the toggle itself is never focusable. The nested button SHALL expose `aria-pressed` and an accessible label, and the favorite state SHALL additionally be conveyed at the treeitem level (in the row's accessible name or description), so assistive technology that flattens nested-control state still announces it.
 
 Favorite state SHALL additionally be togglable by keyboard: Cmd+D (macOS) / Ctrl+D (Windows, Linux) toggles the favorite state of the focused favoritable row, with the same binding active in the served web UI, where it SHALL suppress the browser's native bookmark shortcut. The chord SHALL take precedence over first-letter typeahead: a keypress carrying the platform command modifier SHALL NOT move typeahead focus (see the *Workspace Tree Keyboard Navigation* requirement). When the focused row is not a favoritable row, the binding SHALL have no effect.
 
@@ -2070,7 +2072,7 @@ While the BitBucket or the GitHub pull-request feature is enabled, every pull re
 
 The pull-request snapshots and the links snapshot are separate reads that arrive in either order. A pull request a provider's snapshot lists and the links snapshot held does not name yet (see *The Pull-Request Links Snapshot* in the `pull-request-worktree-links` capability) SHALL have no row until the links snapshot names it. It SHALL NOT be shown in the Other repositories section meanwhile, and the selection SHALL NOT be revealed there. A pull request without a web URL has no entry to wait for and SHALL be listed at once.
 
-**Top-level rows.** A top-level row with at least one pull-request row beneath it SHALL show their number beside its change count, with the accessible name "n pull requests" ("1 pull request" for one). A top-level row with none SHALL show no such number. A Repo group with pull-request rows and no active change SHALL be a disclosure row, open by default, and not a leaf (see *Workspace Tree Hierarchy*).
+**Top-level rows.** A top-level row with at least one pull-request row beneath it SHALL show their number beside its change count, with the accessible name "n pull requests" ("1 pull request" for one). A top-level row with none SHALL show no such number. A Repo group with pull-request rows and no active change SHALL show those rows beneath it (see *Workspace Tree Hierarchy*).
 
 **Content.** A pull-request row SHALL render as a title line and a line of signals within a single row, in one layout shared by both providers:
 
@@ -2127,10 +2129,10 @@ A pull-request row is not a favoritable row: it SHALL render no favorite toggle,
 - **THEN** its top-level row shows the change count `3` and, beside it, the number `2` with the accessible name "2 pull requests"
 - **AND** a top-level row with no pull-request row shows no pull-request number
 
-#### Scenario: A repository with pull requests and no change is a disclosure row
+#### Scenario: A repository with pull requests and no change lists them
 
 - **WHEN** a registered repository has no active change and one listed pull request belongs to it
-- **THEN** its top-level row has a disclosure chevron and is open
+- **THEN** the pull request's row is shown beneath its top-level row, which has no disclosure chevron
 - **AND** the pull request's row is rendered beneath it
 
 #### Scenario: A row reads in two lines
@@ -2206,7 +2208,7 @@ A pull-request row is not a favoritable row: it SHALL render no favorite toggle,
 
 - **WHEN** the user opens pull request 42 from its chip in a change header, and pull request 42 has a row in the tree
 - **THEN** that row is shown selected and is exposed as selected to assistive technology
-- **AND** its top-level row is shown open, even if the user had closed it
+- **AND** it is scrolled into view
 
 #### Scenario: Selection ignores case in the address
 
@@ -2275,9 +2277,9 @@ The desktop and browser tree SHALL show one passive “Updated” badge on each 
 
 Pull requests that belong to no registered repository (see the *Pull Requests Belong to Tracked Repositories* requirement in the `pull-request-worktree-links` capability) SHALL be listed in an **Other repositories** section of the workspace tree, after the last workspace's rows. These are the pull requests of repositories that are not registered or are disabled, and any pull request listed without a web URL. The section SHALL be headed by a label reading "Other repositories". The label is not a tree row: it SHALL NOT be focusable, activatable or selectable. While no such pull request is listed, neither the section nor its label SHALL be rendered.
 
-**Groups.** The section SHALL hold one **other-repository row** per provider and destination repository, comparing the repository's `owner/repo` ignoring ASCII case. An other-repository row is a top-level disclosure row, open by default, whose disclosure follows the rule for every top-level row (see *Workspace Tree Hierarchy*): closed by the user it stays closed for the session, and nothing is persisted. The row SHALL be labelled `owner/repo`, SHALL name its provider in its meta and in its tooltip, and SHALL show the number of pull-request rows beneath it with the accessible name "n pull requests". The rows SHALL be ordered by `owner/repo`, and by provider, BitBucket before GitHub, where both providers list a repository of the same name.
+**Groups.** The section SHALL hold one **other-repository row** per provider and destination repository, comparing the repository's `owner/repo` ignoring ASCII case. An other-repository row is a top-level row that always shows the rows beneath it, as every top-level row does (see *Workspace Tree Hierarchy*). The row SHALL be labelled `owner/repo`, SHALL name its provider in its meta and in its tooltip, and SHALL show the number of pull-request rows beneath it with the accessible name "n pull requests". The rows SHALL be ordered by `owner/repo`, and by provider, BitBucket before GitHub, where both providers list a repository of the same name.
 
-Nothing local stands behind an other-repository row, so it SHALL select nothing and open nothing: a click on it, and Enter or Space while it holds focus, SHALL toggle its disclosure and SHALL NOT change the detail pane, the tree's selection or the address. For the same reason it SHALL show no swatch, no dirty indicator and no change count.
+Nothing local stands behind an other-repository row, so it SHALL select nothing and open nothing: a click on it, and Enter or Space while it holds focus, SHALL NOT change the detail pane, the tree's selection or the address, and SHALL leave its rows shown. For the same reason it SHALL show no swatch, no dirty indicator and no change count; the swatch's place SHALL be kept empty, so its label starts on the edge every top-level label starts on.
 
 **Rows.** Beneath an other-repository row, its pull requests SHALL be pull-request rows as *Pull-Request Rows in the Workspace Tree* specifies, grouped by head branch as *Workspace Row Ordering by Branch* groups the pull requests that are linked to no worktree: one group per label, the label being the head branch, or `owner:branch` for a pull request from a fork, with groups ordered by label and rows by ascending number. Every such group is not checked out, so its accessible name SHALL be the label alone and it SHALL have no visible heading.
 
@@ -2295,10 +2297,10 @@ Nothing local stands behind an other-repository row, so it SHALL select nothing 
 - **WHEN** every listed pull request belongs to a registered repository
 - **THEN** no "Other repositories" label and no other-repository row is rendered
 
-#### Scenario: An other-repository row toggles and selects nothing
+#### Scenario: An other-repository row selects nothing
 
 - **WHEN** the user clicks an other-repository row, or presses Enter or Space while it holds keyboard focus
-- **THEN** its disclosure toggles
+- **THEN** its pull-request rows stay shown
 - **AND** the detail pane, the tree's selected row and the address are unchanged
 
 #### Scenario: Headings there omit "not checked out"
@@ -2407,9 +2409,9 @@ A change row — the **sole row for its change**, since the tree renders exactly
 
 Repo-group and workspace header rows are excluded and SHALL remain single-line. A pull-request row is not a change row: its two lines are specified by *Pull-Request Rows in the Workspace Tree*.
 
-**Line 1 (primary).** Line 1 SHALL display the change's `proposal.md` title when one is extractable (see *Proposal Title Extraction*) — falling back, for a git singleton, to the logical change name, and for a flat-workspace change row, to its directory name. When a git singleton's line 1 shows the proposal title, the row SHALL expose the logical change name via its hover tooltip so the directory identity stays recoverable. The label SHALL render with slightly heavier weight than the tree's meta text so it reads as the row's heading, and SHALL own the full row width — no trailing branch chip or status meta shares the line — except for the favorite toggle's reserved trailing slot (see *Change-Row Favorite Toggle*); it SHALL ellipsize against that slot when it exceeds the available width. Line 1 carries no worktree identity, swatch, or colour tint on its text.
+**Line 1 (primary).** Line 1 SHALL lead with a **change glyph**: a document mark, decorative and hidden from assistive technology, drawn at the size, in the ink and in the place of a pull-request row's glyph (see *Pull-Request Rows in the Workspace Tree*), so that every second-level row leads with a mark and the mark tells a change from a pull request. The glyph SHALL start on the edge its top-level row's label starts on. After the glyph, line 1 SHALL display the change's `proposal.md` title when one is extractable (see *Proposal Title Extraction*) — falling back, for a git singleton, to the logical change name, and for a flat-workspace change row, to its directory name. When a git singleton's line 1 shows the proposal title, the row SHALL expose the logical change name via its hover tooltip so the directory identity stays recoverable. The label SHALL render with slightly heavier weight than the tree's meta text so it reads as the row's heading, and SHALL own the full row width — no trailing branch chip or status meta shares the line — except for the favorite toggle's reserved trailing slot (see *Change-Row Favorite Toggle*); it SHALL ellipsize against that slot when it exceeds the available width. Line 1 carries no worktree identity, swatch, or colour tint on its text.
 
-**Line 2 (detail).** Line 2 SHALL render at the tree's dense meta type tier, visually subordinate, and SHALL be indented to begin at line 1's text origin (past the chevron) so it reads as belonging to the row above it. Line 2 SHALL place what identifies the row's worktrees or its change on its leading edge, where the row carries any, and status on its trailing edge:
+**Line 2 (detail).** Line 2 SHALL render at the tree's dense meta type tier, visually subordinate, and SHALL be indented to begin at line 1's text origin (past the glyph) so it reads as belonging to the row above it. Line 2 SHALL place what identifies the row's worktrees or its change on its leading edge, where the row carries any, and status on its trailing edge:
 
 - **Leading edge.** For a git singleton row the leading edge SHALL be empty: the row SHALL show no branch chip, no worktree folder name and no other worktree identity (see *Workspace Row Ordering by Branch*). The status elements are then the only content of line 2. For a **logical-change row with two or more rendered instances** the leading edge SHALL show an **instance-count chip** (`2 worktrees`) as an outlined chip (per *visual-identity → Outlined Chip Badges*), untinted, and SHALL name no branch: the instances' branches are named in the change header's instance switcher (see *Instance Switcher in the Change Header*). A flat-workspace change row has no git worktree identity; in its place the leading edge SHALL show the change's identifier (`changeId`), the same identifier the row shows today.
 - **Status (trailing).** Line 2 SHALL carry the row's existing status elements, with their existing presence rules, on its trailing edge. For a **git singleton row** these are the task-progress meter while work is in progress or the completion ✓ when every task is complete (per *Change-Row Completion Glyph* and the *Task Progress Meter* requirement in `visual-identity`), the relative modification time, and the divergence label when present (per *Per-Instance Divergence Label*). For a **multi-instance logical-change row** the status elements are those of the change's **default instance** (see *Workspace Tree Hierarchy*), and no divergence label is shown on the row: divergence is a per-instance property and is shown per instance in the change header's switcher. For a **flat-workspace change row** the only status element is the completion ✓ when every task is complete; a flat-workspace row carries no progress meter, modification time, or divergence label.
@@ -2479,6 +2481,13 @@ Repo-group and workspace header rows are excluded and SHALL remain single-line. 
 - **WHEN** a sole change row that is showing its workspace-colour rail becomes selected
 - **THEN** the inline-start border renders the 2px `--accent` selection bar instead of the workspace colour
 - **AND** the workspace-colour rail reappears once the row is deselected
+
+#### Scenario: A change row leads with a glyph, as a pull-request row does
+
+- **WHEN** a repository lists one change and one pull request on different branches
+- **THEN** the change's row leads line 1 with the document glyph and the pull request's row leads line 1 with the pull-request glyph
+- **AND** the two glyphs share one leading edge, and each row's line 2 starts at its own title's edge
+- **AND** neither glyph is exposed to assistive technology
 
 ### Requirement: Merged Change and Pull-Request Row
 
@@ -2644,7 +2653,7 @@ In the desktop and browser icon strip, the Dashboard button SHALL carry a passiv
 
 ### Requirement: Hide an Other Repository
 
-Each Other repositories row SHALL offer a pointer and keyboard action to hide its provider and destination without toggling disclosure or opening a pull request. Saving SHALL remove the destination's rows and links immediately across the service. A failed save SHALL leave the rows available and show an error.
+Each Other repositories row SHALL offer a pointer and keyboard action to hide its provider and destination without opening a pull request. Saving SHALL remove the destination's rows and links immediately across the service. A failed save SHALL leave the rows available and show an error.
 
 #### Scenario: Hide the last other repository
 
