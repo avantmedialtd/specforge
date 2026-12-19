@@ -53,5 +53,13 @@ export function TaskProgress({
 export function DivergenceChip({ label }: { label: DivergenceLabel }) {
     const text = label === "diverged" ? "diverged" : "stale"
     const tone = label === "diverged" ? "chip--warn" : "chip--muted"
-    return <span className={`chip ${tone}`}>{text}</span>
+    const title =
+        label === "diverged"
+            ? "Differs from the default branch's copy of this change"
+            : "This change is already archived on the default branch"
+    return (
+        <span className={`chip ${tone}`} title={title}>
+            {text}
+        </span>
+    )
 }

@@ -197,7 +197,7 @@
     /* ---- Selection: a filled neutral row, no bar, no glow ---- */
     --selection-fill: var(--surface-3);
     --selection-fill-hover: #dbd8d2;
-    --selection-edge: transparent;
+    --selection-edge: var(--text-muted);
     --selection-glow: 0 0 0 0 transparent;
     --selection-link: var(--accent);
 
@@ -411,6 +411,9 @@ body[data-platform="mac"] .titlebar-drag-region {
        reader drags it) rather than the viewport's. */
     container-type: inline-size;
     container-name: sidebar-tree;
+    /* The filter is pinned over the top of the scroll area: a row brought
+       into view (the arrow keys, a reveal) stops beneath it, not under it. */
+    scroll-padding-top: calc(var(--space-2) * 2 + var(--space-1) * 2 + 1.5em);
 }
 
 .sidebar-footer-button {
@@ -655,11 +658,55 @@ body[data-platform="mac"] .pane-restore-far {
 }
 
 /* =====================================================================
-   Tree — rows, chevrons, icons, labels, meta
+   Tree — rows, glyphs, icons, labels, meta
    ===================================================================== */
+
+/* The tree's filter: one quiet field above the rows, pinned to the top of the
+   sidebar's scroll area so it is at hand however far the tree has scrolled. */
+.tree-filter {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border-bottom: var(--border-width) solid var(--border);
+}
+
+.tree-filter-input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: var(--border-width) solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-xs);
+}
+
+.tree-filter-input::placeholder {
+    color: var(--text-faint);
+}
+
+.tree-filter-input:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: var(--shadow-focus);
+}
+
+.tree-filter-empty {
+    margin: 0;
+    padding: var(--space-3);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
 
 .tree {
     padding: var(--space-1) 0;
+    /* The box that leads every row and holds its glyph. One width, so the
+       labels of both levels start on one edge. */
+    --row-lead: 14px;
 }
 
 .tree-row {
@@ -679,10 +726,11 @@ body[data-platform="mac"] .pane-restore-far {
     background: var(--surface-2);
 }
 
-/* Selection is now a filled state: an --accent-tint wash + the 2px --accent
-   bar + a soft --shadow-accent glow. The 2px transparent inline-start reserve
-   on .tree-row already prevents horizontal shift. Glow halo may be clipped by
-   the .sidebar-tree overflow — acceptable; the bar stays visible + AA. */
+/* Selection is a filled state plus an edge: the theme's fill, its 2px edge
+   in the inline-start reserve (which already prevents horizontal shift) and,
+   where the theme has one, a glow. The edge is what a completed row's rail
+   and the hover wash cannot be mistaken for, so every theme draws one. The
+   glow may be clipped by the .sidebar-tree overflow — acceptable. */
 .tree-row.selected {
     background: var(--selection-fill);
     border-left-color: var(--selection-edge);
@@ -703,22 +751,30 @@ body[data-platform="mac"] .pane-restore-far {
     border-top: var(--border-width) solid var(--border);
 }
 
+/* The top-level row is the heading of the rows beneath it, and nothing is
+   indented under it: its name carries the weight that says so. */
+.tree-row--top-level > .row-label {
+    font-weight: 600;
+}
+
 .tree > div:first-child > .tree-row--top-level {
     border-top: 0;
 }
 
-/* An open top-level row's rows end a little short of the next row's hairline,
+/* A top-level row's rows end a little short of the next row's hairline,
    so the last change does not sit on the rule that starts the next
    repository. */
 .tree > div > [role="group"]:last-child {
     padding-bottom: var(--space-2);
 }
 
-/* Workspace-colour rail: a two-line change row tints its inline-start border —
-   the same 2px slot the selection bar uses — with its workspace's palette
-   colour, so a change reads as belonging to its workspace without colouring the
-   name text. `.tree-row.selected` (higher specificity) overrides this to
-   --accent while the row is selected. */
+/* Workspace-colour rail: a second-level row, of one line or two, tints its
+   inline-start border — the same 2px slot the selection edge uses — with its
+   workspace's palette colour, so it reads as belonging to its workspace
+   without colouring the name text. A workspace with no colour gives its rows
+   a neutral rail, so they still read as rows beneath it. `.tree-row.selected`
+   (higher specificity) overrides either while the row is selected. */
+.tree-row--rail-none   { border-left-color: var(--border-strong); }
 .tree-row--rail-indigo { border-left-color: var(--ws-swatch-indigo); }
 .tree-row--rail-blue   { border-left-color: var(--ws-swatch-blue); }
 .tree-row--rail-teal   { border-left-color: var(--ws-swatch-teal); }
@@ -728,65 +784,42 @@ body[data-platform="mac"] .pane-restore-far {
 .tree-row--rail-rose   { border-left-color: var(--ws-swatch-rose); }
 .tree-row--rail-purple { border-left-color: var(--ws-swatch-purple); }
 
-/* Completed-change rail + wash: a completed two-line change row tints its
-   inline-start border --ok-strong (instead of its workspace-colour rail) AND
-   washes its whole body with --ok-tint, so a done change reads as done down its
-   edge and across its body. Rail + wash are ADDITIVE reinforcement — the
+/* Completed-change rail: a completed change row tints its inline-start
+   border --ok-strong instead of its workspace-colour rail, so a done change
+   reads as done down its edge. The rail is ADDITIVE reinforcement — the
    completion disc stays the colour-independent "done" shape and is never
-   replaced by them. The component emits this OR a --rail-* class, never both.
-   Selection still wins by specificity: `.tree-row.selected` (0,2,0) overrides
-   both the rail and this wash (0,1,0) to --accent / --accent-tint while the row
-   is selected. The --accent-tint wash remains the exclusive signal of
-   selection; this green wash is a distinct, subordinate state that yields to
-   it. */
+   replaced by it. The row's body is not washed: a finished change is the
+   least pressing row in the tree and must not be its loudest, and a fill is
+   kept for selection and hover. The component emits this OR a --rail-*
+   class, never both. `.tree-row.selected` (0,2,0) overrides the rail. */
 .tree-row--complete {
     border-left-color: var(--ok-strong);
-    background: var(--ok-tint);
 }
 
-/* Hover over an unselected completed row deepens its green wash one notch
-   (mirroring .tree-row.selected:hover) instead of reverting to the neutral
-   --surface-2 hover. Equal specificity to `.tree-row:hover` (0,2,0), so this
-   rule MUST stay AFTER that one to win by source order. `.tree-row.selected:hover`
-   (0,3,0) still outranks it, so a selected completed row hovers to
-   --accent-tint-strong, never green. */
-.tree-row--complete:hover { background: var(--ok-tint-strong); }
+/* Workspace identity: a top-level row's glyph is drawn in its workspace's
+   palette colour, in the ink tuned for text and strokes (the fill tones are
+   the rail's). A row with no colour keeps the glyph's muted ink, so every
+   top-level row leads with a mark and its name starts on one edge. */
+.row-glyph.row-glyph--indigo { color: var(--ws-text-indigo); }
+.row-glyph.row-glyph--blue { color: var(--ws-text-blue); }
+.row-glyph.row-glyph--teal { color: var(--ws-text-teal); }
+.row-glyph.row-glyph--green { color: var(--ws-text-green); }
+.row-glyph.row-glyph--amber { color: var(--ws-text-amber); }
+.row-glyph.row-glyph--orange { color: var(--ws-text-orange); }
+.row-glyph.row-glyph--rose { color: var(--ws-text-rose); }
+.row-glyph.row-glyph--purple { color: var(--ws-text-purple); }
 
-/* Workspace identity swatch — 8px filled circle before the label on
-   top-level rows only. The PaletteColor resolves via the per-colour
-   modifier class to one of the --ws-swatch-* tokens. A top-level row with
-   no colour keeps the slot, empty, so every top-level label starts on one
-   edge. */
-.row-swatch,
-.row-swatch-slot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    margin-left: var(--space-1);
-    margin-right: var(--space-2);
-    flex-shrink: 0;
+/* A top-level row's glyph is drawn a touch heavier, as its name is. */
+.tree-row--top-level > .row-glyph svg {
+    stroke-width: 2;
 }
 
-.row-swatch {
-    /* Inset dark containment ring (NOT a glow) so light swatches stay crisp
-       over the lifted base and the selection/hover washes. */
-    box-shadow: inset 0 0 0 1px var(--swatch-ring);
-}
-
-.row-swatch.row-swatch--indigo { background: var(--ws-swatch-indigo); }
-.row-swatch.row-swatch--blue   { background: var(--ws-swatch-blue); }
-.row-swatch.row-swatch--teal   { background: var(--ws-swatch-teal); }
-.row-swatch.row-swatch--green  { background: var(--ws-swatch-green); }
-.row-swatch.row-swatch--amber  { background: var(--ws-swatch-amber); }
-.row-swatch.row-swatch--orange { background: var(--ws-swatch-orange); }
-.row-swatch.row-swatch--rose   { background: var(--ws-swatch-rose); }
-.row-swatch.row-swatch--purple { background: var(--ws-swatch-purple); }
-
-/* Global focus recipe: --bg gap -> 2px --accent ring -> --accent-glow halo,
-   via box-shadow (outline:none). Shared by every focusable control below. */
+/* A row's focus ring is drawn INSIDE it. Rows span the scroll port, which
+   clips, and the next row's fill paints over anything below, so the outer
+   ring every other control takes would show as two slivers here. */
 .tree-row:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
 }
 
 .chevron {
@@ -897,8 +930,7 @@ body[data-platform="mac"] .pane-restore-far {
 /* Two-line row — a change row (a git logical-change row, whatever its
    instance count, or a flat-workspace change row; see spec-browser → Two-Line
    Change-Row Layout) or a pull-request row (spec-browser → Pull-Request Rows
-   in the Workspace Tree). The chevron/swatch stay in the leading gutter
-   (vertically centred on the block); the content area becomes a vertical stack
+   in the Workspace Tree). The content area becomes a vertical stack
    so line 1 (the label) sits above line 2 (identity + status). Both lines live
    inside one .tree-row, so selection, hover, and the click target span both
    for free. */
@@ -918,9 +950,9 @@ body[data-platform="mac"] .pane-restore-far {
     min-width: 0;
 }
 
-/* Line 2: dense + muted, indented to line 1's text origin (it shares the
-   stack's inline start, past the chevron + swatch). Worktree identity floats
-   on the leading edge; the status meta is pushed to the trailing edge. */
+/* Line 2: dense + muted, indented to line 1's text origin (past the glyph).
+   What the row has to flag sits on the leading edge; the status meta is
+   pushed to the trailing edge. */
 .row-line--detail {
     gap: var(--space-2);
     font-size: var(--text-2xs);
@@ -932,9 +964,8 @@ body[data-platform="mac"] .pane-restore-far {
     font-size: var(--text-2xs);
 }
 
-/* The change name anchors the row: the workspace-colour dot sits in the gutter
-   (reusing .row-swatch) and the name carries a touch more weight than its
-   artifact-row siblings, so line 1 reads as the heading. */
+/* A second-level row's title: a touch more weight than the line beneath it,
+   and less than the top-level row it belongs to. */
 .row-line--primary .row-label,
 .tree-row--change > .row-label {
     font-weight: 500;
@@ -984,11 +1015,15 @@ body[data-platform="mac"] .pane-restore-far {
     white-space: nowrap;
 }
 
+/* A flat-workspace change's identifier: the leading cell of its line 2,
+   which it has nearly to itself, so it gives up width only when the line is
+   full. */
 .row-changeid {
+    flex: 0 1 auto;
+    min-width: 0;
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
     color: var(--text-faint);
-    max-width: 14ch;
     overflow: hidden;
     text-overflow: ellipsis;
 }
@@ -1018,7 +1053,9 @@ body[data-platform="mac"] .pane-restore-far {
     box-sizing: border-box;
     width: 56px;
     height: 4px;
-    border: var(--border-width) solid var(--border);
+    /* The stronger edge: an empty track is a meter that has not started,
+       and must still be seen as one. */
+    border: var(--border-width) solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: transparent;
     overflow: hidden;
@@ -1096,13 +1133,13 @@ body[data-platform="mac"] .pane-restore-far {
     align-items: center;
     justify-content: center;
     flex: none;
-    width: 14px;
+    width: var(--row-lead);
     margin-right: var(--space-1);
     color: var(--text-muted);
 }
 
 .tree-row--glyph .row-line--detail {
-    padding-left: calc(14px + var(--space-1));
+    padding-left: calc(var(--row-lead) + var(--space-1));
 }
 
 /* A pull-request row's title in the browser skin: a link for the browser's
@@ -1186,10 +1223,13 @@ body[data-platform="mac"] .pane-restore-far {
 }
 
 /* The author of a pull request awaiting the viewer's review — often a bot
-   with a long login. */
+   with a long login. The last cell, and the one that gives up width: it
+   takes what the line has left rather than its own length, so it is cut
+   short before any cell ahead of it is pushed to a new line, and wraps only
+   when not even a few characters of it fit. */
 .row-pr-signals > .row-pr-author {
-    flex: 0 1 auto;
-    min-width: 0;
+    flex: 1 1 0;
+    min-width: 5ch;
     max-width: 16ch;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1208,16 +1248,16 @@ body[data-platform="mac"] .pane-restore-far {
 }
 
 /* A row listed from a snapshot kept after a failed refresh: visible and
-   operable, de-emphasised — the quota strip's stale treatment. Applied to the
-   content, so the row's selection and hover washes keep their strength. */
-.tree-row--stale .row-stack {
-    opacity: 0.6;
+   operable, de-emphasised. Its title steps down to the muted ink and both
+   lines slant, rather than the content fading: a faded line 2 fell under the
+   legibility floor every other text in the tree is held to. */
+.tree-row--stale .row-label {
+    color: var(--text-muted);
 }
 
-/* The same on a merged row, for the pull request's signals alone: the
-   change's status beside them is read from disk and is not stale. */
+.tree-row--stale .row-stack,
 .row-pr-signals--stale {
-    opacity: 0.6;
+    font-style: italic;
 }
 
 /* A row with nothing to open: a pull request no address can name. */
@@ -1234,6 +1274,11 @@ body[data-platform="mac"] .pane-restore-far {
         display: none;
     }
 
+    /* No branch to sit against: the first mark keeps the meta's own gap. */
+    .tree-row--top-level > .row-meta > .row-branch + .row-dirt {
+        margin-left: 0;
+    }
+
 }
 
 /* A top-level row's pull-request count, beside its change count: the count
@@ -1244,10 +1289,49 @@ body[data-platform="mac"] .pane-restore-far {
     justify-content: center;
 }
 
+.row-count--changes {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
 .row-count-figure {
     display: inline-flex;
     align-items: center;
     gap: 2px;
+}
+
+/* A repository's working-tree marks, beside its branch: a ring for
+   uncommitted changes, a filled dot in the warn ink for uncommitted specs.
+   Two shapes, so the pair is not told apart by colour alone. */
+.row-dirt {
+    flex: none;
+    box-sizing: border-box;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+}
+
+.row-dirt--worktree {
+    border: 1.5px solid var(--text-muted);
+}
+
+.row-dirt--specs {
+    background: var(--warn);
+}
+
+/* The branch and the marks that describe it read as one group. */
+.tree-row--top-level > .row-meta > .row-branch + .row-dirt,
+.tree-row--top-level > .row-meta > .row-dirt + .row-dirt {
+    margin-left: calc(var(--space-1) * -1);
+}
+
+/* With nothing to say the hide line's regions stay mounted, for assistive
+   technology, and take no room. */
+.tree-hide-notice.tree-hide-notice--empty,
+.tree-hide-line:empty,
+.tree-filter-empty:empty {
+    display: none;
 }
 
 /* The provider named on an unregistered repository's row. */
@@ -1300,7 +1384,8 @@ body[data-platform="mac"] .pane-restore-far {
 /* Provider notices — what a provider reports about itself, beneath the tree
    and inside the sidebar's scroll area: quiet lines that wrap, never boxes.
    The list is not rendered at all while it has no line. */
-.tree-notices {
+.tree-notices,
+.tree-hide-notice {
     display: grid;
     gap: var(--space-1);
     margin: var(--space-2) 0 0;
@@ -1311,7 +1396,8 @@ body[data-platform="mac"] .pane-restore-far {
     color: var(--text-muted);
 }
 
-.tree-notice {
+.tree-notice,
+.tree-hide-line {
     overflow-wrap: anywhere;
 }
 
@@ -1411,29 +1497,23 @@ body[data-platform="mac"] .pane-restore-far {
     letter-spacing: var(--label-tracking);
 }
 
-/* Completed checks use a dot; pending checks show a visible label. */
+/* Checks are as loud as what they ask for: failing is the word in the warn
+   ink, pending the word in the ink around it, passing a quiet dot. A shape
+   or a word tells each from the others, never the colour alone. */
 .pull-request-checks {
     flex-shrink: 0;
     align-self: center;
 }
 
-.pull-request-checks--passing,
-.pull-request-checks--failing {
+.pull-request-checks--passing {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-}
-
-.pull-request-checks--passing {
     background: var(--ok);
 }
 
 .pull-request-checks--failing {
-    background: var(--warn);
-}
-
-.pull-request-checks--pending {
-    color: var(--accent);
+    color: var(--warn);
     font-weight: 600;
 }
 
@@ -1540,6 +1620,12 @@ body[data-platform="mac"] .pane-restore-far {
     font-family: var(--font-mono);
     font-size: var(--text-2xs);
     color: var(--text-faint);
+}
+
+/* Moved within the last hour: the primary ink, so what just changed is found
+   without reading every time in the column. */
+.row-mtime--recent {
+    color: var(--text);
 }
 
 /* =====================================================================

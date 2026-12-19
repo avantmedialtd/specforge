@@ -126,7 +126,7 @@
     /* ---- Selection: an accent-tinted row ---- */
     --selection-fill: var(--surface-2);
     --selection-fill-hover: var(--surface-3);
-    --selection-edge: transparent;
+    --selection-edge: var(--text-muted);
     --selection-glow: 0 0 0 0 transparent;
     --selection-link: var(--accent);
 
@@ -303,6 +303,6 @@
     background: var(--accent-strong);
 }
 
-[data-theme="folio"] :is(.chip, .diff-chip, .pull-request-conflict, .pull-request-view-review-state) {
+[data-theme="folio"] :is(.chip, .diff-chip, .pull-request-conflict, .row-pr-review-tag, .row-pr-update, .pull-request-view-review-state) {
     border-radius: 999px;
 }

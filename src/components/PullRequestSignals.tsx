@@ -60,6 +60,10 @@ function ReviewCell({ review }: { review: ReviewSummary | null }) {
 /// A pull request's signal cells: the review cell, the checks indicator, and the
 /// open-task or unresolved-conversation count when it is not zero. A value a
 /// provider cannot know renders nothing. Phrasing content only.
+///
+/// The checks indicator is loudest where it asks for something: failing checks
+/// are the word in the warn ink, pending ones the word in the ink around it,
+/// and passing ones a quiet dot. No two states differ by colour alone.
 export function PullRequestSignalCells({ pr }: { pr: PullRequestSummary }) {
     return (
         <>
@@ -72,6 +76,7 @@ export function PullRequestSignalCells({ pr }: { pr: PullRequestSummary }) {
                     role="img"
                 >
                     {pr.checks === "pending" && "Pending"}
+                    {pr.checks === "failing" && "Failing"}
                 </span>
             )}
             {pr.openTasks > 0 && (

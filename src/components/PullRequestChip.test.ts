@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { LinkedPullRequest } from "../types"
-import { overflowChipLabel, pullRequestChipLabel } from "./PullRequestChip"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { overflowChipLabel, PullRequestChip, pullRequestChipLabel } from "./PullRequestChip"
 
 function linked(overrides: Partial<LinkedPullRequest> = {}): LinkedPullRequest {
     return {
@@ -64,5 +66,17 @@ describe("overflowChipLabel", () => {
         expect(overflowChipLabel([linked({ id: 3, title: "Third" })])).toStartWith(
             "1 more linked pull request:",
         )
+    })
+})
+
+describe("PullRequestChip checks", () => {
+    const chip = (checks: LinkedPullRequest["checks"]) =>
+        renderToStaticMarkup(createElement(PullRequestChip, { pr: linked({ checks }) }))
+
+    test("failing and pending checks are words, passing ones the dot, as on the tree's row", () => {
+        expect(chip("failing")).toContain('pull-request-checks--failing" aria-hidden="true">Failing</span>')
+        expect(chip("pending")).toContain('pull-request-checks--pending" aria-hidden="true">Pending</span>')
+        expect(chip("passing")).toContain('pull-request-checks--passing" aria-hidden="true"></span>')
+        expect(chip(null)).not.toContain("pull-request-checks")
     })
 })
