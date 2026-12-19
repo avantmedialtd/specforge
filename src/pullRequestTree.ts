@@ -455,8 +455,8 @@ export function pullRequestCountLabel(count: number): string {
 }
 
 /// Whether a pull-request row names the branch it targets on its second line:
-/// only when that is not its repository's default branch, which the top-level
-/// row already names, so a pull request into anything else stands out. Under
+/// only when that is not its repository's default branch: a pull request into
+/// the default is the expected case, so one into anything else stands out. Under
 /// "Other repositories" the default is not known (`null`) and the target is
 /// always named. The tooltip names it either way (`pullRequestRowTitle`).
 export function showsTargetBranch(

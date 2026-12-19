@@ -2122,7 +2122,7 @@ The pull-request snapshots and the links snapshot are separate reads that arrive
 - **Line 1** SHALL show a pull-request glyph and the pull request's title. The title is the row's label, the text first-letter typeahead matches (see *Workspace Tree Keyboard Navigation*), and it SHALL ellipsize when it exceeds the available width.
 - **Line 2** SHALL show, in this order: `#` followed by the pull request's number; the **target**, an arrow followed by the destination branch, only when the destination branch is not the default branch of the repository the row is listed under; the draft marker and the conflict marker, where they apply; on a row awaiting the viewer's review, a "Review" tag; the review cell, the checks indicator and the open-task count or the unresolved-conversation count; on a row awaiting the viewer's review, the author's login, last; and, at the trailing edge of its first line, the updated time relative to now. Which of these a provider's rows carry, and when each is omitted, is stated by that provider's requirement.
 
-A top-level row already names its repository's default branch, so a pull request into it says nothing by repeating it, and one into any other branch stands out. Under an other-repository row, whose default branch is not known, the target SHALL always be shown. Branch names SHALL be compared exactly. The row's tooltip SHALL name the destination branch whether or not line 2 does.
+A pull request into its repository's default branch is the expected case, so naming that branch says nothing, and a pull request into any other branch stands out. Under an other-repository row, whose default branch is not known, the target SHALL always be shown. Branch names SHALL be compared exactly. The row's tooltip SHALL name the destination branch whether or not line 2 does.
 
 When line 2's items do not fit the row's width they SHALL wrap beneath the number, and the row grows by a line; no item SHALL be clipped or dropped. The review cell, the checks indicator and the count SHALL wrap together, as one unit. Only the target and the author's login MAY ellipsize. The author's login is the last item and the one that gives up width: it SHALL take the room the line has left and be cut short there, and SHALL move to a further line only when not even a few characters of it fit, so the items before it keep their places from row to row.
 
@@ -2839,7 +2839,7 @@ The status in words SHALL say what the row's marks show:
 - a flat-workspace change row: its identifier, and "complete" when every task is done, since the row shows no progress;
 - a pull-request row: its number; its target when the row shows one; draft and merge conflicts; that it awaits the viewer's review, and its author; its review counts; its checks state; its open tasks or unresolved conversations; and that it was not refreshed, for a row of a stale snapshot;
 - a merged row: the pull request's status, then the change's name and the change's status;
-- a top-level row: its default branch, its working-tree indicators, its count of active changes or that it has no OpenSpec folder, and its count of pull requests; an other-repository row its provider and its count.
+- a top-level row: its working-tree indicators, its count of active changes or that it has no OpenSpec folder, and its count of pull requests; an other-repository row its provider and its count.
 
 A row with nothing to say beyond its label SHALL be named by its label alone. The favorite toggle's name SHALL NOT be part of any row's name; a favorite row's state is conveyed as its description (see *Change-Row Favorite Toggle*). The words SHALL be present in the markup and hidden from sight, and SHALL change as the marks change.
 
@@ -2856,8 +2856,9 @@ A row with nothing to say beyond its label SHALL be named by its label alone. Th
 
 #### Scenario: A repository row says what its numbers count
 
-- **WHEN** a repository on `main` has three active changes and four pull requests
-- **THEN** its row's accessible name is its name followed by "branch main, 3 active changes, 4 pull requests"
+- **WHEN** a repository whose default branch is `main` has three active changes and four pull requests
+- **THEN** its row's accessible name is its name followed by "3 active changes, 4 pull requests"
+- **AND** the row shows no branch name
 
 #### Scenario: A quiet row is named by its label
 
