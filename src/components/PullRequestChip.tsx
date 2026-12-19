@@ -66,6 +66,7 @@ export function PullRequestChip({
                     aria-hidden="true"
                 >
                     {pr.checks === "pending" && "Pending"}
+                    {pr.checks === "failing" && "Failing"}
                 </span>
             )}
             {pr.conflicting && <span className="pull-request-conflict">Conflicts</span>}

@@ -241,7 +241,7 @@ describe("branch groups", () => {
         expect(row).not.toContain("tree-row--two-line")
         expect(one).not.toContain("row-line--detail")
         // Its status ends the line the title starts, after the star.
-        expect(one).toMatch(/<span class="row-label">fix-cache<\/span><button[^>]*class="row-favorite"[^>]*>.*?<\/button><span class="row-meta">/)
+        expect(one).toMatch(/<span class="row-label" id="[^"]*">fix-cache<\/span><button[^>]*class="row-favorite"[^>]*>.*?<\/button><span class="row-meta">/)
         // A spec state is worth a second line.
         const untracked: LogicalChange = {
             name: "fix-cache",
@@ -261,8 +261,85 @@ describe("branch groups", () => {
         }
     })
 
+    test("what a change row flags leads line 2, and its time ends the line", () => {
+        const flagged: LogicalChange = {
+            name: "fix-cache",
+            instances: [
+                { ...instance(API_WT, "feature"), specCommitState: "untracked", divergence: "diverged" },
+            ],
+        }
+        const [, line2] = render({ views: [repoView([flagged])] }).split("row-line--detail")
+        const at = ["chip--warn", "row-spec-state", "row-meta", "row-mtime"].map((name) => line2!.indexOf(name))
+        expect(at.every((index) => index >= 0)).toBe(true)
+        expect([...at].sort((a, b) => a - b)).toEqual(at)
+        // Nothing follows the time.
+        expect(line2).toMatch(/<span class="row-mtime[^>]*>[^<]*<\/span><\/span><\/span><\/span>/)
+    })
+
+    test("a row is named by its label and its status in words, not by its controls", () => {
+        const flagged: LogicalChange = {
+            name: "fix-cache",
+            instances: [{ ...instance(API_MAIN, "main", true), specCommitState: "untracked" }],
+        }
+        const out = render({ views: [repoView([flagged])], github: github([spike]), links: links([spike]) })
+        const [row] = tags(out, '/lc:fix-cache"')
+        const [, label, status] = /aria-labelledby="(\S+) (\S+)"/.exec(row!)!
+        expect(out).toContain(`<span class="row-label" id="${label}">fix-cache</span>`)
+        expect(out).toContain(`<span id="${status}" class="sr-only">spec files not yet committed</span>`)
+        // The top-level row says its branch and both counts.
+        expect(out).toContain('class="sr-only">branch main, 1 active change, 1 pull request</span>')
+        // A pull-request row says its signals.
+        expect(out).toMatch(/class="sr-only">pull request 51, 2 approved · 1 pending[^<]*<\/span>/)
+        // A quiet change row is named by its label alone.
+        const [quiet] = tags(render({ views: [repoView([ON_MAIN])] }), '/lc:fix-cache"')
+        expect(quiet).toMatch(/aria-labelledby="[^" ]+"/)
+    })
+
+    test("a top-level row leads with a glyph in its workspace's colour, muted when it has none", () => {
+        const [view] = [repoView([ON_MAIN])]
+        const plain = tags(render({ views: [view!] }), "row-glyph")[0]
+        expect(plain).toBe('<span class="row-glyph" aria-hidden="true">')
+        const tinted = render({ views: [{ ...view!, color: "teal" }] })
+        expect(tags(tinted, "row-glyph")[0]).toBe('<span class="row-glyph row-glyph--teal" aria-hidden="true">')
+        // The colour is the top-level row's alone; the rows beneath carry it as their rail.
+        expect(tags(tinted, "row-glyph--teal")).toHaveLength(1)
+        expect(tags(tinted, '/lc:fix-cache"')[0]).toContain("tree-row--rail-teal")
+        expect(tinted).not.toContain("row-swatch")
+    })
+
+    test("a second-level row of a workspace with no colour takes the neutral rail", () => {
+        const out = render({ views: [repoView([ON_MAIN])], github: github([spike]), links: links([spike]) })
+        expect(tags(out, '/lc:fix-cache"')[0]).toContain("tree-row--rail-none")
+        expect(tags(out, "/pr:github:")[0]).toContain("tree-row--rail-none")
+        expect(tags(out, 'aria-level="1"')[0]).not.toContain("tree-row--rail")
+    })
+
+    test("a time within the last hour is marked recent, an older one is not", () => {
+        const now = Math.floor(Date.now() / 1000)
+        const at = (modifiedAt: number): LogicalChange => ({
+            name: "fix-cache",
+            instances: [{ ...instance(API_MAIN, "main", true), modifiedAt }],
+        })
+        expect(render({ views: [repoView([at(now - 60)])] })).toContain('class="row-mtime row-mtime--recent"')
+        expect(render({ views: [repoView([at(now - 2 * 3600)])] })).not.toContain("row-mtime--recent")
+        expect(render({ views: [repoView([ON_MAIN])] })).toContain('<span class="row-mtime">—</span>')
+    })
+
+    test("a favoritable row announces its chord, and the filter field leads the tree", () => {
+        const out = render({ views: [repoView([ON_MAIN])] })
+        expect(tags(out, '/lc:fix-cache"')[0]).toContain('aria-keyshortcuts="Meta+D Control+D"')
+        expect(tags(out, 'aria-level="1"')[0]).not.toContain("aria-keyshortcuts")
+        expect(out.indexOf('class="tree-filter-input"')).toBeLessThan(out.indexOf('role="tree"'))
+        expect(out).toContain('aria-label="Filter the tree"')
+        // The live regions are mounted empty, ahead of having anything to say.
+        expect(out).toContain('<p class="tree-filter-empty" role="status"></p>')
+        expect(out).toContain('<div class="tree-hide-line" role="alert"></div>')
+        // Nothing to filter: no field.
+        expect(render({ views: [] })).not.toContain("tree-filter")
+    })
+
     test("the top-level row counts its changes and, beside them, its pull requests", () => {
-        expect(html).toContain('<span class="row-count">2</span>')
+        expect(html).toContain('<span class="sr-only">2 active changes</span>')
         expect(html).toContain('title="2 pull requests"')
         expect(html).toContain('<span class="sr-only">2 pull requests</span>')
     })
@@ -283,7 +360,7 @@ describe("branch groups", () => {
         const [top] = tags(only, 'role="treeitem"')
         expect(top).not.toContain("aria-expanded")
         expect(only).not.toContain("chevron")
-        expect(only).toContain('<span class="row-count">0</span>')
+        expect(only).toContain('<span class="sr-only">0 active changes</span>')
         expect(only).toContain('<span class="sr-only">1 pull request</span>')
         expect(only).toContain("pr:github:acme/api#51")
         // A repository with neither looks the same, with no row beneath it.
@@ -332,7 +409,7 @@ describe("merged row", () => {
     })
 
     test("the top-level row still counts one change and one pull request for it", () => {
-        expect(html).toContain('<span class="row-count">2</span>')
+        expect(html).toContain('<span class="sr-only">2 active changes</span>')
         expect(html).toContain('<span class="sr-only">1 pull request</span>')
     })
 
@@ -346,11 +423,12 @@ describe("merged row", () => {
             '<span class="pull-request-review-count"><span aria-hidden="true">✓</span>2</span><span class="pull-request-review-count"><span aria-hidden="true">○</span>1</span>',
         )
         expect(group).not.toContain("✗")
-        expect(group).toContain('<span class="row-spec-state">modified</span>')
+        expect(group).toContain('<span class="row-spec-state" title="uncommitted spec changes">modified</span>')
         // The time of whichever moved last: here the change, after the pull request.
         expect(group).toContain(`title="${new Date(1_700_000_500 * 1000).toISOString()}"`)
         expect(group).not.toContain(new Date(1_700_000_000 * 1000).toISOString())
-        const order = ["row-glyph", "row-label", "row-favorite", "row-pr-number", "pull-request-review", "row-mtime", "row-spec-state"]
+        // The time ends the line, after the spec-state label.
+        const order = ["row-glyph", "row-label", "row-favorite", "row-pr-number", "pull-request-review", "row-spec-state", "row-mtime"]
         const at = order.map((name) => group.indexOf(name))
         expect(at.every((index) => index !== -1)).toBe(true)
         expect(at).toEqual([...at].sort((a, b) => a - b))
@@ -389,7 +467,7 @@ describe("merged row", () => {
             links: links([linked], [linked]),
         })
         expect(desktop).not.toContain("<a ")
-        expect(desktop).toContain('<span class="row-label">Add rate limits</span>')
+        expect(desktop).toMatch(/<span class="row-label" id="[^"]*">Add rate limits<\/span>/)
     })
 
     test("a stale snapshot dims the pull request's signals, not the row", () => {
@@ -468,7 +546,8 @@ describe("pull-request rows", () => {
             '<span class="pull-request-review-count"><span aria-hidden="true">✓</span>2</span><span class="pull-request-review-count"><span aria-hidden="true">○</span>1</span>',
         )
         expect(row).not.toContain("✗")
-        expect(row).toContain('aria-label="Checks failing"')
+        // Failing checks are a word, not a dot told from a passing one by colour.
+        expect(row).toContain('aria-label="Checks failing" role="img">Failing</span>')
         expect(row).toContain('<span class="row-mtime">—</span>')
         // In that order.
         const order = ["row-glyph", "row-label", "row-pr-number", "pull-request-draft", "pull-request-review", "pull-request-checks", "row-mtime"]
@@ -494,6 +573,8 @@ describe("pull-request rows", () => {
     test("only a row awaiting review carries the Review tag and its author", () => {
         expect(rowOf(html, 43)).toContain('<span class="row-pr-review-tag" title="Awaiting your review">Review</span>')
         expect(rowOf(html, 43)).toContain(">@ada</span>")
+        // The author is the last cell of the signals: the one that gives up width.
+        expect(rowOf(html, 43)).toMatch(/row-pr-cells.*row-pr-author[^<]*>@ada<\/span><\/span><span class="row-meta">/)
         expect(rowOf(html, 42)).not.toContain("row-pr-review-tag")
         expect(rowOf(html, 42)).not.toContain("row-pr-author")
     })
@@ -507,7 +588,7 @@ describe("pull-request rows", () => {
         g.window = { __TAURI__: {} }
         const desktop = render({ views: [repoView([])], github: github([mine]), links: links([mine]) })
         expect(desktop).not.toContain("<a ")
-        expect(desktop).toContain('<span class="row-label">Add rate limits</span>')
+        expect(desktop).toMatch(/<span class="row-label" id="[^"]*">Add rate limits<\/span>/)
     })
 
     test("a stale snapshot's rows are de-emphasised, and still rows", () => {
@@ -545,11 +626,13 @@ describe("other repositories", () => {
         expect(row).toContain('data-grouping="true"')
         expect(row).toContain("acme/docs on GitHub")
         expect(html).toContain('<span class="row-provider">GitHub</span>')
-        // No swatch, no change count: only the provider and the pull requests.
+        // No colour, no change count: the provider's mark, its name and the pull requests.
         const other = html.slice(html.indexOf("tree-section"))
-        expect(other).not.toContain('class="row-swatch ')
-        expect(other).toContain('class="row-swatch-slot"')
-        expect(other).not.toContain('<span class="row-count">')
+        expect(other).toMatch(/<span class="row-glyph" aria-hidden="true"><svg/)
+        expect(other).not.toMatch(/row-glyph--\w/)
+        expect(other).not.toContain("row-count--changes")
+        // The shortcut is announced with the row, which holds the focus.
+        expect(row).toContain('aria-keyshortcuts="Delete Backspace"')
         expect(other).toContain('<span class="sr-only">1 pull request</span>')
         expect(html.slice(0, html.indexOf("tree-section"))).not.toContain("row-hide-repository")
         const [hide] = tags(other, "row-hide-repository")

@@ -123,10 +123,10 @@
     --glow-ok: 0 0 0 0 transparent;
     --shadow-focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 
-    /* ---- Selection: a filled neutral row, no bar, no glow ---- */
+    /* ---- Selection: a filled neutral row with a neutral edge, no glow ---- */
     --selection-fill: var(--surface-3);
     --selection-fill-hover: #dbd8d2;
-    --selection-edge: transparent;
+    --selection-edge: var(--text-muted);
     --selection-glow: 0 0 0 0 transparent;
     --selection-link: var(--accent);
 
@@ -287,7 +287,7 @@
 /* Chips are pills, in sentence case (the label tokens), padded by
    --chip-pad-x, the token Mycelium reads too. */
 [data-theme="forge"]
-    :is(.chip, .diff-chip, .pull-request-conflict, .pull-request-view-review-state) {
+    :is(.chip, .diff-chip, .pull-request-conflict, .row-pr-review-tag, .row-pr-update, .pull-request-view-review-state) {
     border-radius: 999px;
 }
 

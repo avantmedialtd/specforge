@@ -427,6 +427,25 @@ export function ChangeDocument(props: IconProps) {
 /// A pull request (Lucide `git-pull-request`): a branch arriving at another.
 /// Leads a pull-request row in the workspace tree, and a top-level row's
 /// pull-request count.
+/// A git repository: the book mark the providers use for one. Leads a
+/// repository's top-level row in the workspace tree.
+export function Repository(props: IconProps) {
+    return (
+        <Svg {...props}>
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
+        </Svg>
+    )
+}
+
+/// A plain folder: a workspace that is not a git repository.
+export function Folder(props: IconProps) {
+    return (
+        <Svg {...props}>
+            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+        </Svg>
+    )
+}
+
 export function PullRequest(props: IconProps) {
     return (
         <Svg {...props}>

@@ -21,6 +21,8 @@ import type {
     PaletteColor,
     PullRequestLinks,
     RepoView,
+    ChangeInstance,
+    DivergenceLabel,
     SpecCommitState,
     TreeSelection,
     WorkspaceFolder,
@@ -31,7 +33,12 @@ import { defaultInstanceFor } from "../changeNavigation"
 import { stripInlineMarkdown } from "../markdown"
 import { isNewWindowModifier } from "../platform"
 import { handlePullRequestClick, pullRequestAddressFor } from "../pullRequestOpen"
-import type { PullRequestSnapshot } from "../pullRequestSnapshot"
+import {
+    checksLabel,
+    conversationsLabel,
+    reviewCellTitle,
+    type PullRequestSnapshot,
+} from "../pullRequestSnapshot"
 import {
     authorLabel,
     branchGroupName,
@@ -52,15 +59,20 @@ import { PROVIDER_NAMES } from "../pullRequestView"
 import type { PullRequestAddress } from "../routing/address"
 import { encodeAddress } from "../routing/codec"
 import { shareStructure } from "../structuralShare"
+import { changeMatches, filterGroups, filterTree, normalizeQuery } from "../treeFilter"
 import { changeRowId, flatWorkspaceId, logicalChangeId, repoId } from "../treeNodeIds"
 import { EmptyState } from "./EmptyState"
 import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals"
 import { PullRequestUpdateBadge } from "./PullRequestUpdateBadge"
-import { RelativeTime } from "./RelativeTime"
+import { useRelativeTime } from "../hooks/useRelativeTime"
 import {
+    BitbucketMark,
     ChangeDocument,
     CompletionMark,
+    Folder,
+    GitHubMark,
     PullRequest as PullRequestGlyph,
+    Repository,
     Star,
 } from "./icons"
 import { partitionFavorites, type RowFavorite } from "./favorites"
@@ -329,6 +341,9 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
     // inside the tree, and the pending follow-focus timer.
     const treeRef = useRef<HTMLDivElement>(null)
     const focusedIdRef = useRef<string | null>(null)
+    // Where the current row stood among the rows, for the fallback when it
+    // and its whole chain are gone: the row that took its place.
+    const focusedIndexRef = useRef(0)
     const chainRef = useRef<string[]>([])
     const focusInsideRef = useRef(false)
     const followTimerRef = useRef<number | null>(null)
@@ -377,6 +392,8 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
             }
             row.tabIndex = 0
             focusedIdRef.current = id
+            // Arrowing renders nothing, so the index is kept here.
+            if (tree) { focusedIndexRef.current = visibleRows(tree).indexOf(row) }
             // Capture the ancestor chain by scanning back through document
             // order for strictly decreasing levels — over two levels that is
             // the row's own top-level row, which is where focus falls back to
@@ -558,8 +575,9 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
     // Keep the roving tabindex coherent after every render: exactly one row
     // carries tabIndex=0. When a refresh removed the current row, fall back
     // along the captured ancestor chain — for a change row that is its own
-    // top-level row — and if focus was lost to the body because the focused
-    // element vanished, restore it.
+    // top-level row, for a top-level row the row that took its place — and if
+    // focus was lost to the body because the focused element vanished,
+    // restore it.
     useEffect(() => {
         const tree = treeRef.current
         if (!tree) { return }
@@ -572,11 +590,14 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
         let current = focusedIdRef.current
             ? rowById(rows, focusedIdRef.current)
             : undefined
+        const fellBack = !current
         if (!current) {
             for (let i = chainRef.current.length - 1; i >= 0 && !current; i--) {
                 current = rowById(rows, chainRef.current[i]!)
             }
-            current ??= rows[0]!
+            // The row and its chain are gone (a hidden repository's row):
+            // the row now where it stood, else the last one.
+            current ??= rows[Math.min(focusedIndexRef.current, rows.length - 1)]!
         }
         // Focus was lost to the body because the focused element was removed
         // or remounted (a remount keeps the node ID, so `current` resolves
@@ -596,7 +617,13 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
             if (prev !== current) { prev.tabIndex = -1 }
         }
         current.tabIndex = 0
-        focusedIdRef.current = current.dataset.nodeId ?? null
+        // While focus is elsewhere (in the filter, whose query took the row
+        // away) the stand-in only borrows the Tab stop: the row the reader
+        // left takes it back when it is listed again.
+        if (!fellBack || focusInsideRef.current) {
+            focusedIdRef.current = current.dataset.nodeId ?? null
+            focusedIndexRef.current = rows.indexOf(current)
+        }
     })
 
     // Hydrate the favorites. The tree is interactive from its first paint.
@@ -703,12 +730,55 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
         setFavoriteOpsVersion((v) => v + 1)
     }, [])
 
-    const otherRepositories = pullRequestModel.other
+    // The last hide of an unregistered repository: said beneath the tree,
+    // with the control that undoes it, since its row is gone.
+    const [hideResult, setHideResult] = useState<HideResult | null>(null)
+    // The line's controls are about to go with the line: focus returns to the
+    // tree's Tab stop first, so the keyboard is not left on the body.
+    const focusTabStop = useCallback(() => {
+        treeRef.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus()
+    }, [])
+    const undoHide = useCallback(
+        (result: HideResult) => {
+            focusTabStop()
+            // A reply about this repository must not touch a line that has
+            // since come to be about another.
+            setPullRequestRepositoryVisibility(result.key, true)
+                .then(() => setHideResult((held) => (held?.key === result.key ? null : held)))
+                .catch(() =>
+                    setHideResult((held) =>
+                        held?.key === result.key ? { ...result, outcome: "restoreFailed" } : held,
+                    ),
+                )
+        },
+        [focusTabStop],
+    )
+
+    // The filter: session state, and a narrowing of what is rendered alone
+    // (`src/treeFilter.ts`). The model above is built from everything, so a
+    // query changes no placement and no order.
+    const [filter, setFilter] = useState("")
+    const needle = normalizeQuery(filter)
+    const shown = useMemo(
+        () =>
+            needle
+                ? filterTree(views, pullRequestsByRepo, pullRequestModel.other, needle)
+                : {
+                      views: views.map((view) => ({ view, needle: null })),
+                      other: pullRequestModel.other,
+                  },
+        [views, pullRequestsByRepo, pullRequestModel.other, needle],
+    )
+    // Shared with the list before it, so a refresh that changes nothing
+    // renders nothing under a query either.
+    const otherRepositories = useStructurallyShared(shown.other)
+    // Whether there is anything to filter, whatever the query now leaves.
+    const hasAnyRow = views.length > 0 || pullRequestModel.other.length > 0
     // The tree element exists only while it has a row: an empty `role="tree"`
     // is a widget with nothing to focus. With no workspace registered the
     // empty state still says so, and the unregistered repositories' pull
     // requests follow it when there are any.
-    const hasRows = views.length > 0 || otherRepositories.length > 0
+    const hasRows = shown.views.length > 0 || otherRepositories.length > 0
 
     return (
         <SelectionContext.Provider value={storeRef.current}>
@@ -717,6 +787,41 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                     title="No workspaces registered"
                     body="Add an OpenSpec workspace or a git repository from settings."
                 />
+            )}
+            {hasAnyRow && (
+                <div className="tree-filter">
+                    <input
+                        type="search"
+                        className="tree-filter-input"
+                        placeholder="Filter"
+                        aria-label="Filter the tree"
+                        value={filter}
+                        onChange={(e) => setFilter(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === "Escape" && filter !== "") {
+                                e.preventDefault()
+                                setFilter("")
+                            } else if (e.key === "ArrowDown") {
+                                // Into the tree, at the row that holds its Tab stop.
+                                const tree = treeRef.current
+                                const rows = tree ? visibleRows(tree) : []
+                                const target = rows.find((row) => row.tabIndex === 0) ?? rows[0]
+                                if (target) {
+                                    e.preventDefault()
+                                    focusRow(target)
+                                }
+                            }
+                        }}
+                    />
+                </div>
+            )}
+            {/* Mounted while there is a filter, empty until it has something
+                to say: a status region that arrives with its words already in
+                it is often not announced. */}
+            {hasAnyRow && (
+                <p className="tree-filter-empty" role="status">
+                    {!hasRows && `Nothing matches “${filter.trim()}”.`}
+                </p>
             )}
             {hasRows && (
                 <div
@@ -736,7 +841,7 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                         pointerDownRef.current = false
                     }}
                 >
-                    {views.map((view) =>
+                    {shown.views.map(({ view, needle: rowFilter }) =>
                         view.kind === "repo" ? (
                             <RepoNode
                                 key={repoId(view.repoId)}
@@ -744,6 +849,7 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                                 pullRequests={
                                     pullRequestsByRepo.get(view.repoId) ?? NO_PULL_REQUESTS
                                 }
+                                filter={rowFilter}
                                 links={links}
                                 favorites={favorites}
                                 toggleFavorite={toggleFavorite}
@@ -758,6 +864,7 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                                 displayName={view.displayName}
                                 color={view.color}
                                 hasOpenSpec={view.hasOpenSpec}
+                                filter={rowFilter}
                                 favorites={favorites}
                                 toggleFavorite={toggleFavorite}
                                 onSelect={stableOnSelect}
@@ -784,11 +891,22 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                                     key={repository.id}
                                     repository={repository}
                                     onOpenPullRequest={stableOnOpenPullRequest}
+                                    onHideResult={setHideResult}
                                 />
                             ))}
                         </div>
                     )}
                 </div>
+            )}
+            {hasAnyRow && (
+                <HideNotice
+                    result={hideResult}
+                    onUndo={() => hideResult && undoHide(hideResult)}
+                    onDismiss={() => {
+                        focusTabStop()
+                        setHideResult(null)
+                    }}
+                />
             )}
             <TreeNotices notices={pullRequestModel.notices} onOpenSettings={onOpenSettings} />
         </SelectionContext.Provider>
@@ -808,8 +926,9 @@ interface RowProps {
     /// Stable hierarchical node ID — React key material AND the row's
     /// keyboard identity (`data-node-id`, selection-store subscription).
     nodeId: string
-    /// 0 for a top-level row, 1 for a change or pull-request row. Drives the
-    /// indent and `aria-level` (1 and 2 — the tree has no other depths).
+    /// 0 for a top-level row, 1 for a change or pull-request row. Drives
+    /// `aria-level` (1 and 2 — the tree has no other depths) and the top-level
+    /// row's own treatment; no row is indented.
     depth: number
     /// A top-level row (a repo group, a non-git workspace or an unregistered
     /// repository): follow-focus never opens it in the detail pane, so
@@ -822,15 +941,16 @@ interface RowProps {
     /// selectable row. When present the row becomes a two-line row (see the
     /// *Two-Line Change-Row Layout* spec): line 1 is the label, line 2 is
     /// this `detail` node (a change's status, or a pull request's number,
-    /// target and signals). The swatch stays in the leading gutter;
+    /// target and signals). The glyph hangs beside both lines;
     /// selection + hover span both lines because both live inside one
     /// `.tree-row`.
     detail?: ReactNode
-    /// A glyph leading the row, before the label: a document on a change row,
-    /// the pull-request mark on a pull-request row or a merged row, so the two
-    /// kinds tell apart at a glance. Line 2, where there is one, is indented
-    /// to the label, so the glyph hangs beside both lines.
-    /// Decorative: hidden from assistive technology.
+    /// A glyph leading the row, before the label, so the kind of row is told
+    /// at a glance: the repository mark or a folder on a top-level row (a
+    /// provider's mark on an unregistered repository), a document on a change
+    /// row, the pull-request mark on a pull-request row or a merged row. Line
+    /// 2, where there is one, is indented to the label, so the glyph hangs
+    /// beside both lines. Decorative: hidden from assistive technology.
     glyph?: ReactNode
     /// A change row: it carries the rail whether it is one line or two, and
     /// its line 2 keeps its cells centred, where a pull-request row's sits on
@@ -846,28 +966,35 @@ interface RowProps {
     /// It is listed and focusable, says why in its tooltip, and is the tree's
     /// only `aria-disabled` row.
     inert?: boolean
-    /// Palette colour dot rendered at the start of the primary line (line 1),
-    /// only on two-line rows. Ties a change to its workspace's identity colour
-    /// so the change name — not the branch chip — anchors the eye.
+    /// The owning workspace's palette colour, drawn as the rail down a
+    /// second-level row's inline-start edge. A row whose workspace has no
+    /// colour takes a neutral rail, so it still reads as a row beneath its
+    /// top-level row.
     primarySwatch?: PaletteColor | null
     onSelect?: (event: ReactMouseEvent) => void
-    /// Workspace identity glyph rendered as an 8px filled circle before the
-    /// label. Top-level rows only — change rows pass nothing. `null` /
-    /// undefined = no swatch; a top-level row keeps the slot empty, so every
-    /// top-level label starts on one edge.
+    /// The workspace's identity colour, which a top-level row's glyph is
+    /// drawn in. Top-level rows only — change rows pass nothing. `null` /
+    /// undefined = no colour: the glyph keeps the muted ink every other
+    /// glyph has, so the row still leads with a mark.
     swatch?: PaletteColor | null
     /// Optional `title` attribute for the row — used to surface the path on
     /// renamed top-level rows so they remain disambiguatable.
     title?: string
     /// Marks a completed change row: its inline-start rail switches from the
     /// workspace-colour rail to the --ok completion rail (mutually exclusive
-    /// with the swatch rail). No effect on top-level rows, which carry no
+    /// with the workspace-colour rail). No effect on top-level rows, which carry no
     /// rail. Selection still overrides the rail to --accent.
     complete?: boolean
     /// Favorite-toggle wiring — change rows only. Renders the star button in
-    /// a reserved slot at the primary line's extreme trailing edge, after any
-    /// meta (*Change-Row Favorite Toggle*).
+    /// a reserved slot on the primary line: at its trailing edge on a two-line
+    /// row, before the status on a one-line row (*Change-Row Favorite Toggle*).
     favorite?: RowFavorite
+    /// What the row's marks say, in words, for assistive technology: the row
+    /// is then named by its label and this, and not by its content, whose
+    /// glyphs, meters and nested controls read badly or not at all.
+    status?: string
+    /// Keys that act on the row beyond the tree's own, announced with it.
+    keyShortcuts?: string
     /// A second node id this row is selected under and found by: a merged
     /// row's change id, beside the pull-request id it is keyed on, so the row
     /// is highlighted whichever of the two the address names.
@@ -892,6 +1019,8 @@ function Row({
     title,
     complete,
     favorite,
+    status,
+    keyShortcuts,
     aliasId,
 }: RowProps) {
     // Per-row selection subscription — see the SelectionStore header.
@@ -910,17 +1039,24 @@ function Row({
         (change ? " tree-row--change" : "") +
         (stale ? " tree-row--stale" : "") +
         (inert ? " tree-row--inert" : "")
-    /// Inline-start rail (change rows and two-line rows). A completed change
-    /// takes the --ok completion rail; otherwise it takes its workspace-colour
-    /// rail. Selection overrides either to --accent via higher specificity.
+    /// Inline-start rail (every second-level row). A completed change takes
+    /// the --ok completion rail; otherwise the row takes its workspace-colour
+    /// rail, or the neutral one where the workspace has no colour. Selection
+    /// overrides any of them through higher specificity.
     let railClass = ""
     const railed = detail != null || change
     if (railed && complete) {
         railClass = " tree-row--complete"
-    } else if (railed && primarySwatch) {
-        railClass = ` tree-row--rail-${primarySwatch}`
+    } else if (railed) {
+        railClass = ` tree-row--rail-${primarySwatch ?? "none"}`
     }
-    const swatchClass = swatch ? `row-swatch row-swatch--${swatch}` : "row-swatch-slot"
+    // The row's accessible name: its label and its status in words.
+    const labelId = useId()
+    const statusId = useId()
+    // A row with a status of no words is named by its label alone.
+    let labelledBy: string | undefined
+    if (status !== undefined) { labelledBy = status ? `${labelId} ${statusId}` : labelId }
+    const glyphClass = `row-glyph${swatch ? ` row-glyph--${swatch}` : ""}`
     // Screen-reader-only description target for the treeitem-level favorite
     // state (aria-describedby has universal AT support; the draft
     // aria-description does not). useId because node IDs may contain spaces
@@ -932,7 +1068,8 @@ function Row({
     // the (hover-hidden) button — the roving focus stays on the row, per the
     // spec's "the toggle itself is never focusable". The accessible name is
     // invariant ("Favorite"); aria-pressed alone carries the state, per the
-    // ARIA toggle-button pattern.
+    // ARIA toggle-button pattern. The tooltip names the chord, the only way
+    // to the toggle from the keyboard.
     const favoriteButton = favorite ? (
         <button
             type="button"
@@ -940,7 +1077,7 @@ function Row({
             tabIndex={-1}
             aria-pressed={favorite.active}
             aria-label="Favorite"
-            title="Favorite"
+            title="Favorite (Cmd/Ctrl+D)"
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
                 e.stopPropagation()
@@ -975,17 +1112,18 @@ function Row({
             // nested button's aria-pressed when reading the row, so the state
             // is also conveyed on the treeitem itself.
             aria-describedby={favorite?.active ? favoriteDescId : undefined}
+            aria-labelledby={labelledBy}
+            aria-keyshortcuts={keyShortcuts ?? (favorite ? "Meta+D Control+D" : undefined)}
         >
-            {depth === 0 && <span className={swatchClass} aria-hidden="true" />}
             {detail != null ? (
                 <span className="row-stack">
                     <span className="row-line row-line--primary">
                         {glyph != null && (
-                            <span className="row-glyph" aria-hidden="true">
+                            <span className={glyphClass} aria-hidden="true">
                                 {glyph}
                             </span>
                         )}
-                        <span className="row-label">{label}</span>
+                        <span className="row-label" id={labelId}>{label}</span>
                         {meta != null && (
                             <span className="row-meta">{meta}</span>
                         )}
@@ -996,16 +1134,21 @@ function Row({
             ) : (
                 <>
                     {glyph != null && (
-                        <span className="row-glyph" aria-hidden="true">
+                        <span className={glyphClass} aria-hidden="true">
                             {glyph}
                         </span>
                     )}
-                    <span className="row-label">{label}</span>
+                    <span className="row-label" id={labelId}>{label}</span>
                     {/* Before the status, so a one-line change row's time
                         ends on the edge a two-line row's does. */}
                     {favoriteButton}
                     {meta != null && <span className="row-meta">{meta}</span>}
                 </>
+            )}
+            {status && (
+                <span id={statusId} className="sr-only">
+                    {status}
+                </span>
             )}
             {favorite?.active && (
                 <span id={favoriteDescId} className="sr-only">
@@ -1044,7 +1187,21 @@ function RowCount({ count, hasOpenSpec }: { count: number; hasOpenSpec: boolean 
             </span>
         )
     }
-    return <span className="row-count">{count}</span>
+    const label = countStatus(count, true)
+    return (
+        <span className="row-count row-count--changes" title={label}>
+            <span className="row-count-figure" aria-hidden="true">
+                <ChangeDocument width={11} height={11} />
+                {count}
+            </span>
+            <span className="sr-only">{label}</span>
+        </span>
+    )
+}
+
+/// A top-level row's change count in words.
+function countStatus(count: number, hasOpenSpec: boolean): string {
+    return hasOpenSpec ? `${count} active change${count === 1 ? "" : "s"}` : "No OpenSpec folder"
 }
 
 /// A top-level row's pull-request count, beside its change count: the glyph
@@ -1072,6 +1229,9 @@ interface RepoNodeProps extends NodeProps {
     pullRequests: TreePullRequest[]
     /// Which worktree each pull request is linked to, for the branch groups.
     links: PullRequestLinks | null
+    /// The tree's filter, where it narrows this repository's rows; `null`
+    /// with no query, or when the repository's own name matched it.
+    filter: string | null
     onOpenPullRequest: (address: PullRequestAddress) => void
 }
 
@@ -1086,6 +1246,7 @@ const RepoNode = memo(function RepoNode({
     repo,
     pullRequests,
     links,
+    filter,
     favorites,
     toggleFavorite,
     onSelect,
@@ -1095,18 +1256,26 @@ const RepoNode = memo(function RepoNode({
     const label = repo.displayName ?? repo.name
     // Its rows, partitioned by branch (`branchGroups`): the changes in the
     // tree's favorite-first order, then each branch's pull requests.
-    const groups = useMemo(
-        () =>
-            branchGroups(
-                repo,
-                partitionFavorites(repo.active, favorites, (lc) =>
-                    logicalChangeId(repo.repoId, lc.name),
-                ),
-                pullRequests,
-                links,
+    // Grouped from every row and narrowed afterwards, so a query removes
+    // rows without moving the ones it keeps.
+    const groups = useMemo(() => {
+        const all = branchGroups(
+            repo,
+            partitionFavorites(repo.active, favorites, (lc) =>
+                logicalChangeId(repo.repoId, lc.name),
             ),
-        [repo, favorites, pullRequests, links],
-    )
+            pullRequests,
+            links,
+        )
+        return filter ? filterGroups(all, filter) : all
+    }, [repo, favorites, pullRequests, links, filter])
+    // The counts are of the rows listed, which a query narrows.
+    const changeCount = filter
+        ? groups.reduce((sum, group) => sum + group.changes.length, 0)
+        : repo.active.length
+    const pullRequestCount = filter
+        ? groups.reduce((sum, group) => sum + group.pullRequests.length, 0)
+        : pullRequests.length
 
     return (
         <div>
@@ -1116,7 +1285,17 @@ const RepoNode = memo(function RepoNode({
                 grouping
                 label={label}
                 swatch={repo.color}
+                glyph={<Repository width={14} height={14} />}
                 title={repo.mainWorktree}
+                status={[
+                    repo.defaultBranch && `branch ${repo.defaultBranch}`,
+                    repo.dirty && "uncommitted changes",
+                    repo.hasUncommittedSpecs && "uncommitted spec changes",
+                    countStatus(changeCount, repo.hasOpenSpec),
+                    pullRequestCount > 0 && pullRequestCountLabel(pullRequestCount),
+                ]
+                    .filter(Boolean)
+                    .join(", ")}
                 meta={
                     <>
                         {repo.defaultBranch && (
@@ -1129,8 +1308,8 @@ const RepoNode = memo(function RepoNode({
                             hasUncommittedSpecs={repo.hasUncommittedSpecs}
                             dirtyWorktrees={repo.dirtyWorktrees}
                         />
-                        <RowCount count={repo.active.length} hasOpenSpec={repo.hasOpenSpec} />
-                        <PullRequestCount count={pullRequests.length} />
+                        <RowCount count={changeCount} hasOpenSpec={repo.hasOpenSpec} />
+                        <PullRequestCount count={pullRequestCount} />
                     </>
                 }
                 onSelect={() =>
@@ -1225,8 +1404,8 @@ function BranchGroupRows({
 
 /// Line 2's leading edge on a pull-request row and on a merged row: the
 /// number, the target when it is not the repository's default, the markers, a
-/// "Review" tag and the author on a row awaiting the viewer's review, and the
-/// signal cells. `dimmed` de-emphasises them alone, for a merged row listed
+/// "Review" tag on a row awaiting the viewer's review, the signal cells, and
+/// last that row's author. `dimmed` de-emphasises them alone, for a merged row listed
 /// from a stale snapshot, whose change status is not stale.
 function PullRequestRowSignals({
     pr,
@@ -1254,14 +1433,16 @@ function PullRequestRowSignals({
                     Review
                 </span>
             )}
+            <span className="row-pr-cells">
+                <PullRequestSignalCells pr={row} />
+            </span>
+            {/* Last, and the one cell that gives up width, so the cells
+                before it keep their places from row to row. */}
             {author && (
                 <span className="row-pr-author" title={`Opened by ${row.author}`}>
                     {author}
                 </span>
             )}
-            <span className="row-pr-cells">
-                <PullRequestSignalCells pr={row} />
-            </span>
         </span>
     )
 }
@@ -1272,16 +1453,24 @@ function PullRequestRowSignals({
 /// date in exactly the confident tone it states real ones, which is the
 /// failure the service's `Option<u64>` and the header's absent label both
 /// exist to avoid.
+///
+/// A time within the last hour is set in a stronger ink, so what just moved
+/// is found without reading every time in the column. The text ticks from
+/// minutes to "1h ago" at the hour, which is the render that drops the ink.
 function RowTime({ unixSeconds }: { unixSeconds: number }) {
+    const text = useRelativeTime(unixSeconds)
+    const recent = unixSeconds > 0 && Date.now() / 1000 - unixSeconds < RECENT_SECONDS
     return (
         <span
-            className="row-mtime"
+            className={`row-mtime${recent ? " row-mtime--recent" : ""}`}
             title={unixSeconds > 0 ? new Date(unixSeconds * 1000).toISOString() : undefined}
         >
-            {unixSeconds > 0 ? <RelativeTime unixSeconds={unixSeconds} /> : NO_MTIME}
+            {unixSeconds > 0 ? text : NO_MTIME}
         </span>
     )
 }
+
+const RECENT_SECONDS = 60 * 60
 
 interface PullRequestRowProps {
     /// The id of the top-level row this pull request is listed under.
@@ -1319,6 +1508,46 @@ interface PullRequestRowProps {
 /// Memoized: `pr` keeps its identity across a provider refresh that did not
 /// change it (the tree's model is structurally shared), and every other prop
 /// is a primitive or a stable callback.
+/// A pull request's line 2 in words, for the row's accessible name.
+function pullRequestStatus(pr: TreePullRequest, defaultBranch: string | null): string {
+    const { row } = pr
+    const parts = [`pull request ${row.id}`]
+    if (showsTargetBranch(row, defaultBranch)) { parts.push(`into ${row.destinationBranch}`) }
+    if (row.draft) { parts.push("draft") }
+    if (row.conflicting) { parts.push("merge conflicts") }
+    if (pr.role === "reviewRequested") {
+        parts.push("awaiting your review")
+        const author = authorLabel(pr)
+        if (author) { parts.push(`by ${author}`) }
+    }
+    parts.push(row.review ? reviewCellTitle(row.review, "compact") : reviewCellTitle(null))
+    if (row.checks) { parts.push(checksLabel(row.checks)) }
+    if (row.openTasks > 0) { parts.push(`${row.openTasks} open task${row.openTasks === 1 ? "" : "s"}`) }
+    if (row.unresolvedThreads > 0) { parts.push(conversationsLabel(row.unresolvedThreads)) }
+    if (pr.stale) { parts.push("not refreshed") }
+    return parts.filter(Boolean).join(", ")
+}
+
+/// A change's marks in words, for the row's accessible name: progress or
+/// completion, and what its labels say.
+function changeStatus(
+    change: ChangeData,
+    labels: { divergence?: DivergenceLabel | null; specState?: SpecCommitState; worktrees?: number },
+): string {
+    const parts: string[] = []
+    if (allTasksDone(change)) {
+        parts.push("complete")
+    } else if (change.artifacts.tasks && change.totalTasks > 0) {
+        parts.push(`${change.completedTasks} of ${change.totalTasks} tasks`)
+    }
+    if (labels.worktrees && labels.worktrees > 1) { parts.push(`${labels.worktrees} worktrees`) }
+    if (labels.divergence) { parts.push(DIVERGENCE_TITLES[labels.divergence]) }
+    if (labels.specState && labels.specState !== "committed") {
+        parts.push(SPEC_STATE_TITLES[labels.specState])
+    }
+    return parts.join(", ")
+}
+
 const PullRequestRow = memo(function PullRequestRow({
     containerId,
     pr,
@@ -1354,6 +1583,7 @@ const PullRequestRow = memo(function PullRequestRow({
             glyph={<PullRequestGlyph width={13} height={13} />}
             meta={pr.update && <PullRequestUpdateBadge reason={pr.update} />}
             title={pullRequestRowTitle(pr)}
+            status={pullRequestStatus(pr, defaultBranch)}
             primarySwatch={color}
             detail={detail}
             followFocus={false}
@@ -1375,8 +1605,8 @@ const PullRequestRow = memo(function PullRequestRow({
 interface LogicalChangeRowProps {
     repoId: string
     logical: LogicalChange
-    /// The owning repo's palette colour, surfaced as a dot on the change-name
-    /// line so a change reads as belonging to its workspace.
+    /// The owning repo's palette colour, drawn as the row's rail so a change
+    /// reads as belonging to its workspace.
     color: PaletteColor | null
     favorites: Set<string>
     toggleFavorite: (id: string) => void
@@ -1386,8 +1616,9 @@ interface LogicalChangeRowProps {
 /// The sole row for a git logical change — a LEAF, whatever its rendered
 /// instance count (`spec-browser`: *Workspace Tree Hierarchy*).
 ///
-/// Two lines: the proposal title on line 1 (full width), status on line 2's
-/// trailing edge (*Two-Line Change-Row Layout*). The row names no branch: it
+/// One line or two (*Two-Line Change-Row Layout*): the proposal title, then
+/// progress and the time at the trailing edge — of line 1 when the row has
+/// nothing to flag, of line 2 when it has. The row names no branch: it
 /// sits in the branch group of its default instance's worktree. A change living in several worktrees is
 /// not a disclosure parent with a row per instance — it is this same row, in
 /// that one group, carrying an instance-count chip on line 2's leading edge,
@@ -1424,34 +1655,19 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
     const isMulti = count > 1
     const complete = allTasksDone(instance.change)
 
-    const status = (
-        <>
-            {instance.change.artifacts.tasks &&
-                instance.change.totalTasks > 0 &&
-                !complete && (
-                    <TaskProgress
-                        completed={instance.change.completedTasks}
-                        total={instance.change.totalTasks}
-                    />
-                )}
-            {complete && <CompletionMark />}
-            <RowTime unixSeconds={instance.modifiedAt} />
-            {/* Divergence is a property of an INSTANCE, so a row naming
-                several names none of them: it is shown per instance in
-                the change header's switcher instead
-                (`spec-browser`: *Per-Instance Divergence Label*). */}
-            {!isMulti && instance.divergence && (
-                <DivergenceChip label={instance.divergence} />
-            )}
-            <SpecStateChip state={instance.specCommitState} />
-        </>
-    )
-    // A single-instance row has nothing for line 2's leading edge (it names no
-    // branch). With no more to say than its progress and its time it has no
-    // line 2: they end line 1. An instance count, a divergence label or an
-    // uncommitted spec state is worth the line, and would crowd the title.
+    // Trailing status, the same on every change row and in the same order:
+    // progress or the completion mark, then the time, which ends the line.
+    const status = <ChangeStatusCells instance={instance} />
+    // What is worth a line of its own, on line 2's leading edge: the instance
+    // count, or a singleton's divergence label, and an uncommitted spec state.
+    // Divergence is a property of an INSTANCE, so a row naming several names
+    // none of them: it is shown per instance in the change header's switcher
+    // instead (`spec-browser`: *Per-Instance Divergence Label*).
+    const divergence = isMulti ? null : instance.divergence
+    // A single-instance row with nothing to flag has no line 2: its progress
+    // and its time end line 1.
     const twoLine =
-        isMulti || instance.divergence != null || instance.specCommitState !== "committed"
+        isMulti || divergence != null || instance.specCommitState !== "committed"
     const detail = twoLine ? (
         <>
             {/* The instance-count chip, in the outlined-chip treatment of
@@ -1465,6 +1681,8 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
                     {count} worktrees
                 </span>
             )}
+            {divergence && <DivergenceChip label={divergence} />}
+            <SpecStateChip state={instance.specCommitState} />
             <span className="row-meta">{status}</span>
         </>
     ) : undefined
@@ -1482,6 +1700,11 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
             meta={twoLine ? undefined : status}
             detail={detail}
             favorite={favorite}
+            status={changeStatus(instance.change, {
+                divergence,
+                specState: instance.specCommitState,
+                worktrees: count,
+            })}
             onSelect={(e) =>
                 onSelect(
                     nodeId,
@@ -1524,8 +1747,9 @@ interface MergedRowProps {
 /// new-window gesture its window, and resting focus opens nothing — all as on
 /// `PullRequestRow`. The change is reached from the pull-request view's
 /// header. Line 2 leads with the pull request's signals and trails with the
-/// change's status: progress or the completion mark, the time of whichever of
-/// the two moved last, the divergence label and the spec-state chip.
+/// change's status: the divergence label and the spec-state label, then
+/// progress or the completion mark and, last, the time of whichever of the
+/// two moved last.
 ///
 /// From the change it keeps what is the change's alone: the completion rail,
 /// the favorite toggle (keyed on the change, so a star survives the pull
@@ -1560,18 +1784,12 @@ const MergedRow = memo(function MergedRow({
         <>
             <PullRequestRowSignals pr={pr} defaultBranch={defaultBranch} dimmed={pr.stale} />
             <span className="row-meta">
-                {instance.change.artifacts.tasks &&
-                    instance.change.totalTasks > 0 &&
-                    !complete && (
-                        <TaskProgress
-                            completed={instance.change.completedTasks}
-                            total={instance.change.totalTasks}
-                        />
-                    )}
-                {complete && <CompletionMark />}
-                <RowTime unixSeconds={Math.max(instance.modifiedAt, row.updatedAtUnix)} />
                 {instance.divergence && <DivergenceChip label={instance.divergence} />}
                 <SpecStateChip state={instance.specCommitState} />
+                <ChangeStatusCells
+                    instance={instance}
+                    unixSeconds={Math.max(instance.modifiedAt, row.updatedAtUnix)}
+                />
             </span>
         </>
     )
@@ -1593,6 +1811,16 @@ const MergedRow = memo(function MergedRow({
             glyph={<PullRequestGlyph width={13} height={13} />}
             meta={pr.update && <PullRequestUpdateBadge reason={pr.update} />}
             title={mergedRowTitle(pr, branchLabel, logical.name)}
+            status={[
+                pullRequestStatus(pr, defaultBranch),
+                `change ${logical.name}`,
+                changeStatus(instance.change, {
+                    divergence: instance.divergence,
+                    specState: instance.specCommitState,
+                }),
+            ]
+                .filter(Boolean)
+                .join(", ")}
             primarySwatch={color}
             complete={complete}
             detail={detail}
@@ -1621,14 +1849,54 @@ const NO_MTIME = "—"
 function SpecStateChip({ state }: { state: SpecCommitState }) {
     if (state === "committed") { return null }
     const text = state === "untracked" ? "untracked" : "modified"
-    return <span className="row-spec-state">{text}</span>
+    return (
+        <span className="row-spec-state" title={SPEC_STATE_TITLES[state]}>
+            {text}
+        </span>
+    )
 }
 
-/// Repo-node working-tree rollup. Two distinct signals: a muted dot when any
-/// worktree is dirty (the familiar source-control dot), and an accent mark when
-/// that dirt includes uncommitted *specs* — so "a dirty source file" reads
-/// differently from "an uncommitted spec". Both are suppressed when the repo is
-/// clean.
+/// What the one-word spec-state label means, for its tooltip and the row's
+/// accessible name.
+const SPEC_STATE_TITLES: Record<Exclude<SpecCommitState, "committed">, string> = {
+    untracked: "spec files not yet committed",
+    modified: "uncommitted spec changes",
+}
+
+/// The same for the divergence label.
+const DIVERGENCE_TITLES: Record<DivergenceLabel, string> = {
+    diverged: "differs from the default branch's copy",
+    staleVsArchived: "already archived on the default branch",
+}
+
+/// A change's trailing status: its progress meter while it is in progress, the
+/// completion mark once every task is done, then the time, which is always
+/// the last cell so the times of a column of rows end on one edge.
+function ChangeStatusCells({
+    instance,
+    unixSeconds = instance.modifiedAt,
+}: {
+    instance: ChangeInstance
+    unixSeconds?: number
+}) {
+    const { change } = instance
+    const complete = allTasksDone(change)
+    return (
+        <>
+            {change.artifacts.tasks && change.totalTasks > 0 && !complete && (
+                <TaskProgress completed={change.completedTasks} total={change.totalTasks} />
+            )}
+            {complete && <CompletionMark />}
+            <RowTime unixSeconds={unixSeconds} />
+        </>
+    )
+}
+
+/// Repo-node working-tree rollup. Two distinct signals, told apart by shape as
+/// well as ink: a muted ring when any worktree is dirty, and a filled warn dot
+/// when that dirt includes uncommitted *specs* — so "a dirty source file"
+/// reads differently from "an uncommitted spec". Both are suppressed when the
+/// repo is clean.
 function RepoStatusDots({
     dirty,
     hasUncommittedSpecs,
@@ -1647,15 +1915,17 @@ function RepoStatusDots({
         <>
             {dirty && (
                 <span
-                    className="status-dot status-dot--muted"
+                    className="row-dirt row-dirt--worktree"
                     title={dirtyTitle}
+                    role="img"
                     aria-label="Uncommitted changes"
                 />
             )}
             {hasUncommittedSpecs && (
                 <span
-                    className="status-dot status-dot--warn"
+                    className="row-dirt row-dirt--specs"
                     title="Uncommitted spec changes"
+                    role="img"
                     aria-label="Uncommitted spec changes"
                 />
             )}
@@ -1670,6 +1940,19 @@ function RepoStatusDots({
 interface OtherRepositoryNodeProps {
     repository: OtherRepository
     onOpenPullRequest: (address: PullRequestAddress) => void
+    /// Reports a hide's outcome to the tree, which says it beneath itself:
+    /// this node is gone the moment a hide succeeds.
+    onHideResult: (result: HideResult) => void
+}
+
+/// The outcome of hiding an unregistered repository, shown beneath the tree
+/// until it is undone or dismissed.
+export interface HideResult {
+    /// The setting's key for the repository: `provider/owner/repo`.
+    key: string
+    /// `owner/repo on Provider`, as the notice names it.
+    name: string
+    outcome: "hidden" | "failed" | "restoreFailed"
 }
 
 /// One unregistered repository under "Other repositories": a top-level row
@@ -1682,18 +1965,21 @@ interface OtherRepositoryNodeProps {
 const OtherRepositoryNode = memo(function OtherRepositoryNode({
     repository,
     onOpenPullRequest,
+    onHideResult,
 }: OtherRepositoryNodeProps) {
     const nodeId = repository.id
     const provider = PROVIDER_NAMES[repository.provider]
+    const hideable = repository.name !== UNKNOWN_REPOSITORY
     const [saving, setSaving] = useState(false)
-    const [failed, setFailed] = useState(false)
     async function hide() {
+        const key = `${repository.provider}/${repository.name}`
+        const name = `${repository.name} on ${provider}`
         setSaving(true)
-        setFailed(false)
         try {
-            await setPullRequestRepositoryVisibility(`${repository.provider}/${repository.name}`, false)
+            await setPullRequestRepositoryVisibility(key, false)
+            onHideResult({ key, name, outcome: "hidden" })
         } catch {
-            setFailed(true)
+            onHideResult({ key, name, outcome: "failed" })
         } finally {
             setSaving(false)
         }
@@ -1706,20 +1992,28 @@ const OtherRepositoryNode = memo(function OtherRepositoryNode({
                 depth={0}
                 grouping
                 label={repository.name}
+                glyph={
+                    repository.provider === "github" ? (
+                        <GitHubMark width={14} height={14} />
+                    ) : (
+                        <BitbucketMark width={14} height={14} />
+                    )
+                }
                 title={`${repository.name} on ${provider}, not a registered repository`}
+                status={[provider, pullRequestCountLabel(repository.count)].join(", ")}
+                keyShortcuts={hideable ? "Delete Backspace" : undefined}
                 meta={
                     <>
                         <span className="row-provider">{provider}</span>
                         <PullRequestCount count={repository.count} />
-                        {repository.name !== UNKNOWN_REPOSITORY && (
+                        {hideable && (
                             <button
                                 type="button"
                                 className="row-hide-repository"
                                 tabIndex={-1}
                                 disabled={saving}
                                 aria-label={`Hide ${repository.name} on ${provider}`}
-                                aria-keyshortcuts="Delete Backspace"
-                                title="Hide and stop fetching pull requests (Delete). Restore in Settings → Integrations."
+                                title="Hide and stop fetching pull requests (Delete). Undo beneath the tree, or restore in Settings → Integrations."
                                 onMouseDown={event => event.preventDefault()}
                                 onClick={event => {
                                     event.stopPropagation()
@@ -1732,7 +2026,6 @@ const OtherRepositoryNode = memo(function OtherRepositoryNode({
                     </>
                 }
             />
-            {failed && <div role="alert" className="settings-error">Could not hide {repository.name}.</div>}
             {repository.groups.map((group) => (
                     <BranchGroupRows
                         key={group.key}
@@ -1747,6 +2040,63 @@ const OtherRepositoryNode = memo(function OtherRepositoryNode({
         </div>
     )
 })
+
+/// What became of hiding an unregistered repository, beneath the tree and
+/// outside it. A hide takes effect on one key press and removes the row it
+/// was made from, so this is where it is undone; a failure is reported here
+/// for the same reason, as an alert.
+function HideNotice({
+    result,
+    onUndo,
+    onDismiss,
+}: {
+    result: HideResult | null
+    onUndo: () => void
+    onDismiss: () => void
+}) {
+    const failed = result != null && result.outcome !== "hidden"
+    const controls = result && (
+        <>
+            {result.outcome !== "failed" && (
+                <button type="button" className="tree-notice-action" onClick={onUndo}>
+                    {result.outcome === "hidden" ? "Undo" : "Try again"}
+                </button>
+            )}
+            <button type="button" className="tree-notice-action" onClick={onDismiss}>
+                Dismiss
+            </button>
+        </>
+    )
+    // Both regions stay mounted and empty, and the words are put into one of
+    // them: a live region that arrives already holding its text is often not
+    // announced, and neither is one whose role changes under it.
+    return (
+        <div className={`tree-hide-notice${result ? "" : " tree-hide-notice--empty"}`}>
+            <div className="tree-hide-line" role="status">
+                {result && !failed && (
+                    <>
+                        <span>{HIDE_NOTICE_TEXT[result.outcome](result.name)}</span>
+                        {controls}
+                    </>
+                )}
+            </div>
+            <div className="tree-hide-line" role="alert">
+                {result && failed && (
+                    <>
+                        <span>{HIDE_NOTICE_TEXT[result.outcome](result.name)}</span>
+                        {controls}
+                    </>
+                )}
+            </div>
+        </div>
+    )
+}
+
+const HIDE_NOTICE_TEXT: Record<HideResult["outcome"], (name: string) => string> = {
+    hidden: (name) => `Hid ${name}.`,
+    failed: (name) => `Could not hide ${name}.`,
+    restoreFailed: (name) => `Could not show ${name} again.`,
+}
 
 /// What the providers have to say, beneath the tree and outside it: at most
 /// one quiet line per condition, per provider (`treeNotices`), and nothing at
@@ -1796,20 +2146,30 @@ interface FlatWorkspaceNodeProps extends NodeProps {
     displayName: string | null
     color: PaletteColor | null
     hasOpenSpec: boolean
+    /// The tree's filter, where it narrows this workspace's rows.
+    filter: string | null
 }
 
 /// Memoized for the same reason as RepoNode.
 const FlatWorkspaceNode = memo(function FlatWorkspaceNode({
     workspace,
-    changes,
+    changes: allChanges,
     displayName,
     color,
     hasOpenSpec,
+    filter,
     favorites,
     toggleFavorite,
     onSelect,
 }: FlatWorkspaceNodeProps) {
     const nodeId = flatWorkspaceId(workspace.uri)
+    const changes = useMemo(
+        () =>
+            filter
+                ? allChanges.filter((change) => changeMatches(change.changeId, change, filter))
+                : allChanges,
+        [allChanges, filter],
+    )
     const isEmpty = changes.length === 0
     const label = displayName ?? workspace.name
 
@@ -1821,7 +2181,9 @@ const FlatWorkspaceNode = memo(function FlatWorkspaceNode({
                 grouping
                 label={label}
                 swatch={color}
+                glyph={<Folder width={14} height={14} />}
                 title={workspace.uri}
+                status={countStatus(changes.length, hasOpenSpec)}
                 meta={<RowCount count={changes.length} hasOpenSpec={hasOpenSpec} />}
                 onSelect={() =>
                     onSelect(nodeId, {
@@ -1856,8 +2218,8 @@ interface FlatChangeNodeProps {
     containerId: string
     workspaceUri: string
     change: ChangeData
-    /// Owning workspace's palette colour — rendered as a dot on the change-name
-    /// line, matching the git change row's treatment.
+    /// Owning workspace's palette colour — the row's rail, matching the git
+    /// change row's treatment.
     color: PaletteColor | null
     favorites: Set<string>
     toggleFavorite: (id: string) => void
@@ -1902,6 +2264,7 @@ const FlatChangeNode = memo(function FlatChangeNode({
             primarySwatch={color}
             complete={isCompleted}
             favorite={favorite}
+            status={`change ${change.changeId}${isCompleted ? ", complete" : ""}`}
             detail={
                 <>
                     <span className="row-changeid" title={change.changeId}>

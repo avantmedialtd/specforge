@@ -1,8 +1,8 @@
 // The workspace tree's node ids: stable React keys, the rows' keyboard
 // identity (`data-node-id`), and what a reveal path is made of. Each helper
 // composes on the one above, so a second-level row's id embeds its container.
-// Nothing is persisted under these ids (design D6): disclosure is session
-// state, and favorites key on the change row id in their own list.
+// Nothing is persisted under these ids (design D6): the tree has no
+// disclosure state, and favorites key on the change row id in their own list.
 //
 // Kept apart from `WorkspaceTree.tsx` so the pure modules that name a row
 // (`routing/nodeId.ts`, `pullRequestTree.ts`) use the very helpers the tree
