@@ -235,6 +235,32 @@ describe("branch groups", () => {
         expect(pr).not.toContain("tree-row--change")
     })
 
+    test("a single-worktree change row is one line, and no second-level row is indented", () => {
+        const one = render({ views: [repoView([ON_MAIN])] })
+        const [row] = tags(one, '/lc:fix-cache"')
+        expect(row).not.toContain("tree-row--two-line")
+        expect(one).not.toContain("row-line--detail")
+        // Its status ends the line the title starts, after the star.
+        expect(one).toMatch(/<span class="row-label">fix-cache<\/span><button[^>]*class="row-favorite"[^>]*>.*?<\/button><span class="row-meta">/)
+        // A spec state is worth a second line.
+        const untracked: LogicalChange = {
+            name: "fix-cache",
+            instances: [{ ...instance(API_MAIN, "main", true), specCommitState: "untracked" }],
+        }
+        expect(tags(render({ views: [repoView([untracked])] }), '/lc:fix-cache"')[0]).toContain("tree-row--two-line")
+        // A row with an instance count to show keeps its second line.
+        const twice: LogicalChange = {
+            name: "fix-cache",
+            instances: [instance(API_MAIN, "main", true), instance(API_WT, "feature")],
+        }
+        const two = render({ views: [repoView([twice])] })
+        expect(tags(two, '/lc:fix-cache"')[0]).toContain("tree-row--two-line")
+        expect(two).toContain("2 worktrees")
+        for (const tag of [...tags(one, 'role="treeitem"'), ...tags(two, 'role="treeitem"')]) {
+            expect(tag).not.toContain("padding-left")
+        }
+    })
+
     test("the top-level row counts its changes and, beside them, its pull requests", () => {
         expect(html).toContain('<span class="row-count">2</span>')
         expect(html).toContain('title="2 pull requests"')
