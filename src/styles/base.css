@@ -726,6 +726,22 @@ body[data-platform="mac"] .pane-restore-far {
     background-color: var(--surface-2);
 }
 
+/* A pull request whose checks all pass: a faint done-green wash stands in
+   for a passing build mark, so the marks left on a column of rows are the
+   builds that ask for something. The wash is `--ok-tint` thinned to three
+   fifths: the row is the quietest of the build states and must stay under
+   the selection fill, and the faint ink of its second line keeps its
+   contrast in every theme. Hover deepens it to the full tint. Placed BEFORE
+   `.tree-row.selected` so selection, at the same specificity as the hover
+   rule here, still wins. */
+.tree-row--checks-passing {
+    background-color: color-mix(in srgb, var(--ok-tint) 60%, transparent);
+}
+
+.tree-row--checks-passing:hover {
+    background-color: var(--ok-tint);
+}
+
 /* Selection is a filled state plus an edge: the theme's fill, its 2px edge
    in the inline-start reserve (which already prevents horizontal shift) and,
    where the theme has one, a glow. The edge is what a completed row's rail
@@ -790,7 +806,7 @@ body[data-platform="mac"] .pane-restore-far {
    completion disc stays the colour-independent "done" shape and is never
    replaced by it. The row's body is not washed: a finished change is the
    least pressing row in the tree and must not be its loudest, and a fill is
-   kept for selection and hover. The component emits this OR a --rail-*
+   kept for selection, hover and a pull request's passing checks. The component emits this OR a --rail-*
    class, never both. `.tree-row.selected` (0,2,0) overrides the rail. */
 .tree-row--complete {
     border-left-color: var(--ok-strong);
@@ -2206,7 +2222,7 @@ body[data-platform="mac"] .split-pane-right > .detail-pane > .detail-identity {
 /* The change header's pull-request chips (`spec-browser`: *Pull-Request Chip
    in the Change Header*): the NEUTRAL `.ident-chip` — never a workspace tint,
    so a chip is not mistaken for the branch chip — made a control. It carries
-   the tree row's own draft, checks-dot and conflict treatments. */
+   the tree row's own draft, checks and conflict treatments. */
 .pull-request-chip {
     flex: 0 0 auto;
     display: inline-flex;
@@ -2219,6 +2235,15 @@ body[data-platform="mac"] .split-pane-right > .detail-pane > .detail-identity {
 
 .pull-request-chip:hover {
     background: var(--accent-tint);
+}
+
+/* Passing checks: the tree row's wash, on the chip. */
+.pull-request-chip--checks-passing {
+    background: color-mix(in srgb, var(--ok-tint) 60%, transparent);
+}
+
+.pull-request-chip--checks-passing:hover {
+    background: var(--ok-tint);
 }
 
 .pull-request-chip:focus-visible {

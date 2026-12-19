@@ -62,7 +62,12 @@ import { shareStructure } from "../structuralShare"
 import { changeMatches, filterGroups, filterTree, normalizeQuery } from "../treeFilter"
 import { changeRowId, flatWorkspaceId, logicalChangeId, repoId } from "../treeNodeIds"
 import { EmptyState } from "./EmptyState"
-import { ChecksMark, PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals"
+import {
+    ChecksMark,
+    marksBuild,
+    PullRequestMarkers,
+    PullRequestSignalCells,
+} from "./PullRequestSignals"
 import { PullRequestUpdateBadge } from "./PullRequestUpdateBadge"
 import { useRelativeTime } from "../hooks/useRelativeTime"
 import {
@@ -985,6 +990,10 @@ interface RowProps {
     /// with the workspace-colour rail). No effect on top-level rows, which carry no
     /// rail. Selection still overrides the rail to --accent.
     complete?: boolean
+    /// A pull request whose checks all pass: the row takes the faint done-green
+    /// wash that stands in for a passing build mark (`spec-browser`: *Build
+    /// Mark*). Selection and its fill still win.
+    checksPassing?: boolean
     /// Favorite-toggle wiring — change rows only. Renders the star button in
     /// a reserved slot on the primary line: at its trailing edge on a two-line
     /// row, before the status on a one-line row (*Change-Row Favorite Toggle*).
@@ -1019,6 +1028,7 @@ function Row({
     head,
     title,
     complete,
+    checksPassing,
     favorite,
     status,
     keyShortcuts,
@@ -1039,7 +1049,8 @@ function Row({
         (glyph != null ? " tree-row--glyph" : "") +
         (change ? " tree-row--change" : "") +
         (stale ? " tree-row--stale" : "") +
-        (inert ? " tree-row--inert" : "")
+        (inert ? " tree-row--inert" : "") +
+        (checksPassing ? " tree-row--checks-passing" : "")
     /// Inline-start rail (every second-level row). A completed change takes
     /// the --ok completion rail; otherwise the row takes its workspace-colour
     /// rail, or the neutral one where the workspace has no colour. Selection
@@ -1579,14 +1590,16 @@ function changeStatus(
 
 /// What ends a pull-request row's line 1: the Updated badge, then the build
 /// mark, which is last so the builds of a column of rows sit on one edge.
-/// `null` with neither, so the row keeps no empty cell.
+/// Passing checks draw no mark: the row's wash says it (`checksPassing`), so a
+/// mark on this edge always asks for something or is still running. `null`
+/// with nothing to show, so the row keeps no empty cell.
 function pullRequestLineMeta(pr: TreePullRequest): ReactNode {
-    const { checks } = pr.row
-    if (!pr.update && !checks) { return null }
+    const mark = marksBuild(pr.row.checks) ? pr.row.checks : null
+    if (!pr.update && !mark) { return null }
     return (
         <>
             {pr.update && <PullRequestUpdateBadge reason={pr.update} />}
-            {checks && <ChecksMark checks={checks} />}
+            {mark && <ChecksMark checks={mark} />}
         </>
     )
 }
@@ -1625,6 +1638,7 @@ const PullRequestRow = memo(function PullRequestRow({
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
             meta={pullRequestLineMeta(pr)}
+            checksPassing={pr.row.checks === "passing"}
             title={pullRequestRowTitle(pr)}
             status={pullRequestStatus(pr, defaultBranch)}
             primarySwatch={color}
@@ -1854,6 +1868,7 @@ const MergedRow = memo(function MergedRow({
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
             meta={pullRequestLineMeta(pr)}
+            checksPassing={pr.row.checks === "passing"}
             title={mergedRowTitle(pr, branchLabel, logical.name)}
             status={[
                 pullRequestStatus(pr, defaultBranch),

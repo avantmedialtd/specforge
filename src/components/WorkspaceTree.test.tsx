@@ -501,6 +501,35 @@ describe("merged row", () => {
     })
 })
 
+describe("a pull-request row whose checks pass", () => {
+    const passing = summary({ id: 42, title: "Add rate limits", checks: "passing" })
+    const pending = summary({ id: 43, title: "Review me", checks: "pending" })
+    const html = render({
+        views: [repoView([])],
+        github: github([passing, pending], []),
+        links: links([passing, pending]),
+    })
+    const [passingRow, pendingRow] = tags(html, "/pr:github")
+
+    test("is washed and draws no build mark, keeping no empty cell on line 1", () => {
+        expect(passingRow).toContain("tree-row--checks-passing")
+        const body = html.slice(html.indexOf(passingRow), html.indexOf(pendingRow))
+        expect(body).not.toContain("pull-request-checks")
+        expect(body).toMatch(/<\/a><\/span><\/span><span class="row-line row-line--detail">/)
+    })
+
+    test("still says so in words: in its accessible name and in its tooltip", () => {
+        const body = html.slice(html.indexOf(passingRow), html.indexOf(pendingRow))
+        expect(body.slice(passingRow.length)).toContain("Checks passing")
+        expect(passingRow).toContain("Into main\nChecks passing")
+    })
+
+    test("a pending row keeps its mark and takes no wash", () => {
+        expect(pendingRow).not.toContain("tree-row--checks-passing")
+        expect(html.slice(html.indexOf(pendingRow))).toContain("pull-request-checks--pending")
+    })
+})
+
 describe("pull-request rows", () => {
     const mine = summary({ id: 42, title: "Add rate limits", checks: "failing", draft: true })
     const theirs = summary({ id: 43, title: "Review me", author: "ada", destinationBranch: "release/2" })
@@ -563,6 +592,9 @@ describe("pull-request rows", () => {
         const at = order.map((name) => row.indexOf(name))
         expect(at.every((index) => index >= 0)).toBe(true)
         expect([...at].sort((a, b) => a - b)).toEqual(at)
+        // Failing checks do not wash the row, and neither does no checks state.
+        expect(row).not.toContain("tree-row--checks-passing")
+        expect(rowOf(html, 43)).not.toContain("tree-row--checks-passing")
         // The target, where a row names it, follows the number.
         const other = rowOf(html, 43)
         const targetAt = ["row-pr-number", "row-pr-target", "row-pr-review-tag", "pull-request-review"].map((name) => other.indexOf(name))
