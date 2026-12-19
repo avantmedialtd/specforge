@@ -752,16 +752,22 @@ body[data-platform="mac"] .pane-restore-far {
    --accent-tint-strong, never green. */
 .tree-row--complete:hover { background: var(--ok-tint-strong); }
 
-/* Workspace identity swatch — 8px filled circle between chevron and
-   label on top-level rows only. The PaletteColor resolves via the
-   per-colour modifier class to one of the --ws-swatch-* tokens. */
-.row-swatch {
+/* Workspace identity swatch — 8px filled circle before the label on
+   top-level rows only. The PaletteColor resolves via the per-colour
+   modifier class to one of the --ws-swatch-* tokens. A top-level row with
+   no colour keeps the slot, empty, so every top-level label starts on one
+   edge. */
+.row-swatch,
+.row-swatch-slot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
     margin-left: var(--space-1);
     margin-right: var(--space-2);
     flex-shrink: 0;
+}
+
+.row-swatch {
     /* Inset dark containment ring (NOT a glow) so light swatches stay crisp
        over the lifted base and the selection/hover washes. */
     box-shadow: inset 0 0 0 1px var(--swatch-ring);
@@ -1074,7 +1080,8 @@ body[data-platform="mac"] .pane-restore-far {
     row-gap: var(--space-1);
 }
 
-/* The glyph that leads line 1 of a pull-request row. Line 2 is indented by
+/* The glyph that leads line 1 of a change row (a document) or a pull-request
+   row (the pull-request mark). Line 2 is indented by
    the glyph's box, so both lines share the title's leading edge and the glyph
    hangs beside them. */
 .row-glyph {
@@ -1105,8 +1112,9 @@ body[data-platform="mac"] .pane-restore-far {
    the first line. Cells that do not fit wrap beneath the number rather than
    being clipped, so a row with several markers grows a line and every other
    row stays two lines; the target branch and the author are the only cells
-   that ellipsize, each within its own cap. */
-.tree-row--glyph .row-line--detail {
+   that ellipsize, each within its own cap. A change row's line 2 keeps its
+   cells centred. */
+.tree-row--glyph:not(.tree-row--change) .row-line--detail {
     align-items: baseline;
 }
 

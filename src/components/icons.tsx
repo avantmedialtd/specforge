@@ -410,6 +410,20 @@ export function Square(props: IconProps) {
     )
 }
 
+/// A written document (Lucide `file-text`): a page with its corner folded and
+/// lines on it. Leads a change row in the workspace tree, as the pull-request
+/// mark leads a pull-request row.
+export function ChangeDocument(props: IconProps) {
+    return (
+        <Svg {...props}>
+            <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+            <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+            <path d="M16 13H8" />
+            <path d="M16 17H8" />
+        </Svg>
+    )
+}
+
 /// A pull request (Lucide `git-pull-request`): a branch arriving at another.
 /// Leads a pull-request row in the workspace tree, and a top-level row's
 /// pull-request count.

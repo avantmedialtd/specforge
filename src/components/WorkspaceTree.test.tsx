@@ -223,6 +223,18 @@ describe("branch groups", () => {
         expect(html).not.toContain("row-worktree")
     })
 
+    test("a change row leads with a glyph, as a pull-request row does, and keeps its own line-2 alignment", () => {
+        const [row] = tags(render({ views: [repoView([ON_MAIN])] }), '/lc:fix-cache"')
+        expect(row).toContain("tree-row--glyph")
+        expect(row).toContain("tree-row--change")
+        const [pr] = tags(
+            render({ views: [repoView([])], github: github([spike]), links: links([spike]) }),
+            '/pr:github:',
+        )
+        expect(pr).toContain("tree-row--glyph")
+        expect(pr).not.toContain("tree-row--change")
+    })
+
     test("the top-level row counts its changes and, beside them, its pull requests", () => {
         expect(html).toContain('<span class="row-count">2</span>')
         expect(html).toContain('title="2 pull requests"')
@@ -236,18 +248,19 @@ describe("branch groups", () => {
         expect(lone).not.toContain("pull request")
     })
 
-    test("a repository with pull requests and no change is an open disclosure row", () => {
+    test("a repository with pull requests and no change lists them, and no row has a disclosure", () => {
         const only = render({
             views: [repoView([])],
             github: github([spike]),
             links: links([spike]),
         })
         const [top] = tags(only, 'role="treeitem"')
-        expect(top).toContain('aria-expanded="true"')
+        expect(top).not.toContain("aria-expanded")
+        expect(only).not.toContain("chevron")
         expect(only).toContain('<span class="row-count">0</span>')
         expect(only).toContain('<span class="sr-only">1 pull request</span>')
         expect(only).toContain("pr:github:acme/api#51")
-        // A repository with neither is a leaf, as before.
+        // A repository with neither looks the same, with no row beneath it.
         expect(tags(render({ views: [repoView([])] }), 'role="treeitem"')[0]).not.toContain("aria-expanded")
     })
 })
@@ -502,13 +515,14 @@ describe("other repositories", () => {
         expect(html.indexOf("tree-section")).toBeGreaterThan(html.indexOf("lc:fix-cache"))
         const [row] = tags(html, 'data-node-id="other:github:acme/docs"')
         expect(row).toContain('aria-level="1"')
-        expect(row).toContain('aria-expanded="true"')
+        expect(row).not.toContain("aria-expanded")
         expect(row).toContain('data-grouping="true"')
         expect(row).toContain("acme/docs on GitHub")
         expect(html).toContain('<span class="row-provider">GitHub</span>')
         // No swatch, no change count: only the provider and the pull requests.
         const other = html.slice(html.indexOf("tree-section"))
-        expect(other).not.toContain("row-swatch")
+        expect(other).not.toContain('class="row-swatch ')
+        expect(other).toContain('class="row-swatch-slot"')
         expect(other).not.toContain('<span class="row-count">')
         expect(other).toContain('<span class="sr-only">1 pull request</span>')
         expect(html.slice(0, html.indexOf("tree-section"))).not.toContain("row-hide-repository")

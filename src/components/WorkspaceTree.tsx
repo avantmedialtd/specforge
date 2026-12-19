@@ -58,8 +58,7 @@ import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals
 import { PullRequestUpdateBadge } from "./PullRequestUpdateBadge"
 import { RelativeTime } from "./RelativeTime"
 import {
-    ChevronDown,
-    ChevronRight,
+    ChangeDocument,
     CompletionMark,
     PullRequest as PullRequestGlyph,
     Star,
@@ -109,27 +108,20 @@ interface WorkspaceTreeProps {
 }
 
 /// Imperative surface for reveal — a navigation to an addressed change or
-/// pull request opens its top-level row (a TRANSIENT overlay above the
-/// session's own disclosure state, and with nothing persisted there is nothing
-/// it could write) and marks its row selected via the existing
-/// `selectedNodeId` prop, which the caller already updates in the same pass.
-/// One entry point rather than an effect that reacts to view/selection changes
-/// (`view-routing`: *Navigation Reveal Is Transient*).
+/// pull request focuses its row and scrolls it into view; the row is marked
+/// selected via the existing `selectedNodeId` prop, which the caller already
+/// updates in the same pass. Every top-level row always shows its rows, so
+/// there is nothing to open. One entry point rather than an effect that reacts
+/// to view/selection changes (`view-routing`: *Navigation Reveal Is
+/// Transient*).
 export interface WorkspaceTreeHandle {
-    /// Open every id in `path` — `[containerId, changeRowId]` for an artifact
-    /// address, `[containerId, pullRequestRowId]` for a pull request's,
-    /// `[containerId]` for a files address (see
+    /// Reveal the last id in `path` — `[containerId, changeRowId]` for an
+    /// artifact address, `[containerId, pullRequestRowId]` for a pull
+    /// request's, `[containerId]` for a files address (see
     /// `src/routing/nodeId.ts`'s `addressToNodePath`, the only intended
-    /// producer of this array; it is built by construction from the same
-    /// compositional id helpers this file renders with, never by splitting a
-    /// single leaf id string — A2: those ids embed absolute filesystem
-    /// paths, so a "/"-split ancestor can equal an unrelated real node's id
-    /// whenever one registered path is a directory prefix of another, e.g.
-    /// this very repo's own `.claude/worktrees/<name>` layout). Once the
-    /// path's rows exist in the DOM, the leaf is focused and scrolled into
-    /// view via the same `focusRow` keyboard nav already uses. `null`/empty
-    /// clears the transient reveal — nothing is force-opened, and a row the
-    /// reveal had opened falls back to the disclosure state it had.
+    /// producer of this array). The row is focused and scrolled into view via
+    /// the same `focusRow` keyboard nav already uses. `null`/empty reveals
+    /// nothing.
     reveal: (path: string[] | null) => void
 }
 
@@ -207,20 +199,6 @@ function rowLevel(row: HTMLElement): number {
     return parseInt(row.getAttribute("aria-level") ?? "1", 10)
 }
 
-/// Whether a row has a disclosure to drive at all. A change row is a leaf and
-/// an empty top-level row renders as one, so neither exposes `aria-expanded`.
-function isDisclosure(row: HTMLElement): boolean {
-    return row.getAttribute("aria-expanded") !== null
-}
-
-/// Expansion toggles reuse the chevron's own click handler so the keyboard
-/// path shares the exact pointer contract.
-function clickChevron(row: HTMLElement) {
-    row.querySelector<HTMLElement>(
-        ":scope > .chevron:not(.chevron-spacer)",
-    )?.click()
-}
-
 function focusRow(row: HTMLElement | undefined) {
     if (!row) { return }
     row.focus()
@@ -262,19 +240,16 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
         { views, selectedNodeId, onSelect, bitbucket, github, seen, links, onOpenPullRequest, onOpenSettings },
         ref,
     ) {
-    // Top-level rows open by default; a row the user closes stays closed for
-    // the rest of the SESSION and is never persisted (design D6 —
-    // `spec-browser`: *Workspace Tree Hierarchy*, "no disclosure state of any
-    // kind survives a restart, and the tree performs no settings write on a
-    // toggle"). The `collapsedTreeNodeIds`/`expandedTreeNodeIds` settings
-    // fields are left in place, unread, so an older settings file still parses.
-    const [closed, setClosed] = useState<Set<string>>(new Set())
+    // Top-level rows always show their rows: the tree has no disclosure state
+    // (`spec-browser`: *Workspace Tree Hierarchy*). The
+    // `collapsedTreeNodeIds`/`expandedTreeNodeIds` settings fields are left in
+    // place, unread, so an older settings file still parses.
     // Favorited changes, keyed by position-independent change identity
     // (`logicalChangeId` for repo-group changes, the flat change-row id for
     // flat-workspace changes), so a favorite survives a change gaining or
     // losing a worktree (*Favorite Identity and Persistence*).
     const [favorites, setFavorites] = useState<Set<string>>(new Set())
-    // Mirror for reads outside render (same pattern as `forcedOpenRef`).
+    // Mirror for reads outside render.
     const favoritesRef = useRef(favorites)
     favoritesRef.current = favorites
     // Un-flushed favorite toggles, id → desired state. Persistence sends
@@ -287,27 +262,17 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
     const pendingFavoriteOpsRef = useRef<Map<string, boolean>>(new Map())
     const [favoriteOpsVersion, setFavoriteOpsVersion] = useState(0)
 
-    // Transient reveal overlay — see `WorkspaceTreeHandle`. Deliberately its
-    // own `useState`, never folded into `closed`: a reveal must be able to
-    // open a row the user closed without becoming that user's choice.
-    const [forcedOpen, setForcedOpen] = useState<Set<string>>(new Set())
-    // Mirrors `forcedOpen` for `toggle` (a `useCallback` with an empty
-    // dependency array, so it can't close over the state value itself
-    // without going stale) to read synchronously — same "ref updated inline
-    // during render" pattern `onSelectRef` already uses below.
-    const forcedOpenRef = useRef(forcedOpen)
-    forcedOpenRef.current = forcedOpen
     // The leaf id from the most recent `reveal()` call, to focus + scroll
-    // into view once its row exists in the DOM (E3) — cleared once used, so
-    // a LATER, unrelated `forcedOpen` change (e.g. `toggle` closing a
-    // revealed node, see below) doesn't re-trigger it.
+    // into view after the render that follows — cleared once used.
+    // `revealTick` only triggers that effect.
     const revealTargetRef = useRef<string | null>(null)
+    const [revealTick, setRevealTick] = useState(0)
     useImperativeHandle(
         ref,
         () => ({
             reveal: (path) => {
-                setForcedOpen(path && path.length > 0 ? new Set(path) : new Set())
                 revealTargetRef.current = path && path.length > 0 ? path[path.length - 1]! : null
+                if (revealTargetRef.current !== null) { setRevealTick((tick) => tick + 1) }
             },
         }),
         [],
@@ -368,7 +333,7 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
     const focusInsideRef = useRef(false)
     const followTimerRef = useRef<number | null>(null)
     // Input-modality gates for follow-focus: the spec scopes it to KEYBOARD
-    // focus, but rows are click-focusable too (tabIndex=-1), so a chevron
+    // focus, but rows are click-focusable too (tabIndex=-1), so a
     // click would otherwise arm the timer and hijack the detail pane 150ms
     // later. Pointer-induced and programmatic-restore focus skip the timer.
     const pointerDownRef = useRef(false)
@@ -382,11 +347,9 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
     }
     useEffect(() => clearFollowTimer, [])
 
-    // E3: focus + scroll the revealed leaf into view once its row actually
-    // exists in the DOM — `forcedOpen` changing is exactly that signal (React
-    // commits the newly-open top-level row's DOM before running this effect).
-    // Reuses `focusRow` (the same function keyboard nav already calls) rather
-    // than adding a second `scrollIntoView` path.
+    // Focus + scroll the revealed row into view. Reuses `focusRow` (the same
+    // function keyboard nav already calls) rather than adding a second
+    // `scrollIntoView` path.
     useEffect(() => {
         const targetId = revealTargetRef.current
         if (!targetId) { return }
@@ -394,7 +357,7 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
         const tree = treeRef.current
         if (!tree) { return }
         focusRow(rowById(visibleRows(tree), targetId))
-    }, [forcedOpen])
+    }, [revealTick])
 
     const handleFocusIn = (e: React.FocusEvent<HTMLDivElement>) => {
         const row = (e.target as HTMLElement).closest<HTMLElement>(
@@ -433,11 +396,11 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
             }
         }
         // Debounced follow-focus: resting KEYBOARD focus on a change row
-        // opens it as a click would. Top-level rows are disclosure-first and
+        // opens it as a click would. Top-level rows
         // never start the timer, and neither does a pull-request row, whose
         // opening is a budgeted provider read (`Row`'s `followFocus`);
         // pointer-induced focus (mousedown precedes focusin) and the roving
-        // effect's programmatic restore are excluded so a chevron click or a
+        // effect's programmatic restore are excluded so a click or a
         // watcher refresh can't navigate the detail pane; the activeElement
         // and selection re-checks at expiry guard against focus having moved
         // on and against re-selecting.
@@ -488,7 +451,7 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
         // shortcut never fires while the tree has focus in the served web
         // UI; only favoritable rows render the button, so the chord is inert
         // elsewhere. Re-dispatching through the button's own click handler
-        // mirrors `clickChevron`.
+        // keeps the keyboard path on the pointer contract.
         if (
             (e.metaKey || e.ctrlKey) &&
             !e.altKey &&
@@ -532,49 +495,35 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                 focusRow(rows[rows.length - 1])
                 break
             case "ArrowRight": {
+                // A top-level row with rows beneath it: step into the first.
                 e.preventDefault()
-                const state = row.getAttribute("aria-expanded")
-                if (state === "false") {
-                    clickChevron(row)
-                } else if (state === "true") {
-                    const next = rows[index + 1]
-                    if (next && rowLevel(next) === rowLevel(row) + 1) {
-                        focusRow(next)
-                    }
+                const next = rows[index + 1]
+                if (next && rowLevel(next) === rowLevel(row) + 1) {
+                    focusRow(next)
                 }
                 break
             }
             case "ArrowLeft": {
+                // A change or pull-request row: jump to its top-level row. A
+                // top-level row has none above it and does not move.
                 e.preventDefault()
-                if (row.getAttribute("aria-expanded") === "true") {
-                    clickChevron(row)
-                } else {
-                    // A change row, or a closed/leaf top-level row: jump to
-                    // the row's top-level row, and do not move when there is
-                    // none above it.
-                    for (let i = index - 1; i >= 0; i--) {
-                        if (rowLevel(rows[i]!) < rowLevel(row)) {
-                            focusRow(rows[i])
-                            break
-                        }
+                for (let i = index - 1; i >= 0; i--) {
+                    if (rowLevel(rows[i]!) < rowLevel(row)) {
+                        focusRow(rows[i])
+                        break
                     }
                 }
                 break
             }
             case "Enter":
             case " ": {
+                // Exactly a click: a top-level row selects and opens the
+                // workspace file browser (an other-repository row does
+                // nothing), a change row navigates, and a pull-request row
+                // opens its pull request.
                 e.preventDefault()
                 clearFollowTimer()
-                // A top-level row WITH rows beneath it toggles, exactly as its
-                // chevron click does. An EMPTY top-level row has no
-                // disclosure, so it selects and opens the workspace file
-                // browser, as a click on it does. A change row navigates, and
-                // a pull-request row opens its pull request.
-                if (row.dataset.grouping === "true" && isDisclosure(row)) {
-                    clickChevron(row)
-                } else {
-                    row.click()
-                }
+                row.click()
                 break
             }
             default: {
@@ -650,9 +599,7 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
         focusedIdRef.current = current.dataset.nodeId ?? null
     })
 
-    // Hydrate the favorites. Disclosure state is deliberately NOT hydrated:
-    // it does not survive a restart at all (design D6), so the tree is
-    // interactive from its first paint with every top-level row open.
+    // Hydrate the favorites. The tree is interactive from its first paint.
     useEffect(() => {
         let cancelled = false
         getFavoriteChangeIds()
@@ -744,32 +691,6 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
         }
     }, [takePendingFavoriteOps])
 
-    // A1: a forced-open row's chevron must unambiguously mean "close it".
-    // The row is rendered open *because* reveal is overriding whatever the
-    // session's own `closed` set says (that override is exactly WHY reveal
-    // exists: the common case is a row the user had closed), so toggling
-    // `closed` alone could leave it computing "open" once the reveal clears —
-    // the chevron would look dead. Closing explicitly, and dropping the
-    // reveal for just this one id, makes the chevron respond immediately.
-    const toggle = useCallback((id: string) => {
-        if (forcedOpenRef.current.has(id)) {
-            setForcedOpen((prev) => {
-                if (!prev.has(id)) { return prev }
-                const next = new Set(prev)
-                next.delete(id)
-                return next
-            })
-            setClosed((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
-            return
-        }
-        setClosed((prev) => {
-            const next = new Set(prev)
-            if (next.has(id)) { next.delete(id) }
-            else { next.add(id) }
-            return next
-        })
-    }, [])
-
     const toggleFavorite = useCallback((id: string) => {
         const nextActive = !favoritesRef.current.has(id)
         setFavorites((prev) => {
@@ -824,11 +745,8 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                                     pullRequestsByRepo.get(view.repoId) ?? NO_PULL_REQUESTS
                                 }
                                 links={links}
-                                closed={closed}
-                                forcedOpen={forcedOpen}
                                 favorites={favorites}
                                 toggleFavorite={toggleFavorite}
-                                toggle={toggle}
                                 onSelect={stableOnSelect}
                                 onOpenPullRequest={stableOnOpenPullRequest}
                             />
@@ -840,11 +758,8 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                                 displayName={view.displayName}
                                 color={view.color}
                                 hasOpenSpec={view.hasOpenSpec}
-                                closed={closed}
-                                forcedOpen={forcedOpen}
                                 favorites={favorites}
                                 toggleFavorite={toggleFavorite}
-                                toggle={toggle}
                                 onSelect={stableOnSelect}
                             />
                         ),
@@ -868,9 +783,6 @@ export const WorkspaceTree = forwardRef<WorkspaceTreeHandle, WorkspaceTreeProps>
                                 <OtherRepositoryNode
                                     key={repository.id}
                                     repository={repository}
-                                    closed={closed}
-                                    forcedOpen={forcedOpen}
-                                    toggle={toggle}
                                     onOpenPullRequest={stableOnOpenPullRequest}
                                 />
                             ))}
@@ -899,13 +811,10 @@ interface RowProps {
     /// 0 for a top-level row, 1 for a change or pull-request row. Drives the
     /// indent and `aria-level` (1 and 2 — the tree has no other depths).
     depth: number
-    isLeaf?: boolean
-    isExpanded?: boolean
-    /// Disclosure-first row (a repo group, a non-git workspace or an
-    /// unregistered repository): Enter and Space toggle expansion instead of
-    /// selecting, and follow-focus never opens it in the detail pane —
-    /// mirroring the pointer contract, where clicking it changes no content
-    /// beyond opening the file browser.
+    /// A top-level row (a repo group, a non-git workspace or an unregistered
+    /// repository): follow-focus never opens it in the detail pane, so
+    /// walking the tree by keyboard opens a file browser only on Enter, Space
+    /// or a click.
     grouping?: boolean
     label: ReactNode
     meta?: ReactNode
@@ -913,15 +822,19 @@ interface RowProps {
     /// selectable row. When present the row becomes a two-line row (see the
     /// *Two-Line Change-Row Layout* spec): line 1 is the label, line 2 is
     /// this `detail` node (a change's status, or a pull request's number,
-    /// target and signals). The chevron/swatch stay in the leading gutter;
+    /// target and signals). The swatch stays in the leading gutter;
     /// selection + hover span both lines because both live inside one
     /// `.tree-row`.
     detail?: ReactNode
-    /// A glyph leading line 1 of a two-line row, before the label: what tells
-    /// a pull-request row from the change rows around it. Line 2 is indented
-    /// to the label, so the glyph hangs beside both lines. Decorative: hidden
-    /// from assistive technology.
+    /// A glyph leading line 1 of a two-line row, before the label: a document
+    /// on a change row, the pull-request mark on a pull-request row or a
+    /// merged row, so the two kinds tell apart at a glance. Line 2 is
+    /// indented to the label, so the glyph hangs beside both lines.
+    /// Decorative: hidden from assistive technology.
     glyph?: ReactNode
+    /// A change row, whose line 2 keeps its cells centred; a pull-request
+    /// row's line 2 sits on the baseline.
+    change?: boolean
     /// `false` for a row that resting keyboard focus must not open. A
     /// pull-request row opens on a click, Enter or Space only, because
     /// opening one is a budgeted provider read. Defaults to following focus.
@@ -936,12 +849,11 @@ interface RowProps {
     /// only on two-line rows. Ties a change to its workspace's identity colour
     /// so the change name — not the branch chip — anchors the eye.
     primarySwatch?: PaletteColor | null
-    onToggle?: () => void
     onSelect?: (event: ReactMouseEvent) => void
-    /// Workspace identity glyph rendered as an 8px filled circle between
-    /// chevron and label. Top-level rows only — change rows pass nothing.
-    /// `null` / undefined = no swatch, label slots in directly after the
-    /// chevron.
+    /// Workspace identity glyph rendered as an 8px filled circle before the
+    /// label. Top-level rows only — change rows pass nothing. `null` /
+    /// undefined = no swatch; a top-level row keeps the slot empty, so every
+    /// top-level label starts on one edge.
     swatch?: PaletteColor | null
     /// Optional `title` attribute for the row — used to surface the path on
     /// renamed top-level rows so they remain disambiguatable.
@@ -964,18 +876,16 @@ interface RowProps {
 function Row({
     nodeId,
     depth,
-    isLeaf,
-    isExpanded,
     grouping,
     label,
     meta,
     detail,
     glyph,
+    change,
     followFocus = true,
     stale,
     inert,
     primarySwatch,
-    onToggle,
     onSelect,
     swatch,
     title,
@@ -996,6 +906,7 @@ function Row({
     const twoLineClass = detail != null ? " tree-row--two-line" : ""
     const stateClass =
         (glyph != null ? " tree-row--glyph" : "") +
+        (change ? " tree-row--change" : "") +
         (stale ? " tree-row--stale" : "") +
         (inert ? " tree-row--inert" : "")
     /// Inline-start rail (only on two-line change rows). A completed change
@@ -1007,13 +918,13 @@ function Row({
     } else if (detail != null && primarySwatch) {
         railClass = ` tree-row--rail-${primarySwatch}`
     }
-    const swatchClass = swatch ? `row-swatch row-swatch--${swatch}` : ""
+    const swatchClass = swatch ? `row-swatch row-swatch--${swatch}` : "row-swatch-slot"
     // Screen-reader-only description target for the treeitem-level favorite
     // state (aria-describedby has universal AT support; the draft
     // aria-description does not). useId because node IDs may contain spaces
     // (they embed filesystem paths) and aria-describedby is space-separated.
     const favoriteDescId = useId()
-    // The star is a nested control like the chevron: stopPropagation keeps a
+    // The star is a nested control: stopPropagation keeps a
     // toggle from selecting the row. tabIndex=-1 keeps the tree's single Tab
     // stop, and mousedown-preventDefault keeps a click from moving focus to
     // the (hover-hidden) button — the roving focus stays on the row, per the
@@ -1040,7 +951,8 @@ function Row({
     return (
         <div
             className={`tree-row${isSelected ? " selected" : ""}${topLevelClass}${twoLineClass}${railClass}${stateClass}`}
-            style={{ paddingLeft: depth * 12 + 4 }}
+            // A second-level row's glyph starts on its top-level row's label.
+            style={{ paddingLeft: depth === 0 ? 8 : 28 }}
             onClick={onSelect}
             title={title}
             role="treeitem"
@@ -1059,27 +971,12 @@ function Row({
             aria-level={depth + 1}
             aria-disabled={inert ? true : undefined}
             aria-selected={isSelected}
-            aria-expanded={isLeaf ? undefined : isExpanded}
             // Treeitem-level favorite state: screen readers often flatten a
             // nested button's aria-pressed when reading the row, so the state
             // is also conveyed on the treeitem itself.
             aria-describedby={favorite?.active ? favoriteDescId : undefined}
         >
-            {isLeaf ? (
-                <span className="chevron chevron-spacer" />
-            ) : (
-                <span
-                    className={`chevron${isExpanded ? " open" : ""}`}
-                    aria-hidden="true"
-                    onClick={(e) => {
-                        e.stopPropagation()
-                        onToggle?.()
-                    }}
-                >
-                    {isExpanded ? <ChevronDown /> : <ChevronRight />}
-                </span>
-            )}
-            {swatch && <span className={swatchClass} aria-hidden="true" />}
+            {depth === 0 && <span className={swatchClass} aria-hidden="true" />}
             {detail != null ? (
                 <span className="row-stack">
                     <span className="row-line row-line--primary">
@@ -1117,13 +1014,6 @@ function Row({
 // -------------------------------------------------------------------------
 
 interface NodeProps {
-    /// Top-level rows the user closed this session. Open by default, never
-    /// persisted (design D6).
-    closed: Set<string>
-    /// Transient reveal overlay (see `WorkspaceTreeHandle.reveal`) — a row
-    /// whose id is in this set renders open regardless of `closed`.
-    forcedOpen: Set<string>
-    toggle: (id: string) => void
     favorites: Set<string>
     toggleFavorite: (id: string) => void
     onSelect: (nodeId: string, selection: TreeSelection, options?: SelectOptions) => void
@@ -1189,19 +1079,12 @@ const RepoNode = memo(function RepoNode({
     repo,
     pullRequests,
     links,
-    closed,
-    forcedOpen,
     favorites,
     toggleFavorite,
-    toggle,
     onSelect,
     onOpenPullRequest,
 }: RepoNodeProps) {
     const nodeId = repoId(repo.repoId)
-    // A repository with pull requests and no change still has rows beneath
-    // it, so it is a disclosure row, open by default, not a leaf.
-    const isEmpty = repo.active.length === 0 && pullRequests.length === 0
-    const isOpen = forcedOpen.has(nodeId) || !closed.has(nodeId)
     const label = repo.displayName ?? repo.name
     // Its rows, partitioned by branch (`branchGroups`): the changes in the
     // tree's favorite-first order, then each branch's pull requests.
@@ -1223,8 +1106,6 @@ const RepoNode = memo(function RepoNode({
             <Row
                 nodeId={nodeId}
                 depth={0}
-                isLeaf={isEmpty}
-                isExpanded={!isEmpty && isOpen}
                 grouping
                 label={label}
                 swatch={repo.color}
@@ -1245,14 +1126,11 @@ const RepoNode = memo(function RepoNode({
                         <PullRequestCount count={pullRequests.length} />
                     </>
                 }
-                onToggle={isEmpty ? undefined : () => toggle(nodeId)}
                 onSelect={() =>
                     onSelect(nodeId, { kind: "repo", repoId: repo.repoId })
                 }
             />
-            {!isEmpty &&
-                isOpen &&
-                groups.map((group) => (
+            {groups.map((group) => (
                     <BranchGroupRows
                         key={group.key}
                         group={group}
@@ -1289,7 +1167,7 @@ const RepoNode = memo(function RepoNode({
                             ))
                         )}
                     </BranchGroupRows>
-                ))}
+            ))}
         </div>
     )
 })
@@ -1457,7 +1335,6 @@ const PullRequestRow = memo(function PullRequestRow({
         <Row
             nodeId={pullRequestRowId(containerId, pr)}
             depth={1}
-            isLeaf
             label={
                 address && isWeb() ? (
                     <a className="row-link" href={encodeAddress(address)} tabIndex={-1}>
@@ -1582,9 +1459,10 @@ const LogicalChangeRow = memo(function LogicalChangeRow({
         <Row
             nodeId={nodeId}
             depth={1}
-            isLeaf
             label={stripInlineMarkdown(instance.change.title ?? logical.name)}
             title={instance.change.title ? logical.name : undefined}
+            glyph={<ChangeDocument width={13} height={13} />}
+            change
             primarySwatch={color}
             complete={complete}
             detail={detail}
@@ -1688,7 +1566,6 @@ const MergedRow = memo(function MergedRow({
             nodeId={pullRequestRowId(containerId, pr)}
             aliasId={changeId}
             depth={1}
-            isLeaf
             label={
                 isWeb() ? (
                     <a className="row-link" href={encodeAddress(address)} tabIndex={-1}>
@@ -1777,29 +1654,21 @@ function RepoStatusDots({
 
 interface OtherRepositoryNodeProps {
     repository: OtherRepository
-    closed: Set<string>
-    forcedOpen: Set<string>
-    toggle: (id: string) => void
     onOpenPullRequest: (address: PullRequestAddress) => void
 }
 
-/// One unregistered repository under "Other repositories": a top-level
-/// disclosure row named `owner/repo`, with its provider and its pull-request
-/// count, and beneath it its pull requests grouped by head branch. There is
-/// nothing local to open, so a click or Enter only toggles it and it is never
-/// selected.
+/// One unregistered repository under "Other repositories": a top-level row
+/// named `owner/repo`, with its provider and its pull-request count, and
+/// beneath it its pull requests grouped by head branch. There is nothing
+/// local to open, so a click or Enter does nothing and it is never selected.
 ///
 /// Memoized: `repository` keeps its identity across a provider refresh that
 /// did not change it (the tree's model is structurally shared).
 const OtherRepositoryNode = memo(function OtherRepositoryNode({
     repository,
-    closed,
-    forcedOpen,
-    toggle,
     onOpenPullRequest,
 }: OtherRepositoryNodeProps) {
     const nodeId = repository.id
-    const isOpen = forcedOpen.has(nodeId) || !closed.has(nodeId)
     const provider = PROVIDER_NAMES[repository.provider]
     const [saving, setSaving] = useState(false)
     const [failed, setFailed] = useState(false)
@@ -1820,7 +1689,6 @@ const OtherRepositoryNode = memo(function OtherRepositoryNode({
             <Row
                 nodeId={nodeId}
                 depth={0}
-                isExpanded={isOpen}
                 grouping
                 label={repository.name}
                 title={`${repository.name} on ${provider}, not a registered repository`}
@@ -1848,12 +1716,9 @@ const OtherRepositoryNode = memo(function OtherRepositoryNode({
                         )}
                     </>
                 }
-                onToggle={() => toggle(nodeId)}
-                onSelect={() => toggle(nodeId)}
             />
             {failed && <div role="alert" className="settings-error">Could not hide {repository.name}.</div>}
-            {isOpen &&
-                repository.groups.map((group) => (
+            {repository.groups.map((group) => (
                     <BranchGroupRows
                         key={group.key}
                         group={group}
@@ -1925,16 +1790,12 @@ const FlatWorkspaceNode = memo(function FlatWorkspaceNode({
     displayName,
     color,
     hasOpenSpec,
-    closed,
-    forcedOpen,
     favorites,
     toggleFavorite,
-    toggle,
     onSelect,
 }: FlatWorkspaceNodeProps) {
     const nodeId = flatWorkspaceId(workspace.uri)
     const isEmpty = changes.length === 0
-    const isOpen = forcedOpen.has(nodeId) || !closed.has(nodeId)
     const label = displayName ?? workspace.name
 
     return (
@@ -1942,14 +1803,11 @@ const FlatWorkspaceNode = memo(function FlatWorkspaceNode({
             <Row
                 nodeId={nodeId}
                 depth={0}
-                isLeaf={isEmpty}
-                isExpanded={!isEmpty && isOpen}
                 grouping
                 label={label}
                 swatch={color}
                 title={workspace.uri}
                 meta={<RowCount count={changes.length} hasOpenSpec={hasOpenSpec} />}
-                onToggle={isEmpty ? undefined : () => toggle(nodeId)}
                 onSelect={() =>
                     onSelect(nodeId, {
                         kind: "workspace",
@@ -1957,7 +1815,7 @@ const FlatWorkspaceNode = memo(function FlatWorkspaceNode({
                     })
                 }
             />
-            {!isEmpty && isOpen && (
+            {!isEmpty && (
                 <div role="group">
                     {partitionFavorites(changes, favorites, (change) =>
                         changeRowId(nodeId, change.changeId),
@@ -2023,8 +1881,9 @@ const FlatChangeNode = memo(function FlatChangeNode({
         <Row
             nodeId={nodeId}
             depth={1}
-            isLeaf
             label={label}
+            glyph={<ChangeDocument width={13} height={13} />}
+            change
             primarySwatch={color}
             complete={isCompleted}
             favorite={favorite}
