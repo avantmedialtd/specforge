@@ -665,12 +665,12 @@ An ok snapshot whose lists are both empty and whose withheld count is zero SHALL
 
 ### Requirement: Visible Pending Checks
 
-The graphical pull-request row, detail header and linked pull-request chip SHALL show pending checks as the build mark's pending glyph, a ring around a dot in the theme's accent color (see *Build Mark* in the `spec-browser` capability), static and visible at rest. The detail header SHALL add the word "Pending" after the glyph; the row and the chip show the glyph alone and name the state in their tooltip and accessible name.
+The graphical pull-request row and linked pull-request chip SHALL show pending checks as the pending wash, a faint fill in the theme's accent color behind the row or the chip, with no build mark (see *Build Mark* in the `spec-browser` capability), static and visible at rest; they SHALL name the state in their tooltip and accessible name. The detail header SHALL show the build mark's pending glyph, a ring around a dot in the accent, followed by the word "Pending".
 
 #### Scenario: Checks are in progress
 
 - **WHEN** a GitHub pull request has pending checks
-- **THEN** its row shows the pending build mark at the end of line 1 without hovering or waiting for motion
+- **THEN** its row carries the pending wash without hovering or waiting for motion, and line 1 ends with no build mark
 - **AND** the detail header's mark reads "Pending"
 
 ### Requirement: The GitHub Refresh Interval Is a Setting

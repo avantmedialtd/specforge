@@ -20,6 +20,7 @@ import { pullRequestAddressFor } from "./pullRequestOpen"
 import { updateKey, updateReason } from "./pullRequestUpdates"
 import {
     checksLabel,
+    checksWash,
     CERTIFICATE_HINT,
     PROVIDER_MESSAGES,
     unavailableReasonText,
@@ -469,9 +470,9 @@ export function showsTargetBranch(
 
 /// A pull-request row's tooltip: its title in full (the row truncates it), the
 /// provider and the whole `owner/repo#number`, the branch it targets (the row
-/// leaves the default branch out), that its checks pass (the row says so with
-/// its wash alone), and, for a row with nothing to open, that it cannot be
-/// opened.
+/// leaves the default branch out), that its checks pass or are pending (the
+/// row says so with its wash alone), and, for a row with nothing to open, that
+/// it cannot be opened.
 export function pullRequestRowTitle(pr: Pick<TreePullRequest, "provider" | "row">): string {
     const repository = pr.row.repoFullName || UNKNOWN_REPOSITORY.toLowerCase()
     const lines = [
@@ -482,7 +483,8 @@ export function pullRequestRowTitle(pr: Pick<TreePullRequest, "provider" | "row"
         lines.push(`Into ${pr.row.destinationBranch}`)
     }
     // The wash that says so has no tooltip of its own, as a build mark has.
-    if (pr.row.checks === "passing") { lines.push(checksLabel("passing")) }
+    const wash = checksWash(pr.row.checks)
+    if (wash) { lines.push(checksLabel(wash)) }
     if (!pullRequestAddressFor(pr.provider, pr.row)) {
         lines.push(
             pr.row.url === ""

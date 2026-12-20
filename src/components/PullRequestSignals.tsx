@@ -65,11 +65,11 @@ const CHECKS_WORDS: Record<ChecksState, string> = {
 }
 
 /// Whether a compact surface (a tree row, a chip) draws the build mark for a
-/// checks state. Passing checks draw none there: the surface takes the faint
-/// done-green wash instead, so a mark is left for the builds that ask for
-/// something or are still running. No checks state draws nothing at all.
-export function marksBuild(checks: ChecksState | null): checks is "failing" | "pending" {
-    return checks === "failing" || checks === "pending"
+/// checks state. Only failing checks do: passing and pending ones are the
+/// surface's wash instead (`checksWash`), so a mark there always asks for
+/// something. No checks state draws nothing at all.
+export function marksBuild(checks: ChecksState | null): checks is "failing" {
+    return checks === "failing"
 }
 
 /// The build mark: one glyph per checks state, as the providers draw them: a
@@ -77,7 +77,7 @@ export function marksBuild(checks: ChecksState | null): checks is "failing" | "p
 /// Each state has its own shape, so none is told from another by colour alone;
 /// the ink reinforces it. `worded` adds the state's word after the glyph, where
 /// the surface has room (the pull-request view's header). The tree and the
-/// chip show the glyph alone, and only for failing and pending (`marksBuild`).
+/// chip show the glyph alone, and only for failing (`marksBuild`).
 export function ChecksMark({
     checks,
     worded,

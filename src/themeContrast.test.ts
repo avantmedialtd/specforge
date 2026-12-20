@@ -74,6 +74,7 @@ const MYCELIUM_BELOW_FLOOR: Record<Scheme, string[]> = {
         "--text-faint on --surface-2",
         "--text-faint on --selection-fill",
         "--text-faint on --ok-tint",
+        "--text-faint on --accent-tint",
         "--border-strong on --bg",
         "--border-strong on --surface",
         "--border-strong on --surface-2",
@@ -85,6 +86,7 @@ const MYCELIUM_BELOW_FLOOR: Record<Scheme, string[]> = {
     dark: [
         "--text-faint on --selection-fill",
         "--text-faint on --ok-tint",
+        "--text-faint on --accent-tint",
         "--on-accent on --primary-fill-hover",
         "--on-accent on --primary-fill-active",
         "L* --accent vs --warn",
