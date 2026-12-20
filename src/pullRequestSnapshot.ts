@@ -108,7 +108,15 @@ export const CERTIFICATE_HINT =
     "On Linux and WSL, update-ca-certificates adds a root CA to the system " +
     "store; SSL_CERT_FILE can instead name a PEM file that holds it."
 
-/// A checks state in words, for the dot's tooltip and accessible label.
+/// The wash a compact surface (a tree row, a chip) takes for a checks state,
+/// in place of a build mark: the faint done green for passing checks, the faint
+/// accent for pending ones. Neither asks for anything, so neither costs a mark;
+/// failing checks keep the cross (`marksBuild`), and no checks state is plain.
+export function checksWash(checks: ChecksState | null): "passing" | "pending" | null {
+    return checks === "passing" || checks === "pending" ? checks : null
+}
+
+/// A checks state in words, for the mark's tooltip and accessible label.
 export function checksLabel(checks: ChecksState): string {
     switch (checks) {
         case "passing":

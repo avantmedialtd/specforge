@@ -280,6 +280,14 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
         backdrop: "--surface",
         why: "text on a passing-checks row",
     })),
+    // And a row whose checks are still running, washed in the accent.
+    ...["--text", "--text-muted", "--text-faint"].map((fg) => ({
+        fg,
+        bg: "--accent-tint",
+        floor: TEXT_FLOOR,
+        backdrop: "--surface",
+        why: "text on a pending-checks row",
+    })),
     // Inline code, on the reading surfaces and on its own chip.
     ...["--bg", "--surface"].map((bg) => ({ fg: "--code-fg", bg, floor: TEXT_FLOOR, why: "inline code" })),
     { fg: "--code-fg", bg: "--code-bg", floor: TEXT_FLOOR, backdrop: "--bg", why: "inline code on its chip" },

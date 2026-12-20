@@ -742,6 +742,18 @@ body[data-platform="mac"] .pane-restore-far {
     background-color: var(--ok-tint);
 }
 
+/* A pull request whose checks are still running: the same wash in the
+   accent, the ink its ring had. It is thinned as the passing wash is, which
+   also keeps it under the selection fill in a theme whose selection is the
+   accent tint; the selected row adds its edge besides. */
+.tree-row--checks-pending {
+    background-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
+}
+
+.tree-row--checks-pending:hover {
+    background-color: var(--accent-tint);
+}
+
 /* Selection is a filled state plus an edge: the theme's fill, its 2px edge
    in the inline-start reserve (which already prevents horizontal shift) and,
    where the theme has one, a glow. The edge is what a completed row's rail
@@ -806,8 +818,8 @@ body[data-platform="mac"] .pane-restore-far {
    completion disc stays the colour-independent "done" shape and is never
    replaced by it. The row's body is not washed: a finished change is the
    least pressing row in the tree and must not be its loudest, and a fill is
-   kept for selection, hover and a pull request's passing checks. The component emits this OR a --rail-*
-   class, never both. `.tree-row.selected` (0,2,0) overrides the rail. */
+   kept for selection, hover and a pull request's passing or pending checks.
+   The component emits this OR a --rail-* class, never both. `.tree-row.selected` (0,2,0) overrides the rail. */
 .tree-row--complete {
     border-left-color: var(--ok-strong);
 }
@@ -2237,13 +2249,22 @@ body[data-platform="mac"] .split-pane-right > .detail-pane > .detail-identity {
     background: var(--accent-tint);
 }
 
-/* Passing checks: the tree row's wash, on the chip. */
+/* Passing and pending checks: the tree row's washes, on the chip. A pending
+   chip's hover is the chip's own, the full accent tint. */
 .pull-request-chip--checks-passing {
     background: color-mix(in srgb, var(--ok-tint) 60%, transparent);
 }
 
 .pull-request-chip--checks-passing:hover {
     background: var(--ok-tint);
+}
+
+.pull-request-chip--checks-pending {
+    background: color-mix(in srgb, var(--accent-tint) 60%, transparent);
+}
+
+.pull-request-chip--checks-pending:hover {
+    background: var(--accent-tint);
 }
 
 .pull-request-chip:focus-visible {

@@ -958,14 +958,15 @@ describe("wording", () => {
         expect(pullRequestRowTitle(listed("bitbucket", 3, { title: "T" }))).toContain(
             "BitBucket pull request acme/api#3",
         )
-        // Passing checks are said here, since the row shows them as a wash
-        // alone; a failing or pending build has its mark's own tooltip.
+        // Passing and pending checks are said here, since the row shows them
+        // as a wash alone; a failing build has its mark's own tooltip.
         expect(pullRequestRowTitle(listed("github", 42, { title: "T", checks: "passing" }))).toBe(
             "T\nGitHub pull request acme/api#42\nInto main\nChecks passing",
         )
-        for (const checks of ["failing", "pending"] as const) {
-            expect(pullRequestRowTitle(listed("github", 42, { title: "T", checks }))).not.toContain("Checks")
-        }
+        expect(pullRequestRowTitle(listed("github", 42, { title: "T", checks: "pending" }))).toBe(
+            "T\nGitHub pull request acme/api#42\nInto main\nChecks pending",
+        )
+        expect(pullRequestRowTitle(listed("github", 42, { title: "T", checks: "failing" }))).not.toContain("Checks")
     })
 
     test("a row names its target branch only when it is not the repository's default", () => {

@@ -501,7 +501,7 @@ describe("merged row", () => {
     })
 })
 
-describe("a pull-request row whose checks pass", () => {
+describe("a pull-request row whose checks pass or are pending", () => {
     const passing = summary({ id: 42, title: "Add rate limits", checks: "passing" })
     const pending = summary({ id: 43, title: "Review me", checks: "pending" })
     const html = render({
@@ -524,9 +524,14 @@ describe("a pull-request row whose checks pass", () => {
         expect(passingRow).toContain("Into main\nChecks passing")
     })
 
-    test("a pending row keeps its mark and takes no wash", () => {
+    test("a pending row takes its own wash, draws no mark and says so in words", () => {
+        expect(pendingRow).toContain("tree-row--checks-pending")
         expect(pendingRow).not.toContain("tree-row--checks-passing")
-        expect(html.slice(html.indexOf(pendingRow))).toContain("pull-request-checks--pending")
+        expect(pendingRow).toContain("Into main\nChecks pending")
+        const body = html.slice(html.indexOf(pendingRow))
+        expect(body).not.toContain("pull-request-checks")
+        expect(body).toMatch(/<\/a><\/span><\/span><span class="row-line row-line--detail">/)
+        expect(body).toContain("Checks pending</span>")
     })
 })
 
@@ -593,8 +598,8 @@ describe("pull-request rows", () => {
         expect(at.every((index) => index >= 0)).toBe(true)
         expect([...at].sort((a, b) => a - b)).toEqual(at)
         // Failing checks do not wash the row, and neither does no checks state.
-        expect(row).not.toContain("tree-row--checks-passing")
-        expect(rowOf(html, 43)).not.toContain("tree-row--checks-passing")
+        expect(row).not.toContain("tree-row--checks-")
+        expect(rowOf(html, 43)).not.toContain("tree-row--checks-")
         // The target, where a row names it, follows the number.
         const other = rowOf(html, 43)
         const targetAt = ["row-pr-number", "row-pr-target", "row-pr-review-tag", "pull-request-review"].map((name) => other.indexOf(name))

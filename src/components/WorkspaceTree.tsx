@@ -35,6 +35,7 @@ import { isNewWindowModifier } from "../platform"
 import { handlePullRequestClick, pullRequestAddressFor } from "../pullRequestOpen"
 import {
     checksLabel,
+    checksWash,
     conversationsLabel,
     reviewCellTitle,
     type PullRequestSnapshot,
@@ -990,10 +991,10 @@ interface RowProps {
     /// with the workspace-colour rail). No effect on top-level rows, which carry no
     /// rail. Selection still overrides the rail to --accent.
     complete?: boolean
-    /// A pull request whose checks all pass: the row takes the faint done-green
-    /// wash that stands in for a passing build mark (`spec-browser`: *Build
-    /// Mark*). Selection and its fill still win.
-    checksPassing?: boolean
+    /// A pull request whose checks all pass, or are still running: the row
+    /// takes the faint wash that stands in for that build mark, done green or
+    /// accent (`spec-browser`: *Build Mark*). Selection and its fill still win.
+    checksWash?: "passing" | "pending" | null
     /// Favorite-toggle wiring — change rows only. Renders the star button in
     /// a reserved slot on the primary line: at its trailing edge on a two-line
     /// row, before the status on a one-line row (*Change-Row Favorite Toggle*).
@@ -1028,7 +1029,7 @@ function Row({
     head,
     title,
     complete,
-    checksPassing,
+    checksWash: wash,
     favorite,
     status,
     keyShortcuts,
@@ -1050,7 +1051,7 @@ function Row({
         (change ? " tree-row--change" : "") +
         (stale ? " tree-row--stale" : "") +
         (inert ? " tree-row--inert" : "") +
-        (checksPassing ? " tree-row--checks-passing" : "")
+        (wash ? ` tree-row--checks-${wash}` : "")
     /// Inline-start rail (every second-level row). A completed change takes
     /// the --ok completion rail; otherwise the row takes its workspace-colour
     /// rail, or the neutral one where the workspace has no colour. Selection
@@ -1590,8 +1591,8 @@ function changeStatus(
 
 /// What ends a pull-request row's line 1: the Updated badge, then the build
 /// mark, which is last so the builds of a column of rows sit on one edge.
-/// Passing checks draw no mark: the row's wash says it (`checksPassing`), so a
-/// mark on this edge always asks for something or is still running. `null`
+/// Passing and pending checks draw no mark: the row's wash says it
+/// (`checksWash`), so a mark on this edge always asks for something. `null`
 /// with nothing to show, so the row keeps no empty cell.
 function pullRequestLineMeta(pr: TreePullRequest): ReactNode {
     const mark = marksBuild(pr.row.checks) ? pr.row.checks : null
@@ -1638,7 +1639,7 @@ const PullRequestRow = memo(function PullRequestRow({
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
             meta={pullRequestLineMeta(pr)}
-            checksPassing={pr.row.checks === "passing"}
+            checksWash={checksWash(pr.row.checks)}
             title={pullRequestRowTitle(pr)}
             status={pullRequestStatus(pr, defaultBranch)}
             primarySwatch={color}
@@ -1868,7 +1869,7 @@ const MergedRow = memo(function MergedRow({
             }
             glyph={<PullRequestGlyph width={13} height={13} />}
             meta={pullRequestLineMeta(pr)}
-            checksPassing={pr.row.checks === "passing"}
+            checksWash={checksWash(pr.row.checks)}
             title={mergedRowTitle(pr, branchLabel, logical.name)}
             status={[
                 pullRequestStatus(pr, defaultBranch),
