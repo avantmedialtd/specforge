@@ -39,14 +39,16 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use openspec_core::{CacheEvent, WatcherManager};
+use openspec_core::{parse_remote_url, CacheEvent, Remote, WatcherManager, WorkspaceRegistry};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::credential_store::{BitbucketCredential, CredentialSource, ResolvedCredentialContext};
+use crate::events::PullRequestProvider;
 use crate::pull_request_detail::PullRequestReference;
 use crate::pull_request_limits::{Deadlines, ProviderLimits};
+use crate::pull_request_links::agrees;
 use crate::pull_requests::{
     merge_newest_first, saturating_u32, PullRequestSummary, PullRequestsStatus, ReviewSummary,
 };
@@ -1072,10 +1074,10 @@ fn refresh(
     hidden: &BTreeSet<String>,
     mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
     may_send: impl Fn() -> bool,
-    scan_at: Option<u64>,
+    scan: Option<ScanInput<'_>>,
 ) -> Option<FetchResult> {
     let mut stopped = false;
-    let result = fetch_snapshot_with(scan_at, hidden, |url| {
+    let result = fetch_snapshot_with(scan, hidden, |url| {
         if may_send() {
             get(url)
         } else {
@@ -1131,10 +1133,9 @@ fn read_reply(
 /// hundred of them), then the first page of each workspace's authored pull
 /// requests, then further pages within [`PAGING_REQUEST_BOUND`] — sequentially,
 /// `2 + W` requests when every first page held its whole list — and then, when
-/// `scan_at` names the refresh's Unix time, the reviewer scan
-/// ([`scan_review_requests`]).
+/// `scan` is given, the reviewer scan ([`scan_review_requests`]).
 fn fetch_snapshot_with(
-    scan_at: Option<u64>,
+    scan: Option<ScanInput<'_>>,
     hidden: &BTreeSet<String>,
     mut send: impl FnMut(&str) -> Result<Reply, TransportFailure>,
 ) -> FetchResult {
@@ -1220,10 +1221,8 @@ fn fetch_snapshot_with(
         || sent.get(),
     );
     let per_workspace = per_workspace.into_iter().map(|(rows, _)| rows).collect();
-    let review = match scan_at {
-        Some(now_unix) => {
-            scan_review_requests(&listed_workspaces, hidden, &identity, now_unix, &mut get)
-        }
+    let review = match scan {
+        Some(scan) => scan_review_requests(&listed_workspaces, hidden, &identity, scan, &mut get),
         None => ReviewScan::NotRun,
     };
 
@@ -1236,11 +1235,50 @@ fn fetch_snapshot_with(
     }
 }
 
+/// What a due reviewer scan runs with.
+#[derive(Debug, Clone, Copy)]
+struct ScanInput<'a> {
+    /// The refresh's Unix time.
+    now_unix: u64,
+    /// The registered workspaces' BitBucket repositories, as
+    /// `workspace/repo` ([`registered_repositories`]).
+    registered: &'a [String],
+}
+
+/// The BitBucket repositories `remotes` name, as `workspace/repo`, in order
+/// and once each ignoring case: the remotes a BitBucket pull request could
+/// belong to by the rule that places its row in the tree
+/// ([`agrees`]). The reviewer scan queries them whatever their activity.
+fn registered_repositories(remotes: &[Remote]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for remote in remotes {
+        let Some(identity) = parse_remote_url(&remote.url) else {
+            continue;
+        };
+        if agrees(&identity, PullRequestProvider::Bitbucket, &identity.path)
+            && !names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&identity.path))
+        {
+            names.push(identity.path);
+        }
+    }
+    names
+}
+
+/// Whether the scan already keeps `workspace`'s repository `repo`.
+fn keeps(repos: &[(&str, String)], workspace: &str, repo: &str) -> bool {
+    repos
+        .iter()
+        .any(|(theirs, slug)| *theirs == workspace && slug.eq_ignore_ascii_case(repo))
+}
+
 /// The reviewer scan (`bitbucket-pull-requests`: *Review-Requested
-/// Pull-Request Discovery*): each listed workspace's repository pages, in
-/// order, keeping the repositories updated in the thirty days before
-/// `now_unix` up to [`REVIEW_REPOS`] in all, then the reviewer query of each
-/// kept repository, page by page. Pages past a first one are followed up to
+/// Pull-Request Discovery*): first the registered repositories of the listed
+/// workspaces, whatever their activity, then each listed workspace's
+/// repository pages, in order, keeping the repositories updated in the thirty
+/// days before the scan's time, up to [`REVIEW_REPOS`] in all, then the
+/// reviewer query of each kept repository, page by page. Pages past a first one are followed up to
 /// [`REVIEW_EXTRA_PAGES`] a scan. A 403 or 404 skips its workspace or
 /// repository unnamed; any other failure ends the scan
 /// ([`ReviewScan::Failed`]).
@@ -1248,16 +1286,35 @@ fn scan_review_requests(
     workspaces: &[String],
     hidden: &BTreeSet<String>,
     identity: &BitbucketActorIdentity,
-    now_unix: u64,
+    scan: ScanInput<'_>,
     mut get: impl FnMut(&str) -> Result<Reply, TransportFailure>,
 ) -> ReviewScan {
     // The identity always has one: the chain stops before here without it.
     let Some(filter) = reviewer_filter(identity) else {
         return ReviewScan::NotRun;
     };
-    let since = now_unix.saturating_sub(REVIEW_WINDOW_SECS);
+    let since = scan.now_unix.saturating_sub(REVIEW_WINDOW_SECS);
     let mut extra_pages = 0_usize;
     let mut repos: Vec<(&str, String)> = Vec::new();
+    // A registered repository is one the user works in: it is queried
+    // however far down its workspace's activity order it sits.
+    for full_name in scan.registered {
+        if repos.len() == REVIEW_REPOS {
+            break;
+        }
+        let Some((owner, repo)) = full_name.split_once('/') else {
+            continue;
+        };
+        let Some(workspace) = workspaces
+            .iter()
+            .find(|workspace| workspace.eq_ignore_ascii_case(owner))
+        else {
+            continue;
+        };
+        if !keeps(&repos, workspace, repo) && !hidden.contains(&full_name.to_ascii_lowercase()) {
+            repos.push((workspace.as_str(), repo.to_string()));
+        }
+    }
     for workspace in workspaces {
         if repos.len() >= REVIEW_REPOS {
             break;
@@ -1286,10 +1343,9 @@ fn scan_review_requests(
                 if repos.len() == REVIEW_REPOS {
                     break;
                 }
-                // A listing that moves between two pages can repeat one.
-                let kept = repos
-                    .iter()
-                    .any(|(theirs, slug)| *theirs == workspace.as_str() && *slug == repo);
+                // A listing that moves between two pages can repeat one, and
+                // it names the registered repositories again.
+                let kept = keeps(&repos, workspace, &repo);
                 if !kept && !hidden.contains(&format!("{workspace}/{repo}").to_ascii_lowercase()) {
                     repos.push((workspace.as_str(), repo));
                 }
@@ -1795,6 +1851,7 @@ impl FailureLog {
 // coverage:off — the poll loop never returns, and it reads the wall clock, the process environment, standard error and the real `send`; the app's pollers run its idle arm by chance of timing, asserting nothing. Its steps (`refresh_due`, `refresh_interval`, `publish_held_unavailable`, `resolve_credential`, `refresh`, `FailureLog::observe`, `adopt_refresh`) are each tested over injected values.
 fn run_poller(
     settings: Arc<SettingsStore>,
+    registry: Arc<Mutex<WorkspaceRegistry>>,
     watcher: WatcherManager,
     handle: BitbucketPullRequestsHandle,
     limits: BitbucketLimits,
@@ -1830,6 +1887,31 @@ fn run_poller(
                 || settings.bitbucket_stored_credential(),
             );
             let hidden = settings.hidden_for("bitbucket/");
+            let scan_at = credential.as_ref().and_then(|credential| {
+                scan_due(
+                    last_scan,
+                    carries(&handle, credential.context()),
+                    interval,
+                    now,
+                )
+                .then(now_unix)
+            });
+            // Read only for a due scan: one memoized `git remote -v` a
+            // registered repository, no lock held across it.
+            let registered = match scan_at {
+                Some(_) => {
+                    let repos = registry
+                        .lock()
+                        .map(|registry| registry.repos())
+                        .unwrap_or_default();
+                    let remotes: Vec<Remote> = repos
+                        .iter()
+                        .flat_map(|repo_id| watcher.remotes(repo_id))
+                        .collect();
+                    registered_repositories(&remotes)
+                }
+                None => Vec::new(),
+            };
             let result = match &credential {
                 None => Some(FetchResult::Unauthenticated(None)),
                 Some(credential) => refresh(
@@ -1840,13 +1922,10 @@ fn run_poller(
                             && !limits.holds_poller(now_unix())
                             && settings.hidden_for("bitbucket/") == hidden
                     },
-                    scan_due(
-                        last_scan,
-                        carries(&handle, credential.context()),
-                        interval,
-                        now,
-                    )
-                    .then(now_unix),
+                    scan_at.map(|now_unix| ScanInput {
+                        now_unix,
+                        registered: &registered,
+                    }),
                 ),
             };
             last_scan = last_scan_after(last_scan, result.as_ref(), now);
@@ -1972,11 +2051,12 @@ fn adopt_refresh(
 /// `limits` are the provider's, shared with the detail reads.
 pub fn spawn_poller(
     settings: Arc<SettingsStore>,
+    registry: Arc<Mutex<WorkspaceRegistry>>,
     watcher: WatcherManager,
     handle: BitbucketPullRequestsHandle,
     limits: BitbucketLimits,
 ) {
-    std::thread::spawn(move || run_poller(settings, watcher, handle, limits));
+    std::thread::spawn(move || run_poller(settings, registry, watcher, handle, limits));
 }
 
 #[cfg(test)]
@@ -2566,6 +2646,8 @@ mod tests {
         requested: Vec<String>,
         /// The refresh's Unix time when it runs the reviewer scan.
         scan_at: Option<u64>,
+        /// The registered repositories the scan is given.
+        registered: Vec<String>,
     }
 
     impl FakeApi {
@@ -2575,12 +2657,19 @@ mod tests {
                 failure: offline_failure(),
                 requested: Vec::new(),
                 scan_at: None,
+                registered: Vec::new(),
             }
         }
 
         /// Runs the reviewer scan, as a refresh at `now_unix`.
         fn scanning(mut self, now_unix: u64) -> Self {
             self.scan_at = Some(now_unix);
+            self
+        }
+
+        /// The scan is given these registered repositories.
+        fn registering(mut self, registered: &[&str]) -> Self {
+            self.registered = registered.iter().map(|name| name.to_string()).collect();
             self
         }
 
@@ -2619,7 +2708,11 @@ mod tests {
             let routes = &self.routes;
             let failure = &self.failure;
             let requested = &mut self.requested;
-            fetch_snapshot_with(self.scan_at, hidden, |url| {
+            let scan = self.scan_at.map(|now_unix| ScanInput {
+                now_unix,
+                registered: &self.registered,
+            });
+            fetch_snapshot_with(scan, hidden, |url| {
                 requested.push(url.to_string());
                 let (_, reply) = routes
                     .iter()
@@ -5356,6 +5449,128 @@ mod tests {
         }
 
         #[test]
+        fn a_registered_repository_is_queried_whatever_its_activity() {
+            let mut api = api(&["w1"])
+                .registering(&["w1/teller"])
+                .route(
+                    "/repositories/w1/teller/pullrequests?",
+                    200,
+                    a_page(vec![review_pr(748, "w1/teller", TWO_DAYS_AGO)]),
+                )
+                .route("/repositories/w1/api/pullrequests?", 200, a_page(vec![]))
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![
+                        repo("api", TWO_DAYS_AGO),
+                        repo("teller", NINETY_DAYS_AGO),
+                    ]),
+                );
+            let (rows, _) = done(scan_of(api.fetch()));
+            assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), vec![748]);
+            assert_eq!(
+                reviewer_queries(&api.requested),
+                [
+                    "/repositories/w1/teller/pullrequests",
+                    "/repositories/w1/api/pullrequests"
+                ],
+                "the registered repository first, then the listing's"
+            );
+        }
+
+        #[test]
+        fn a_registered_repository_the_listing_names_is_queried_once() {
+            let mut api = api(&["w1", "w2"])
+                .registering(&["W1/Teller", "w2/teller"])
+                .route("/repositories/w1/", 200, a_page(vec![]))
+                .route("/repositories/w2/", 200, a_page(vec![]))
+                .route(
+                    "/repositories/w1?",
+                    200,
+                    repos(vec![
+                        repo("teller", TWO_DAYS_AGO),
+                        repo("api", TWO_DAYS_AGO),
+                    ]),
+                )
+                .route("/repositories/w2?", 200, repos(vec![]));
+            done(scan_of(api.fetch()));
+            assert_eq!(
+                reviewer_queries(&api.requested),
+                [
+                    "/repositories/w1/Teller/pullrequests",
+                    "/repositories/w2/teller/pullrequests",
+                    "/repositories/w1/api/pullrequests"
+                ],
+                "each workspace's own, under the listed workspace's slug"
+            );
+        }
+
+        #[test]
+        fn only_a_listed_workspace_s_visible_registered_repositories_are_queried() {
+            let mut api = api(&["w1"])
+                .registering(&["other/app", "w1/secret", "norepo", "w1/api", "w1/API"])
+                .route("/repositories/w1/", 200, a_page(vec![]))
+                .route("/repositories/w1?", 200, repos(vec![]));
+            done(scan_of(api.fetch_excluding(&["w1/secret".into()].into())));
+            assert_eq!(
+                reviewer_queries(&api.requested),
+                ["/repositories/w1/api/pullrequests"]
+            );
+        }
+
+        #[test]
+        fn registered_repositories_count_toward_the_forty() {
+            let mut api = api(&["w1"])
+                .registering(&["w1/mine", "w1/ours"])
+                .route("/repositories/w1/", 200, a_page(vec![]))
+                .route("/repositories/w1?", 200, recent_repos(REVIEW_REPOS));
+            done(scan_of(api.fetch()));
+            let queries = reviewer_queries(&api.requested);
+            assert_eq!(queries.len(), REVIEW_REPOS);
+            assert_eq!(queries[0], "/repositories/w1/mine/pullrequests");
+            assert_eq!(queries[1], "/repositories/w1/ours/pullrequests");
+            assert!(queries.contains(&"/repositories/w1/r37/pullrequests".to_string()));
+            assert!(!queries.contains(&"/repositories/w1/r38/pullrequests".to_string()));
+        }
+
+        #[test]
+        fn forty_registered_repositories_take_every_query() {
+            let names: Vec<String> = (0..REVIEW_REPOS + 5).map(|i| format!("w1/p{i}")).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut api =
+                api(&["w1"])
+                    .registering(&names)
+                    .route("/repositories/w1/", 200, a_page(vec![]));
+            done(scan_of(api.fetch()));
+            let queries = reviewer_queries(&api.requested);
+            assert_eq!(queries.len(), REVIEW_REPOS);
+            assert_eq!(queries[39], "/repositories/w1/p39/pullrequests");
+            assert!(
+                listings(&api.requested).is_empty(),
+                "no workspace is listed"
+            );
+        }
+
+        #[test]
+        fn registered_repositories_are_the_bitbucket_remotes_once_each() {
+            let remote = |url: &str| Remote {
+                name: "origin".to_string(),
+                url: url.to_string(),
+            };
+            assert_eq!(
+                registered_repositories(&[
+                    remote("https://bitbucket.org/Acme/Api.git"),
+                    remote("git@bitbucket.org:acme/api.git"),
+                    remote("git@github.com:acme/web.git"),
+                    remote("git@bb-work:acme/tools.git"),
+                    remote("https://gitlab.example/acme/x.git"),
+                    remote("/srv/git/local.git"),
+                ]),
+                ["acme/api", "acme/tools"]
+            );
+        }
+
+        #[test]
         fn repository_pages_are_followed_while_every_repository_is_recent() {
             let mut api = api(&["w1"])
                 .route("/repositories/w1/", 200, a_page(vec![]))
@@ -5651,7 +5866,10 @@ mod tests {
                 &["w1".to_string()],
                 &BTreeSet::new(),
                 &BitbucketActorIdentity::default(),
-                NOW,
+                ScanInput {
+                    now_unix: NOW,
+                    registered: &[],
+                },
                 |url: &str| -> Result<Reply, TransportFailure> { panic!("sent {url}") },
             );
             assert_eq!(scan, ReviewScan::NotRun);
