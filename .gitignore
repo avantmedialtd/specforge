@@ -31,3 +31,4 @@ mutants.out.old
 
 # Claude Code harness state
 .claude/scheduled_tasks.lock
+.claude/worktrees/
