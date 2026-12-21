@@ -14286,6 +14286,173 @@ mod tests {
                 assert!(cached(&svc, &bitbucket));
             }
 
+            // ---- the send-time clearance (*Current State Authorises Every
+            // Action*): what each request authority hands the transport ----
+
+            /// [`OneReply`] that also keeps the credential each request was
+            /// handed, and runs a step once, during the first BitBucket GET:
+            /// the moment between an action's two cleared requests.
+            struct Witness {
+                inner: Arc<OneReply>,
+                credentials: Mutex<Vec<(String, String)>>,
+                during_get: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+            }
+
+            impl Witness {
+                fn over(inner: Arc<OneReply>) -> Arc<Self> {
+                    Arc::new(Self {
+                        inner,
+                        credentials: Mutex::new(Vec::new()),
+                        during_get: Mutex::new(None),
+                    })
+                }
+
+                fn credentials(&self) -> Vec<(String, String)> {
+                    self.credentials.lock().unwrap().clone()
+                }
+
+                fn keep(&self, username: &str, token: &str) {
+                    self.credentials
+                        .lock()
+                        .unwrap()
+                        .push((username.to_string(), token.to_string()));
+                }
+            }
+
+            impl ActionIo for Witness {
+                fn now(&self) -> u64 {
+                    self.inner.now()
+                }
+                fn github_post(&self, token: &str, body: String) -> Option<ActionReply> {
+                    self.keep("", token);
+                    self.inner.github_post(token, body)
+                }
+                fn bitbucket_get(&self, u: &str, t: &str, url: &str) -> Option<ActionReply> {
+                    self.keep(u, t);
+                    let step = self.during_get.lock().unwrap().take();
+                    if let Some(step) = step {
+                        step();
+                    }
+                    self.inner.bitbucket_get(u, t, url)
+                }
+                fn bitbucket_post(
+                    &self,
+                    u: &str,
+                    t: &str,
+                    url: &str,
+                    json: String,
+                ) -> Option<ActionReply> {
+                    self.keep(u, t);
+                    self.inner.bitbucket_post(u, t, url, json)
+                }
+                fn bitbucket_delete(&self, u: &str, t: &str, url: &str) -> Option<ActionReply> {
+                    self.keep(u, t);
+                    self.inner.bitbucket_delete(u, t, url)
+                }
+                fn bitbucket_put(
+                    &self,
+                    u: &str,
+                    t: &str,
+                    url: &str,
+                    json: String,
+                ) -> Option<ActionReply> {
+                    self.keep(u, t);
+                    self.inner.bitbucket_put(u, t, url, json)
+                }
+            }
+
+            #[test]
+            fn a_github_action_is_sent_under_the_resolved_token() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, _) = seeded(dir.path(), Vec::new(), vec![thread("PRRT_1", false)], false);
+                let token = crate::github::resolve_credential(
+                    |name| std::env::var(name).ok(),
+                    || svc.settings.github_stored_credential(),
+                )
+                .unwrap()
+                .token()
+                .to_string();
+                assert!(!token.is_empty());
+                let io = Witness::over(OneReply::answering(
+                    200,
+                    json!({ "data": { "resolveReviewThread": { "thread": { "id": "PRRT_1", "isResolved": true } } } }),
+                ));
+                svc.set_action_io_for_tests(io.clone());
+
+                svc.act_on_pull_request(&reference(), &resolve("PRRT_1"))
+                    .unwrap();
+
+                assert_eq!(io.credentials(), vec![(String::new(), token)]);
+            }
+
+            #[test]
+            fn a_bitbucket_action_is_sent_under_the_resolved_username_and_token() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                let resolved = crate::bitbucket::resolve_credential(
+                    |name| std::env::var(name).ok(),
+                    || svc.settings.bitbucket_stored_credential(),
+                )
+                .unwrap();
+                let pair = (
+                    resolved.username().to_string(),
+                    resolved.api_token().to_string(),
+                );
+                assert!(!pair.0.is_empty() && !pair.1.is_empty());
+                assert_ne!(pair.0, pair.1, "a swapped pair would otherwise pass");
+                let io = Witness::over(OneReply::answering_all(vec![
+                    (200, commits("head", "base")),
+                    (200, json!({ "state": "MERGED" })),
+                ]));
+                svc.set_action_io_for_tests(io.clone());
+
+                svc.act_on_pull_request(
+                    &bitbucket,
+                    &PullRequestAction::Merge {
+                        method: MergeMethod::Merge,
+                    },
+                )
+                .unwrap();
+
+                assert_eq!(io.credentials(), vec![pair.clone(), pair]);
+            }
+
+            /// Each request is cleared again as it is sent: a credential
+            /// saved after the commit read ends the action before its merge.
+            #[test]
+            fn a_bitbucket_credential_saved_between_two_requests_sends_no_second() {
+                let dir = tempfile::tempdir().unwrap();
+                let (svc, bitbucket) = seeded_bitbucket(dir.path());
+                let inner = OneReply::answering_all(vec![
+                    (200, commits("head", "base")),
+                    (200, json!({ "state": "MERGED" })),
+                ]);
+                let io = Witness::over(inner.clone());
+                let saving = svc.clone();
+                *io.during_get.lock().unwrap() = Some(Box::new(move || {
+                    saving
+                        .set_bitbucket_credentials("ada".to_string(), "ATBB_other".to_string())
+                        .unwrap();
+                }));
+                svc.set_action_io_for_tests(io.clone());
+
+                assert_eq!(
+                    svc.act_on_pull_request(
+                        &bitbucket,
+                        &PullRequestAction::Merge {
+                            method: MergeMethod::Merge
+                        }
+                    ),
+                    Err(PullRequestActionRefusal::Blocked {
+                        reason: BlockedReason::CredentialChanged
+                    })
+                );
+                let sent = inner.sent();
+                assert_eq!(sent.len(), 1, "{sent:?}");
+                assert_eq!(sent[0].0, "GET");
+                assert_eq!(io.credentials().len(), 1);
+            }
+
             #[test]
             fn bitbucket_cannot_reopen_and_asks_nothing() {
                 let dir = tempfile::tempdir().unwrap();
