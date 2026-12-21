@@ -1232,6 +1232,7 @@ impl AppService {
     pub fn spawn_bitbucket_poller(&self) {
         crate::bitbucket::spawn_poller(
             self.settings.clone(),
+            self.registry.clone(),
             self.watcher.clone(),
             self.bitbucket.clone(),
             self.bitbucket_limits.clone(),
