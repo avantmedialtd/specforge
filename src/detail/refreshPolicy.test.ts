@@ -31,6 +31,17 @@ const LOADING: DetailState = {
     loading: true,
 }
 
+test("an unchanged file preview survives refresh and new image bytes replace it", () => {
+    const image = { kind: "image", mime: "image/png", width: 3, height: 2, data: "abc" } as const
+    const before: DetailState = { ...INITIAL, content: { kind: "image", image } }
+    const refresh = (data: string) => reduce(before, {
+        kind: "resolved", trigger: "watch", modifiedAt: null,
+        content: { kind: "image", image: { ...image, data } },
+    })
+    expect(refresh("abc")).toBe(before)
+    expect(refresh("xyz")).not.toBe(before)
+})
+
 describe("select", () => {
     test("raises loading and clears any error", () => {
         expect(reduce(ERRORED, { kind: "select" })).toEqual({

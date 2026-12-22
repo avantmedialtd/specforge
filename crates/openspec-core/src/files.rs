@@ -1,6 +1,6 @@
-//! Bounded filesystem walk for enumerating markdown files in a workspace with
+//! Bounded filesystem walk for enumerating files in a workspace with
 //! no `.gitignore` semantics to consult (a non-git root). Git repositories use
-//! [`crate::git::markdown_files`] instead, which reads the index rather than
+//! [`crate::git::workspace_files`] instead, which reads the index rather than
 //! walking the working tree.
 
 use crate::types::{WorkspaceFileCopy, WorkspaceFileRow};
@@ -37,10 +37,27 @@ const MAX_DEPTH: u32 = 16;
 /// rather than failing the whole walk, mirroring `git::markdown_files`
 /// degrading to an empty/partial result instead of propagating I/O errors.
 pub fn walk_markdown_files(root: &Path) -> Vec<String> {
+    let mut files = walk_workspace_files(root);
+    files.retain(|path| has_md_extension(Path::new(path)));
+    files
+}
+
+pub fn walk_workspace_files(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     walk(root, root, 0, &mut out);
     out.sort();
     out
+}
+
+/// Apply the flat walk's exclusions to a single file address. Accept both
+/// forms of path separator on Windows, just as the filesystem does.
+pub fn flat_file_visible(path: &str) -> bool {
+    let mut parts = path.rsplit(std::path::is_separator);
+    let visible = |name: &str| !name.is_empty() && !name.starts_with('.');
+    parts.next().is_some_and(visible)
+        && parts.enumerate().all(|(depth, name)| {
+            depth < MAX_DEPTH as usize && visible(name) && !JUNK_DIR_NAMES.contains(&name)
+        })
 }
 
 fn walk(root: &Path, dir: &Path, depth: u32, out: &mut Vec<String>) {
@@ -71,16 +88,16 @@ fn walk(root: &Path, dir: &Path, depth: u32, out: &mut Vec<String>) {
                 continue;
             }
             walk(root, &path, depth + 1, out);
-        } else if meta.is_file() && has_md_extension(&path) {
+        } else if meta.is_file() {
             // Always `Some`: the walk only ever descends from `root`.
             out.extend(relative_forward_slash(root, &path));
         }
     }
 }
 
-/// Pool per-worktree markdown listings into one row per **root-relative path**.
+/// Pool per-worktree listings into one row per **root-relative path**.
 ///
-/// Input is one `(worktree path, that worktree's markdown enumeration)` pair
+/// Input is one `(worktree path, that worktree's enumeration)` pair
 /// per tracked worktree of a top-level row; output is the de-duplicated union
 /// the file browser lists (`workspace-file-browser`: *Union Markdown Listing
 /// Across a Repository's Worktrees*). Pure — no I/O, no clock, no filesystem;
@@ -193,12 +210,19 @@ pub fn mark_divergent_rows(rows: &mut [WorkspaceFileRow]) {
             // all of it.
             continue;
         }
-        let paths: Vec<PathBuf> = row
+        // The index can still name files under a directory replaced by a
+        // symlink. Never follow one into an ignored or external tree.
+        let paths: Option<Vec<PathBuf>> = row
             .copies
             .iter()
-            .map(|c| c.worktree_path.join(&row.path))
+            .map(|c| {
+                let path = c.worktree_path.join(&row.path);
+                let resolved = crate::canonicalize(&path).ok()?;
+                (resolved == crate::canonicalize(&c.worktree_path).ok()?.join(&row.path))
+                    .then_some(resolved)
+            })
             .collect();
-        row.differs = copies_differ(&paths);
+        row.differs = paths.is_some_and(|paths| copies_differ(&paths));
     }
 }
 
@@ -209,22 +233,16 @@ fn copies_differ(paths: &[PathBuf]) -> bool {
     let mut sizes = Vec::with_capacity(paths.len());
     for path in paths {
         match std::fs::metadata(path) {
-            Ok(m) => sizes.push(m.len()),
-            Err(_) => return false,
+            Ok(m) if m.is_file() => sizes.push(m.len()),
+            _ => return false,
         }
     }
     // Fast reject: different lengths is different content, with nothing read.
     if sizes.windows(2).any(|w| w[0] != w[1]) {
         return true;
     }
-    let mut digests = Vec::with_capacity(paths.len());
-    for path in paths {
-        match content_digest(path) {
-            Some(d) => digests.push(d),
-            None => return false,
-        }
-    }
-    digests.windows(2).any(|w| w[0] != w[1])
+    let digests: Option<Vec<_>> = paths.iter().map(|path| content_digest(path)).collect();
+    digests.is_some_and(|values| values.windows(2).any(|w| w[0] != w[1]))
 }
 
 /// A digest of the file's bytes, streamed so a large file never lands in memory
@@ -262,7 +280,7 @@ fn relative_forward_slash(root: &Path, path: &Path) -> Option<String> {
     let mut parts = Vec::new();
     for component in rel.components() {
         match component {
-            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+            Component::Normal(s) => parts.push(s.to_str()?),
             _ => return None,
         }
     }
@@ -316,6 +334,30 @@ mod tests {
         write(tmp.path(), "Notes.Md");
         let files = walk_markdown_files(tmp.path());
         assert_eq!(files, vec!["Notes.Md".to_string(), "README.MD".to_string()]);
+    }
+
+    #[test]
+    fn flat_listing_and_direct_access_share_the_same_exclusions() {
+        let tmp = TempDir::new().unwrap();
+        let listed = ["LICENSE", "a/b.rs", "icon.png", "raw.bin", "src/build"];
+        for path in listed {
+            write(tmp.path(), path);
+            assert!(flat_file_visible(path));
+        }
+        for path in [
+            ".env",
+            "a/.git/config",
+            "target/x",
+            "build/a.ts",
+            "src/.cache/a",
+        ] {
+            write(tmp.path(), path);
+            assert!(!flat_file_visible(path));
+        }
+        assert!(flat_file_visible(&format!("{}x", "d/".repeat(16))));
+        assert!(!flat_file_visible("src//x"));
+        assert!(!flat_file_visible(&format!("{}x", "d/".repeat(17))));
+        assert_eq!(walk_workspace_files(tmp.path()), listed);
     }
 
     #[test]
@@ -567,6 +609,20 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn comparison_skips_symlinked_ancestors_and_non_files() {
+        let tmp = TempDir::new().unwrap();
+        let mut rows = rows_for(tmp.path(), "src/a.rs", &[Some("one"), Some("longer")]);
+        let dir = tmp.path().join("wt1/src");
+        let outside = tmp.path().join("outside");
+        fs::rename(&dir, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &dir).unwrap();
+        mark_divergent_rows(&mut rows);
+        assert!(!rows[0].differs);
+        assert!(!copies_differ(&[outside.clone(), outside.join("a.rs")]));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn symlinks_are_never_followed_or_listed() {
         let tmp = TempDir::new().unwrap();
         write(tmp.path(), "real/guide.md");
@@ -577,6 +633,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(walk_markdown_files(tmp.path()), ["real/guide.md"]);
+        assert_eq!(walk_workspace_files(tmp.path()), ["real/guide.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sockets_are_not_files() {
+        let tmp = TempDir::new().unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(tmp.path().join("s")).unwrap();
+        assert!(walk_workspace_files(tmp.path()).is_empty());
     }
 
     /// A directory at the depth cap is read; one below it is not.

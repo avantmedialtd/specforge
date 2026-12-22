@@ -218,7 +218,13 @@ export type FileScope =
     | { kind: "repo"; repoId: string }
     | { kind: "flat"; workspace: string }
 
-/// One worktree's copy of a workspace markdown file. Mirrors
+export type WorkspacePreview =
+    | { kind: "markdown"; body: string }
+    | { kind: "text"; body: string }
+    | { kind: "image"; image: ImageSide }
+    | { kind: "unsupported"; reason: string }
+
+/// One worktree's copy of a workspace file. Mirrors
 /// `WorkspaceFileCopy` in `crates/openspec-core/src/types.rs`. The
 /// `(worktreePath, row path)` pair — not the path alone — is what addresses a
 /// read.
@@ -227,7 +233,7 @@ export interface WorkspaceFileCopy {
     worktreePath: string
 }
 
-/// One markdown file of a repository, pooled across its tracked worktrees and
+/// One file of a repository, pooled across its tracked worktrees and
 /// de-duplicated on the root-relative path. Mirrors `WorkspaceFileRow` in
 /// `crates/openspec-core/src/types.rs`.
 export interface WorkspaceFileRow {

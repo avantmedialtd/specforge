@@ -16,7 +16,7 @@ The Address SHALL be able to name:
 - the settings pane, together with which of its groups is shown (see the *Settings Are Organised Into Groups* requirement in the `settings-view` capability);
 - the archive browser, optionally a specific archived change;
 - the workspace file browser;
-- one markdown file within a browse root;
+- one file within a browse root;
 - a change artifact: `proposal`, `design`, `tasks`, or a named capability spec;
 - a pull request, by its provider, owner, repository and number (see the *Pull-Request Addresses* requirement).
 
@@ -38,7 +38,7 @@ An Address names *what* is shown, never *where* or *how* it is shown. Whether a 
 
 #### Scenario: A file selected in the browser has an address
 
-- **WHEN** the user selects a markdown file in the workspace file browser
+- **WHEN** the user selects a file in the workspace file browser
 - **THEN** an Address naming that file within its browse root is formed
 
 #### Scenario: Presentation is not addressed
@@ -379,7 +379,7 @@ Because browsers already provide these gestures natively, the served web UI SHAL
 
 ### Requirement: File Addresses
 
-An Address SHALL be able to name one markdown file by its **browse root and root-relative path**, so that any file the workspace file browser can show is linkable, restorable on load, and openable in a reader window. Its URL grammar SHALL place a reserved `file` segment between the scope prefix and the path:
+An Address SHALL be able to name one file by its **browse root and root-relative path**, so that any file the workspace file browser can show is linkable, restorable on load, and openable in a reader window. Its URL grammar SHALL place a reserved `file` segment between the scope prefix and the path:
 
 - `/w/<workspace>/file/<path…>` — a file within a flat workspace
 - `/r/<repo>/file/<path…>` — a file within a repository, resolved against its tracked worktrees

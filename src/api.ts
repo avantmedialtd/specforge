@@ -61,6 +61,7 @@ import type {
     SkipPatternsOutcome,
     WebServerConfig,
     WorkspaceFileRow,
+    WorkspacePreview,
     WorkspaceGarden,
     WorkspaceRemovedPayload,
     WorkspaceView,
@@ -171,6 +172,7 @@ async function webInvoke<T>(
 /// An action's arguments can carry the reviewer's prose (a comment, a reply,
 /// a decision's note), so only the action's kind is shown.
 export function apiDiagnostic(command: string, part: "args" | "result" | "error", value: unknown): unknown {
+    if (command === "read_workspace_file" && part === "result") { return "<private workspace file>" }
     if (command === "get_pull_request_content_image") { return "<private content image>" }
     if (part !== "args" && [
         "get_pull_request_detail", "get_pull_request_file", "get_pull_request_file_image",
@@ -287,16 +289,17 @@ export async function listArchivedRows(
     return invokeLogged<ArchivedChangeRow[]>("list_archived_rows", { scope })
 }
 
-/// The file browser's listing for one top-level row: the union of the markdown
+/// The file browser's listing for one top-level row: the union of the file
 /// enumerations of every tracked worktree of a repository (or the single folder
 /// of a flat workspace), de-duplicated on the root-relative path, path
-/// ascending. Rows whose copies differ on disk arrive marked. Read on demand
-/// when the browser opens, its browse root changes, or refresh is activated.
+/// ascending. Request comparisons separately to avoid delaying navigation.
 export async function listWorkspaceFileRows(
     scope: FileScope,
+    compareCopies = false,
 ): Promise<WorkspaceFileRow[]> {
     return invokeLogged<WorkspaceFileRow[]>("list_workspace_file_rows", {
         scope,
+        compareCopies,
     })
 }
 
@@ -377,13 +380,13 @@ export async function listMarkdownFiles(root: string): Promise<string[]> {
     return invokeLogged<string[]>("list_markdown_files", { root })
 }
 
-/// Read one markdown file from a workspace browse root. Unlike
+/// Read one file from a workspace browse root. Unlike
 /// `readArtifact`, not confined to `openspec/changes/`.
 export async function readWorkspaceFile(
     root: string,
     relPath: string,
-): Promise<string> {
-    return invokeLogged<string>("read_workspace_file", { root, relPath })
+): Promise<WorkspacePreview> {
+    return invokeLogged<WorkspacePreview>("read_workspace_file", { root, relPath })
 }
 
 /// Opens a link clicked in rendered artifact markdown via the OS default

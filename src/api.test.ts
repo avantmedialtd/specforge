@@ -99,6 +99,7 @@ describe("PR content loading transport contract and privacy", () => {
 
     test("diagnostics exclude signed queries, bodies, image data and raw errors", () => {
         for (const [command, parts] of [
+            ["read_workspace_file", ["result"]],
             ["get_pull_request_content_image", ["args", "result", "error"]],
             ["get_pull_request_detail", ["result", "error"]],
             ["get_pull_request_file_image", ["result", "error"]],

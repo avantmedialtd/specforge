@@ -217,7 +217,7 @@ pub async fn list_markdown_files(
     svc.list_markdown_files(PathBuf::from(root)).await
 }
 
-/// The file browser's listing for one top-level row: the union of the markdown
+/// The file browser's listing for one top-level row: the union of the file
 /// enumerations of every tracked worktree of a repository (or the single folder
 /// of a flat workspace), de-duplicated on the root-relative path, with rows
 /// whose copies differ marked. Delegates to
@@ -225,12 +225,14 @@ pub async fn list_markdown_files(
 #[tauri::command]
 pub async fn list_workspace_file_rows(
     scope: FileScope,
+    compare_copies: Option<bool>,
     svc: State<'_, AppService>,
 ) -> Result<Vec<WorkspaceFileRow>, String> {
-    svc.list_workspace_file_rows(scope).await
+    svc.list_workspace_file_rows(scope, compare_copies.unwrap_or(true))
+        .await
 }
 
-/// Reads one markdown file from a workspace browse root. Unlike
+/// Reads one file from a workspace browse root. Unlike
 /// `read_artifact`, not confined to `openspec/changes/`; delegates to
 /// [`openspec_app::AppService::read_workspace_file`] for the traversal guard.
 #[tauri::command]
@@ -238,7 +240,7 @@ pub async fn read_workspace_file(
     root: String,
     rel_path: String,
     svc: State<'_, AppService>,
-) -> Result<String, String> {
+) -> Result<openspec_app::service::WorkspacePreview, String> {
     svc.read_workspace_file(PathBuf::from(root), rel_path).await
 }
 

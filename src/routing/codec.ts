@@ -19,8 +19,8 @@
 //   /r/<repo>/<change>/<instance>/<artifact>   artifact, multi-instance change
 //   /r/<repo>/<change>/specs/<cap>             spec, single-instance change
 //   /r/<repo>/<change>/<instance>/specs/<cap>  spec, multi-instance change
-//   /w/<workspace>/file/<path…>                one markdown file
-//   /r/<repo>/file/<path…>                     one markdown file, main worktree
+//   /w/<workspace>/file/<path…>                one workspace file
+//   /r/<repo>/file/<path…>                     one repository file
 //   /pr/github/<owner>/<repo>/<number>         pull request, GitHub
 //   /pr/bitbucket/<workspace>/<repo>/<id>      pull request, BitBucket
 //

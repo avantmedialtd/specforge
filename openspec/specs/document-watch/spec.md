@@ -2,15 +2,15 @@
 
 ## Purpose
 
-Defines the **per-document filesystem subscription** shared by every surface that renders one markdown document. Covers registration and release keyed by browse root and relative path, ownership by the frontend holding it, reference counting across surfaces, parent-directory watching for atomic-rename durability, the `document-changed` event and payload, the bound on how many watches may exist, and why this operates independently of the workspace watcher that maintains the change cache.
+Defines the **per-document filesystem subscription** shared by every surface that renders an artifact or previews a workspace file. Covers registration and release keyed by browse root and relative path, ownership by the frontend holding it, reference counting across surfaces, parent-directory watching for atomic-rename durability, the `document-changed` event and payload, the bound on how many watches may exist, and why this operates independently of the workspace watcher that maintains the change cache.
 
 ## Requirements
 
 ### Requirement: Per-Document Watch Registration
 
-The application SHALL provide a way for a surface rendering one markdown document to register interest in that document's file, and to release it. A registration SHALL be identified by the pair of an authorized browse root and a root-relative path — the same pair the guarded file read takes (see the *Guarded Workspace File Read* requirement in the `workspace-file-browser` capability).
+The application SHALL provide a way for a surface rendering one document or file preview to register interest in that document's file, and to release it. A registration SHALL be identified by the pair of an authorized browse root and a root-relative path — the same pair the guarded file read takes (see the *Guarded Workspace File Read* requirement in the `workspace-file-browser` capability).
 
-Registration SHALL authorize the browse root against the workspace registry before any filesystem watch is established, refusing a root that is neither a registered or registry-discovered workspace nor a path inside a registered repository. Registration SHALL apply the same path guard the read applies — rejecting absolute paths, parent-directory components, resolved paths that escape the canonicalised root including through a symlink, and paths without a case-insensitive `.md` extension. A registration SHALL NOT be able to establish a watch anywhere the corresponding read would be refused.
+Registration SHALL authorize the browse root against the workspace registry before any filesystem watch is established, refusing a root that is neither a registered or registry-discovered workspace nor a path inside a registered repository. Registration SHALL apply the same path guard the read applies — rejecting absolute paths, parent-directory components, resolved paths that escape the canonicalised root including through a symlink, and paths excluded by the guarded read. A registration SHALL NOT be able to establish a watch anywhere the corresponding read would be refused.
 
 Registration SHALL be keyed by canonical root and relative path, using the same canonicalization the registry keys on, so two callers naming one file through different but equivalent paths hold the same registration.
 
@@ -28,8 +28,13 @@ Registration SHALL be keyed by canonical root and relative path, using the same 
 
 #### Scenario: A non-markdown path is refused
 
-- **WHEN** a document watch is requested for a path without a `.md` extension
+- **WHEN** a document watch is requested for an ignored untracked `.env` file
 - **THEN** the registration is refused
+
+#### Scenario: A listed source file can be watched
+
+- **WHEN** a document watch is requested for a listed regular source or image file
+- **THEN** the registration is accepted
 
 #### Scenario: Equivalent paths share one registration
 

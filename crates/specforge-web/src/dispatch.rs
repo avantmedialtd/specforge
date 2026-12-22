@@ -135,7 +135,10 @@ pub async fn dispatch(
         }
         "list_workspace_file_rows" => {
             let a: FileScopeArg = parse(args)?;
-            to_val(svc.list_workspace_file_rows(a.scope).await?)?
+            to_val(
+                svc.list_workspace_file_rows(a.scope, a.compare_copies.unwrap_or(true))
+                    .await?,
+            )?
         }
         "read_workspace_file" => {
             let a: ReadWorkspaceFileArg = parse(args)?;
@@ -677,6 +680,7 @@ struct ArchiveScopeArg {
 #[serde(rename_all = "camelCase")]
 struct FileScopeArg {
     scope: FileScope,
+    compare_copies: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1353,6 +1357,42 @@ mod tests {
         .await
         .expect_err("an unregistered workspace is refused");
         assert_eq!(err, "unregistered workspace");
+    }
+
+    #[tokio::test]
+    async fn workspace_file_preview_uses_the_same_path_as_the_listing() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_owned());
+        let (tx, _rx) = broadcast::channel(8);
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        std::fs::create_dir(root.join("openspec")).unwrap();
+        std::fs::write(root.join("source.ts"), "let x = 1").unwrap();
+        dispatch(&svc, &tx, "register_workspace", json!({ "path": root }))
+            .await
+            .unwrap();
+        let rows = dispatch(
+            &svc,
+            &tx,
+            "list_workspace_file_rows",
+            json!({
+                "scope": {"kind": "flat", "workspace": root}, "compareCopies": false
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows[0]["path"], "source.ts");
+        let preview = dispatch(
+            &svc,
+            &tx,
+            "read_workspace_file",
+            json!({
+                "root": root, "relPath": rows[0]["path"]
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview, json!({"kind":"text", "body":"let x = 1"}));
     }
 
     /// Both commit reads must be reachable through THIS transport with the

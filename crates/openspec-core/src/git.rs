@@ -616,35 +616,50 @@ fn mark_prefix_v2(path: &str, prefixes: &[String], flags: &mut [bool]) {
 /// --exclude-standard`), pathspec-limited to `*.md` case-insensitively
 /// (`:(icase)`). Reads the index rather than walking the working tree, so an
 /// ignored directory (`node_modules/`, `target/`, …) is never visited.
-/// Deduped and sorted via a `BTreeSet` (an unmerged index entry can repeat a
+/// Deduped and sorted (an unmerged index entry can repeat a
 /// path across stages). Paths come back repo-relative with forward slashes on
 /// every platform. Returns `None` on spawn/exit failure, matching the other
 /// helpers here.
 pub fn markdown_files(worktree: &Path) -> Option<Vec<String>> {
-    let output = git_command(
-        GitAnchor::Cwd(worktree),
-        &[
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            ":(icase)*.md",
-        ],
-    )
-    .output()
-    .ok()?;
+    listed_files(worktree, Some(":(icase)*.md"))
+}
+
+/// All tracked and unignored paths, including dotfiles and extensionless files.
+pub fn workspace_files(worktree: &Path) -> Option<Vec<String>> {
+    listed_files(worktree, None)
+}
+
+/// Recheck one file at read time. A directory pathspec may return descendants;
+/// only an exact match authorizes the request.
+pub fn lists_file(worktree: &Path, path: &str) -> bool {
+    listed_files(worktree, Some(&format!(":(literal){path}")))
+        .is_some_and(|files| files.iter().any(|file| file == path))
+}
+
+fn listed_files(worktree: &Path, pathspec: Option<&str>) -> Option<Vec<String>> {
+    let mut args = vec![
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+    ];
+    args.extend(pathspec);
+    let output = git_command(GitAnchor::Cwd(worktree), &args).output().ok()?;
     if !output.status.success() {
         return None;
     }
-    let raw = String::from_utf8(output.stdout).ok()?;
-    let files: std::collections::BTreeSet<String> = raw
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    // A path the string-based address cannot represent must not blank the tree.
+    let mut files: Vec<_> = output
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|path| !path.is_empty())
+        .filter_map(|path| std::str::from_utf8(path).ok().map(str::to_owned))
         .collect();
-    Some(files.into_iter().collect())
+    files.sort_unstable();
+    files.dedup();
+    Some(files)
 }
 
 /// The local git identity (`user.name` / `user.email`) in effect at `path`,

@@ -45,7 +45,9 @@ pub use diff::{
     DiffContent, DiffFile, FileStatus, Hunk, Line, LineKind, PatchSize, SpannedFile, VersionsDiff,
 };
 pub use document_watch::{DocumentChange, DocumentKey, DocumentWatchError, DocumentWatcher};
-pub use files::{group_workspace_file_rows, mark_divergent_rows, walk_markdown_files};
+pub use files::{
+    group_workspace_file_rows, mark_divergent_rows, walk_markdown_files, walk_workspace_files,
+};
 pub use garden::{
     compute_garden, local_today, plot_order, sort_plots, GardenCommit, WorkspaceGarden,
 };

@@ -8,6 +8,7 @@
 //! either frontend and reachable from `cargo test`.
 
 use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -81,8 +82,7 @@ const GARDEN_COMMIT_LIMIT: usize = 500;
 const BACKFILL_SINCE: &str = "54 weeks ago";
 /// Debounce for the filesystem watcher.
 const WATCH_DEBOUNCE_MS: u64 = 200;
-/// Size cap for a workspace file browser read — defensive; markdown this
-/// large would drown the renderer anyway.
+/// Size cap for a workspace file browser read, including images.
 const MAX_WORKSPACE_FILE_BYTES: u64 = 5 * 1024 * 1024;
 /// How many service notices a lagging subscriber may fall behind by before it
 /// skips some. A notice only asks a view to re-read, so a skipped one costs a
@@ -101,8 +101,7 @@ const ACTION_NOTICE_CHANNEL_CAPACITY: usize = 64;
 ///
 /// Rejects absolute paths and `..` components lexically, resolves the path
 /// under `root`, requires the result to stay under the canonical root — which
-/// is what catches a symlink escape — and requires a case-insensitive `.md`
-/// extension.
+/// is what catches a symlink escape. File eligibility is checked separately.
 ///
 /// The resolved path is **not** required to exist. A read adds that check
 /// itself; a document watch must not, because a reader keeps watching a
@@ -124,14 +123,67 @@ fn guard_workspace_document(root: &Path, rel_path: &str) -> Result<PathBuf, Stri
     if !resolved.starts_with(&root_canonical) {
         return Err("path escapes workspace".to_string());
     }
-    let has_md_extension = resolved
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-    if !has_md_extension {
-        return Err("only .md files can be read".to_string());
-    }
     Ok(resolved)
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+/// Preview contents only; no filesystem URLs or opaque binary data.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum WorkspacePreview {
+    Markdown { body: String },
+    Text { body: String },
+    Image { image: ImageSide },
+    Unsupported { reason: String },
+}
+
+impl WorkspacePreview {
+    // Metadata can go stale between the size check and the read.
+    fn read(path: &Path, reader: impl Read) -> Result<Self, String> {
+        let mut bytes = Vec::new();
+        reader
+            .take(MAX_WORKSPACE_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_WORKSPACE_FILE_BYTES {
+            return Err("file is too large to preview".into());
+        }
+        Ok(Self::from_bytes(path, bytes))
+    }
+
+    fn from_bytes(path: &Path, bytes: Vec<u8>) -> Self {
+        match ImageSide::of(&bytes) {
+            image @ ImageSide::Image { .. } => return Self::Image { image },
+            ImageSide::Refused {
+                reason: openspec_core::ImageRefusal::TooManyPixels,
+            } => {
+                return Self::Unsupported {
+                    reason: "This image exceeds the 40 megapixel limit.".into(),
+                };
+            }
+            _ => {}
+        }
+        match String::from_utf8(bytes) {
+            Ok(body) if !body.contains('\0') => {
+                if is_markdown(path) {
+                    Self::Markdown { body }
+                } else {
+                    Self::Text { body }
+                }
+            }
+            _ => Self::Unsupported {
+                reason: "This file is binary or isn't UTF-8 text.".into(),
+            },
+        }
+    }
 }
 
 /// The developer-identity payload for the Settings → Identity section: the saved
@@ -2723,7 +2775,7 @@ impl AppService {
     }
 
     /// The file browser's listing for one top-level row: the **union** of the
-    /// markdown enumerations of every tracked worktree of a repository —
+    /// files in every tracked worktree of a repository —
     /// user-registered *and* registry-discovered — de-duplicated on the
     /// root-relative path, one row per path carrying the copies it collapsed
     /// (`workspace-file-browser`: *Union Markdown Listing Across a
@@ -2750,6 +2802,7 @@ impl AppService {
     pub async fn list_workspace_file_rows(
         &self,
         scope: FileScope,
+        compare_copies: bool,
     ) -> Result<Vec<WorkspaceFileRow>, String> {
         let mut worktrees: Vec<PathBuf> = match &scope {
             FileScope::Repo { repo_id } => {
@@ -2782,13 +2835,15 @@ impl AppService {
                 // otherwise replace every OTHER worktree's files with an error
                 // banner. `list_archived_rows` takes the same stance for the
                 // same reason.
-                let paths = if git_common_dir(&worktree).is_some() {
-                    markdown_files(&worktree).unwrap_or_else(|| {
+                let paths = if matches!(scope, FileScope::Repo { .. })
+                    || git_common_dir(&worktree).is_some()
+                {
+                    openspec_core::git::workspace_files(&worktree).unwrap_or_else(|| {
                         eprintln!("file listing skipped for {}", worktree.display());
                         Vec::new()
                     })
                 } else {
-                    walk_markdown_files(&worktree)
+                    openspec_core::walk_workspace_files(&worktree)
                 };
                 listings.push((worktree, paths));
             }
@@ -2797,50 +2852,78 @@ impl AppService {
             // pooled rows only — it never gates the enumeration, and the tree
             // is derived from the path list alone (*The tree renders before
             // divergence is known*).
-            mark_divergent_rows(&mut rows);
+            if compare_copies {
+                mark_divergent_rows(&mut rows);
+            }
             Ok(rows)
         })
         .await
         .map_err(|e| e.to_string())?
     }
 
-    /// Read one markdown file from a workspace-wide browse root. Two
-    /// independent guards apply, mirroring `read_artifact`: the root is first
-    /// authorized against the registry (*which* roots may be read at all), then
-    /// a path guard bounds *where within* the root a read may reach — reject
-    /// absolute paths and `..` components up front, canonicalise the resolved
-    /// file and require it to stay under the canonical root (this also rejects a
-    /// symlink escaping the workspace), require a case-insensitive `.md`
-    /// extension, and cap content at 5 MiB. Unlike `read_artifact` the path
-    /// guard is not confined to `openspec/changes/`, which is exactly why the
-    /// registry check matters here.
+    /// Markdown has always been readable by name, including unlisted artifacts.
+    /// For every other file, require the exact root and path a listing can
+    /// return. In particular, a forged web request cannot read an ignored .env
+    /// by naming it directly or by following a tracked symlink.
+    fn workspace_document(&self, root: &Path, rel_path: &str) -> Result<PathBuf, String> {
+        let resolved = guard_workspace_document(root, rel_path)?;
+        if is_markdown(Path::new(rel_path)) && is_markdown(&resolved) {
+            return Ok(resolved);
+        }
+        let git = {
+            let registry = self.registry.lock().map_err(|e| e.to_string())?;
+            registry
+                .entry(root)
+                .ok_or("unregistered workspace")?
+                .repo_id
+                .is_some()
+        };
+        if root.join(rel_path) != resolved || !resolved.is_file() {
+            return Err("file not found or not a regular workspace file".into());
+        }
+        let listed = if git || git_common_dir(root).is_some() {
+            openspec_core::git::lists_file(root, rel_path)
+        } else {
+            openspec_core::files::flat_file_visible(rel_path)
+        };
+        if !listed {
+            return Err("file is excluded from this workspace".into());
+        }
+        Ok(resolved)
+    }
+
+    /// Read at most one byte beyond the cap, even if the file grows after stat.
     pub async fn read_workspace_file(
         &self,
         root: PathBuf,
         rel_path: String,
-    ) -> Result<String, String> {
+    ) -> Result<WorkspacePreview, String> {
         let svc = self.clone();
-        tokio::task::spawn_blocking(move || -> Result<String, String> {
+        tokio::task::spawn_blocking(move || -> Result<WorkspacePreview, String> {
             // Authorized on the blocking pool: the repository fallback runs
             // `git rev-parse`.
             let root = svc.ensure_browse_root(&root)?;
-            let resolved = guard_workspace_document(&root, &rel_path)?;
+            let resolved = svc.workspace_document(&root, &rel_path)?;
             // The guard deliberately does not require the file to exist — a
             // document watch outlives a deleted file. A *read* does, so the
             // existence check lands here, keeping this call's error surface
             // exactly what it was before the guard was shared.
             let metadata =
                 std::fs::metadata(&resolved).map_err(|e| format!("file not found: {e}"))?;
+            if !metadata.is_file() {
+                return Err("not a regular file".into());
+            }
             if metadata.len() > MAX_WORKSPACE_FILE_BYTES {
                 return Err("file is too large to preview".to_string());
             }
-            std::fs::read_to_string(&resolved).map_err(|e| e.to_string())
+            let file = std::fs::File::open(&resolved).map_err(|e| e.to_string())?;
+            WorkspacePreview::read(&resolved, file)
         })
         .await
         .map_err(|e| e.to_string())?
     }
 
-    /// Register interest in one markdown document, so a surface displaying it
+    /// Register interest in one document, so a surface displaying it
     /// is notified when it changes on disk. Authorises the browse root against
     /// the registry and applies the shared path guard *before* any watch is
     /// established, so a registration can never reach where a read would be
@@ -2861,7 +2944,7 @@ impl AppService {
         let owner = owner.to_string();
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             let root = svc.ensure_browse_root(&root)?;
-            guard_workspace_document(&root, &rel_path)?;
+            svc.workspace_document(&root, &rel_path)?;
             svc.documents
                 .acquire(&owner, DocumentKey::new(root, rel_path))
                 // coverage:off — the operating system refusing a watch (an
@@ -5542,7 +5625,9 @@ mod tests {
             svc.read_workspace_file(registered.clone(), "secret.md".to_string())
                 .await
                 .unwrap(),
-            "# secret"
+            WorkspacePreview::Markdown {
+                body: "# secret".into()
+            }
         );
 
         // The path guard still bounds reads *within* an authorized root.
@@ -5581,7 +5666,9 @@ mod tests {
             svc.read_workspace_file(main, "notes.md".to_string())
                 .await
                 .unwrap(),
-            "# notes"
+            WorkspacePreview::Markdown {
+                body: "# notes".into()
+            }
         );
     }
 
@@ -5620,7 +5707,9 @@ mod tests {
             svc.read_workspace_file(main.clone(), "notes.md".to_string())
                 .await
                 .unwrap(),
-            "# notes"
+            WorkspacePreview::Markdown {
+                body: "# notes".into()
+            }
         );
         svc.watch_document("w", main.clone(), "notes.md".to_string())
             .await
@@ -5731,7 +5820,7 @@ mod tests {
             svc.read_workspace_file(canonical, "a.md".to_string())
                 .await
                 .unwrap(),
-            "# a"
+            WorkspacePreview::Markdown { body: "# a".into() }
         );
     }
 
@@ -5839,6 +5928,137 @@ mod tests {
             .to_path_buf()
     }
 
+    #[tokio::test]
+    async fn flat_workspace_previews_observe_current_exclusions() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let roots = tempfile::tempdir().unwrap();
+        let root = roots.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("openspec/changes")).unwrap();
+        std::fs::create_dir(root.join("folder.md")).unwrap();
+        std::fs::write(root.join("LICENSE"), "text").unwrap();
+        register(&svc, &root);
+        let scope = || FileScope::Flat {
+            workspace: root.clone(),
+        };
+        let rows = svc.list_workspace_file_rows(scope(), false).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, "LICENSE");
+        let read = |path: &str| svc.read_workspace_file(root.clone(), path.into());
+        assert_eq!(
+            read("LICENSE").await.unwrap(),
+            WorkspacePreview::Text {
+                body: "text".into()
+            }
+        );
+        assert_eq!(read("folder.md").await.unwrap_err(), "not a regular file");
+
+        // A git init after registration must activate ignores immediately.
+        git(&["init", "-b", "main"], &root);
+        std::fs::write(root.join(".gitignore"), "LICENSE\n").unwrap();
+        assert!(read("LICENSE").await.is_err());
+        let rows = svc.list_workspace_file_rows(scope(), false).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, ".gitignore");
+    }
+
+    #[test]
+    fn workspace_preview_limits_apply_to_the_actual_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("unreadable");
+        let write_only = std::fs::File::create(&path).unwrap();
+        assert!(WorkspacePreview::read(&path, write_only).is_err());
+        assert_eq!(
+            WorkspacePreview::read(Path::new("large"), std::io::repeat(b'x')).unwrap_err(),
+            "file is too large to preview"
+        );
+        let mut png =
+            include_bytes!("../../openspec-core/tests/fixtures/images/three-by-two.png").to_vec();
+        png[16..20].copy_from_slice(&30_000_u32.to_be_bytes());
+        png[20..24].copy_from_slice(&30_000_u32.to_be_bytes());
+        assert_eq!(
+            WorkspacePreview::from_bytes(Path::new("large.png"), png),
+            WorkspacePreview::Unsupported {
+                reason: "This image exceeds the 40 megapixel limit.".into()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn workspace_previews_follow_the_listing_and_check_the_bytes() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let roots = tempfile::tempdir().unwrap();
+        let root = init_openspec_repo(&roots.path().join("repo"));
+        let png = include_bytes!("../../openspec-core/tests/fixtures/images/three-by-two.png");
+        std::fs::write(root.join(".gitignore"), ".env\nhidden.md\n").unwrap();
+        std::fs::write(root.join(".env"), "private").unwrap();
+        std::fs::write(root.join("hidden.md"), "doc").unwrap();
+        std::fs::write(root.join("icon.PNG"), png).unwrap();
+        std::fs::write(root.join("a.rs"), "fn main() {}").unwrap();
+        std::fs::write(root.join("raw.bin"), b"abc\0def").unwrap();
+        std::fs::write(root.join("bad.bin"), [255]).unwrap();
+        register(&svc, &root);
+        let rows = svc
+            .list_workspace_file_rows(
+                FileScope::Repo {
+                    repo_id: sole_repo_id(&svc),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+            [".gitignore", "a.rs", "bad.bin", "icon.PNG", "raw.bin"]
+        );
+        let read = |path: &str| svc.read_workspace_file(root.clone(), path.into());
+        assert_eq!(
+            read("a.rs").await.unwrap(),
+            WorkspacePreview::Text {
+                body: "fn main() {}".into()
+            }
+        );
+        assert_eq!(
+            read("hidden.md").await.unwrap(),
+            WorkspacePreview::Markdown { body: "doc".into() }
+        );
+        assert_eq!(
+            read("icon.PNG").await.unwrap(),
+            WorkspacePreview::Image {
+                image: ImageSide::of(png)
+            }
+        );
+        for path in ["raw.bin", "bad.bin"] {
+            assert!(matches!(
+                read(path).await.unwrap(),
+                WorkspacePreview::Unsupported { .. }
+            ));
+        }
+        for path in [".env", ".git/config", "openspec", "../a.rs"] {
+            assert!(read(path).await.is_err(), "{path}");
+            assert!(
+                svc.watch_document("w", root.clone(), path.into())
+                    .await
+                    .is_err(),
+                "{path}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join(".env"), root.join("alias.rs")).unwrap();
+            assert!(read("alias.rs").await.is_err());
+            std::os::unix::fs::symlink(root.join(".env"), root.join("alias.md")).unwrap();
+            assert!(read("alias.md").await.is_err());
+        }
+        svc.watch_document("w", root.clone(), "a.rs".into())
+            .await
+            .unwrap();
+        assert_eq!(svc.documents.registration_count(), 1);
+        svc.unwatch_document("w", root.clone(), "a.rs".into()).await;
+        assert_eq!(svc.documents.registration_count(), 0);
+    }
+
     /// `workspace-file-browser`: *Union Markdown Listing Across a Repository's
     /// Worktrees* — the pooling itself, over a user-registered worktree and a
     /// registry-discovered one, including the divergence marker.
@@ -5879,10 +6099,25 @@ mod tests {
         // Registering the MAIN worktree is what discovers the sibling.
         register(&svc, &main);
 
+        let initial = svc
+            .list_workspace_file_rows(
+                FileScope::Repo {
+                    repo_id: sole_repo_id(&svc),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(initial.len(), 4);
+        assert!(initial.iter().all(|r| !r.differs));
+
         let rows = svc
-            .list_workspace_file_rows(FileScope::Repo {
-                repo_id: sole_repo_id(&svc),
-            })
+            .list_workspace_file_rows(
+                FileScope::Repo {
+                    repo_id: sole_repo_id(&svc),
+                },
+                true,
+            )
             .await
             .unwrap();
 
@@ -5938,27 +6173,36 @@ mod tests {
         register(&svc, &registered);
 
         assert_eq!(
-            svc.list_workspace_file_rows(FileScope::Repo {
-                repo_id: outsider.join(".git"),
-            })
+            svc.list_workspace_file_rows(
+                FileScope::Repo {
+                    repo_id: outsider.join(".git"),
+                },
+                true
+            )
             .await
             .unwrap_err(),
             "unregistered repository"
         );
         // A flat scope naming an unregistered folder is refused too.
         assert_eq!(
-            svc.list_workspace_file_rows(FileScope::Flat {
-                workspace: outsider.clone(),
-            })
+            svc.list_workspace_file_rows(
+                FileScope::Flat {
+                    workspace: outsider.clone(),
+                },
+                true
+            )
             .await
             .unwrap_err(),
             "unregistered workspace"
         );
 
         let rows = svc
-            .list_workspace_file_rows(FileScope::Repo {
-                repo_id: sole_repo_id(&svc),
-            })
+            .list_workspace_file_rows(
+                FileScope::Repo {
+                    repo_id: sole_repo_id(&svc),
+                },
+                true,
+            )
             .await
             .expect("the registered repository lists normally");
         assert_eq!(
@@ -5997,9 +6241,12 @@ mod tests {
         std::fs::write(&broken, "not a directory").unwrap();
 
         let rows = svc
-            .list_workspace_file_rows(FileScope::Repo {
-                repo_id: sole_repo_id(&svc),
-            })
+            .list_workspace_file_rows(
+                FileScope::Repo {
+                    repo_id: sole_repo_id(&svc),
+                },
+                true,
+            )
             .await
             .expect("a sick worktree must not fail the whole union");
 
@@ -6059,7 +6306,9 @@ mod tests {
             svc.read_workspace_file(sibling, "draft.md".to_string())
                 .await
                 .expect("and its files are readable through the same guard"),
-            "# draft"
+            WorkspacePreview::Markdown {
+                body: "# draft".into()
+            }
         );
     }
 
@@ -6089,9 +6338,12 @@ mod tests {
         );
 
         let rows = svc
-            .list_workspace_file_rows(FileScope::Repo {
-                repo_id: sole_repo_id(&svc),
-            })
+            .list_workspace_file_rows(
+                FileScope::Repo {
+                    repo_id: sole_repo_id(&svc),
+                },
+                true,
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -6116,7 +6368,7 @@ mod tests {
         for ws in [&registered, &outsider] {
             std::fs::create_dir_all(ws.join("openspec").join("changes")).unwrap();
             std::fs::write(ws.join("secret.md"), "# secret").unwrap();
-            std::fs::write(ws.join("notes.txt"), "plain").unwrap();
+            std::fs::write(ws.join(".hidden"), "plain").unwrap();
         }
         register(&svc, &registered);
 
@@ -6129,8 +6381,8 @@ mod tests {
             ),
             (
                 registered.clone(),
-                "notes.txt",
-                "only .md files can be read",
+                ".hidden",
+                "file is excluded from this workspace",
             ),
         ];
         for (root, rel, expected) in cases {
@@ -8466,9 +8718,12 @@ mod tests {
                 "failed to list files: git is unavailable or the repository could not be read"
             );
             let rows = svc
-                .list_workspace_file_rows(FileScope::Repo {
-                    repo_id: sole_repo_id(&svc),
-                })
+                .list_workspace_file_rows(
+                    FileScope::Repo {
+                        repo_id: sole_repo_id(&svc),
+                    },
+                    true,
+                )
                 .await
                 .unwrap();
             assert_eq!(
@@ -8635,9 +8890,12 @@ mod tests {
                     "markdown files",
                 );
                 cancelled(
-                    svc.list_workspace_file_rows(FileScope::Flat {
-                        workspace: flat.clone(),
-                    })
+                    svc.list_workspace_file_rows(
+                        FileScope::Flat {
+                            workspace: flat.clone(),
+                        },
+                        true,
+                    )
                     .await,
                     "file rows",
                 );
@@ -12736,9 +12994,10 @@ mod tests {
         assert_eq!(
             svc.read_workspace_file(ws.clone(), "at-cap.md".to_string())
                 .await
-                .unwrap()
-                .len(),
-            cap
+                .unwrap(),
+            WorkspacePreview::Markdown {
+                body: "a".repeat(cap)
+            }
         );
         assert_eq!(
             svc.read_workspace_file(ws, "over-cap.md".to_string())

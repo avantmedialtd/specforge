@@ -1,3 +1,6 @@
+import { shareStructure } from "../structuralShare"
+import type { WorkspacePreview } from "../types"
+
 /// A document surface's load lifecycle, as a pure transition over `(state,
 /// event)`. Everything that makes a live surface pleasant rather than hostile
 /// lives here — the equality guard that makes a redundant refresh
@@ -18,10 +21,10 @@
 export type LoadTrigger = "select" | "watch"
 
 export interface DetailState {
-    /// Markdown to render. Held across a `select` so the previous artifact
+    /// Artifact Markdown or a file preview. Held across a `select` so the previous artifact
     /// stays on screen while the next one loads, and across a failed `watch`
     /// so a reader never loses their page to an event they did not cause.
-    content: string | null
+    content: string | WorkspacePreview | null
     /// When the file `content` came from was last written, in unix seconds, or
     /// null when there is no time to show — either the filesystem reported none,
     /// or a read is in flight for an artifact this time does not describe.
@@ -50,7 +53,7 @@ export type DetailEvent =
     | {
           kind: "resolved"
           trigger: LoadTrigger
-          content: string
+          content: string | WorkspacePreview
           modifiedAt: number | null
       }
     | { kind: "failed"; trigger: LoadTrigger; error: string }
@@ -140,7 +143,7 @@ export function reduce(state: DetailState, event: DetailEvent): DetailState {
             // *presentation* differs.
             if (
                 event.trigger === "watch" &&
-                state.content === event.content &&
+                shareStructure(state.content, event.content) === state.content &&
                 state.modifiedAt === event.modifiedAt &&
                 state.error === null
             ) {
