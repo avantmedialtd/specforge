@@ -238,7 +238,7 @@ pub enum FileScope {
     Flat { workspace: PathBuf },
 }
 
-/// One worktree's copy of a workspace markdown file, as pooled into a
+/// One worktree's copy of a workspace file, as pooled into a
 /// [`WorkspaceFileRow`]. The `(worktree_path, row path)` pair — not the path
 /// alone — is what addresses a read.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -248,7 +248,7 @@ pub struct WorkspaceFileCopy {
     pub worktree_path: PathBuf,
 }
 
-/// One markdown file of a repository, pooled across its tracked worktrees and
+/// One file of a repository, pooled across its tracked worktrees and
 /// de-duplicated on the **root-relative path** (`workspace-file-browser`:
 /// *Union Markdown Listing Across a Repository's Worktrees*).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -32,19 +32,17 @@ import {
 } from "../outline"
 import type { ArtifactRenderTarget, Section } from "../types"
 import { EmptyState } from "./EmptyState"
+import { FilePreview } from "./FilePreview"
 import { CompletionMark } from "./icons"
 import { MarkdownView } from "./MarkdownView"
 import { OpenReaderControl } from "./OpenReaderControl"
 
-/// What a document surface is showing. The two shapes differ in how the bytes
-/// are fetched and in nothing else — which is why every surface that renders
-/// one markdown file goes through this component instead of reimplementing the
-/// fetch, the freshness policy and the anchor scrolling three times.
+/// Every document surface shares the freshness policy, including file previews.
 export type DocumentSource =
     | { kind: "artifact"; target: ArtifactRenderTarget }
     /// One file beneath a browse root, root-relative and forward-slash
     /// separated — the file browser's selection, and a reader window opened on
-    /// an arbitrary markdown file.
+    /// an arbitrary file.
     | { kind: "file"; root: string; path: string }
 
 /// Where a surface has been asked to scroll to, by SOURCE LINE — the one
@@ -615,17 +613,34 @@ export function DocumentView({
         return <div className="detail-pane-status">Loading…</div>
     }
 
+    const identityRow = header?.(
+        { modifiedAt, missing },
+        headerRef,
+        onOpenReader ? <OpenReaderControl onClick={onOpenReader} /> : null,
+    )
     if (error) {
-        return (
+        const notice = (
             <EmptyState
                 title={errorTitle}
                 body={<code className="detail-pane-error">{error}</code>}
             />
         )
+        return source.kind === "file"
+            ? <div className={className} ref={rootRef}>{identityRow}{notice}</div>
+            : notice
     }
 
     if (content == null) {
         return null
+    }
+
+    if (typeof content !== "string" && content.kind !== "markdown") {
+        return (
+            <div className={className} ref={rootRef}>
+                {identityRow}
+                <FilePreview preview={content} path={documentPath(source)} />
+            </div>
+        )
     }
 
     return (
@@ -634,11 +649,7 @@ export function DocumentView({
         // wrapper that scrolled would capture every anchor before the surface's
         // own scroll port ever saw it.
         <div className={className} ref={rootRef}>
-            {header?.(
-                { modifiedAt, missing },
-                headerRef,
-                onOpenReader ? <OpenReaderControl onClick={onOpenReader} /> : null,
-            )}
+            {identityRow}
             {/* A zero-height sticky rail, right after the header and before
                 the prose: it contributes nothing to layout, so the column
                 occupies the same position whether or not an outline is shown,
@@ -665,7 +676,7 @@ export function DocumentView({
                 // watcher-driven reparse still reuses the subtree and updates a
                 // maximized figure in place instead of closing it.
                 key={identity ?? undefined}
-                content={content}
+                content={typeof content === "string" ? content : content.body}
                 containerRef={containerRef}
                 root={documentRoot(source)}
                 basePath={documentPath(source)}

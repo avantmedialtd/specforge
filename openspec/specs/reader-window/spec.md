@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Defines the **reader window**: a detached, chromeless surface showing exactly one markdown document and nothing that navigates. Covers what it contains and omits, the two ways it is launched, how a second launch for the same document is deduplicated to a focus, its title and titlebar treatment, its shared geometry, its dismissal paths, how it stays fresh, what it does when its document vanishes, and why the reader presentation is deliberately not part of the Address.
+Defines the **reader window**: a detached, chromeless surface showing exactly one artifact or workspace file and nothing that navigates. Covers what it contains and omits, the two ways it is launched, how a second launch for the same document is deduplicated to a focus, its title and titlebar treatment, its shared geometry, its dismissal paths, how it stays fresh, what it does when its document vanishes, and why the reader presentation is deliberately not part of the Address.
 
 ## Requirements
 
 ### Requirement: Reader Window Surface
 
-A **reader window** SHALL present exactly one markdown document and nothing that navigates **to another document**. It SHALL render that document with the same renderer, and under the same guarantees, as the detail pane — see the *Markdown Rendering of Leaf Artifacts*, *Mermaid Diagram Rendering*, *SVG Fence Rendering*, *Mathematical Notation Rendering*, *Maximized Figure View*, and *Link Handling in Rendered Artifacts* requirements in the `spec-browser` capability — together with the document's identity, so the window states what it is showing.
+A **reader window** SHALL present one document with its identity and no navigation **to another document**. It SHALL follow *File Previews* in `workspace-file-browser` and use the detail pane's Markdown renderer with the same guarantees for diagrams, SVG, math, maximized figures and links in `spec-browser`.
 
 Navigation **within** the document is not navigation to another document, and a reader window SHALL offer it exactly as the detail pane does: the document outline and fragment links defined by the `document-outline` capability. The outline is subject to that capability's placement rule, so a reader window too narrow to seat it beside the prose column shows none, and a window widened later gains it; neither state is remembered per window.
 
@@ -19,7 +19,7 @@ A reader window SHALL be read-only, consistent with the *Read-Only Viewer* requi
 #### Scenario: A reader window shows only the document
 
 - **WHEN** the user opens a document in a reader window
-- **THEN** the window renders that document's markdown and its identity
+- **THEN** the window renders the document preview and its identity
 - **AND** it contains no workspace tree, no commit rail, no artifact tab strip, no instance switcher, and no Settings or Archive entry point
 
 #### Scenario: Rich content renders as it does in the pane

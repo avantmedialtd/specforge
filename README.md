@@ -34,7 +34,8 @@ SpecForge keeps that state in one place, from the count in your menu bar to the 
 
 ## Features
 
-- **Three-pane browser.** A resizable workspace tree (left) → artifact/markdown view (center) → git commit-graph rail (right).
+- **Three-pane browser.** A resizable workspace tree (left) → artifact or file preview (center) → git commit-graph rail (right).
+- **Repository files.** Select a repository to browse tracked and unignored files across its worktrees. Preview Markdown, UTF-8 source and text, SVG and common raster images up to 5 MiB. Unsupported files stay visible in the tree.
 - **Full workspace tree.** Git repositories group their worktrees automatically; a change open in multiple branches expands to one instance per worktree, each with its branch name, a task-progress meter, a relative "modified" time, and `[diverged]` / `[stale]` labels when a branch's copy drifts from the default branch.
 - **Rich markdown.** Proposals, designs, specs, and `tasks.md` render with GitHub-Flavored Markdown and syntax-highlighted code blocks. Click a section or task to jump straight to it. Task checkboxes render but are inert.
 - **Live commit graph.** A faithful `git log --all` DAG with lanes, branch/merge topology, ref decorations, and commits grouped into day bands (*Today*, *Yesterday*, weekday names, then absolute dates). Click a commit to see its changed files and diffs.
@@ -97,7 +98,7 @@ If you'd rather not involve npm, the same release ships `specforge-serve` as a s
 1. Launch SpecForge. Its active-change count appears in your menu bar / system tray.
 2. Click that icon to open the main window.
 3. Open **Settings** (the gear in the sidebar footer) and choose **+ Add workspace**.
-4. Pick any folder that contains an `openspec/` directory, or any git repository. A repository without OpenSpec is useful in a multi-repo project whose specs live in a sibling repository: it gets a tree row marked *no OpenSpec*, its markdown files, its commit history, and links from its pull requests to your local worktrees. Picking a subfolder of a repository without OpenSpec registers the repository's root. A folder that is neither is rejected as *"neither an OpenSpec workspace nor a git repository."*
+4. Pick any folder that contains an `openspec/` directory, or any git repository. A repository without OpenSpec is useful in a multi-repo project whose specs live in a sibling repository: it gets a tree row marked *no OpenSpec*, its file browser, its commit history, and links from its pull requests to your local worktrees. Picking a subfolder of a repository without OpenSpec registers the repository's root. A folder that is neither is rejected as *"neither an OpenSpec workspace nor a git repository."*
 
 That's it — the badge starts counting, and the tree fills in. If the workspace is a git repository, SpecForge also discovers its sibling worktrees automatically. Closing the window only hides it; the app keeps running so the count stays current. Quit from the **Quit SpecForge** menu item or ⌘-Q.
 

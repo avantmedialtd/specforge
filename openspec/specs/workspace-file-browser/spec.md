@@ -2,14 +2,15 @@
 
 ## Purpose
 
-Defines the read-only markdown file browser opened by selecting a top-level row (a repository group or a flat workspace) in the tree: how the browse root is authorized and enumerated without traversing ignored directories, how a repository's listing is pooled across **every tracked worktree** of it and de-duplicated on the root-relative path, how the folder hierarchy is derived on the client and marks paths whose copies differ, how the previewed file's copy is chosen and how relative links are contained by that copy's worktree, how a file is guarded and read, how the listing stays fresh without a watcher, and how the previewed file — a single open document rather than a workspace-sized tree — stays fresh through a document watch.
+Defines the read-only file browser opened by selecting a repository group or a flat workspace in the tree. Covers ignore rules, pooling files across tracked worktrees, marking differing copies, choosing a copy, guarding reads and relative links, and previewing Markdown, text, source code and images. The listing refreshes on demand and a document watch keeps the selected preview up to date.
+
 ## Requirements
 
 ### Requirement: File Browser Surface
 
-Clicking a top-level Repo group row or a flat workspace node in the tree SHALL render the workspace file browser in the detail pane, replacing the pane's current contents (artifact, commit, or Dashboard). The browser SHALL present two regions: a navigable folder tree of the workspace's markdown files, and a read-only preview that renders the selected file with the same markdown renderer used for change artifacts. For a Repo group the browse root SHALL be the **repository**, whose listing is pooled across its tracked worktrees (see *Union Markdown Listing Across a Repository's Worktrees*); for a flat workspace it SHALL be the workspace folder itself. Opening the browser SHALL dismiss the Settings and Archive panes, and SHALL NOT alter the commit rail's existing re-scoping behaviour for the clicked row. The browser is read-only: it SHALL NOT provide any editing affordance.
+Clicking a top-level Repo group row or a flat workspace node in the tree SHALL render the workspace file browser in the detail pane, replacing the pane's current contents (artifact, commit, or Dashboard). The browser SHALL present two regions: a navigable folder tree of the workspace's files, and a read-only preview that presents the selected file according to its contents (see *File Previews*). For a Repo group the browse root SHALL be the **repository**, whose listing is pooled across its tracked worktrees (see *Union Markdown Listing Across a Repository's Worktrees*); for a flat workspace it SHALL be the workspace folder itself. Opening the browser SHALL dismiss the Settings and Archive panes, and SHALL NOT alter the commit rail's existing re-scoping behaviour for the clicked row. The browser is read-only: it SHALL NOT provide any editing affordance.
 
-While a file is selected, the preview region SHALL display that file's **root-relative path** above the rendered markdown, so the preview identifies what it is showing. The path SHALL be shown in full, exactly as it addresses the file beneath the browse root, with no leading separator and no truncation. The browser is workspace-scoped and has no change context of its own, so the path — not a change name — is the identity available here; for a file under `openspec/changes/`, the path contains the change's directory name.
+While a file is selected, the preview region SHALL display that file's **root-relative path** above the preview, so the preview identifies what it is showing. The path SHALL be shown in full, exactly as it addresses the file beneath the browse root, with no leading separator and no truncation. The browser is workspace-scoped and has no change context of its own, so the path — not a change name — is the identity available here; for a file under `openspec/changes/`, the path contains the change's directory name.
 
 The path SHALL **copy itself when clicked**, exactly as specified by the *Change Identity Header in the Detail Pane* requirement in the `spec-browser` capability: a single primary click SHALL place exactly that path on the clipboard and select it as confirmation, the outcome SHALL be indicated and announced, a refused write SHALL leave the value selected, and the path SHALL be keyboard-activatable as a tab stop without introducing any global chord.
 
@@ -22,7 +23,7 @@ When no file is selected, the preview region SHALL continue to show its existing
 #### Scenario: Repo group click opens the file browser
 
 - **WHEN** the user clicks a top-level Repo group row
-- **THEN** the detail pane renders the file browser rooted at that repository, listing markdown pooled across its tracked worktrees
+- **THEN** the detail pane renders the file browser rooted at that repository, listing files pooled across its tracked worktrees
 - **AND** the commit rail re-scopes to that repository exactly as before this feature
 
 #### Scenario: Flat workspace click opens the file browser
@@ -38,7 +39,7 @@ When no file is selected, the preview region SHALL continue to show its existing
 #### Scenario: Preview names the selected file's path
 
 - **WHEN** the user selects a `.md` file in the browser's folder tree
-- **THEN** the preview region shows that file's root-relative path above the rendered markdown
+- **THEN** the preview region shows that file's root-relative path above the preview
 - **AND** the path is shown in full, with no truncation
 
 #### Scenario: The path does not name the worktree
@@ -72,7 +73,7 @@ When no file is selected, the preview region SHALL continue to show its existing
 
 ### Requirement: Ignore-Respecting Markdown Enumeration
 
-For a browse root inside a git repository, the file listing SHALL be produced from the git index via `ls-files` with `--cached`, `--others`, and `--exclude-standard`, pathspec-limited to markdown files, executed through the shared git chokepoint (`git_command`). The listing SHALL NOT recursively traverse the working tree. Untracked files matched by gitignore rules SHALL be excluded; untracked files not matched SHALL be included. For a non-git browse root, the listing SHALL come from a bounded filesystem walk that skips dot-prefixed entries, does not follow directory symlinks, and skips a fixed set of well-known dependency/build directory names. In both modes the listing SHALL contain only files with a `.md` extension (matched case-insensitively) and SHALL be returned as sorted, de-duplicated, forward-slash relative paths.
+For a browse root inside a git repository, the file listing SHALL be produced from the git index via `ls-files` with `--cached`, `--others`, and `--exclude-standard`, executed through the shared git chokepoint (`git_command`). The listing SHALL NOT recursively traverse the working tree. Untracked files matched by gitignore rules SHALL be excluded; untracked files not matched SHALL be included. For a non-git browse root, the listing SHALL come from a bounded filesystem walk that skips dot-prefixed entries, does not follow directory symlinks, and skips a fixed set of well-known dependency/build directory names. In both modes the listing SHALL contain all file types, including extensionless files and unsupported binaries, and SHALL be returned as sorted, de-duplicated, forward-slash relative paths.
 
 This enumeration is **per worktree**, and it is the unit the repository-scoped union pools. Each tracked worktree is enumerated by its own git index and its own ignore rules, so a file untracked in one worktree and committed in another is included from both, and a file ignored in one is excluded only there.
 
@@ -95,8 +96,13 @@ This enumeration is **per worktree**, and it is the unit the repository-scoped u
 
 #### Scenario: Non-markdown files are excluded
 
+- **WHEN** untracked non-markdown files match Git ignore rules
+- **THEN** they are excluded from the listing
+
+#### Scenario: All file types appear
+
 - **WHEN** the workspace contains source files, images, and other non-markdown files
-- **THEN** none of them appear in the listing
+- **THEN** all of them appear in the listing
 
 #### Scenario: WSL workspace enumerates through the git chokepoint
 
@@ -110,7 +116,7 @@ This enumeration is **per worktree**, and it is the unit the repository-scoped u
 
 ### Requirement: Client-Derived Folder Tree
 
-The frontend SHALL derive the browser's folder hierarchy from the returned flat path list. Expanding or collapsing a folder SHALL NOT trigger any backend request. Directories with no markdown file anywhere beneath them SHALL NOT appear. Folders SHALL sort before files, each group ordered case-insensitively.
+The frontend SHALL derive the browser's folder hierarchy from the returned flat path list. Expanding or collapsing a folder SHALL NOT trigger any backend request. Directories with no listed file anywhere beneath them SHALL NOT appear. Folders SHALL sort before files, each group ordered case-insensitively.
 
 A row whose path exists in more than one tracked worktree with **differing content** SHALL be marked as differing. The marker SHALL state only that the copies differ; it SHALL NOT rank them, name one as newer or authoritative, or imply which should be read. Every tracked worktree sits on its own branch, so this marker is what tells the reader where the branches have actually drifted — the reason the file browser surfaces it where the archive browser deliberately does not.
 
@@ -123,7 +129,7 @@ Determining that copies differ SHALL NOT delay the tree: the hierarchy SHALL ren
 
 #### Scenario: Empty directories never appear
 
-- **WHEN** the workspace contains a directory with no `.md` file anywhere in its subtree
+- **WHEN** the workspace contains a directory with no listed file anywhere in its subtree
 - **THEN** that directory does not appear in the browser's tree
 
 #### Scenario: A file differing between worktrees is marked
@@ -166,7 +172,7 @@ A repository-scoped listing SHALL be authorized by its repository identifier, ac
 #### Scenario: A repository registered only by a linked worktree authorizes its other worktrees
 
 - **WHEN** the user has registered a linked worktree of a repository and browses the corresponding Repo group row
-- **THEN** every tracked worktree of that repository is accepted as a browse root and its markdown files are listed
+- **THEN** every tracked worktree of that repository is accepted as a browse root and its files are listed
 
 #### Scenario: A registry-discovered worktree is an acceptable browse root
 
@@ -188,9 +194,16 @@ A repository-scoped listing SHALL be authorized by its repository identifier, ac
 
 ### Requirement: Guarded Workspace File Read
 
-The file-read operation SHALL resolve the requested relative path against the authorized browse root and reject: absolute paths, paths containing parent-directory components, resolved paths that do not remain under the canonicalised browse root (including symlink escapes), files without a case-insensitive `.md` extension, and files larger than the size cap. This guard SHALL apply independently of the registry authorization above, so a traversal-shaped path is refused even within an authorized root. A rejected or failed read SHALL surface a readable error in the preview region while the browser remains usable.
+The file-read operation SHALL resolve the requested relative path against the authorized browse root and reject: absolute paths, paths containing parent-directory components, resolved paths that do not remain under the canonicalised browse root (including symlink escapes), non-regular files, and files larger than 5 MiB. This guard SHALL apply independently of the registry authorization above, so a traversal-shaped path is refused even within an authorized root. A rejected or failed read SHALL surface a readable error in the preview region while the browser remains usable.
 
-The read guard SHALL NOT consult ignore rules: ignore rules govern *what the browser enumerates*, not what may be read, so a caller naming an ignored `.md` file inside an authorized root is served it. This mirrors the existing artifact read, which is likewise ignore-agnostic, and keeps the read free of a per-read `check-ignore` spawn or a server-side listing cache. Membership in a previously returned listing SHALL NOT be required.
+The read guard SHALL continue to allow ignored `.md` documents by name, independently of prior listings.
+
+For other files the guard SHALL require a tracked workspace root and a path eligible for the current listing there. It SHALL reject symlink aliases, Git internals and ignored untracked files, including on direct requests.
+
+#### Scenario: An ignored secret cannot be read through a direct request
+
+- **WHEN** a caller names an ignored untracked `.env` file in a repository
+- **THEN** neither a read nor a watch is permitted
 
 #### Scenario: An ignored file is not listed but is readable when named
 
@@ -271,9 +284,14 @@ The distinction is between *which files exist*, which stays pull-based, and *wha
 
 ### Requirement: Empty and Error States
 
-A workspace with no markdown files SHALL render an explicit empty state in the browser. A failed enumeration (for example, git unavailable or the root unreadable) SHALL render a non-crashing error state in the detail pane.
+A workspace with no listed files SHALL render an explicit empty state in the browser. A failed enumeration (for example, git unavailable or the root unreadable) SHALL render a non-crashing error state in the detail pane.
 
 #### Scenario: Workspace with no markdown
+
+- **WHEN** a workspace contains only source files
+- **THEN** the tree lists those files
+
+#### Scenario: Workspace with no files
 
 - **WHEN** the enumeration returns zero files
 - **THEN** the browser shows an empty-state message instead of an empty tree
@@ -298,7 +316,7 @@ Markdown rendered in the file browser's preview SHALL be governed by the *Link H
 
 This follows the bytes. A relative link is written against the tree the file lives in, so resolving it against a different worktree would open the wrong file where the target exists in both, and refuse the link as outside the root where the target exists only alongside its source. Containment is a boundary, not a presentational detail, so it moves with the copy rather than being fixed for the browser.
 
-The browser's enumeration and read contracts are unchanged: listings remain markdown-only and the guarded read remains markdown-only — a linked `.html` file is opened through the validated open operation, never listed or read through the browsing surface.
+Selecting an HTML file in the tree SHALL preview its literal source. Following a Markdown link to it SHALL continue to use the validated link operation.
 
 #### Scenario: A mockup link in a previewed file opens
 
@@ -343,7 +361,7 @@ A file address that resolves to a root but names a file that exists in no tracke
 
 - **WHEN** the application loads at an address naming a file within a registered browse root
 - **THEN** the file browser opens rooted at that root
-- **AND** that file is selected and its markdown is previewed
+- **AND** that file is selected and its preview or a reason it cannot be displayed is shown
 
 #### Scenario: Switching copy forms no address
 
@@ -380,7 +398,7 @@ A file row in the browser's folder tree SHALL be openable in a reader window by 
 
 ### Requirement: Union Markdown Listing Across a Repository's Worktrees
 
-For a Repo group, the file browser's listing SHALL be the union of the markdown enumerations of **every tracked worktree of that repository**, including worktrees SpecForge auto-discovered rather than ones the user registered directly. Each worktree SHALL be enumerated exactly as a single browse root is today (see *Ignore-Respecting Markdown Enumeration*), and the results pooled.
+For a Repo group, the file browser's listing SHALL be the union of the file enumerations of **every tracked worktree of that repository**, including worktrees SpecForge auto-discovered rather than ones the user registered directly. Each worktree SHALL be enumerated exactly as a single browse root is today (see *Ignore-Respecting Markdown Enumeration*), and the results pooled.
 
 The union SHALL be de-duplicated on the **root-relative path**, so one path is one row however many worktrees hold it. Each row SHALL retain every copy it collapsed, each copy identified by the worktree holding it; that worktree, paired with the row's path, is what addresses a read.
 
@@ -388,11 +406,11 @@ A path present in only one worktree SHALL appear in the listing exactly as one p
 
 One unreadable worktree SHALL contribute nothing rather than failing the listing, so a worktree on an unmounted volume or with an unreadable tree cannot blank every other worktree's files.
 
-For a flat workspace the union is over that single folder, and the listing is exactly what it is today.
+For a flat workspace the union is over that single folder, and the bounded walk lists all file types.
 
 #### Scenario: A file in only one worktree is listed
 
-- **WHEN** a markdown file exists in one tracked worktree of a repository and in no other
+- **WHEN** a file exists in one tracked worktree of a repository and in no other
 - **AND** the user opens the file browser for that repository
 - **THEN** the file appears in the tree
 - **AND** it appears whether that worktree was registered by the user or auto-discovered by SpecForge
@@ -405,19 +423,19 @@ For a flat workspace the union is over that single folder, and the listing is ex
 
 #### Scenario: An uncommitted draft is reachable
 
-- **WHEN** a markdown file exists in a feature worktree, is not gitignored, and has never been committed
+- **WHEN** a file exists in a feature worktree, is not gitignored, and has never been committed
 - **THEN** it appears in the repository's listing
 
 #### Scenario: One unreadable worktree does not blank the listing
 
 - **WHEN** one tracked worktree of a repository cannot be enumerated
-- **THEN** the listing still contains every other worktree's markdown files
+- **THEN** the listing still contains every other worktree's files
 - **AND** no error replaces the tree
 
 #### Scenario: A flat workspace is unaffected
 
 - **WHEN** the file browser is opened for a flat (non-git) workspace
-- **THEN** the listing contains that folder's markdown files and no others
+- **THEN** the listing contains that folder's eligible files and no others
 
 ### Requirement: Copy Selection for a Previewed File
 
@@ -454,3 +472,22 @@ Which copy opens first SHALL be deterministic: the repository's main worktree wh
 - **WHEN** a file present only in a feature worktree is selected
 - **THEN** that worktree's copy is previewed
 - **AND** the copy control names that worktree
+
+### Requirement: File Previews
+
+The preview SHALL render Markdown as for change artifacts, show other UTF-8 text as literal preformatted source, and display supported images in an inert image context. Unsupported content SHALL leave the selection, path, copy controls and tree usable. Previewing source SHALL never execute it or interpret it as Markdown.
+
+#### Scenario: Preview source code
+
+- **WHEN** a reader selects a TypeScript file or an extensionless text file
+- **THEN** the preview preserves whitespace and displays markup literally
+
+#### Scenario: Preview an image
+
+- **WHEN** a reader selects a valid PNG, JPEG, GIF, WebP, BMP, ICO, AVIF or SVG within preview limits
+- **THEN** the preview displays the image using local bytes without inserting file markup into the page
+
+#### Scenario: Unsupported binary or oversized file
+
+- **WHEN** a reader selects an unsupported binary or a file over the size limit
+- **THEN** a readable explanation occupies the preview and another file can be selected

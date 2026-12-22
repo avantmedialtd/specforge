@@ -10305,6 +10305,36 @@ body[data-doc-width="full"] .pull-request-view {
     overflow: auto;
 }
 
+.file-source {
+    flex: none;
+    margin: 0;
+    padding: var(--space-4);
+    overflow-x: auto;
+    tab-size: 4;
+    font: var(--text-sm)/1.6 var(--font-mono);
+    background: var(--surface);
+    color: var(--text);
+    user-select: text;
+}
+
+.file-source code {
+    font: inherit;
+}
+
+.file-image {
+    margin: var(--space-5);
+    text-align: center;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+}
+
+.file-image img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto var(--space-3);
+}
+
 /* Marks a tree row whose copies differ between the repository's tracked
    worktrees. States only THAT they differ — no ranking, no "newer" — so it is
    a single glyph rather than a count or a badge, and it is tinted with the

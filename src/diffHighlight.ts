@@ -237,8 +237,8 @@ function highlightSide(
     return side
 }
 
-/// Token lines for consecutive lines of one side, one per text.
-function tokenise(texts: readonly string[], language: string | null): TokenLine[] {
+/// Token lines for a contiguous block of source, one per input line.
+export function tokenise(texts: readonly string[], language: string | null): TokenLine[] {
     const plain = () => texts.map((text) => (text === "" ? [] : [{ text, scopes: [] }]))
     if (language === null) { return plain() }
     let root: Root

@@ -116,7 +116,7 @@ use openspec_app::review_progress::{
     FileReviewProgress, FileReviewState, ReviewProgress, SkipReason,
 };
 use openspec_app::review_skip::{PatternError, ReviewSkipPatterns, SkipPatternsOutcome};
-use openspec_app::service::{ArtifactRead, IdentityInfo};
+use openspec_app::service::{ArtifactRead, IdentityInfo, WorkspacePreview};
 use openspec_app::settings::{
     Appearance, BitbucketConfigView, ColorScheme, DocumentWidth, FileFilter, GithubConfigView,
     PrContentLoading, PrContentPreference, StoredCredentialSource, TailscaleConfig, Theme,
@@ -1365,6 +1365,39 @@ fn pull_request_file_outcomes_match_the_declared_union() {
         ["unauthenticated", "unavailable", "refused", "transient"]
     );
     assert!(values[3]["untilUnix"].is_null());
+}
+
+#[test]
+fn workspace_previews() {
+    for (kind, preview) in [
+        (
+            "markdown",
+            WorkspacePreview::Markdown {
+                body: "# hi".into(),
+            },
+        ),
+        (
+            "text",
+            WorkspacePreview::Text {
+                body: "hello".into(),
+            },
+        ),
+        (
+            "image",
+            WorkspacePreview::Image {
+                image: image_sides().remove(0),
+            },
+        ),
+        (
+            "unsupported",
+            WorkspacePreview::Unsupported {
+                reason: "binary".into(),
+            },
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&preview).unwrap()["kind"], kind);
+        assert_camel_case("WorkspacePreview", preview);
+    }
 }
 
 /// Every side an image read can answer, each refusal once, in the order the

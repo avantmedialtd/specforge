@@ -64,6 +64,7 @@ import type {
     Section,
     WebServerConfig,
     WorkspaceFileRow,
+    WorkspacePreview,
     WorkspaceGarden,
     WorkspaceView,
 } from "../../src/types"
@@ -932,6 +933,7 @@ const archive: ArchivedChangeRow[] = [
 })
 
 const fileRows: WorkspaceFileRow[] = [
+    { path: "src/sync.ts", copies: [{ worktreePath: ATLAS }], differs: false },
     { path: "README.md", copies: [{ worktreePath: ATLAS }, { worktreePath: ATLAS_SYNC }], differs: false },
     { path: "docs/sync.md", copies: [{ worktreePath: ATLAS }, { worktreePath: ATLAS_SYNC }], differs: true },
     { path: "docs/export.md", copies: [{ worktreePath: ATLAS }], differs: false },
@@ -1037,9 +1039,11 @@ export function worldCommands(overrides: StoryCommands = {}): StoryCommands {
         }),
         list_archived_rows: () => archive,
         list_workspace_file_rows: () => fileRows,
-        list_markdown_files: () => fileRows.map((row) => row.path),
-        read_workspace_file: ({ relPath }) =>
-            relPath === "docs/sync.md" ? documents.syncDoc : documents.readme,
+        list_markdown_files: () => fileRows.map((row) => row.path).filter((path) => path.endsWith(".md")),
+        read_workspace_file: ({ relPath }): WorkspacePreview =>
+            relPath === "src/sync.ts"
+                ? { kind: "text", body: "export const syncInterval = 60_000\n" }
+                : { kind: "markdown", body: relPath === "docs/sync.md" ? documents.syncDoc : documents.readme },
         get_favorite_change_ids: () => state.favorites,
         update_favorite_change_ids: ({ add, remove }) => {
             const removed = new Set(remove as string[])

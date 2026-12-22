@@ -3,6 +3,7 @@
 //! the non-git-root fallback (`walk_markdown_files`) live directly in
 //! `openspec_core::files`.
 
+use openspec_core::git::{lists_file, workspace_files};
 use openspec_core::markdown_files;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,44 @@ fn init_repo(root: &Path) -> PathBuf {
     git(&["config", "user.email", "t@t"], root);
     git(&["config", "user.name", "t"], root);
     root.canonicalize().unwrap()
+}
+
+#[test]
+fn browser_lists_all_types_and_rechecks_literal_paths() {
+    let tmp = TempDir::new().unwrap();
+    let root = init_repo(tmp.path());
+    fs::write(root.join("tracked.bin"), [0, 255]).unwrap();
+    git(&["add", "tracked.bin"], &root);
+    fs::write(root.join(".gitignore"), "*.bin\n.env\n").unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    for path in ["src/a[1].rs", ".env", "LICENSE", "photo.png", "ignored.bin"] {
+        fs::write(root.join(path), "data").unwrap();
+    }
+    let paths = workspace_files(&root).unwrap();
+    assert_eq!(
+        paths,
+        [
+            ".gitignore",
+            "LICENSE",
+            "photo.png",
+            "src/a[1].rs",
+            "tracked.bin"
+        ]
+    );
+    for path in paths {
+        assert!(lists_file(&root, &path));
+    }
+    for path in [
+        ".env",
+        ".git/config",
+        "ignored.bin",
+        "src",
+        "src/*",
+        "missing",
+    ] {
+        assert!(!lists_file(&root, path));
+    }
+    assert_eq!(workspace_files(&root.join("src")).unwrap(), ["a[1].rs"]);
 }
 
 #[test]

@@ -68,11 +68,10 @@ interface FolderEntry {
 
 type TreeEntry = FileEntry | FolderEntry
 
-const collator = (a: string, b: string) =>
-    a.localeCompare(b, undefined, { sensitivity: "base" })
+const collator = new Intl.Collator(undefined, { sensitivity: "base" }).compare
 
 /// Derive a folder tree from a flat relative-path list. A folder only ever
-/// materialises where a file implies it, so directories with no markdown
+/// materialises where a file implies it, so directories with no listed file
 /// anywhere beneath them never appear. Folders sort before files; both sort
 /// case-insensitively.
 function buildTree(paths: string[]): TreeEntry[] {
@@ -240,8 +239,8 @@ function renderRows(
     return rows
 }
 
-/// The workspace file browser: a folder tree of the browse root's markdown
-/// files on the left, the selected file rendered with `MarkdownView` on the
+/// The workspace file browser: a folder tree of the browse root's
+/// files on the left, the selected file rendered with `DocumentView` on the
 /// right. For a repository the listing is the union across its tracked
 /// worktrees, so a row can have several copies and the preview names — and
 /// chooses — which one it renders. Fetches its own listing on mount and
@@ -257,6 +256,7 @@ export function FileBrowserView({
     onOpenReader,
 }: FileBrowserViewProps) {
     const [rows, setRows] = useState<WorkspaceFileRow[] | null>(null)
+    const [divergent, setDivergent] = useState(() => new Set<string>())
     const [listLoading, setListLoading] = useState(false)
     const [listError, setListError] = useState<string | null>(null)
     // Bumped by the refresh control to force a re-fetch of the listing. For a
@@ -311,6 +311,16 @@ export function FileBrowserView({
                 if (cancelled) { return }
                 setRows(next)
                 setListLoading(false)
+                setDivergent(divergentPaths(next))
+                // Keep the listing snapshot stable if files change while the
+                // comparison runs. A failed comparison never hides the tree.
+                if (next.some((row) => row.copies.length > 1)) {
+                    void listWorkspaceFileRows(scope, true)
+                        .then((compared) => {
+                            if (!cancelled) { setDivergent(divergentPaths(compared)) }
+                        })
+                        .catch((err) => console.warn("Couldn't compare worktree copies:", err))
+                }
             })
             .catch((e) => {
                 if (cancelled) { return }
@@ -377,7 +387,6 @@ export function FileBrowserView({
     // markers are a separate lookup applied per row, so the tree is navigable
     // whether or not divergence has been determined.
     const paths = useMemo(() => (rows ?? []).map((r) => r.path), [rows])
-    const divergent = useMemo(() => divergentPaths(rows ?? []), [rows])
     const tree = useMemo(() => buildTree(paths), [paths])
     const query = filter.trim().toLowerCase()
     const visibleTree = useMemo(() => filterTree(tree, query), [tree, query])
@@ -478,8 +487,8 @@ export function FileBrowserView({
         if (paths.length === 0) {
             return (
                 <EmptyState
-                    title="No markdown files"
-                    body="This workspace has no .md files to browse."
+                    title="No files found"
+                    body="This workspace has no files to browse."
                 />
             )
         }
@@ -515,6 +524,7 @@ export function FileBrowserView({
                         one open file says* (`workspace-file-browser`:
                         *Pull-Based Freshness*). */}
                     <DocumentView
+                        key={JSON.stringify([previewRoot, selectedPath])}
                         // Rooted at the SELECTED COPY's worktree, not at
                         // the repository. That root is the read's root, the
                         // document watch's root (so switching copy moves
@@ -545,7 +555,7 @@ export function FileBrowserView({
                         empty={
                             <EmptyState
                                 title="No file selected"
-                                body="Pick a markdown file from the tree to preview it."
+                                body="Pick a file from the tree to preview it."
                             />
                         }
                         header={(status, headerRef, readerControl) => (
