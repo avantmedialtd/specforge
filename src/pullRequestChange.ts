@@ -272,10 +272,13 @@ export function changeTasks(text: string): TaskGroup[] {
     let current: TaskGroup = { title: null, tasks: [] }
     for (const line of text.split(/\r?\n/)) {
         const trimmed = rustTrimStart(line)
-        const heading = /^#{1,6}\s+(.*?)\s*$/.exec(trimmed)
+        // The marker alone is matched, and the title cut by hand: the text
+        // is the pull request's, and a pattern that also spanned the title
+        // would backtrack over a long run of spaces.
+        const heading = /^#{1,6}(?=\s)/.exec(trimmed)
         if (heading) {
             if (current.tasks.length > 0) { groups.push(current) }
-            current = { title: heading[1]!, tasks: [] }
+            current = { title: trimmed.slice(heading[0].length).trim() || null, tasks: [] }
             continue
         }
         const mark = TASK_LINE.exec(trimmed)

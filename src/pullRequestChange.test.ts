@@ -394,6 +394,19 @@ describe("a tasks file's tasks", () => {
         expect(changeTasks("## Only a heading\n\nProse.")).toEqual([])
     })
 
+    test("a heading with a long run of spaces is cut in linear time", () => {
+        const run = " ".repeat(200_000)
+        // A pattern spanning the title backtracks over the run for minutes,
+        // which the test's own time limit fails.
+        for (const end of ["\u2028", "\r", "x"]) {
+            const [group] = changeTasks(`## Title${run}${end}\n- [ ] a`)
+            expect(group!.title!.startsWith("Title")).toBe(true)
+            expect(group!.tasks).toEqual([{ done: false, text: "a" }])
+        }
+        expect(changeTasks(`##${run}\n- [ ] a`)).toEqual([{ title: null, tasks: [{ done: false, text: "a" }] }])
+        expect(changeTasks("##NoSpace\n- [ ] a")).toEqual([{ title: null, tasks: [{ done: false, text: "a" }] }])
+    })
+
     test("the list holds exactly the tasks the count counts", () => {
         const groups = changeTasks(text)
         const all = groups.flatMap((group) => group.tasks)
