@@ -1018,14 +1018,31 @@ describe("review threads render where their line is", () => {
                 views={[]} links={null} pane={PANE} />))
             await settle()
             expect(tabs().map(button => button.getAttribute("id")))
-                .toEqual(["pr-tab-overview", "pr-tab-change", "pr-tab-discussion", "pr-tab-files"])
-            // Nothing is read before the tab shows.
-            expect(reads).toEqual([])
-            await press(tab("change"))
+                .toEqual(["pr-tab-overview", "pr-tab-change", "pr-tab-discussion", "pr-tab-files", "pr-tab-tasks"])
+            // The tasks file alone is read before the Change tab shows, for
+            // the Tasks tab and the header's count (*The Tasks Tab*).
+            const tasksRead = [{ reference: REFERENCE, path: `${change}/tasks.md`, head: "head1", base: "base1" }]
+            expect(reads).toEqual(tasksRead)
+            const status = byClass(container, "pr-status-tasks")[0]
+            expect(status.textContent).toBe("Tasks1 of 2 done")
+            // The tab carries the count, and the header's item leads to it.
+            expect(tab("tasks").textContent).toBe("Tasks1/2")
+            expect(tab("tasks").getAttribute("aria-label")).toBe("Tasks; 1 of 2 tasks done")
+            await press(status)
+            expect(tab("tasks").getAttribute("aria-selected")).toBe("true")
+            const tasksPanel = container.findAll("div").find(item => item.getAttribute("id") === "pr-panel-tasks")!
+            expect(tasksPanel.hidden).toBe(false)
+            const tasks = tasksPanel.findAll("section").find(item => item.getAttribute("id") === "pr-tasks")!
+            expect(tasks.textContent).toContain("1 of 2 tasks done")
+            // Every task under its group, in the file's order.
+            expect(byClass(tasks, "pr-task").map(item => item.textContent)).toEqual(["Done: 1.1 Done", "Open: 1.2 Open"])
+            expect(byClass(tasks, "pr-tasks-group-title")[0].textContent).toBe("1. Work")
+            // Its control shows the file in the Change tab, which reads nothing again.
+            await press(byClass(tasks, "pr-tasks-show")[0])
             await settle()
             expect(tab("change").getAttribute("aria-selected")).toBe("true")
             const panel = container.findAll("div").find(item => item.getAttribute("id") === "pr-panel-change")!
-            expect(reads).toEqual([{ reference: REFERENCE, path: `${change}/tasks.md`, head: "head1", base: "base1" }])
+            expect(reads).toEqual(tasksRead)
             expect(panel.textContent).toContain("Rate limits")
             expect(panel.textContent).toContain("1 of 2 tasks done")
             // The artifact's raw HTML is text, and its diagram its source.
@@ -1102,11 +1119,17 @@ describe("review threads render where their line is", () => {
         })
         const container = dom.document.createElement("div")
         const root = createRoot(container as unknown as Element)
-        const retries = () => container.findAll("button").filter(button => button.textContent === "Try again")
+        const retries = () => container.findAll("div").find(item => item.getAttribute("id") === "pr-panel-change")!
+            .findAll("button").filter(button => button.textContent === "Try again")
         try {
             await act(async () => root.render(<PullRequestAtAddress address={ADDRESS} resolution={listed()}
                 views={[]} links={null} pane={PANE} />))
             await settle()
+            // The Tasks tab sent the tasks read, which failed there too:
+            // the Change tab sends it no second time.
+            expect(reads.filter(path => path === `${change}/tasks.md`)).toHaveLength(1)
+            expect(container.findAll("section").find(item => item.getAttribute("id") === "pr-tasks")!.textContent)
+                .toContain("GitHub did not answer. Try again.")
             await press(container.findAll("button").find(button => button.getAttribute("id") === "pr-tab-change")!)
             await settle()
             expect(container.textContent).toContain("GitHub did not answer. Try again.")
@@ -1130,8 +1153,11 @@ describe("review threads render where their line is", () => {
         writeWorkspace(key, { tab: "change", place: null })
         const plain = detailWith([])
         let detail = plain
-        const transport = installFakeTransport(command =>
-            command === "get_pull_request_detail" ? { kind: "detail", detail } : null)
+        const transport = installFakeTransport(command => {
+            if (command === "get_pull_request_detail") { return { kind: "detail", detail } }
+            // The tasks file the later push adds, read for the Tasks tab.
+            return command === "get_pull_request_file_text" ? { kind: "text", lines: ["- [ ] 1.1 Open"] } : null
+        })
         const container = dom.document.createElement("div")
         const root = createRoot(container as unknown as Element)
         try {
@@ -1140,6 +1166,9 @@ describe("review threads render where their line is", () => {
             await settle()
             const tabs = container.findAll("button").filter(button => button.getAttribute("role") === "tab")
             expect(tabs.map(button => button.getAttribute("id"))).toEqual(["pr-tab-overview", "pr-tab-discussion", "pr-tab-files"])
+            // No change, so no Tasks either.
+            expect(byClass(container, "pr-status-tasks")).toEqual([])
+            expect(container.findAll("div").some(item => item.getAttribute("id") === "pr-panel-tasks")).toBe(false)
             expect(tabs[0].getAttribute("aria-selected")).toBe("true")
             expect(container.findAll("div").some(item => item.getAttribute("id") === "pr-panel-change")).toBe(false)
             expect(readWorkspace(key).tab).toBe("overview")

@@ -91,7 +91,7 @@ describe("workspace presentation records", () => {
         expect(readWorkspace("old", storage)).toEqual({ tab: "discussion", place })
         expect(readWorkspace("bare", storage)).toEqual({ tab: "discussion", place: null })
         expect(readWorkspace("torn", storage)).toEqual({ tab: "overview", place: null })
-        expect(WORKSPACE_TABS).toEqual(["overview", "change", "discussion", "files"])
+        expect(WORKSPACE_TABS).toEqual(["overview", "change", "discussion", "files", "tasks"])
     })
     test("a saved Change tab is kept as saved", () => {
         const storage = store()
@@ -430,6 +430,15 @@ describe("the Change tab", () => {
     test("sits between Overview and Discussion only while a change is touched", () => {
         expect(workspaceTabs(true)).toEqual(["overview", "change", "discussion", "files"])
         expect(workspaceTabs(false)).toEqual(["overview", "discussion", "files"])
+    })
+    // `pr-review-workspace`: *The Tasks Tab*.
+    test("Tasks follows Files only while a touched change lists a tasks file", () => {
+        expect(workspaceTabs(true, true)).toEqual(["overview", "change", "discussion", "files", "tasks"])
+        expect(workspaceTabs(true, false)).toEqual(["overview", "change", "discussion", "files"])
+        expect(shownTab("tasks", workspaceTabs(true, false))).toBe("overview")
+        expect(shownTab("tasks", workspaceTabs(true, true))).toBe("tasks")
+        expect(tabByKey(workspaceTabs(true, true), "files", "ArrowRight")).toBe("tasks")
+        expect(tabByKey(workspaceTabs(true, true), "overview", "End")).toBe("tasks")
     })
     test("a chosen tab not offered shows Overview", () => {
         expect(shownTab("change", workspaceTabs(false))).toBe("overview")

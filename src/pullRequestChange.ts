@@ -239,12 +239,95 @@ export function taskProgress(text: string): TaskProgress {
     let completed = 0
     let total = 0
     for (const line of text.split(/\r?\n/)) {
-        const mark = /^- \[([ xX])\] /.exec(rustTrimStart(line))
+        const mark = TASK_LINE.exec(rustTrimStart(line))
         if (!mark) { continue }
         total++
         if (mark[1] !== " ") { completed++ }
     }
     return { completed, total }
+}
+
+/// A task line's mark, past its indentation: `- [ ] `, `- [x] ` or `- [X] `.
+const TASK_LINE = /^- \[([ xX])\] /
+
+/// One task of a tasks file: whether it is ticked, and its text.
+export interface ChangeTask {
+    done: boolean
+    text: string
+}
+
+/// The tasks under one heading of a tasks file, in the file's order; `title`
+/// is `null` for tasks above the first heading.
+export interface TaskGroup {
+    title: string | null
+    tasks: ChangeTask[]
+}
+
+/// A tasks file's tasks under their headings (`pr-review-workspace`: *The Tasks Tab*). A task is a line `taskProgress` counts, so
+/// the list and the count never disagree; its group is the nearest heading
+/// above it, whatever the heading's level. A heading with no task under it
+/// is no group.
+export function changeTasks(text: string): TaskGroup[] {
+    const groups: TaskGroup[] = []
+    let current: TaskGroup = { title: null, tasks: [] }
+    for (const line of text.split(/\r?\n/)) {
+        const trimmed = rustTrimStart(line)
+        const heading = /^#{1,6}\s+(.*?)\s*$/.exec(trimmed)
+        if (heading) {
+            if (current.tasks.length > 0) { groups.push(current) }
+            current = { title: heading[1]!, tasks: [] }
+            continue
+        }
+        const mark = TASK_LINE.exec(trimmed)
+        if (mark) { current.tasks.push({ done: mark[1] !== " ", text: trimmed.slice(mark[0].length).trim() }) }
+    }
+    if (current.tasks.length > 0) { groups.push(current) }
+    return groups
+}
+
+/// A task's text as plain and code spans: a pair of backticks holds code,
+/// an unpaired one is text. Nothing else in it is syntax.
+export function taskTextSpans(text: string): { code: boolean; text: string }[] {
+    const parts = text.split("`")
+    // An even count of parts is an odd count of backticks: the last opens
+    // nothing, so it and what follows stay text.
+    const paired = parts.length % 2 === 1 ? parts.length : parts.length - 1
+    const spans: { code: boolean; text: string }[] = []
+    for (let index = 0; index < parts.length; index++) {
+        const code = index % 2 === 1 && index < paired
+        const part = index >= paired && index > 0 ? `\`${parts[index]!}` : parts[index]!
+        if (part === "") { continue }
+        const last = spans[spans.length - 1]
+        if (last && last.code === code) { last.text += part } else { spans.push({ code, text: part }) }
+    }
+    return spans
+}
+
+/// The `tasks.md` of a change the pull request lists and does not delete,
+/// which the Tasks tab show; `null` when it has none.
+export function tasksArtifact(change: TouchedChange): ChangeArtifact | null {
+    return change.artifacts.find((artifact) => artifact.kind === "tasks" && artifact.status !== "deleted") ?? null
+}
+
+/// How many changes' tasks files are read when the pull request opens; a
+/// further one is read on request.
+export const EAGER_TASK_READS = 4
+
+/// The tasks files to read as the detail shows: those of the first
+/// `EAGER_TASK_READS` changes that have one, less any that arrived whole.
+export function eagerTaskPaths(changes: readonly TouchedChange[]): string[] {
+    return changes
+        .map(tasksArtifact)
+        .filter((artifact): artifact is ChangeArtifact => artifact !== null)
+        .slice(0, EAGER_TASK_READS)
+        .filter((artifact) => wholeAddedText(artifact.file) === null)
+        .map((artifact) => artifact.path)
+}
+
+/// Counts summed over several tasks files.
+export function sumProgress(all: readonly TaskProgress[]): TaskProgress {
+    return all.reduce((sum, one) => ({ completed: sum.completed + one.completed, total: sum.total + one.total }),
+        { completed: 0, total: 0 })
 }
 
 /// "12 of 20 tasks done", or `null` for a tasks file with no task line.

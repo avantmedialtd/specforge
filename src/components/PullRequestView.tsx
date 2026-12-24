@@ -143,7 +143,8 @@ import { useDefaultFileFilter } from "../hooks/useDefaultFileFilter"
 import { useSeenPullRequest } from "../hooks/usePullRequestUpdates"
 import { publishShownPullRequest, withdrawShownPullRequest, type ShownPullRequest } from "../pullRequestShown"
 import { usePullRequestWorkspace } from "../hooks/usePullRequestWorkspace"
-import { touchedChanges } from "../pullRequestChange"
+import { eagerTaskPaths, taskProgressText, tasksArtifact, touchedChanges } from "../pullRequestChange"
+import { useArtifactReads } from "../hooks/useArtifactReads"
 import {
     FILE_FILTERS, progressFilter, reviewFileList, restingScroll, tabByKey, workspaceTabs,
     fileTabStatus, firstChangedSinceViewed, changedNoticeKey, noticeDismissed, dismissNotice, restoreNotice, importNoticeKey, importTakenKey, groupedChecks, openingFile, checkSummary, focusFollowsSelection, nextCandidate, orderedReviewThreads, reviewShortcut, workspaceScrollPort, type FileFilter, type ReviewJump,
@@ -176,7 +177,8 @@ import { PullRequestMarkers, PullRequestSignalCells } from "./PullRequestSignals
 import { checksLabel, reviewCellTitle, reviewCounts } from "../pullRequestSnapshot"
 import { PullRequestDiscussion, type ThreadFilter } from "./PullRequestDiscussion"
 import { PullRequestReviewBlocked } from "./PullRequestReviewBlocked"
-import { PullRequestChangeTab } from "./PullRequestChangeTab"
+import { PullRequestChangeTab, type ShownArtifact } from "./PullRequestChangeTab"
+import { changeTasksEntries, knownTaskProgress, PullRequestTasksSection, TasksStatusItem } from "./PullRequestTasks"
 import { PullRequestReviewOutcome } from "./PullRequestReviewOutcome"
 import { ReviewKeysSheet } from "./ReviewKeysSheet"
 import {
@@ -382,7 +384,25 @@ export function PullRequestView({
     // offer the Change tab (`pr-review-workspace`: *The Change Tab*).
     const detailFiles = detail?.files
     const changes = useMemo(() => touchedChanges(detailFiles ?? []), [detailFiles])
-    const tabs = workspaceTabs(changes.length > 0)
+    // Tasks is offered by what the files list, never by what a read
+    // answers, so the strip does not change as a read lands.
+    const hasTasks = useMemo(() => changes.some((change) => tasksArtifact(change) !== null), [changes])
+    const tabs = workspaceTabs(changes.length > 0, hasTasks)
+    // Every artifact read of the view, which the Change tab and Overview's
+    // Tasks share (`pr-review-workspace`: *The Tasks Tab*).
+    const artifactReads = useArtifactReads(reference, detail?.headCommit ?? "", detail?.baseCommit ?? "",
+        detail ? fromFork(detail.row) : false, fileRefused)
+    const requestArtifacts = artifactReads.request
+    // The first few changes' tasks files, read as the detail shows.
+    const eagerTasks = eagerTaskPaths(changes).filter((path) => !artifactReads.held(path)).join("\n")
+    useEffect(() => {
+        if (eagerTasks) { requestArtifacts(eagerTasks.split("\n")) }
+    }, [eagerTasks, requestArtifacts])
+    const taskEntries = changeTasksEntries(changes, artifactReads)
+    const taskTotals = knownTaskProgress(taskEntries)
+    // The artifact the Tasks tab asked the Change tab to show.
+    const [shownArtifact, setShownArtifact] = useState<ShownArtifact | null>(null)
+    const artifactShown = useCallback(() => setShownArtifact(null), [])
     const shownTabCount = tabs.length
     const workspace = usePullRequestWorkspace(reference, pane ? "main" : "detached", rootRef, detail, tabs)
     // Read with the view rather than in Files, which mounts on its first
@@ -616,12 +636,13 @@ export function PullRequestView({
     }
     const unresolvedCount = detail
         ? detail.threads.filter((thread) => !thread.resolved).length : headed.unresolvedThreads
-    const tabLabels = { overview: "Overview", change: "Change", discussion: "Discussion", files: "Files" }
+    const tabLabels = { overview: "Overview", change: "Change", discussion: "Discussion", files: "Files", tasks: "Tasks" }
     const tabDescriptions = {
         change: changes.length > 1 ? `Change; ${changes.length} OpenSpec changes` : undefined,
         discussion: unresolvedCount > 0 ? `Discussion; ${unresolvedCount} unresolved ${unresolvedCount === 1 ? "thread" : "threads"}` : undefined,
         files: fileTab ? `Files; ${fileTab.label}` : undefined,
         overview: undefined,
+        tasks: taskTotals && taskTotals.total > 0 ? `Tasks; ${taskProgressText(taskTotals)}` : undefined,
     }
     const goThread = (id: string | null) => {
         const thread = detail?.threads.find((item) => item.id === id)
@@ -725,6 +746,9 @@ export function PullRequestView({
                         <span className="pr-status-label">Reviews</span>
                         <span>{reviewCellTitle(headed.review, "compact")}</span>
                     </button>
+                    {taskTotals && taskTotals.total > 0 && (
+                        <TasksStatusItem progress={taskTotals} onOpen={() => workspace.choose("tasks")} />
+                    )}
                     {reviewed && (
                         <span className="pull-request-view-progress">
                             {reviewed.viewed}
@@ -791,6 +815,15 @@ export function PullRequestView({
                                 place; the name and tooltip keep it. */}
                             {tab === "files" && fileTab && !fileTab.review && (
                                 <span className="pr-workspace-tab-count">{fileTab.count}</span>
+                            )}
+                            {tab === "tasks" && taskTotals && taskTotals.total > 0 && (
+                                <span className="pr-workspace-tab-progress" aria-hidden="true">
+                                    {taskTotals.completed >= taskTotals.total ? <CompletionMark /> : (
+                                        <span className="pr-workspace-tab-fraction">
+                                            {taskTotals.completed}/{taskTotals.total}
+                                        </span>
+                                    )}
+                                </span>
                             )}
                             {tab === "files" && fileTab?.review && (
                                 <span className="pr-workspace-tab-progress" aria-hidden="true">
@@ -895,8 +928,8 @@ export function PullRequestView({
                     <div id="pr-panel-change" role="tabpanel" aria-labelledby="pr-tab-change"
                         hidden={workspace.tab !== "change"} className="pull-request-view-body">
                         {workspace.changeMounted && <PullRequestChangeTab changes={changes} reference={reference}
-                            head={detail.headCommit} base={detail.baseCommit} fork={fromFork(detail.row)}
-                            visible={workspace.tab === "change"} onDiff={jumpFile} onChanged={fileRefused} />}
+                            reads={artifactReads} visible={workspace.tab === "change"}
+                            show={shownArtifact} onShown={artifactShown} onDiff={jumpFile} />}
                     </div>
                     </PullRequestLoadingScope>}
                     <PullRequestLoadingScope visible={workspace.tab === "discussion"}>
@@ -933,6 +966,15 @@ export function PullRequestView({
                     />}
                     </div>
                     </PullRequestLoadingScope>
+                    {hasTasks && <div id="pr-panel-tasks" role="tabpanel" aria-labelledby="pr-tab-tasks"
+                        hidden={workspace.tab !== "tasks"} className="pull-request-view-body">
+                        <PullRequestTasksSection entries={taskEntries}
+                            onRead={(path) => requestArtifacts([path])} onRetry={artifactReads.retry}
+                            onShow={(entry) => {
+                                workspace.choose("change")
+                                setShownArtifact({ id: entry.change.id, path: entry.artifact.path })
+                            }} />
+                    </div>}
                 </>
             )}
         </div>

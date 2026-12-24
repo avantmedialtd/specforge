@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
-    artifactOf, artifactReadFailureText, artifactReadKey, artifactsToRead, changeOfPath, escapedPlain, keepArtifactText,
-    readArtifactText, readRetryable, taskProgress, taskProgressText, textOfLines, touchedChanges, wholeAddedText,
+    artifactOf, artifactReadFailureText, artifactReadKey, artifactsToRead, changeOfPath, changeTasks, eagerTaskPaths,
+    EAGER_TASK_READS, escapedPlain, keepArtifactText, readArtifactText, readRetryable, sumProgress, taskProgress,
+    taskProgressText, tasksArtifact, taskTextSpans, textOfLines, touchedChanges, wholeAddedText,
 } from "./pullRequestChange"
 import type { DiffFile, FileStatus, Line, PullRequestReference } from "./types"
 
@@ -368,5 +369,76 @@ describe("reads, once per commits", () => {
         keepArtifactText("bounded-65", "65")
         expect(readArtifactText("bounded-1")).toBe("again")
         expect(readArtifactText("bounded-2")).toBeUndefined()
+    })
+})
+
+// `pr-review-workspace`: *The Tasks Tab*.
+describe("a tasks file's tasks", () => {
+    const text = [
+        "# Tasks", "", "- [x] 0.1 Before any group", "",
+        "## 1. Setup  ", "- [x] 1.1 Add `serde`", "  - [ ] 1.2 Nested, open", "Not a task", "",
+        "## 2. Nothing here", "",
+        "### 3. Verify", "- [X] 3.1 Run tests", "- [ ]no space, no task", "- [ ] 3.2 ",
+    ].join("\r\n")
+
+    test("groups follow the nearest heading, and a heading with no task is no group", () => {
+        expect(changeTasks(text)).toEqual([
+            { title: "Tasks", tasks: [{ done: true, text: "0.1 Before any group" }] },
+            { title: "1. Setup", tasks: [{ done: true, text: "1.1 Add `serde`" }, { done: false, text: "1.2 Nested, open" }] },
+            { title: "3. Verify", tasks: [{ done: true, text: "3.1 Run tests" }, { done: false, text: "3.2" }] },
+        ])
+        expect(changeTasks("- [ ] a\n## One\n- [x] b")).toEqual([
+            { title: null, tasks: [{ done: false, text: "a" }] },
+            { title: "One", tasks: [{ done: true, text: "b" }] },
+        ])
+        expect(changeTasks("## Only a heading\n\nProse.")).toEqual([])
+    })
+
+    test("the list holds exactly the tasks the count counts", () => {
+        const groups = changeTasks(text)
+        const all = groups.flatMap((group) => group.tasks)
+        expect({ completed: all.filter((task) => task.done).length, total: all.length }).toEqual(taskProgress(text))
+    })
+
+    test("a pair of backticks is code, an unpaired one is text", () => {
+        expect(taskTextSpans("Add `a` and `b` here")).toEqual([
+            { code: false, text: "Add " }, { code: true, text: "a" }, { code: false, text: " and " },
+            { code: true, text: "b" }, { code: false, text: " here" },
+        ])
+        expect(taskTextSpans("One ` alone")).toEqual([{ code: false, text: "One ` alone" }])
+        expect(taskTextSpans("`a` then ` open")).toEqual([{ code: true, text: "a" }, { code: false, text: " then ` open" }])
+        expect(taskTextSpans("plain")).toEqual([{ code: false, text: "plain" }])
+        expect(taskTextSpans("")).toEqual([])
+    })
+
+    test("counts sum", () => {
+        expect(sumProgress([{ completed: 1, total: 2 }, { completed: 3, total: 5 }])).toEqual({ completed: 4, total: 7 })
+        expect(sumProgress([])).toEqual({ completed: 0, total: 0 })
+    })
+})
+
+describe("the tasks files Overview reads", () => {
+    const at = (id: string) => `openspec/changes/${id}/tasks.md`
+
+    test("a change's tasks file is the one it lists and does not delete", () => {
+        const [listed] = touchedChanges([changed(at("a")), changed("openspec/changes/a/proposal.md")])
+        expect(tasksArtifact(listed!)?.path).toBe(at("a"))
+        const [deleted] = touchedChanges([changed(at("b"), { kind: "deleted" })])
+        expect(tasksArtifact(deleted!)).toBeNull()
+        const [none] = touchedChanges([changed("openspec/changes/c/design.md")])
+        expect(tasksArtifact(none!)).toBeNull()
+    })
+
+    test("the first four changes with one are read, less any that arrived whole", () => {
+        const ids = ["a", "b", "c", "d", "e", "f"]
+        const changes = touchedChanges([
+            changed("openspec/changes/0-none/design.md"),
+            added(at("b"), ["- [ ] 1.1 Whole"]),
+            ...ids.filter((id) => id !== "b").map((id) => changed(at(id))),
+        ])
+        expect(EAGER_TASK_READS).toBe(4)
+        // `0-none` has no tasks file and takes no place; `b` takes one and needs no read.
+        expect(eagerTaskPaths(changes)).toEqual([at("a"), at("c"), at("d")])
+        expect(eagerTaskPaths([])).toEqual([])
     })
 })
