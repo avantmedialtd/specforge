@@ -8405,6 +8405,91 @@ body[data-doc-width="full"] .pull-request-view {
     color: var(--text-muted);
 }
 
+/* The Tasks tab (`pr-review-workspace`: *The Tasks Tab*). */
+.pr-tasks-of + .pr-tasks-of {
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-top: var(--border-width) solid var(--border);
+}
+
+.pr-tasks-change {
+    margin: 0 0 var(--space-2);
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.pr-tasks-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+}
+
+.pr-tasks-group-title {
+    margin: var(--space-3) 0 var(--space-1);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.pr-tasks-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pr-task {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    padding: 2px 0;
+    font-size: var(--text-sm);
+    line-height: 1.45;
+}
+
+/* The mark is a picture of the file's checkbox, drawn as the document
+   surface draws it, not a control: nothing here writes. */
+.pr-task-mark {
+    flex: none;
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    transform: translateY(3px);
+    color: var(--text-faint);
+}
+
+.pr-task--done,
+.pr-task--done code {
+    color: var(--text-faint);
+}
+
+.pr-task-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.pr-task-text code {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+}
+
+.pr-tasks-show {
+    margin-top: var(--space-3);
+}
+
+.pr-status-meter {
+    display: inline-flex;
+    align-items: center;
+}
+
+.pr-change-artifact:focus-visible {
+    outline: none;
+}
+
 /* Diff ends the heading row, wherever the row wraps. */
 .pr-change-artifact-head .pr-change-diff {
     margin-left: auto;

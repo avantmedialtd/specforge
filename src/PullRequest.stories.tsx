@@ -89,6 +89,7 @@ function onTab(name: RegExp): Pick<Story, "play"> {
 const DISCUSSION = onTab(/Discussion/)
 const FILES = onTab(/Files/)
 const CHANGE = onTab(/^Change/)
+const TASKS = onTab(/^Tasks/)
 
 // ------------------------------------------------------ OpenSpec change ----
 
@@ -124,6 +125,27 @@ export const TwoChangesArchived: Story = {
         const { canvas, userEvent } = context
         await userEvent.selectOptions(await canvas.findByRole("combobox", { name: /Change/ }), "retry-with-backoff")
     },
+}
+
+/// The Tasks tab of a pull request whose change has tasks left: after Files,
+/// with its count; every task under its group, the finished ones dimmed.
+/// The status line's Tasks item leads here (`pr-review-workspace`: *The
+/// Tasks Tab*).
+export const TasksLeft: Story = {
+    ...TASKS,
+    parameters: inState({ detail: changeAddedDetail }),
+}
+
+/// Every task done, read from the head's `tasks.md` as the detail shows.
+export const TasksDone: Story = {
+    ...TASKS,
+    parameters: inState({ detail: changeTasksDetail, fileTexts: changeTasksTexts }),
+}
+
+/// Two changes, each named over its own tasks.
+export const TasksTwoChanges: Story = {
+    ...TASKS,
+    parameters: inState({ detail: twoChangesDetail, fileTexts: twoChangesTexts }),
 }
 
 /// An artifact holding raw HTML, an image and a diagram: the HTML is text,

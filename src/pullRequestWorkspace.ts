@@ -6,17 +6,20 @@ import { fileKey, type NavigatorReviewBadge } from "./diffFiles"
 import { fileCounts, GENERATED_LABEL, progressWords, referenceKey, splitThreads } from "./pullRequestView"
 
 /// Every tab the workspace has, in order. Change shows only while the pull
-/// request touches an OpenSpec change (`workspaceTabs`); a record may save
-/// any of them.
-export const WORKSPACE_TABS = ["overview", "change", "discussion", "files"] as const
+/// request touches an OpenSpec change, and Tasks only while one of those
+/// changes lists a tasks file (`workspaceTabs`); a record may save any of
+/// them.
+export const WORKSPACE_TABS = ["overview", "change", "discussion", "files", "tasks"] as const
 export type WorkspaceTab = (typeof WORKSPACE_TABS)[number]
 export type WorkspaceSurface = "main" | "detached"
 
 /// The tabs a pull request shows, in order: Change between Overview and
 /// Discussion only while it touches an OpenSpec change (`pr-review-workspace`:
-/// *The Change Tab*).
-export function workspaceTabs(touchesChange: boolean): readonly WorkspaceTab[] {
-    return WORKSPACE_TABS.filter((tab) => tab !== "change" || touchesChange)
+/// *The Change Tab*), and Tasks after Files only while a touched change
+/// lists a tasks file it does not delete (*The Tasks Tab*).
+export function workspaceTabs(touchesChange: boolean, hasTasks = false): readonly WorkspaceTab[] {
+    return WORKSPACE_TABS.filter((tab) =>
+        (tab !== "change" || touchesChange) && (tab !== "tasks" || hasTasks))
 }
 
 /// The tab shown for the chosen one: itself while it is offered, else

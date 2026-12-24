@@ -1,117 +1,77 @@
-import { useEffect, useId, useRef, useState } from "react"
-import { getPullRequestFileText } from "../api"
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+import type { ArtifactRead, ArtifactReads } from "../hooks/useArtifactReads"
 import {
-    artifactReadFailureText, artifactReadKey, artifactsToRead, escapedPlain, keepArtifactText, readArtifactText,
-    readRetryable, STATUS_LABELS, taskProgress, taskProgressText, textOfLines, wholeAddedText,
+    artifactsToRead, escapedPlain, STATUS_LABELS, taskProgress, taskProgressText,
     type ChangeArtifact, type TouchedChange,
 } from "../pullRequestChange"
-import { FILE_CHANGED_TEXT } from "../pullRequestView"
 import type { PullRequestReference } from "../types"
 import { TaskProgress } from "./changeMarks"
 import { EscapedText } from "./EscapedText"
-import { prettifyError } from "./errors"
 import { MarkdownView } from "./MarkdownView"
 
-/// A read this tab sent: under way, answered with the artifact's text, or
-/// failed with the words it says beside the file's diff, and whether the
-/// reader may try it again.
-type ReadState =
-    | { status: "reading" }
-    | { status: "read"; text: string }
-    | { status: "failed"; text: string; retry: boolean }
+/// An artifact another part of the view asks the tab to show: its change,
+/// and the file's key in the diff.
+export interface ShownArtifact {
+    id: string
+    path: string
+}
 
 /// The Change tab (`pr-review-workspace`: *The Change Tab*): the pull
 /// request's own OpenSpec changes, one at a time, each artifact it adds or
 /// modifies rendered as of the head commit in the pull-request Markdown mode,
 /// which is the guard for text the pull request carries. An artifact that
 /// arrived whole in the diff renders from it; any other is read once per
-/// commits, while the tab shows. A read's answer is held here; the session's
-/// cache of answers only spares a reopened view the read. Nothing here writes.
+/// commits, while the tab shows, through the view's reads, which the Tasks tab's
+/// Tasks share. Nothing here writes.
 export function PullRequestChangeTab({
-    changes, reference, head, base, fork, visible, onDiff, onChanged,
+    changes, reference, reads, visible, show, onShown, onDiff,
 }: {
     /// The changes the pull request touches, by name; never empty.
     changes: readonly TouchedChange[]
     reference: PullRequestReference
-    /// The commits the view rendered, which every read names.
-    head: string
-    base: string
-    /// Whether the pull request comes from a fork, which words a failure.
-    fork: boolean
+    /// The view's artifact reads, at the commits it rendered.
+    reads: ArtifactReads
     /// Whether the tab shows: reads go only while it does.
     visible: boolean
+    /// An artifact to choose the change of and scroll to, once.
+    show: ShownArtifact | null
+    onShown: () => void
     /// Selects the file the path names in Files.
     onDiff: (path: string) => void
-    /// The service answered that the pull request changed: read it again.
-    onChanged: () => void
 }) {
     const [chosen, setChosen] = useState<string | null>(null)
     const change = changes.find((candidate) => candidate.id === chosen) ?? changes[0]
-    const [reads, setReads] = useState<ReadonlyMap<string, ReadState>>(new Map())
-    // What this tab has asked for, so a second run of the effect, or a
-    // render before an answer, asks nothing twice. Only Try again takes a
-    // key out, and only the reader presses it.
-    const asked = useRef(new Set<string>())
-    const [attempt, setAttempt] = useState(0)
     const selectorId = useId()
-    const keyOf = (path: string) => artifactReadKey(reference, head, base, path)
+    const rootRef = useRef<HTMLElement>(null)
 
-    const held = (key: string) => reads.get(key)?.status === "read"
-    const pending = change && visible ? artifactsToRead(change, keyOf, held) : []
+    const { request, held } = reads
+    const pending = change && visible
+        ? artifactsToRead(change, (path) => path, (path) => held(path) || reads.stateOf(path) !== null) : []
     const wanted = pending.map((artifact) => artifact.path).join("\n")
     useEffect(() => {
-        if (!wanted) { return }
-        for (const path of wanted.split("\n")) {
-            const key = artifactReadKey(reference, head, base, path)
-            if (asked.current.has(key)) { continue }
-            asked.current.add(key)
-            const settle = (state: ReadState) => setReads((previous) => new Map(previous).set(key, state))
-            settle({ status: "reading" })
-            getPullRequestFileText(reference, path, head, base).then((outcome) => {
-                switch (outcome.kind) {
-                    case "text": {
-                        const text = textOfLines(outcome.lines)
-                        keepArtifactText(key, text)
-                        settle({ status: "read", text })
-                        return
-                    }
-                    case "changed":
-                        settle({ status: "failed", text: FILE_CHANGED_TEXT, retry: false })
-                        onChanged()
-                        return
-                    case "failed":
-                        settle({
-                            status: "failed",
-                            text: artifactReadFailureText(reference.provider, outcome.reason, outcome.untilUnix, fork),
-                            retry: readRetryable(outcome.reason),
-                        })
-                }
-            }, (err: unknown) => {
-                settle({
-                    status: "failed",
-                    text: err instanceof Error ? err.message : prettifyError(err),
-                    retry: readRetryable("transport"),
-                })
-            })
-        }
-    }, [wanted, attempt, reference, head, base, fork, onChanged])
+        if (wanted) { request(wanted.split("\n")) }
+    }, [wanted, request])
 
-    const retry = (path: string) => {
-        const key = keyOf(path)
-        asked.current.delete(key)
-        setReads((previous) => {
-            const next = new Map(previous)
-            next.delete(key)
-            return next
-        })
-        setAttempt((count) => count + 1)
-    }
+    // The asked-for artifact: its change first, then, once that change's
+    // sections are in the page, its section at the top with focus on it.
+    useLayoutEffect(() => {
+        if (!show || !visible) { return }
+        if (change?.id !== show.id && changes.some((candidate) => candidate.id === show.id)) {
+            setChosen(show.id)
+            return
+        }
+        const target = Array.from(rootRef.current?.querySelectorAll<HTMLElement>("[data-artifact-path]") ?? [])
+            .find((section) => section.getAttribute("data-artifact-path") === show.path)
+        target?.scrollIntoView?.({ block: "start" })
+        target?.focus?.({ preventScroll: true })
+        onShown()
+    }, [show, visible, change, changes, onShown])
 
     if (!change) { return null }
     let archiveNote: string | null = null
     if (change.archivedHere) { archiveNote = "archived here" } else if (change.archived) { archiveNote = "archived" }
     return (
-        <section className="pull-request-view-section pr-change" aria-labelledby={`${selectorId}-heading`}>
+        <section ref={rootRef} className="pull-request-view-section pr-change" aria-labelledby={`${selectorId}-heading`}>
             <div className="pr-section-toolbar">
                 <h2 className="pull-request-view-heading" id={`${selectorId}-heading`}>
                     OpenSpec change{" "}
@@ -131,32 +91,20 @@ export function PullRequestChangeTab({
             {change.artifacts.length === 0 && (
                 <p className="pull-request-view-empty">This pull request changes none of this change's artifacts.</p>
             )}
-            {change.artifacts.map((artifact) => {
-                const key = keyOf(artifact.path)
-                const read = reads.get(key) ?? null
-                return (
-                    <ArtifactSection key={artifact.path} artifact={artifact} reference={reference}
-                        text={artifactText(artifact, read, readArtifactText(key))}
-                        read={read} onDiff={onDiff} onRetry={retry} />
-                )
-            })}
+            {change.artifacts.map((artifact) => (
+                <ArtifactSection key={artifact.path} artifact={artifact} reference={reference}
+                    text={reads.textOf(artifact)} read={reads.stateOf(artifact.path)}
+                    onDiff={onDiff} onRetry={reads.retry} />
+            ))}
         </section>
     )
-}
-
-/// The text an artifact renders: none while deleted, its lines when it
-/// arrived whole, else what this tab's read answered, else what an earlier
-/// view's read at these commits did.
-function artifactText(artifact: ChangeArtifact, read: ReadState | null, cached: string | undefined): string | null {
-    if (artifact.status === "deleted") { return null }
-    return wholeAddedText(artifact.file) ?? (read?.status === "read" ? read.text : cached) ?? null
 }
 
 function ArtifactSection({ artifact, reference, text, read, onDiff, onRetry }: {
     artifact: ChangeArtifact
     reference: PullRequestReference
     text: string | null
-    read: ReadState | null
+    read: ArtifactRead | null
     onDiff: (path: string) => void
     onRetry: (path: string) => void
 }) {
@@ -189,7 +137,8 @@ function ArtifactSection({ artifact, reference, text, read, onDiff, onRetry }: {
         body = <p className="detail-pane-status">Loading…</p>
     }
     return (
-        <article className="pr-change-artifact" aria-labelledby={headingId}>
+        <article className="pr-change-artifact" aria-labelledby={headingId}
+            data-artifact-path={artifact.path} tabIndex={-1}>
             <header className="pr-change-artifact-head">
                 <h3 className="pr-change-artifact-name" id={headingId}><EscapedText text={artifact.name} /></h3>
                 <span className="chip chip--muted">{STATUS_LABELS[artifact.status]}</span>
