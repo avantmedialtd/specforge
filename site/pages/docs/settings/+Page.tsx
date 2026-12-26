@@ -4,7 +4,7 @@ export default function Settings() {
     return (
         <DocsLayout
             title="Settings"
-            intro="Settings lives behind the gear in the sidebar footer. The sections below follow that view top to bottom. The terminal UI has a Settings screen of its own, but a much smaller one — the two quota gauges, an Appearance colour scheme, and the workspace list."
+            intro="Open the gear in the sidebar footer. Choose Workspaces, Appearance, Layout, Integrations or Identity. The desktop app adds a group for desktop controls. In the terminal, press 5 for Settings."
             currentPath="/docs/settings"
         >
             <DocsSection id="workspaces" heading="Workspaces">
@@ -65,6 +65,38 @@ export default function Settings() {
                     browser tab of the <a href="/docs/web-ui">Web UI</a>, which offers the same
                     group. Every theme is held to the same legibility floors.
                 </p>
+            </DocsSection>
+
+            <DocsSection id="layout" heading="Layout">
+                <p>
+                    Set the reading width for documents. Turn on <strong>Commit history</strong>
+                    to show the <a href="/docs/commit-graph">commit graph</a> beside a change
+                    and the list of commits beside a pull request.
+                </p>
+            </DocsSection>
+
+            <DocsSection id="integrations" heading="Pull-request integrations">
+                <p>
+                    Under Integrations, enable GitHub and BitBucket independently and choose how
+                    often each refreshes. Both start off. Set credentials in the desktop app or
+                    use <a href="/docs/pull-requests#setup">environment variables</a> on the host.
+                </p>
+                <ul>
+                    <li>
+                        Draft pull requests appear by default. Switch them off per repository.
+                        Use Hide under Other repositories to remove a repository from discovery
+                        and restore it here.
+                    </li>
+                    <li>
+                        Choose a default file filter and skip patterns for reviews. Create and
+                        reorder <a href="/docs/pull-requests#diff">file groups</a> per repository.
+                    </li>
+                    <li>
+                        Behind a corporate proxy? Under Network, opt into the proxy supplied by
+                        the app&rsquo;s environment, for example through <code>HTTPS_PROXY</code>.
+                        The setting shows whether a usable proxy is available.
+                    </li>
+                </ul>
             </DocsSection>
 
             <DocsSection id="identity" heading="Identity">
@@ -129,9 +161,9 @@ export default function Settings() {
                         Enabling the Claude gauge reads your local Claude Code login to query
                         Anthropic&rsquo;s usage endpoint. Enabling the ChatGPT gauge reads your
                         local Codex CLI login to query ChatGPT&rsquo;s. Both logins are{' '}
-                        <strong>read, never modified</strong>, and these are the application&rsquo;s{' '}
-                        <strong>only network calls</strong>. With both toggles off, SpecForge makes
-                        none at all — nothing is read, and nothing is sent.
+                        <strong>read, never modified</strong>. With both gauges off, SpecForge
+                        makes no quota requests. Enabled pull-request integrations can still
+                        contact GitHub or BitBucket.
                     </p>
                 </Note>
 
@@ -176,7 +208,7 @@ export default function Settings() {
                     <strong>Appearance</strong> row instead — the only setting that does not go into
                     the shared configuration: each frontend owns its own presentation, so the choice
                     is written to the terminal UI&rsquo;s own <code>tui.json</code>, beside the
-                    other files rather than inside them. See{' '}
+                    other files. See{' '}
                     <a href="/docs/terminal-ui">Terminal UI</a>.
                 </p>
             </DocsSection>
@@ -187,8 +219,8 @@ export default function Settings() {
                     writes SpecForge&rsquo;s own configuration — the shared settings file, the
                     workspace registry, and the presentation store. All three live outside any
                     workspace, in the same configuration directory — as does the terminal UI&rsquo;s{' '}
-                    <code>tui.json</code>. The one setting stored somewhere else entirely is
-                    launch-at-login, which lives in the operating system as described above.
+                    <code>tui.json</code>. The operating system manages launch at login and
+                    keeps saved provider tokens in its credential store.
                 </p>
                 <p>
                     Nothing here writes into a project. SpecForge does not edit specs, toggle task

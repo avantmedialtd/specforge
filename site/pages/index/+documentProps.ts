@@ -4,9 +4,9 @@ const documentProps: SiteDocumentProps = {
     title: 'SpecForge — See what your agents are building, review it before it merges',
     titleAbsolute: true,
     description:
-        'SpecForge is built for agentic development. It renders the specs your agents work from, proposal to tasks, and puts the commits and the pull request beside them for review. Free, MIT licensed, runs locally.',
+        'Follow your agents’ work from proposal to pull request. See which reviews need you, read OpenSpec changes beside the diff and catch up after a push. Free and MIT licensed.',
     path: '/',
-    modified: '2026-12-03',
+    modified: '2026-12-26',
     ogType: 'website',
 };
 

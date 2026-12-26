@@ -4,7 +4,7 @@ export default function CommitGraph() {
     return (
         <DocsLayout
             title="Reading the commit graph"
-            intro="The right-hand rail is a faithful git log --all graph for the selected change’s repository — not a simplified summary of it."
+            intro="Turn on Commit history in Settings ▸ Layout. The right-hand rail shows the repository graph beside a local change and the branch’s commits beside a pull request."
             currentPath="/docs/commit-graph"
         >
             <DocsSection id="lanes" heading="Lanes and topology">
@@ -48,18 +48,23 @@ export default function CommitGraph() {
 
             <DocsSection id="commits" heading="Opening a commit">
                 <p>
-                    Click a commit to see the files it changed and their diffs, in the same window —
-                    no need to switch to a git client to answer &ldquo;what was in that one?&rdquo;
+                    Click a commit in the graph to see its files and diffs. Switch between
+                    Unified and Side by side, wrap long lines or reveal more context above and
+                    below a hunk. Highlights within a line show exactly which words changed.
+                </p>
+                <p>
+                    Open a <a href="/docs/pull-requests#view">pull request</a> and the rail
+                    switches to its commits, newest first. Look for the new commits since
+                    your last viewed mark.
                 </p>
             </DocsSection>
 
             <DocsSection id="live" heading="It updates itself">
                 <p>
                     The graph is driven by the same filesystem watcher as the rest of the app.
-                    Commit something in your editor and the rail reflects it — the badge, tree,
-                    detail pane and graph carry no refresh button. (The one deliberately pull-based
-                    view is the <a href="/docs/workspaces#file-browser">repository file browser</a>,
-                    which does.)
+                    Commit something in your editor and the graph updates. To rescan the{' '}
+                    <a href="/docs/workspaces#file-browser">repository file browser</a>, use
+                    its Refresh button.
                 </p>
                 <Note>
                     Reading the graph is all it does. SpecForge never checks out, commits, rebases

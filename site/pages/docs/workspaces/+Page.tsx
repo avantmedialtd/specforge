@@ -1,4 +1,5 @@
 import { DocsLayout, DocsSection, Note } from '../../../src/components/DocsLayout';
+import { SHOW_SOURCE_BUILD_NOTES } from '../../../src/site-config';
 
 export default function Workspaces() {
     return (
@@ -46,12 +47,13 @@ export default function Workspaces() {
                     once, not each worktree.
                 </p>
                 <p>
-                    In the tree, a repository groups its worktrees together. A change open in
-                    several branches expands to one instance per worktree, and each instance
-                    carries:
+                    The sidebar groups changes and pull requests under the repository. Type in
+                    the filter above the tree to narrow the list. A change has one row even when
+                    several worktrees hold it. Open it and switch copies in the change header.
+                    Look for:
                 </p>
                 <ul>
-                    <li>the branch name it lives on</li>
+                    <li>the branch name in the tooltip</li>
                     <li>a task-progress meter</li>
                     <li>a relative &ldquo;modified&rdquo; time</li>
                     <li>
@@ -66,9 +68,8 @@ export default function Workspaces() {
                     </li>
                 </ul>
                 <Note>
-                    The tray badge still counts that change <strong>once</strong>. The tree shows
-                    you every copy; the badge answers &ldquo;how many distinct things are in
-                    flight&rdquo;, which is a different question.
+                    The desktop badge counts each change <strong>once</strong>, however many
+                    worktrees contain it.
                 </Note>
             </DocsSection>
 
@@ -93,7 +94,7 @@ export default function Workspaces() {
                     Each workspace carries a display name you can rename inline, and a tint colour
                     picked from a curated swatch set. The colour marks the workspace&rsquo;s rows in
                     the tree, so repositories stay tellable apart at a glance; both persist across
-                    restarts, along with your expand and collapse state and the window geometry.
+                    restarts. A coloured rail starts at the repository name and runs down its rows.
                 </p>
                 <p>
                     Commits are coloured differently — by <em>author</em> — in the{' '}
@@ -112,10 +113,15 @@ export default function Workspaces() {
 
             <DocsSection id="file-browser" heading="Browsing the rest of the repository">
                 <p>
-                    Clicking a repository&rsquo;s top-level row opens a read-only file browser over
-                    every markdown file in it — not just the OpenSpec artifacts — with a folder
-                    tree, a path filter, and the same rendering the spec views use. Files ignored by
-                    git stay hidden.
+                    Select the repository name to browse Markdown across its worktrees. Filter
+                    by path, choose a file and switch copies when several worktrees contain it.
+                    Click the path above the preview to copy it. The browser is read-only.
+                </p>
+                <p>
+                    {SHOW_SOURCE_BUILD_NOTES && <strong>Source builds only: </strong>}
+                    The tree also lists tracked files and untracked files that Git doesn&rsquo;t
+                    ignore. Preview UTF-8 source and text, SVG and common image formats up to
+                    5 MiB. Files without a preview stay in the tree.
                 </p>
                 <p>
                     This is the one deliberately pull-based view in the app: rescanning a whole

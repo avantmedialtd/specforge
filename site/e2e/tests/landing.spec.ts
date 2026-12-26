@@ -148,8 +148,7 @@ test.describe('SpecForge landing page', () => {
             'Built for agentic development',
         );
         await expect(page.locator('.hero-meta')).toContainText('Free and MIT licensed');
-        // The hero must not claim the product is read-only: a confirmed review
-        // and an immediate action are provider writes.
+        // Comments, replies and review decisions are provider writes.
         await expect(page.locator('.hero-summary')).not.toContainText('read-only', {
             ignoreCase: true,
         });
@@ -194,6 +193,9 @@ test.describe('SpecForge landing page', () => {
         await expect(review).toContainText('files and hunks as viewed');
 
         await expect(page.locator('#track')).toContainText('Dashboard');
+        await expect(page.locator('#track a[href="/docs/dashboard#queue"]')).toHaveText('Waiting on you');
+        await expect(review).toContainText('Change tab');
+        await expect(review).toContainText('after a push', { ignoreCase: true });
     });
 
     test('shows the application in the hero and in every feature section', async ({ page }) => {
@@ -336,13 +338,13 @@ test.describe('SpecForge landing page', () => {
         const term = page.locator('#boundaries .boundary-list > div', {
             hasText: 'Acts on a pull request only on request',
         });
-        await expect(term).toContainText(
-            'The desktop app and the browser skin can post a pull-request review',
-        );
-        await expect(term).toContainText('only after you explicitly confirm the exact draft');
+        await expect(term).toContainText('desktop app and the browser on localhost');
+        await expect(term).toContainText('send each comment or reply as soon as you submit it');
+        await expect(term).toContainText('Approving or requesting changes is a separate action');
+        await expect(page.locator('main')).not.toContainText(/confirm.*draft|nothing is posted until/i);
         await expect(term).toContainText('merge or close a pull request only when you ask');
         await expect(term).toContainText('after one more confirmation');
-        await expect(term).toContainText('the terminal never sends anything to a provider');
+        await expect(term).toContainText('the terminal never sends anything to a pull-request provider');
 
         // The page said "never merges a pull request" for two days after the
         // application learned to merge one. The claim must not return anywhere on

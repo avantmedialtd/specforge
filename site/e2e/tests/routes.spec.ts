@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { RELEASE_VERSION } from '../../src/site-config';
 
 // The twelve public routes, in nav order. The 404 document is deliberately not
 // here: it is not a route, and its own expectations live at the bottom.
@@ -48,12 +49,10 @@ test.describe('SpecForge routes', () => {
     test('the web UI docs say who can post a review, and on which bind', async ({ page }) => {
         await page.goto('/docs/web-ui');
         const section = page.locator('h2#review-actions').locator('..');
-        await expect(section).toContainText(
-            'The browser skin reads GitHub and BitBucket data',
-        );
-        await expect(section).toContainText('like the desktop app, it can post a review');
-        await expect(section).toContainText('Nothing is posted until you confirm it');
-        await expect(section).toContainText('to confirm that exact draft');
+        await expect(section).toContainText('GitHub and BitBucket pull requests');
+        await expect(section).toContainText('sends each comment or reply immediately');
+        await expect(section).toContainText('Review separately to approve or request changes');
+        await expect(section).not.toContainText(/draft|nothing is posted until/i);
         await expect(section).toContainText('The terminal does not post reviews');
         await expect(section).toContainText('Review actions are offered only on a loopback bind');
         await expect(section).toContainText('on a network address offers no review actions');
@@ -134,11 +133,51 @@ test.describe('SpecForge routes', () => {
         const article = page.locator('article');
         await expect(article.locator('h2#setup').locator('..')).toContainText('off by default');
         await expect(article.locator('h2#progress').locator('..')).toContainText('hunk');
-        await expect(article.locator('h2#reviewing').locator('..')).toContainText('confirm');
+        const tabs = article.locator('h2#view').locator('..');
+        for (const tab of ['Overview', 'Change', 'Discussion', 'Files', 'Tasks']) {
+            await expect(tabs.getByText(tab, { exact: true })).toBeVisible();
+        }
+        const reviewing = article.locator('h2#reviewing').locator('..');
+        await expect(reviewing).toContainText('Each comment or reply posts immediately');
+        await expect(reviewing).toContainText('separate decision: Approve or Request changes');
+        await expect(article).not.toContainText(/finish review|review draft|frozen draft|pull-request-actions\.json/i);
+        await expect(article).toContainText('Changed since review');
+        await expect(article).toContainText('import those marks');
         const surfaces = article.locator('h2#surfaces').locator('..');
         await expect(surfaces).toContainText('desktop app');
         await expect(surfaces).toContainText('terminal UI');
         await expect(surfaces).toContainText('writes nothing to a provider');
+    });
+
+    test('the Dashboard distinguishes requests from unread updates', async ({ page }) => {
+        await page.goto('/docs/dashboard');
+        const queue = page.locator('h2#queue').locator('..');
+        for (const label of ['Waiting on you', 'Review requested', 'Changes requested', 'Failing checks', 'Recently updated']) {
+            await expect(queue).toContainText(label);
+        }
+    });
+
+    test('the guides qualify controls missing from the advertised release', async ({ page }) => {
+        const sourceOnly = RELEASE_VERSION.startsWith('0.30.');
+        await page.goto('/docs/pull-requests');
+        const tasks = page.locator('article li').filter({ hasText: 'The Tasks tab' });
+        await expect(tasks).toContainText('tasks.md');
+        await expect(tasks.getByText('Source builds only:')).toHaveCount(sourceOnly ? 1 : 0);
+
+        await page.goto('/docs/workspaces');
+        const previews = page.locator('h2#file-browser').locator('..');
+        await expect(previews).toContainText('browse Markdown');
+        await expect(previews).toContainText('UTF-8 source');
+        await expect(previews.getByText('Source builds only:')).toHaveCount(sourceOnly ? 1 : 0);
+    });
+
+    test('disabling quota requests leaves provider integrations independent', async ({ page }) => {
+        await page.goto('/docs/settings');
+        const quota = page.locator('h2#quota').locator('..');
+        await expect(quota).toContainText('Both are off by default, and independent');
+        await expect(quota).toContainText('no quota requests');
+        await expect(quota).toContainText('can still contact GitHub or BitBucket');
+        await expect(quota).not.toContainText('only network calls');
     });
 
     test('the current docs page is marked aria-current in the sidebar', async ({ page }) => {

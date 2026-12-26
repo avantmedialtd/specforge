@@ -5,7 +5,7 @@ const documentProps: SiteDocumentProps = {
     description:
         'Install SpecForge, add your first workspace, and read the tray badge. A short setup guide for spec-driven development.',
     path: '/docs',
-    modified: '2026-08-11',
+    modified: '2026-12-26',
 };
 
 export default documentProps;
