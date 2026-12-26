@@ -44,6 +44,9 @@ const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 /// Identifies SpecForge to the (Cloudflare-fronted) endpoint; an unlabelled
 /// client is more likely to be challenged (design.md, Risks).
 const USER_AGENT: &str = concat!("SpecForge/", env!("CARGO_PKG_VERSION"));
+/// The claim under which OpenAI's tokens keep what they say about the ChatGPT
+/// account — the account id among it.
+const AUTH_CLAIM: &str = "https://api.openai.com/auth";
 /// Poller wake cadence: how often the loop re-checks the enabled flag and
 /// whether a refresh is due. Independent of the (longer) refresh interval —
 /// see `quota.rs`'s identical constant.
@@ -194,7 +197,8 @@ fn credentials_in(dir: &Path, now: u64) -> Option<Credentials> {
 /// Parse `auth.json`'s contents into usable credentials — split out from
 /// [`credentials_in`] so parsing is unit-testable without touching the
 /// filesystem. The account id is resolved from the stored `tokens.account_id`
-/// first, else the `chatgpt_account_id` claim inside `tokens.id_token`;
+/// first, else the `chatgpt_account_id` claim inside `tokens.id_token` (see
+/// [`chatgpt_account_id_claim`] for where in the token that claim sits);
 /// absent either way, credentials are still usable (the header is simply
 /// omitted from the request).
 fn credentials_from_auth_json(raw: &str, now: u64) -> Option<Credentials> {
@@ -238,13 +242,22 @@ fn is_expired(token: &str, now: u64) -> bool {
     exp <= now
 }
 
-/// Extract the `chatgpt_account_id` claim from an id-token JWT.
+/// Extract the `chatgpt_account_id` claim from an id-token JWT. The Codex
+/// CLI's tokens keep it inside the [`AUTH_CLAIM`] object; a claim at the top
+/// level is accepted as a second source.
 fn chatgpt_account_id_claim(id_token: &str) -> Option<String> {
-    jwt_payload(id_token)?
-        .get("chatgpt_account_id")
-        .and_then(serde_json::Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    let payload = jwt_payload(id_token)?;
+    let account_id = |claims: &serde_json::Value| {
+        claims
+            .get("chatgpt_account_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    payload
+        .get(AUTH_CLAIM)
+        .and_then(account_id)
+        .or_else(|| account_id(&payload))
 }
 
 /// Decode a JWT's payload segment (the middle `.`-delimited part) as JSON,
@@ -686,14 +699,72 @@ mod tests {
         assert_eq!(creds.account_id.as_deref(), Some("from-store"));
     }
 
-    #[test]
-    fn falls_back_to_the_id_token_claim_when_account_id_is_absent() {
+    /// The account id `auth.json` resolves to when it stores none and its
+    /// id token carries `id_token_payload`.
+    fn account_id_from_id_token(id_token_payload: &str) -> Option<String> {
         let token = make_jwt(r#"{"exp": 9999999999}"#);
-        let id_token = make_jwt(r#"{"chatgpt_account_id": "from-claim"}"#);
+        let id_token = make_jwt(id_token_payload);
         let raw =
             format!(r#"{{"tokens": {{"access_token": "{token}", "id_token": "{id_token}"}}}}"#);
-        let creds = credentials_from_auth_json(&raw, NOW).expect("should resolve");
-        assert_eq!(creds.account_id.as_deref(), Some("from-claim"));
+        credentials_from_auth_json(&raw, NOW)
+            .expect("should resolve")
+            .account_id
+    }
+
+    #[test]
+    fn falls_back_to_the_id_token_claim_when_account_id_is_absent() {
+        // Where the Codex CLI's own id tokens keep the claim: inside the
+        // `https://api.openai.com/auth` object, beside the plan type.
+        assert_eq!(
+            account_id_from_id_token(
+                r#"{"https://api.openai.com/auth": {"chatgpt_account_id": "from-claim", "chatgpt_plan_type": "plus"}}"#
+            )
+            .as_deref(),
+            Some("from-claim")
+        );
+    }
+
+    #[test]
+    fn a_top_level_id_token_claim_is_a_second_source() {
+        assert_eq!(
+            account_id_from_id_token(r#"{"chatgpt_account_id": "at-the-top"}"#).as_deref(),
+            Some("at-the-top")
+        );
+        // The auth object's claim wins when both are present...
+        assert_eq!(
+            account_id_from_id_token(
+                r#"{"chatgpt_account_id": "at-the-top", "https://api.openai.com/auth": {"chatgpt_account_id": "in-auth"}}"#
+            )
+            .as_deref(),
+            Some("in-auth")
+        );
+        // ...and an auth object that names no account, or an empty one, or
+        // is no object at all, leaves the top-level claim to answer.
+        for auth in [
+            r#"{"chatgpt_plan_type": "plus"}"#,
+            r#"{"chatgpt_account_id": ""}"#,
+            r#""not-an-object""#,
+        ] {
+            assert_eq!(
+                account_id_from_id_token(&format!(
+                    r#"{{"chatgpt_account_id": "at-the-top", "https://api.openai.com/auth": {auth}}}"#
+                ))
+                .as_deref(),
+                Some("at-the-top"),
+                "auth claim: {auth}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_id_token_without_the_claim_names_no_account() {
+        assert_eq!(account_id_from_id_token(r#"{"email": "a@b.c"}"#), None);
+        assert_eq!(
+            account_id_from_id_token(
+                r#"{"https://api.openai.com/auth": {"chatgpt_account_id": ""}}"#
+            ),
+            None
+        );
     }
 
     #[test]
