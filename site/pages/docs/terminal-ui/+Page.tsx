@@ -93,6 +93,8 @@ precmd() { specforge-tui --line }`}</code>
                     renames, <code>c</code> recolours.
                 </p>
                 <p>
+                    Settings also lets you switch GitHub and BitBucket tracking on or off.
+                    The terminal cannot store credentials, display pull requests or submit reviews.
                     Changes made on the Settings screen persist immediately and appear at once in
                     the running TUI; a running desktop app picks them up on its next launch.
                 </p>

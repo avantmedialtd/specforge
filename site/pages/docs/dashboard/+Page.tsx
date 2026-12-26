@@ -4,9 +4,37 @@ export default function Dashboard() {
     return (
         <DocsLayout
             title="Dashboard"
-            intro="The view the app opens onto: a read-only overview of every registered workspace, and an honest reading of what shipped today. Everything on it is measured — mined from git and an activity log — and none of it can be edited from here."
+            intro="Start here to find reviews that need you, catch up on new commits and see what shipped across your workspaces today."
             currentPath="/docs/dashboard"
         >
+            <DocsSection id="queue" heading="Waiting on you">
+                <p>
+                    Enable <a href="/docs/pull-requests#setup">GitHub or BitBucket</a> to see
+                    three groups of pull requests. Choose a row to open the review.
+                </p>
+                <ul>
+                    <li>
+                        <strong>Review requested</strong> lists work you have been asked to review.
+                        BitBucket can keep you on the list after you approve.
+                    </li>
+                    <li>
+                        <strong>Changes requested</strong> lists your own pull requests where
+                        someone has asked for changes.
+                    </li>
+                    <li>
+                        <strong>Failing checks</strong> lists your other pull requests with broken
+                        builds. If a review also requests changes, the row appears only in the
+                        group above.
+                    </li>
+                </ul>
+                <p>
+                    <strong>Recently updated</strong> shows what changed since you last looked,
+                    newest first: commits, comments, feedback or checks. The Dashboard icon carries
+                    a badge in the collapsed sidebar. Open the pull request to clear its update.
+                    It can still be waiting for your review.
+                </p>
+            </DocsSection>
+
             <DocsSection id="progress" heading="Today’s progress">
                 <p>
                     A header opens the view: an identicon derived from your resolved git identity,

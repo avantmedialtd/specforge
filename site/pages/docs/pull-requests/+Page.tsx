@@ -1,10 +1,11 @@
 import { DocsLayout, DocsSection, Note } from '../../../src/components/DocsLayout';
+import { SHOW_SOURCE_BUILD_NOTES } from '../../../src/site-config';
 
 export default function PullRequests() {
     return (
         <DocsLayout
             title="Pull requests"
-            intro="SpecForge lists your open GitHub and BitBucket pull requests beside the changes they belong to, and opens one the way it opens a document: description, checks, conversation and diff in one place. You can track what you have read, write a review, and merge or close — each only after you say so."
+            intro="Find a review, check the code against the proposal and come back after a push. Comments and replies go straight to GitHub or BitBucket when you submit them. You decide separately whether to approve or request changes."
             currentPath="/docs/pull-requests"
         >
             <DocsSection id="setup" heading="Turning it on">
@@ -41,24 +42,25 @@ export default function PullRequests() {
                 <Note>
                     <strong>What is listed.</strong> Open pull requests only. From GitHub: those you
                     authored and those awaiting your review, directly or through a team, up to the
-                    first 50 of each, leaving out archived repositories. From BitBucket: those you
-                    authored, across every workspace your account belongs to.
+                    first 50 of each, leaving out archived repositories. BitBucket lists your own
+                    pull requests and looks for ones where you are a reviewer. It checks registered
+                    repositories first, then other recently active repositories. A request can stay
+                    on the list after you approve it.
                 </Note>
             </DocsSection>
 
             <DocsSection id="where" heading="Where pull requests appear">
                 <p>
-                    Pull requests are rows in the workspace tree, placed under the repository they
-                    belong to and the branch they come from. There is no separate panel. A pull
-                    request belongs to a tracked repository when one of that repository&rsquo;s
-                    remotes points at its destination or its head repository; deciding that needs no
-                    network request.
+                    Start on the <a href="/docs/dashboard#queue">Dashboard</a> for requests waiting
+                    on you. In the sidebar, filter by title or look under the repository. A linked
+                    change and pull request can share one row. Hover for the branch name.
+                    Unmatched requests appear under <strong>Other repositories</strong>.
                 </p>
                 <p>
-                    A GitHub row shows the title, the number, draft and conflict markers, a review
-                    summary of approvals, changes requested and pending reviews, a checks indicator,
-                    the count of unresolved conversations and when it was last updated. A row
-                    awaiting your review carries a &ldquo;Review&rdquo; tag and its author.
+                    <strong>Review</strong> means you were asked to review. Hover over{' '}
+                    <strong>Updated</strong> to see what changed. Passing checks tint a row green,
+                    pending checks use the accent colour and failures show a cross. The repository
+                    row counts pull requests with failing checks.
                 </p>
                 <p>
                     When a pull request&rsquo;s head branch is checked out in a worktree SpecForge
@@ -76,26 +78,38 @@ export default function PullRequests() {
                     the web UI — and so does the &ldquo;Open in its own window&rdquo; control in the
                     header. Either way the view is the same.
                 </p>
-                <p>There are two tabs:</p>
+                <p>The sidebar collapses to give the review more room. Use the pinned tabs:</p>
                 <ul>
                     <li>
-                        <strong>Overview</strong> — the description, who has reviewed and where
-                        they stand, the checks with failing and pending ones first, the general
-                        conversation, and an index of every review thread that can be filtered to
-                        unresolved or outdated and jumps to the thread in the diff.
+                        <strong>Overview</strong> shows the description, reviewers, decisions and
+                        checks, with failing and pending checks first.
                     </li>
                     <li>
-                        <strong>Files</strong> — the diff, one file at a time, with a file tree
-                        beside it.
+                        <strong>Change</strong> appears when the pull request touches an OpenSpec
+                        change, including one moved into the archive. Read its proposal, design,
+                        tasks and spec deltas at the head commit without checking out the branch.
+                        Follow a document to its diff in Files.
+                    </li>
+                    <li>
+                        <strong>Discussion</strong> puts the newest activity first. Reply to a
+                        thread, jump to its lines or resolve it here. You can also add a general
+                        comment, edit or delete your own, and resolve general comments on BitBucket.
+                    </li>
+                    <li>
+                        <strong>Files</strong> shows one diff at a time with a file tree beside it.
+                    </li>
+                    <li>
+                        {SHOW_SOURCE_BUILD_NOTES && <strong>Source builds only: </strong>}
+                        The <strong>Tasks</strong> tab follows Files when the pull request includes
+                        an OpenSpec change&rsquo;s <code>tasks.md</code> without deleting it. Check
+                        completion by group or open the full document in Change.
                     </li>
                 </ul>
                 <p>
-                    The header summarises reviews, checks and unresolved discussions, and each
-                    summary is a jump to the matching part of Overview. An unknown state is shown as
-                    unknown, never as zero. The header also has a manual refresh, a control that
-                    opens the pull request on GitHub or BitBucket, and a branch chip that copies the
-                    head branch&rsquo;s name. Reopening a pull request restores the tab and file you
-                    left it on.
+                    The header summarises reviews, checks and unresolved discussions. Use it to
+                    refresh, open the provider page or copy the branch name. With{' '}
+                    <a href="/docs/commit-graph#commits">Commit history</a> on, the right rail
+                    lists this pull request&rsquo;s commits. Reopening restores your tab and file.
                 </p>
                 <p>
                     Pull-request text is treated as untrusted: it renders without raw HTML or
@@ -109,6 +123,8 @@ export default function PullRequests() {
                     from the toolbar. The choice belongs to the surface, not to Settings: the
                     desktop app&rsquo;s windows share one, and each browser keeps its own. Side by
                     side falls back to unified when the pane is too narrow for two columns.
+                    Turn on <strong>Wrap lines</strong> for long lines. Changed words are
+                    highlighted. Expand a gap to read up to 20 more lines above or below a hunk.
                 </p>
                 <p>
                     The file tree has a path search and one filter — All, Unreviewed, Changed since
@@ -117,7 +133,10 @@ export default function PullRequests() {
                     file&rsquo;s change status and a review-state icon, and the tree can be resized
                     by dragging its edge.
                 </p>
-                <p>Two settings shape the tree:</p>
+                <p>
+                    Files marked <code>linguist-generated</code> in <code>.gitattributes</code>
+                    start collapsed and still count towards progress. Two settings shape the tree:
+                </p>
                 <ul>
                     <li>
                         <strong>Skip patterns</strong> name files you do not intend to review. They
@@ -129,7 +148,8 @@ export default function PullRequests() {
                     <li>
                         <strong>File groups</strong> are named pattern lists kept per repository —
                         &ldquo;Tests&rdquo;, &ldquo;Docs&rdquo;. A group&rsquo;s files are listed
-                        under its name, below the ungrouped files. Grouping is presentation only.
+                        under its name, below the ungrouped files. Reorder groups in Settings;
+                        the first matching group wins. Filters preserve the groups.
                     </li>
                 </ul>
                 <p>
@@ -152,57 +172,52 @@ export default function PullRequests() {
                 <p>
                     Marks are tied to what each patch was when you marked it, so a push flags only
                     the files it changed as <em>changed since review</em>, and a hunk whose lines
-                    the push left alone stays viewed. Previous and Next in the toolbar step through
-                    the unreviewed files in tree order.
+                    the push left alone stays viewed. Choose <strong>Changed since review</strong>
+                    to see just those files. Previous and Next step through unreviewed files.
+                    On narrow screens these controls and Viewed move to the bottom.
                 </p>
                 <p>
                     With Files shown, <code>j</code> and <code>k</code> step to the next and
                     previous unreviewed file, <code>v</code> marks the selected file viewed and
-                    moves on, and <code>n</code> goes to the next unresolved thread.
+                    moves on. Use <code>n</code> and <code>p</code> for the next and previous
+                    unresolved threads, or <code>?</code> for the full list of shortcuts.
                 </p>
                 <Note>
-                    Viewed marks stay on your machine. SpecForge does not send them to either
-                    provider and does not write GitHub&rsquo;s own viewed state.
+                    Already marked files Viewed on GitHub? Files offers to import those marks.
+                    Progress stays on this machine. SpecForge never writes it back to GitHub or
+                    BitBucket.
                 </Note>
             </DocsSection>
 
             <DocsSection id="reviewing" heading="Commenting and reviewing">
                 <p>
-                    A review is built as a draft: an optional summary, comments on a line or a range
-                    of lines within one hunk, replies to existing threads, and one decision —
-                    Comment, Approve or Request changes. Hover or focus a line and its gutter offers
-                    a comment action. Comment bodies are Markdown, sent as you wrote them; a
-                    suggested change is written as Markdown in the body.
+                    <strong>Each comment or reply posts immediately when you submit it.</strong>{' '}
+                    The author can read it before you decide whether to approve. If the provider
+                    refuses a comment, the editor keeps your text.
                 </p>
                 <p>
-                    <strong>Finish review</strong> is always in reach and shows how many items are
-                    pending. It opens a sheet with the pending comments, your viewing progress, the
-                    summary, the decision and Submit. Unviewed files never block a submission.
+                    In Files, use the comment control beside a line. Drag across line controls
+                    or Shift-click a second line in the same hunk to select a range. On touch
+                    screens use <strong>From line</strong>. With a keyboard, Tab into the diff,
+                    move with the arrow keys and press Enter to comment.
                 </p>
                 <p>
-                    Submitting freezes that exact draft, and the frozen draft is what gets posted; a
-                    later edit cannot change it. In the desktop app, Submit in the sheet is the
-                    decision. In the browser the sheet first shows what is about to be posted and
-                    asks you to confirm, and cancelling posts nothing. If a submission is
-                    interrupted partway, nothing more is sent until you choose Resume or Abandon.
+                    Write in Markdown. A fenced <code>suggestion</code> block in a review thread
+                    displays as a small diff. When the original lines are unavailable, you see
+                    just the proposed lines.
                 </p>
                 <p>
-                    The decisions on offer follow the pull request. On GitHub, one awaiting your
-                    review offers all three, and one you authored offers Comment only. On BitBucket,
-                    where only your own pull requests are listed, Comment is the only decision.
-                </p>
-                <p>
-                    If the branch receives a push while a draft holds content, commenting pauses and
-                    the view says why. Moving the draft onto the new commits is an explicit step,
-                    and it never guesses: inline comments keep their text but become unplaced until
-                    you put each on a current line.
+                    On a pull request awaiting your review, choose <strong>Review</strong> in the
+                    tab bar to send a separate decision: <strong>Approve</strong> or{' '}
+                    <strong>Request changes</strong>. GitHub accepts an optional note for approval
+                    and requires one for requested changes. BitBucket sends the decision alone.
+                    To leave feedback without a decision, comment in Discussion.
                 </p>
             </DocsSection>
 
             <DocsSection id="immediate" heading="Threads, merging and closing">
                 <p>
-                    Five actions take effect at once, outside any review draft. A review itself
-                    never merges, closes or resolves anything.
+                    Approving a pull request leaves it open. Use separate controls to:
                 </p>
                 <ul>
                     <li>
@@ -244,8 +259,7 @@ export default function PullRequests() {
                     </li>
                     <li>
                         <strong>The web UI on a loopback bind</strong> — including one reached
-                        through Tailscale Serve — does the same, working on the same draft the
-                        desktop app shows. See{' '}
+                        through Tailscale Serve — can act as the configured account. See{' '}
                         <a href="/docs/web-ui#review-actions">Review actions and the browser</a> for
                         who that admits.
                     </li>
@@ -267,14 +281,9 @@ export default function PullRequests() {
                     pull request is no longer listed is pruned.
                 </p>
                 <p>
-                    Review drafts and the record of each submission are kept in{' '}
-                    <code>pull-request-actions.json</code> in the same directory, so a draft
-                    survives a restart. No credential or token fragment is written to that file.
-                </p>
-                <p>
                     Credentials entered in Settings live in the operating system&rsquo;s credential
-                    store. They are sent only to the provider&rsquo;s own API, never through a proxy
-                    taken from the environment and never along a redirect.
+                    store. Provider requests go directly to the API by default. You can opt into
+                    the environment&rsquo;s proxy in <a href="/docs/settings#integrations">Settings</a>.
                 </p>
             </DocsSection>
         </DocsLayout>

@@ -5,7 +5,7 @@ const documentProps: SiteDocumentProps = {
     description:
         'Serving SpecForge in a browser: the embedded loopback server, the standalone specforge-serve binary, Tailscale Serve, and what --bind trades away.',
     path: '/docs/web-ui',
-    modified: '2026-08-14',
+    modified: '2026-12-26',
 };
 
 export default documentProps;

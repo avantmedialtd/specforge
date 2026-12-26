@@ -22,6 +22,6 @@ export const specforgeMetaConfig: DocumentMetaConfig = {
         url: '/og-specforge.png',
         width: 1200,
         height: 630,
-        alt: 'SpecForge showing a change’s tasks beside the workspace tree and commit-graph rail',
+        alt: 'SpecForge: From proposal to pull request. A code diff with eight of fifteen files viewed and the Review control in the tab bar.',
     },
 };

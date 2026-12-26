@@ -3,9 +3,9 @@ import type { SiteDocumentProps } from '../../../site-kit/postMeta';
 const documentProps: SiteDocumentProps = {
     title: 'Settings',
     description:
-        'SpecForge settings: workspace parking, developer identity, notifications, the opt-in Claude and ChatGPT quota gauges, launch at login, WSL and the web UI.',
+        'Configure SpecForge workspaces, appearance, GitHub and BitBucket refresh, review filters, proxy access, identity, notifications and optional Claude and ChatGPT usage gauges.',
     path: '/docs/settings',
-    modified: '2026-09-05',
+    modified: '2026-12-26',
 };
 
 export default documentProps;

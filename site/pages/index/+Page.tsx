@@ -99,11 +99,9 @@ export default function Home() {
                             <span>Review it before it merges.</span>
                         </h1>
                         <p className="hero-summary">
-                            Agents write code faster than you can read it. That leaves two hard
-                            problems: knowing what is being built, and reviewing the result.
-                            SpecForge renders the specs your agents work from so you can follow the
-                            plan, and puts the commits and the pull request beside them so you can
-                            check the work. SpecForge supports{' '}
+                            Follow a change from proposal to pull request across your repositories
+                            and worktrees. Read the spec beside the diff, see which reviews need
+                            you and pick up where you left off after a push. SpecForge supports{' '}
                             <a href={OPENSPEC_URL}>OpenSpec</a> today.
                         </p>
 
@@ -130,49 +128,51 @@ export default function Home() {
             <Feature
                 id="read"
                 label="See what is being built · 1"
-                heading="Read the plan the agent is working from."
+                heading="Follow the plan, task by task."
                 shot={SHOTS.read}
                 tinted
             >
-                The proposal, design, tasks and specs an agent writes are tabs on one change,
-                rendered with highlighted code, Mermaid diagrams and maths instead of raw
-                Markdown. The task list fills in as the agent ticks tasks off. If the same change
-                is checked out in several worktrees, you can switch between the copies.
+                Open a change to read its proposal, design, specs and tasks. Diagrams, maths and
+                code render in place. As your agent ticks off tasks, the progress meter moves.
+                Working on two approaches? Switch worktrees in the change header to compare them.
             </Feature>
 
             <Feature
                 id="track"
                 label="See what is being built · 2"
-                heading="Know what every agent has in flight."
+                heading="See what needs your attention."
                 shot={SHOTS.track}
             >
-                The Dashboard lists open changes, what shipped today and today&rsquo;s commits for
-                every repository and worktree you have registered. The open-change count sits in
-                your menu bar or tray, and a change checked out in several worktrees counts once.
+                The Dashboard shows what shipped today and what&rsquo;s still in flight. Connect
+                GitHub or BitBucket and{' '}
+                <a className="text-link" href="/docs/dashboard#queue">Waiting on you</a>{' '}
+                brings review requests, requested changes and failing checks together. Open any
+                row to go straight to the pull request.
             </Feature>
 
             <Feature
                 id="trace"
                 label="Review the work · 1"
-                heading="Check what was actually committed."
+                heading="Trace a change through its commits."
                 shot={SHOTS.trace}
                 tinted
             >
-                The repository&rsquo;s commit graph sits next to the change. Click a commit to get
-                its files and its diff, unified or side by side, while the spec stays open. Handy
-                when the task list says done and you would rather see for yourself.
+                Choose a commit in the graph to see which files changed. Read the diff side by
+                side or in one column. SpecForge highlights the words that changed, and you can
+                expand the lines above and below an edit to see how it fits.
             </Feature>
 
             <Feature
                 id="review"
                 label="Review the work · 2"
-                heading="Review the pull request with the spec still open."
+                heading="Check the code against the spec."
                 shot={SHOTS.review}
             >
-                GitHub and BitBucket pull requests show up under the branch they came from. Mark
-                files and hunks as viewed, comment on lines, and submit the review when you are
-                ready. After a push, only the files that changed are flagged again. Nothing is
-                posted until you confirm it.
+                Open the Change tab on a pull request to read the OpenSpec documents at that
+                commit, even without a local checkout. Jump to the diff and mark files and hunks
+                as viewed. After a push,{' '}
+                <a className="text-link" href="/docs/pull-requests#progress">show only what changed</a>{' '}
+                since your last pass.
             </Feature>
 
             <section id="themes" className="feature feature-tinted">
@@ -249,9 +249,8 @@ export default function Home() {
                             What it does with your repositories.
                         </h2>
                         <p>
-                            You are pointing this at your code, so here is what it touches. It
-                            reads the specs and Git state on the machine it runs on. There is no
-                            hosted copy and no account. None of this is a missing feature. Its
+                            SpecForge runs on your machine. You can follow local changes without
+                            a SpecForge account or a connection to a hosting provider. Its
                             boundaries are design choices.
                         </p>
                     </div>
@@ -274,11 +273,12 @@ export default function Home() {
                         <div>
                             <dt>Acts on a pull request only on request</dt>
                             <dd>
-                                The desktop app and the browser skin can post a pull-request
-                                review, and only after you explicitly confirm the exact draft. They
-                                merge or close a pull request only when you ask, after one more
+                                The desktop app and the browser on localhost send each comment
+                                or reply as soon as you submit it. Approving or requesting changes
+                                is a separate action. Both interfaces merge or close a pull
+                                request only when you ask, after one more
                                 confirmation. Nothing is merged, closed or posted by itself, and
-                                the terminal never sends anything to a provider.
+                                the terminal never sends anything to a pull-request provider.
                             </dd>
                         </div>
                         <div>
@@ -286,8 +286,8 @@ export default function Home() {
                             <dd>
                                 GitHub and BitBucket access stays off until you configure it, and a
                                 web server published on a network address offers no review actions.
-                                SpecForge writes only its own settings and history, outside your
-                                projects.
+                                SpecForge keeps your settings, history and review progress outside
+                                your projects.
                             </dd>
                         </div>
                     </dl>
@@ -298,10 +298,9 @@ export default function Home() {
                 <div className="site-shell">
                     <h2>Try it on a repository you already have.</h2>
                     <p className="closing-copy">
-                        It takes a minute: download it or run the npm command, then add a folder
-                        with an <code>openspec/</code> directory. SpecForge is free and MIT
-                        licensed. It is also in early, active development (v0.x), so expect it to
-                        change between releases.
+                        Download the app or run the npm command. In Settings, add any Git
+                        repository or a folder containing <code>openspec/</code>. Connect GitHub
+                        or BitBucket when you want to review pull requests.
                     </p>
                     <div className="closing-actions">
                         <PrimaryDownload />

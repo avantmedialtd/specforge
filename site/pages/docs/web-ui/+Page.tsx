@@ -104,12 +104,11 @@ specforge-serve`}</code>
 
             <DocsSection id="review-actions" heading="Review actions and the browser">
                 <p>
-                    The browser skin reads GitHub and BitBucket data — pull requests, changed
-                    files, conversations and checks — and, like the desktop app, it can post a
-                    review: a comment, reply, approval or request for changes. Nothing is posted
-                    until you confirm it. Submitting freezes the draft on the server and asks you,
-                    in the page, to confirm that exact draft; a later edit cannot change what is
-                    posted, and cancelling posts nothing. The terminal does not post reviews.
+                    The web UI reads GitHub and BitBucket pull requests, files, conversations and
+                    checks. Like the desktop app, it sends each comment or reply immediately when
+                    you submit it. Use <strong>Review</strong> separately to approve or request
+                    changes. Merging and closing each require an extra confirmation. The terminal
+                    does not post reviews.
                 </p>
                 <p>
                     Review actions are offered only on a loopback bind, which is also what{' '}
@@ -120,7 +119,8 @@ specforge-serve`}</code>
                         <code>--bind</code>
                     </a>{' '}
                     on a network address offers no review actions. GitHub and BitBucket access stays
-                    off until it is switched on and a credential is available. Resolving a thread,
+                    off until it is switched on and a credential is available. Configure
+                    credentials on the host, never in the browser. Resolving a thread,
                     merging, closing and reopening are offered on the same terms and never happen
                     by themselves: see <a href="/docs/pull-requests#immediate">Pull requests</a>.
                 </p>
@@ -157,6 +157,12 @@ specforge-serve`}</code>
                     trust; the flag is per-invocation and never persisted, so the exposure cannot
                     outlive the command that asked for it.
                 </p>
+                <p>
+                    Anyone who can reach the port can read registered workspaces. With a
+                    pull-request integration enabled, that includes conversations and diffs
+                    from repositories the host has never cloned. The server uses the host&rsquo;s
+                    provider credentials for these reads.
+                </p>
                 <Note>
                     A network bind and the login allow-list are incompatible by design: reachable
                     from the network, the login header could be forged by any peer, so{' '}
@@ -166,6 +172,11 @@ specforge-serve`}</code>
             </DocsSection>
 
             <DocsSection id="tablet" heading="On a tablet or phone">
+                <p>
+                    On a narrow screen, Files keeps Previous, Next and Viewed within reach at
+                    the bottom. Use Wrap lines for wide diffs and From line to start a range
+                    comment on a touch screen.
+                </p>
                 <p>
                     Once it is reachable from your tailnet, the web UI is a reasonable way to read
                     specs away from the desk. The served document declares its own icon set, so

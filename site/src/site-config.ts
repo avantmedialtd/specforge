@@ -24,6 +24,9 @@ export const REPO_URL = 'https://github.com/avantmedialtd/specforge';
  */
 export const RELEASE_VERSION = '0.30.1';
 
+// Repository previews and the PR Tasks tab landed after the 0.30 release series.
+export const SHOW_SOURCE_BUILD_NOTES = RELEASE_VERSION.startsWith('0.30.');
+
 /** The git tag for {@link RELEASE_VERSION}. */
 export const RELEASE_TAG = `v${RELEASE_VERSION}`;
 
@@ -81,7 +84,7 @@ export const DOWNLOAD_GROUPS: DownloadGroup[] = [
     {
         id: 'desktop',
         title: 'Desktop app',
-        blurb: 'Tray badge and dock indicator, one click from the menu bar.',
+        blurb: 'Follow local changes, inspect commits and review pull requests in a native window.',
         items: [
             {
                 file: `SpecForge_${RELEASE_VERSION}_universal.dmg`,
@@ -224,13 +227,13 @@ export const DOCS_NAV: DocsNavItem[] = [
         label: 'Workspaces',
         group: 'Start',
         description:
-            'Registering repositories, worktree discovery, working-tree state and the archive.',
+            'Add repositories, filter the sidebar, switch worktrees and browse files and archives.',
     },
     {
         href: '/docs/dashboard',
         label: 'Dashboard',
         group: 'Follow a change',
-        description: 'What shipped, what is in flight and today’s commits, across every workspace.',
+        description: 'Find reviews waiting on you, recent updates and today’s commits and ships.',
     },
     {
         href: '/docs/commit-graph',
@@ -242,7 +245,7 @@ export const DOCS_NAV: DocsNavItem[] = [
         href: '/docs/pull-requests',
         label: 'Pull requests',
         group: 'Follow a change',
-        description: 'Reading, reviewing and acting on GitHub and BitBucket pull requests.',
+        description: 'Check the spec, follow the diff and respond to GitHub and BitBucket reviews.',
     },
     {
         href: '/docs/terminal-ui',
@@ -298,7 +301,7 @@ const shot = (name: string, width: number, height: number, alt: string): ShotSou
 
 /**
  * The landing page's captures. Every one is the running application showing the
- * SpecForge repository itself; `site/public/shots/README.md` records how they
+ * SpecForge repository itself; `site/CAPTURES.md` records how they
  * were taken. Dimensions are the capture viewport, which is what fixes the
  * aspect ratio the page reserves before the file arrives.
  */
@@ -307,31 +310,31 @@ export const SHOTS = {
         'hero',
         1320,
         830,
-        'SpecForge with a change’s task list open, its worktree and progress in the tree on the left and the repository’s commit graph on the right',
+        'SpecForge showing the Dashboard updates proposal and its flow diagram, with linked pull requests on the left and the commit graph on the right',
     ),
     read: shot(
         'read',
         1320,
         760,
-        'A proposal open in SpecForge as a rendered document, with a Mermaid diagram drawn in place',
+        'The Tasks tab of the Dashboard change, with two frontend tasks complete and two verification tasks still open',
     ),
     trace: shot(
         'trace',
         1320,
         760,
-        'One commit open in SpecForge: its changed files as a tree, its diff, and the commit graph beside them',
+        'The Dashboard commit selected in the graph beside its highlighted changes to App.tsx',
     ),
     review: shot(
         'review',
         1320,
         760,
-        'A pull request open in SpecForge, with its changed files, a diff and a review comment thread',
+        'Pull request #55 in Files with eight of fifteen files viewed, a wrapped diff, the Review control and a list of commits',
     ),
     track: shot(
         'track',
         1320,
         760,
-        'The SpecForge Dashboard: today’s counts, a year of activity and today’s commits',
+        'The SpecForge Dashboard showing today’s progress, a build update and two pull requests waiting for review',
     ),
 } satisfies Record<string, ShotSource>;
 

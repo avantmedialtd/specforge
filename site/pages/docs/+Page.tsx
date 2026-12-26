@@ -83,17 +83,19 @@ export default function DocsIndex() {
                 <p>
                     Clicking that icon opens onto the <a href="/docs/dashboard">Dashboard</a> —
                     what shipped today, what is in flight, and a live graph of today&rsquo;s commits
-                    — with the change browser one click away in the tree on the left.
+                    — with the change browser one click away in the tree on the left. Connect{' '}
+                    <a href="/docs/pull-requests#setup">GitHub or BitBucket</a> to see review
+                    requests and updates here too.
                 </p>
             </DocsSection>
 
             <DocsSection id="format" heading="The format it reads">
                 <p>
                     SpecForge reads <a href={OPENSPEC_URL}>OpenSpec</a> workspaces. It renders what
-                    is on disk and never writes to your projects. The only things it ever writes are
-                    its own configuration and its activity log — settings, the workspace registry,
-                    the achievement record — all stored in app data, outside any workspace. See{' '}
-                    <a href="/docs/settings">Settings</a>.
+                    is on disk and never writes to your projects. Settings, activity and review
+                    progress live outside your workspaces. When you submit a{' '}
+                    <a href="/docs/pull-requests#reviewing">comment or reply</a> in the desktop
+                    app or local browser, it goes straight to the provider.
                 </p>
             </DocsSection>
         </DocsLayout>

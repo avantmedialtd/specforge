@@ -6,7 +6,7 @@ The SpecForge marketing site at `specforge.avantmedia.uk`, built from `site/` an
 
 It lives in this repository because its documentation pages describe this repository's artefacts — the dashboard, the commit graph, the terminal UI, `specforge-serve`, the settings surface, the quarantine incantations, the npm route and the platform matrix of every release bundle. Co-location is the point: a renamed flag or a new platform can be documented in the same change that introduces it. The site previously lived in the Avant Media studio monorepo, where it drifted for exactly that reason.
 
-Two properties are load-bearing and easy to break. The site names **no version number** anywhere, so it cannot go stale between releases — an e2e test fails the build if one appears. And `site/` is deliberately isolated from the desktop app: its own lockfile and `node_modules`, outside any workspace glob, with every command run from `site/` because the build plugins resolve paths from the working directory.
+The advertised version comes from the release configuration. Download links target that release; npm commands stay unpinned. `site/` is deliberately isolated from the desktop app: its own lockfile and `node_modules`, outside any workspace glob, with every command run from `site/` because the build plugins resolve paths from the working directory.
 
 ## Requirements
 
@@ -101,24 +101,20 @@ Below the hero, the landing page SHALL present four feature sections in two grou
 
 ### Requirement: Read-only is framed as a design choice
 
-The site's dedicated safety section SHALL state the precise design boundary rather than a blanket read-only claim. SpecForge never edits specs, never toggles task checkboxes, and never changes local work or git state. It acts on a pull request only on an explicit request: the desktop app and the browser skin can post a pull-request review, each only after the reviewer explicitly confirms one frozen draft, and can resolve or reopen a thread, merge, close or reopen a pull request when asked, a merge and a close asking once more before anything is sent (see the *Immediate Pull-Request Actions* requirement in the `pull-request-actions` capability). The terminal sends nothing to a provider. The section SHALL state that GitHub and BitBucket access remains off until configured and SHALL state that a server published on a non-loopback address offers no review actions.
-
-The section SHALL NOT claim that SpecForge never merges a pull request; that was true before immediate actions existed and is not true now. What it SHALL say instead is that SpecForge never merges, closes or posts by itself.
-
-The section SHALL frame these boundaries as deliberate design choices and SHALL NOT hedge them with "yet", "for now" or "v1 only". It SHALL not call the whole product read-only, because a confirmed review and an immediate action are provider writes.
+The landing page SHALL dedicate a section to the design boundary between local reads and deliberate provider actions. SpecForge never edits specs, toggles tasks or changes local work or git state. It never merges, closes or posts by itself. The site SHALL describe this as deliberate, without temporary qualifications or a blanket read-only claim.
 
 #### Scenario: The read-only section reads as intent, not limitation
 
 - **WHEN** the landing page renders
-- **THEN** a dedicated section SHALL describe the local-work, explicit-review and explicit-action boundaries as design choices
+- **THEN** a dedicated section SHALL describe local reads and explicit provider actions as design choices
 - **AND** it SHALL contain no hedging language implying those boundaries are temporary
 
 #### Scenario: The read-only section covers pull requests
 
 - **WHEN** the landing page's safety section renders
 - **THEN** it SHALL state that GitHub and BitBucket access remains off until configured
-- **AND** it SHALL state that the desktop app and the browser skin post a review, and only after explicit confirmation of the exact draft
-- **AND** it SHALL state that the terminal never sends anything to a provider
+- **AND** it SHALL say the desktop app and loopback web UI send each comment and reply immediately on submission and send review decisions separately
+- **AND** it SHALL state that the terminal never sends anything to a pull-request provider
 - **AND** it SHALL state that a server published on a network address offers no review actions
 
 #### Scenario: The safety section covers local work and merges
@@ -146,13 +142,13 @@ The downloads block and `/docs/web-ui` SHALL offer `@avantmedia/specforge` as a 
 
 ### Requirement: Both usage-quota gauges are documented accurately
 
-`/docs/settings` SHALL document the Claude and ChatGPT usage gauges: each off by default, each reading its local CLI login read-only, and the two independent of one another. Network calls SHALL be described in the plural, and the documentation SHALL state that with both gauges off the product makes no network call at all.
+`/docs/settings` SHALL describe the Claude and ChatGPT gauges as independently off by default, each reading its local CLI login read-only. The absence of quota requests SHALL be distinguished from provider traffic.
 
 #### Scenario: Quota documentation matches the product
 
 - **WHEN** `/docs/settings` renders
 - **THEN** it SHALL describe both gauges as independently opt-in
-- **AND** it SHALL state that with both off, no network call is made
+- **AND** it SHALL state that with both off no quota requests are made and enabled pull-request integrations can still contact providers
 
 ### Requirement: Troubleshooting covers every unsigned-build path
 
@@ -501,12 +497,36 @@ The docs index at `/docs` SHALL link every other documentation page with a one-l
 
 ### Requirement: Pull-request review is documented
 
-`/docs/pull-requests` SHALL document how SpecForge reads, reviews and acts on GitHub and BitBucket pull requests: how access is turned on, where pull requests appear, the pull-request view and its diff, how viewed files and hunks are tracked, how a review is composed and confirmed, the immediate actions, and which of the desktop app, the browser skin and the terminal offers which of these. Every statement on the page SHALL agree with the `pull-request-viewer`, `pr-review-workspace`, `pull-request-actions`, `github-pull-requests` and `bitbucket-pull-requests` capabilities.
+`/docs/pull-requests` SHALL explain GitHub and BitBucket discovery, review progress and actions in agreement with the `pull-request-viewer`, `pr-review-workspace`, `pull-request-actions`, `github-pull-requests` and `bitbucket-pull-requests` capabilities. The landing page and guides SHALL agree on when actions are sent.
 
 #### Scenario: The page covers the review from access to action
 
 - **WHEN** `/docs/pull-requests` renders
-- **THEN** it SHALL state that provider access is off until a credential is configured
-- **AND** it SHALL describe marking files and hunks as viewed
-- **AND** it SHALL state that a review is posted only after the reviewer confirms the draft
+- **THEN** it SHALL state that provider access needs an enabled integration and a credential
+- **AND** it SHALL describe the sidebar, Overview, Change, Discussion, Files, marking files and hunks as viewed, and resuming after a push
+- **AND** it SHALL describe immediate comments and replies, separate approval or request for changes, thread resolution and pull-request actions
 - **AND** it SHALL state which surfaces can act on a pull request and that the terminal cannot
+
+#### Scenario: The browser guide explains the consequences of submitting
+
+- **WHEN** a reader opens `/docs/web-ui`
+- **THEN** the guide SHALL explain immediate submission, separate review outcomes and the restriction to a loopback bind
+- **AND** neither guide SHALL describe collecting review comments in a draft
+
+### Requirement: Readers can find work awaiting review
+
+The landing page and Dashboard guide SHALL introduce Waiting on you. The guide SHALL distinguish outstanding requests from unseen updates.
+
+#### Scenario: Following a request from the Dashboard
+
+- **WHEN** a visitor reads the Dashboard guide
+- **THEN** it explains review requests, requested changes and failing checks, and how Recently updated leads back to a pull request
+
+### Requirement: Documentation distinguishes features awaiting release
+
+The guides SHALL identify features that require a source build while the advertised download lacks them.
+
+#### Scenario: A reader checks availability
+
+- **WHEN** the advertised version predates expanded repository previews or the pull-request Tasks tab
+- **THEN** the corresponding guide identifies that feature as available in a source build and explains what the download offers

@@ -7,11 +7,11 @@ names each file and declares its dimensions and alternative text.
 
 | File | View | Viewport |
 |---|---|---|
-| `hero-{light,dark}.webp` | A change's task list | 1320 × 830 |
-| `read-{light,dark}.webp` | A design document with a rendered diagram | 1320 × 760 |
+| `hero-{light,dark}.webp` | Proposal with a rendered diagram | 1320 × 830 |
+| `read-{light,dark}.webp` | The same change’s task list | 1320 × 760 |
 | `trace-{light,dark}.webp` | A commit opened from the graph, with its diff | 1320 × 760 |
-| `review-{light,dark}.webp` | A pull request's files, with a review thread | 1320 × 760 |
-| `track-{light,dark}.webp` | The Dashboard | 1320 × 760 |
+| `review-{light,dark}.webp` | Files with wrap enabled, viewing progress and the Review control | 1320 × 760 |
+| `track-{light,dark}.webp` | The Dashboard with Recently updated and Waiting on you | 1320 × 760 |
 | `theme-<id>.webp` | The task list in each theme, one scheme each | 1320 × 760 |
 
 ## Retaking them
@@ -35,6 +35,18 @@ than one file, so the five views keep telling the story of one change.
 5. Update the dimensions in `site-config.ts` if the viewport changed. The
    declared size reserves the layout before the file arrives.
 
-The pull-request view lists open pull requests only, so its capture needs one
-open at the time. The capture here is of the draft pull request that carried
-this redesign.
+This set uses the v0.30.1 browser bundle and a local server with an isolated
+home. In a disposable clone at `c14e957` (PR #55), move the archived
+`dashboard-pr-updates` change back to the active directory and leave the two
+verification tasks open. The graph shows `src/App.tsx`; Files shows
+`src/components/WorkspaceTree.tsx` from the same commit.
+
+For a repeatable review, intercept the browser's provider reads with public
+PR data (here #50, #51, #52 and #55), using the commit detail as the diff.
+Stage the open requests, checks, timestamps, Dashboard counts and viewed marks
+for the example. Omit personal identities. Keep real integrations off and
+block provider writes.
+
+The 1200 × 630 link preview in `public/og-specforge.png` uses the upper
+portion of `review-dark.webp` under the product mark and headline. Update
+`defaultOgImage.alt` in `src/render-config.ts` when changing its subject.

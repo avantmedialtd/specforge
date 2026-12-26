@@ -5,7 +5,7 @@ const documentProps: SiteDocumentProps = {
     description:
         'Download SpecForge for macOS, Windows or Linux: the desktop app, the terminal UI and the local web server, or run it from npm with one command.',
     path: '/download',
-    modified: '2026-12-03',
+    modified: '2026-12-26',
 };
 
 export default documentProps;
