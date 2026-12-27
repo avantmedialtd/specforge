@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { getChatGptQuota, onQuotaUpdated } from "../api"
 import type { ChatGptQuotaState } from "../types"
-import { WindowRow } from "./quotaMeter"
+import { QuotaGauge, QuotaNotice, type MeterRow } from "./quotaMeter"
 
 // Fallbacks used only when the response omits `limit_window_seconds` — see
 // the *Missing window length falls back to standard durations* scenario in
@@ -42,7 +42,7 @@ function windowLabel(secs: number, derived: string): string {
 /// the Claude pill. Renders nothing while disabled; re-reads on the same
 /// `quota-updated` event the Claude pill listens for — the ChatGPT poller
 /// emits the identical `CacheEvent::QuotaUpdated` (see `chatgpt_quota.rs`).
-export function ChatGptQuotaPill() {
+export function ChatGptQuotaPill({ compact = false }: { compact?: boolean }) {
     const [quota, setQuota] = useState<ChatGptQuotaState | null>(null)
     const [nowMs, setNowMs] = useState(() => Date.now())
 
@@ -71,47 +71,17 @@ export function ChatGptQuotaPill() {
 
     if (!quota || quota.status === "disabled") { return null }
 
-    if (quota.status === "unauthenticated") {
-        return (
-            <div className="quota-strip quota-strip--muted" title="Sign in with the Codex CLI to show your ChatGPT usage quota">
-                ChatGPT quota · sign in
-            </div>
-        )
-    }
-    if (quota.status === "unavailable") {
-        return (
-            <div className="quota-strip quota-strip--muted" title="ChatGPT usage could not be read right now">
-                ChatGPT quota · unavailable
-            </div>
-        )
+    if (quota.status === "unauthenticated" || quota.status === "unavailable") {
+        return <QuotaNotice provider="ChatGPT" compact={compact} status={quota.status} />
     }
 
-    const primaryAxis = axisFor(quota.primary?.windowSecs ?? null, FALLBACK_PRIMARY_SECS)
-    const secondaryAxis = axisFor(quota.secondary?.windowSecs ?? null, FALLBACK_SECONDARY_SECS)
+    const rows: MeterRow[] = []
+    if (quota.primary) {
+        rows.push({ win: quota.primary, ...axisFor(quota.primary.windowSecs, FALLBACK_PRIMARY_SECS) })
+    }
+    if (quota.secondary) {
+        rows.push({ win: quota.secondary, ...axisFor(quota.secondary.windowSecs, FALLBACK_SECONDARY_SECS) })
+    }
 
-    return (
-        <div className={`quota-strip${quota.stale ? " quota-strip--stale" : ""}`}>
-            <span className="quota-strip-label">
-                ChatGPT{quota.stale ? " · updating…" : ""}
-            </span>
-            {quota.primary && (
-                <WindowRow
-                    label={primaryAxis.label}
-                    win={quota.primary}
-                    nowMs={nowMs}
-                    segments={primaryAxis.segments}
-                    lengthSecs={primaryAxis.lengthSecs}
-                />
-            )}
-            {quota.secondary && (
-                <WindowRow
-                    label={secondaryAxis.label}
-                    win={quota.secondary}
-                    nowMs={nowMs}
-                    segments={secondaryAxis.segments}
-                    lengthSecs={secondaryAxis.lengthSecs}
-                />
-            )}
-        </div>
-    )
+    return <QuotaGauge provider="ChatGPT" compact={compact} rows={rows} stale={quota.stale} nowMs={nowMs} />
 }

@@ -89,7 +89,7 @@ Each pane's visibility SHALL persist across sessions in frontend view state, con
 
 Pane visibility is ambient view state: it SHALL NOT be part of the Address, the URL, or navigation history (see the `view-routing` capability), and navigating — including Back/Forward — SHALL NOT change pane visibility.
 
-On entering a pull request in the main pane, a visible sidebar SHALL start collapsed to an icon strip. The strip SHALL offer an expand control, Dashboard, Archive and Settings, with accessible names, without the tree, quota strips or resize divider. During review the sidebar chevron SHALL return the expanded sidebar to the strip. Collapse SHALL NOT hide the sidebar, change the saved visibility or expanded width, or persist outside that review.
+On entering a pull request in the main pane, a visible sidebar SHALL start collapsed to an icon strip. The strip SHALL offer an expand control, Dashboard, Archive and Settings, with accessible names, without the tree or resize divider; each quota strip gives way to its compact gauge (see *Compact Quota Gauges in the Collapsed Sidebar*). During review the sidebar chevron SHALL return the expanded sidebar to the strip. Collapse SHALL NOT hide the sidebar, change the saved visibility or expanded width, or persist outside that review.
 
 On macOS in the desktop application, while the sidebar is hidden the detail pane SHALL reserve the top clearance for the window controls (traffic lights) and the titlebar drag strip that the sidebar normally provides, so that detail-pane content is not obscured.
 
@@ -142,7 +142,7 @@ On macOS in the desktop application, while the sidebar is hidden the detail pane
 
 - **WHEN** a tree row, header chip, direct link or history navigation opens a pull request in the main pane
 - **THEN** a visible sidebar becomes a narrow strip with working icons for Expand sidebar, Dashboard, Archive and Settings
-- **AND** the full tree, quota strips, resize divider and floating restore control are absent from view
+- **AND** the tree, expanded quota strips, resize divider and floating restore control are absent from view
 - **AND** the rail's visibility is unchanged
 
 #### Scenario: Expanding the sidebar during review
@@ -174,6 +174,40 @@ On macOS in the desktop application, while the sidebar is hidden the detail pane
 - **THEN** the detail pane occupies the full window width
 - **AND** only the sidebar's restore affordance is displayed
 - **AND** pressing Cmd/Ctrl+Alt+B changes nothing
+
+### Requirement: Compact Quota Gauges in the Collapsed Sidebar
+
+Below Settings, the collapsed sidebar SHALL show each enabled provider's short name and one ring per window in expanded order. Each ring SHALL fill clockwise from the top using the bar's threshold colours, mark elapsed time when known and enclose its label and percentage or reset countdown. The tooltip and accessible name SHALL give full names and readings. The gauges SHALL NOT take keyboard focus or trigger extra requests.
+
+#### Scenario: Usage stays visible in the collapsed sidebar
+- **WHEN** Claude quota tracking is on with a 5-hour window at 42% and a weekly window at 93%, and the reader opens a pull request
+- **THEN** the icon strip shows a "Claude" compact gauge below Settings with a green ring and a red ring
+- **AND** "5h 42%" and "wk 93%" are visible inside the respective rings and included in the tooltip and accessible name
+
+#### Scenario: A model has reached its weekly limit
+- **WHEN** Claude reports a fully used model window that resets in 50 minutes
+- **THEN** the model label and "0:50" appear inside its full red ring
+- **AND** the tooltip and accessible name give the full model name and explain the countdown
+
+#### Scenario: The reset time is unknown
+- **WHEN** a window is fully consumed and has no known reset time
+- **THEN** the gauge shows "full" and omits the time marker
+
+#### Scenario: The latest read failed
+- **WHEN** the provider has a stale snapshot
+- **THEN** the gauge is dimmed and the tooltip and accessible name say it is updating
+
+#### Scenario: A provider has no current reading
+- **WHEN** a provider is signed out or unavailable
+- **THEN** its label and a dash replace the rings and the tooltip and accessible name explain why
+
+#### Scenario: Both providers in the collapsed sidebar
+- **WHEN** both quota features are on and the sidebar is collapsed
+- **THEN** the strip shows the Claude compact gauge above the ChatGPT one, each with its own label
+
+#### Scenario: No gauge for a provider that is off
+- **WHEN** neither quota feature is on and the sidebar is collapsed
+- **THEN** the strip shows no compact gauge
 
 ### Requirement: Workspace Tree Hierarchy
 

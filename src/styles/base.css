@@ -474,10 +474,15 @@ body[data-platform="mac"] .titlebar-drag-region {
     box-shadow: var(--shadow-focus);
 }
 
-/* Keep the tree and quota subscriptions mounted during review. Only the
-   icon buttons participate in layout and keyboard navigation. */
+/* Extra model quotas can outgrow the strip in a short window. */
+.split-pane-left[data-collapsed] {
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+
+/* Keep the tree mounted during review. Only the icon buttons participate in
+   keyboard navigation. */
 .split-pane-left[data-collapsed] .sidebar-tree,
-.split-pane-left[data-collapsed] .quota-strip,
 .split-pane-left[data-collapsed] > button > span {
     display: none;
 }
@@ -1138,6 +1143,60 @@ body[data-platform="mac"] .pane-restore-far {
     letter-spacing: var(--label-tracking-tight);
 }
 
+/* The 48px review strip leaves 40px for each window's ring. */
+.quota-strip[data-compact] {
+    flex-shrink: 0;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-1);
+    font-size: calc(var(--text-2xs) - 2px);
+    line-height: 1.2;
+    text-align: center;
+    cursor: default;
+}
+
+.quota-strip[data-compact]:not(.quota-strip--muted) .quota-strip-label {
+    color: var(--text);
+}
+
+.quota-ring {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    width: 40px;
+    height: 40px;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+
+.quota-ring svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.quota-ring-label {
+    max-width: 28px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: calc(var(--text-2xs) - 3px);
+}
+
+.quota-ring-value {
+    color: var(--text);
+    font-weight: 600;
+}
+
+/* A two-digit hour countdown (47:59) must clear the curve on both sides. */
+.quota-ring-value[data-long] {
+    font-size: calc(var(--text-2xs) - 3px);
+    letter-spacing: -0.04em;
+}
+
 /* =====================================================================
    Tree — branch groups, pull-request rows, other repositories, notices
    (spec-browser → Branch Groups in a Repo Group, Pull-Request Rows in the
@@ -1650,19 +1709,20 @@ body[data-platform="mac"] .pane-restore-far {
 .quota-meter-fill {
     display: block;
     height: 100%;
+    background: var(--quota-fill);
     transition: width 200ms ease;
 }
 
 .quota-meter-fill--green {
-    background: var(--ok);
+    --quota-fill: var(--ok);
 }
 
 .quota-meter-fill--orange {
-    background: var(--meter-caution);
+    --quota-fill: var(--meter-caution);
 }
 
 .quota-meter-fill--red {
-    background: var(--warn);
+    --quota-fill: var(--warn);
 }
 
 /* Time axis over the fill: hour/day segment ticks plus a live "now" marker
