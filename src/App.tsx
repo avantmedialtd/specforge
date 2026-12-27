@@ -1498,8 +1498,8 @@ function App({ history }: { history?: History } = {}) {
                             <SettingsIcon width={18} height={18} />
                             <span>Settings</span>
                         </button>
-                        <QuotaPill />
-                        <ChatGptQuotaPill />
+                        <QuotaPill compact={reviewSidebar?.collapsed} />
+                        <ChatGptQuotaPill compact={reviewSidebar?.collapsed} />
                     </>
                 }
                 right={

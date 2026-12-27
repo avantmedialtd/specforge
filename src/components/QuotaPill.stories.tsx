@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import type { ClaudeQuotaState } from "../types"
 import { QuotaPill } from "./QuotaPill"
 
-/// The pill takes no props: it reads `get_claude_quota` itself. Each story
+/// The pill reads `get_claude_quota` itself. Each story
 /// answers that command (`.storybook/transport.ts`), which is how any
 /// component that reads through the transport gets a story.
 function answering(quota: ClaudeQuotaState) {
@@ -68,5 +68,36 @@ export const Unavailable: Story = {
         fiveHour: null,
         sevenDay: null,
         scoped: [],
+    }),
+}
+
+/// The collapsed sidebar's icon strip is 48px wide.
+const strip = {
+    args: { compact: true },
+    decorators: [
+        (Story: () => React.ReactNode) => (
+            <div style={{ width: 48 }}>
+                <Story />
+            </div>
+        ),
+    ],
+}
+
+export const Compact: Story = { ...strip, parameters: Reading.parameters }
+
+export const CompactStale: Story = { ...strip, parameters: Stale.parameters }
+
+export const CompactSignedOut: Story = { ...strip, parameters: SignedOut.parameters }
+
+export const CompactUnavailable: Story = { ...strip, parameters: Unavailable.parameters }
+
+export const CompactModelLimit: Story = {
+    ...strip,
+    parameters: answering({
+        status: "ok",
+        stale: false,
+        fiveHour: { utilization: 0, resetsAtUnix: null },
+        sevenDay: { utilization: 99, resetsAtUnix: fromNow(2 * 3600) },
+        scoped: [{ model: "Extended model name", utilization: 100, resetsAtUnix: fromNow(23 * 3600) }],
     }),
 }

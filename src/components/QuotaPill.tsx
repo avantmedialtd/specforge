@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react"
 import { getClaudeQuota, onQuotaUpdated } from "../api"
 import type { ClaudeQuotaState } from "../types"
-import { WindowRow } from "./quotaMeter"
+import { QuotaGauge, QuotaNotice, type MeterRow } from "./quotaMeter"
 
 /// The opt-in Claude usage-quota gauge, pinned in the sidebar footer. Renders
 /// nothing when the feature is disabled; re-reads on each `quota-updated` event.
-export function QuotaPill() {
+export function QuotaPill({ compact = false }: { compact?: boolean }) {
     const [quota, setQuota] = useState<ClaudeQuotaState | null>(null)
     const [nowMs, setNowMs] = useState(() => Date.now())
 
@@ -34,56 +34,21 @@ export function QuotaPill() {
 
     if (!quota || quota.status === "disabled") { return null }
 
-    if (quota.status === "unauthenticated") {
-        return (
-            <div className="quota-strip quota-strip--muted" title="Sign in with the Claude Code CLI to show your usage quota">
-                Claude quota · sign in
-            </div>
-        )
-    }
-    if (quota.status === "unavailable") {
-        return (
-            <div className="quota-strip quota-strip--muted" title="Claude usage could not be read right now">
-                Claude quota · unavailable
-            </div>
-        )
+    if (quota.status === "unauthenticated" || quota.status === "unavailable") {
+        return <QuotaNotice provider="Claude" compact={compact} status={quota.status} />
     }
 
-    return (
-        <div className={`quota-strip${quota.stale ? " quota-strip--stale" : ""}`}>
-            <span className="quota-strip-label">
-                Claude{quota.stale ? " · updating…" : ""}
-            </span>
-            {quota.fiveHour && (
-                <WindowRow
-                    label="5h"
-                    win={quota.fiveHour}
-                    nowMs={nowMs}
-                    segments={5}
-                    lengthSecs={5 * 3600}
-                />
-            )}
-            {quota.sevenDay && (
-                <WindowRow
-                    label="wk"
-                    win={quota.sevenDay}
-                    nowMs={nowMs}
-                    segments={7}
-                    lengthSecs={7 * 86400}
-                />
-            )}
-            {/* Per-model scoped weekly windows (e.g. Fable) — same weekly axis,
-                labeled by the model name. Empty for most snapshots. */}
-            {quota.scoped.map((w) => (
-                <WindowRow
-                    key={w.model}
-                    label={w.model}
-                    win={{ utilization: w.utilization, resetsAtUnix: w.resetsAtUnix }}
-                    nowMs={nowMs}
-                    segments={7}
-                    lengthSecs={7 * 86400}
-                />
-            ))}
-        </div>
-    )
+    const WEEK = { segments: 7, lengthSecs: 7 * 86400 }
+    const rows: MeterRow[] = []
+    if (quota.fiveHour) {
+        rows.push({ label: "5h", win: quota.fiveHour, segments: 5, lengthSecs: 5 * 3600 })
+    }
+    if (quota.sevenDay) { rows.push({ label: "wk", win: quota.sevenDay, ...WEEK }) }
+    // Per-model scoped weekly windows (e.g. Fable) — same weekly axis, labeled
+    // by the model name. Empty for most snapshots.
+    for (const w of quota.scoped) {
+        rows.push({ label: w.model, win: w, ...WEEK })
+    }
+
+    return <QuotaGauge provider="Claude" compact={compact} rows={rows} stale={quota.stale} nowMs={nowMs} />
 }
