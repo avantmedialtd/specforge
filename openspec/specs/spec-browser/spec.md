@@ -3037,13 +3037,13 @@ A top-level row's change count SHALL keep its place and its footprint when it is
 
 The baselines of the *Pull-Request Update Badges* requirement SHALL be kept by the application service in `pull-request-seen.json` in the shared configuration directory, on this machine only and sent to no provider. They SHALL be an ordered list of pairs, a pull request's key and its baseline, oldest first. A key SHALL be `<provider>/<owner>/<repo>/<number>`, the provider `github` or `bitbucket` and the owner and repository in ASCII lower case. A baseline SHALL be `<build>:<feedback>:<head>:<commits>:<comments>`: the build one of `none`, `passing`, `failing` and `pending`; the feedback five counts joined by commas, the approvals, requests for changes, pending reviews, unresolved conversations and open tasks; then the head commit, the commit count and the comment count. Every part but the build SHALL be empty when unknown, and a baseline MAY end after the feedback.
 
-The file SHALL be read afresh by every call and replaced atomically by every write, as the review progress is, so a second SpecForge on the same configuration directory reads what the first stored. A file that does not parse SHALL read as no baselines and SHALL be moved aside before the first write replaces it.
+The file SHALL be read afresh by every call and replaced atomically by every write, as the review progress is, so a second SpecForge on the same configuration directory reads what the first stored. A write SHALL hold a lock on `pull-request-seen.json.lock`, beside the file, from the read it is made from until the file is replaced, so that two SpecForges on the same configuration directory never store over each other's writes. A file that does not parse SHALL read as no baselines and SHALL be moved aside before the first write replaces it.
 
-Two commands SHALL carry the baselines on both transports, under the same names and shapes. `get_pull_request_seen` SHALL answer the list. `update_pull_request_seen` SHALL take keys to remove, pairs to seed, baselines to adopt and pairs to set, `{ "seed": [[key, baseline], …], "adopt": [[key, from, to], …], "set": [[key, baseline], …], "remove": [key, …] }` with any of the four left out when empty. It SHALL apply the removals, then the seeds, each stored at the end of the list only while its key holds no baseline, then the adoptions, each storing `to` only while its key holds `from`, then the sets, an adopted or set key moving to the end of the list, and store the result. The frontend SHALL send a first observation as a seed, the signals a baseline lacks as an adoption from that baseline, and an acknowledgement as a set, so that nothing the tree writes replaces what a view acknowledged. A stored value the frontend cannot read as a baseline SHALL be replaced by its row's signals through an adoption from that value. It SHALL refuse a key longer than 512 bytes or empty, and a baseline longer than 256 bytes, an adoption's `from` included, storing nothing of the call. The list SHALL hold at most 2048 pairs: a write that would exceed it SHALL drop the oldest. Both commands SHALL count as local review-progress operations wherever a requirement grants those: the web server's command mirror (see *Command Transport Mirrors the Desktop Command Surface* in the `web-ui` capability) and the pull-request window's capability (see *Application Commands Are Granted Per Window Kind* in the `pull-request-actions` capability).
+Two commands SHALL carry the baselines on both transports, under the same names and shapes. `get_pull_request_seen` SHALL answer the list. `update_pull_request_seen` SHALL take keys to remove, pairs to seed, baselines to adopt and pairs to set, `{ "seed": [[key, baseline], …], "adopt": [[key, from, to], …], "set": [[key, baseline], …], "remove": [key, …] }` with any of the four left out when empty. It SHALL apply the removals, then the seeds, each stored at the end of the list only while its key holds no baseline, then the adoptions, each storing `to` only while its key holds `from`, then the sets, an adopted or set key moving to the end of the list, and store the result. The frontend SHALL send a first observation as a seed, the signals a baseline lacks as an adoption from that baseline, and an acknowledgement as a set, so that nothing the tree writes replaces what a view acknowledged. A stored value the frontend cannot read as a baseline SHALL be replaced by its row's signals through an adoption from that value. It SHALL refuse a key longer than 512 bytes or empty, a baseline longer than 256 bytes, an adoption's `from` included, and an update that carries more than 2048 entries in any one of its four lists, storing nothing of the call. The list SHALL hold at most 2048 pairs: a write that would exceed it SHALL drop the oldest. Both commands SHALL count as local review-progress operations wherever a requirement grants those: the web server's command mirror (see *Command Transport Mirrors the Desktop Command Surface* in the `web-ui` capability) and the pull-request window's capability (see *Application Commands Are Granted Per Window Kind* in the `pull-request-actions` capability).
 
 After a write that changed the list, the service SHALL raise the notice `pull-request-seen-changed` carrying what changed, `{ "set": [[key, baseline], …], "remove": [key, …] }`: the pairs now stored that were not, and the keys no longer stored. A write that changes nothing SHALL store nothing and raise nothing. Notices SHALL be raised in the order their writes were stored. The frontend SHALL hold the list the service last answered with every notice since applied, and SHALL read the list again before it establishes baselines for a refreshed pull-request list, before it acknowledges a pull request, and when its page becomes visible again, so a notice that went missing neither leaves a badge on a pull request being read nor outlasts the reader's return. A view SHALL acknowledge again at each refreshed row and each time its page becomes visible.
 
-Baselines an earlier version kept in the web view's local storage under `specforge.prSeen.v1` SHALL be sent to the service once, as seeds, so they are stored only for keys the service holds no baseline for, and the local-storage entry SHALL then be removed.
+Baselines an earlier version kept in the web view's local storage under `specforge.prSeen.v1` SHALL be sent to the service once, as seeds, so they are stored only for keys the service holds no baseline for, and the local-storage entry SHALL then be removed. While the entry is still held because the service could not store it, the frontend SHALL seed no baseline for a key the entry holds, so that a first observation never stands where the baseline still to be handed over belongs.
 
 #### Scenario: Baselines survive a restart
 
@@ -3107,6 +3107,16 @@ Baselines an earlier version kept in the web view's local storage under `specfor
 - **THEN** the oldest pairs are dropped down to 2048
 - **AND** the notice names them as removed
 
+#### Scenario: An update with too many entries is refused
+
+- **WHEN** `update_pull_request_seen` carries 2049 seeds
+- **THEN** the command fails and none of its pairs is stored
+
+#### Scenario: Two SpecForges write at once
+
+- **WHEN** the desktop app and a standalone server on the same configuration directory each store an acknowledgement of a different pull request at the same moment
+- **THEN** `pull-request-seen.json` holds both baselines
+
 #### Scenario: Another program reads what SpecForge shows
 
 - **WHEN** a local program reads the pull-request lists and `get_pull_request_seen` through the web server
@@ -3118,6 +3128,12 @@ Baselines an earlier version kept in the web view's local storage under `specfor
 - **WHEN** a web view that holds baselines under `specforge.prSeen.v1` first receives the service's list
 - **THEN** it sends them as seeds, and removes the local-storage entry once they are stored
 - **AND** a key the service already holds keeps the service's baseline
+
+#### Scenario: A hand-over that failed is not seeded over
+
+- **WHEN** the service could not store the baselines from local storage, and the pull-request list is refreshed
+- **THEN** no baseline is seeded for a pull request local storage holds one for
+- **AND** once they are stored, a pull request that changed since its local-storage baseline carries a badge
 
 #### Scenario: An unreadable file is preserved
 

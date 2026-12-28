@@ -222,6 +222,19 @@ test("a first observation is a seed with its signals, and a poll of what is held
     expect(seedUpdate(new Map(), listed({ ...row, url: "" }), never)).toBeNull()
 })
 
+test("a pull request whose earlier baseline is still owed to the service is not seeded", () => {
+    const owed = new Set([KEY])
+    // Its row's signals would stand where the owed baseline belongs.
+    expect(seedUpdate(new Map(), listed(row, second), never, new Map(), owed))
+        .toEqual({ seed: [[SECOND, updateSignals(second)]], adopt: [], set: [], remove: [] })
+    expect(seedUpdate(new Map(), listed(row), never, new Map(), owed)).toBeNull()
+    // What the service does hold for it is filled in and replaced as ever.
+    expect(seedUpdate(new Map([[KEY, OLD]]), listed(row), never, new Map(), owed))
+        .toEqual({ seed: [], adopt: [[KEY, OLD, baseline]], set: [], remove: [] })
+    expect(seedUpdate(new Map(), listed(row), never, new Map([[KEY, "junk"]]), owed))
+        .toEqual({ seed: [], adopt: [[KEY, "junk", baseline]], set: [], remove: [] })
+})
+
 test("a baseline that lacks signals adopts them, from the baseline it holds, once for a pull request listed twice", () => {
     const old = new Map([[KEY, OLD]])
     expect(seedUpdate(old, listed(row, row), never))

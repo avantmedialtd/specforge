@@ -41,7 +41,13 @@ interface Read {
     seen: ReadonlyMap<string, string>
     /// The stored values that are no baseline, by key.
     unread: ReadonlyMap<string, string>
+    /// The keys whose baselines local storage still holds for the service,
+    /// the hand-over having failed: nothing is seeded for them until it is
+    /// stored, or the seed would be what the service keeps.
+    owed: ReadonlySet<string>
 }
+
+const NONE_OWED: ReadonlySet<string> = new Set()
 
 const NOTHING: Held = { seen: new Map(), loaded: false }
 let held: Held = NOTHING
@@ -117,6 +123,7 @@ async function read(): Promise<Read> {
         if (announced !== before) { continue }
         const seen = baselinesOf(answer)
         const legacy = legacyBaselines()
+        let owed = NONE_OWED
         if (legacy) {
             try {
                 // Seeds: what the service already holds for a key stands.
@@ -131,18 +138,21 @@ async function read(): Promise<Read> {
                 if (legacy.length > 0) { continue }
             } catch {
                 // The list was read all the same, and is what there is to
-                // badge by.
+                // badge by. What local storage holds is still owed: the next
+                // read hands it over again.
+                owed = new Set(legacy.map(([key]) => key))
             }
         }
         publish(seen)
-        return { seen, unread: unreadBaselines(answer) }
+        return { seen, unread: unreadBaselines(answer), owed }
     }
 }
 
 /// Seed even collapsed or not-yet-placed PRs. Only new references and signals
 /// a baseline lacks are stored; an ordinary poll never replaces what the
 /// reader last saw. The list is read again first, so a change whose notice
-/// went missing is not seeded over.
+/// went missing is not seeded over, and neither is a baseline local storage
+/// still holds for the service.
 export function usePullRequestUpdates(
     bitbucket: PullRequestSnapshot | null,
     github: PullRequestSnapshot | null,
@@ -159,7 +169,7 @@ export function usePullRequestUpdates(
                 if (behind.get(key) === listed) { return true }
                 behind.delete(key)
                 return false
-            }, current.unread)
+            }, current.unread, current.owed)
             if (update) { await updatePullRequestSeen(update) }
         }).catch(() => {
             // Without the list nothing is badged, and a write that fails
