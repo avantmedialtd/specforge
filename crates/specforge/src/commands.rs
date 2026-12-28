@@ -22,6 +22,7 @@ use openspec_app::{
     ReviewProgress, ReviewSkipPatterns, SettingsStore, SkipPatternsOutcome, WebServerConfig,
 };
 use openspec_app::{FileGroupsOutcome, ReviewFileGroup, ReviewFileGroups};
+use openspec_app::{PullRequestSeenUpdate, SeenPair};
 use openspec_core::{
     ArchiveScope, ArchivedChangeRow, Author, ChangeData, CommitGraph, DashboardData, DiffFile,
     FileScope, IdentityConfig, PaletteColor, RegisteredWorkspace, WatcherManager, WorkspaceFileRow,
@@ -917,6 +918,37 @@ pub async fn set_pr_content_loading(
     svc: State<'_, AppService>,
 ) -> Result<PrContentLoading, String> {
     svc.set_pr_content_loading(preference, enabled).await
+}
+
+/// The update badges' baselines, oldest first (`spec-browser`: *Update
+/// Baselines Are Kept by the Service*). Delegates to
+/// [`openspec_app::AppService::pull_request_seen`], which reads
+/// `pull-request-seen.json` afresh, so it runs on the blocking pool. Granted
+/// to the main and pull-request windows.
+#[tauri::command]
+pub async fn get_pull_request_seen(svc: State<'_, AppService>) -> Result<Vec<SeenPair>, String> {
+    let svc = svc.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || svc.pull_request_seen())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Seed, adopt, set and remove baselines of the update badges. Announced by the
+/// service's `pull-request-seen-changed` notice once stored, carrying what
+/// changed, so every window and every served tab hears it; an update that
+/// alters nothing is neither stored nor announced. Granted to the main and pull-request
+/// windows: each acknowledges the pull request it shows.
+#[tauri::command]
+pub async fn update_pull_request_seen(
+    update: PullRequestSeenUpdate,
+    svc: State<'_, AppService>,
+) -> Result<(), String> {
+    let svc = svc.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || svc.update_pull_request_seen(&update))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// A pull request's review progress on this machine (`pull-request-viewer`:

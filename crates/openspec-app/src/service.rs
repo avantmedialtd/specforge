@@ -61,6 +61,7 @@ use crate::pull_request_read::{
     read_pull_request_image, read_pull_request_text, text_failure, text_refused, DetailIo, LiveIo,
     ReadContext,
 };
+use crate::pull_request_seen::{PullRequestSeenStore, PullRequestSeenUpdate, SeenPair};
 use crate::quota::{ClaudeQuotaState, QuotaHandle};
 use crate::review_actions;
 use crate::review_groups::{self, FileGroupsOutcome, ReviewFileGroup};
@@ -354,6 +355,9 @@ pub struct AppService {
     /// `review-progress.json`, the files the reader marked viewed. See
     /// `review_progress.rs`.
     pub(crate) review_store: Arc<ReviewProgressStore>,
+    /// `pull-request-seen.json`, the update badges' baselines. See
+    /// `pull_request_seen.rs`.
+    pub(crate) seen_store: Arc<PullRequestSeenStore>,
     /// The service's own broadcast of [`ServiceNotice`]s: state no
     /// `CacheEvent` describes, which every window and every served tab of this
     /// service must hear whichever transport changed it. See
@@ -493,6 +497,9 @@ impl AppService {
         // reason: it is the reader's own state, never a workspace's or a
         // provider's.
         let review_progress_path = config_dir.join("review-progress.json");
+        // And the update badges' baselines: what the reader has seen of each
+        // pull request.
+        let pull_request_seen_path = config_dir.join("pull-request-seen.json");
 
         let registry = load_registry(workspaces_path);
         let settings = Arc::new(SettingsStore::load(settings_path.clone()));
@@ -586,6 +593,7 @@ impl AppService {
             content_image_limits: ContentImageLimits::default(),
             pr_content_updates: Arc::new(Mutex::new(())),
             review_store: Arc::new(ReviewProgressStore::open(review_progress_path)),
+            seen_store: Arc::new(PullRequestSeenStore::open(pull_request_seen_path)),
             notices: broadcast::channel(NOTICE_CHANNEL_CAPACITY).0,
             action_notices: broadcast::channel(ACTION_NOTICE_CHANNEL_CAPACITY).0,
             lifecycle_cache: LifecycleCache::new(),
@@ -2186,6 +2194,28 @@ impl AppService {
     pub fn set_default_file_filter(&self, filter: FileFilter) -> std::io::Result<()> {
         self.settings.set_default_file_filter(filter)?;
         self.notify(ServiceNotice::DefaultFileFilterChanged(filter));
+        Ok(())
+    }
+
+    /// The update badges' baselines, oldest first: `get_pull_request_seen`
+    /// on both transports (`spec-browser`: *Update Baselines Are Kept by the
+    /// Service*). Read from the file now, so what a second SpecForge on the
+    /// same configuration directory stored is answered too.
+    pub fn pull_request_seen(&self) -> std::io::Result<Vec<SeenPair>> {
+        self.seen_store.pairs()
+    }
+
+    /// Applies `update` to the update badges' baselines and announces what
+    /// changed, once stored, to every window and every served tab:
+    /// `update_pull_request_seen` on both transports. An update that alters
+    /// nothing stores nothing and announces nothing, and neither does one
+    /// that is refused or cannot be saved.
+    pub fn update_pull_request_seen(&self, update: &PullRequestSeenUpdate) -> std::io::Result<()> {
+        // Announced under the store's lock: two writes are heard in the
+        // order they were stored, so every client ends on the later one.
+        self.seen_store.update(update, |done| {
+            self.notify(ServiceNotice::PullRequestSeenChanged(done.clone()));
+        })?;
         Ok(())
     }
 
@@ -9152,6 +9182,99 @@ mod tests {
             std::fs::write(cfg.path().join("settings.json"), b"damaged now").unwrap();
             assert!(svc.set_use_env_proxy(false).is_err());
             assert!(svc.proxy_config().enabled, "a failed store changes nothing");
+        }
+
+        #[tokio::test]
+        async fn pull_request_seen_announces_what_a_write_changed_and_nothing_else() {
+            use crate::pull_request_seen::PullRequestSeenChange;
+            let cfg = tempfile::tempdir().unwrap();
+            let svc = AppService::bootstrap(cfg.path().into());
+            let mut notices = svc.subscribe_notices();
+            let pair = |key: &str, baseline: &str| (key.to_string(), baseline.to_string());
+            assert_eq!(svc.pull_request_seen().unwrap(), Vec::new());
+
+            let first = vec![
+                pair("github/acme/api/1", "passing:0,0,0,0,0"),
+                pair("github/acme/api/2", "none:0,0,0,0,0"),
+            ];
+            svc.update_pull_request_seen(&PullRequestSeenUpdate {
+                seed: first.clone(),
+                ..PullRequestSeenUpdate::default()
+            })
+            .unwrap();
+            assert_eq!(
+                heard(&mut notices),
+                [ServiceNotice::PullRequestSeenChanged(
+                    PullRequestSeenChange {
+                        set: first.clone(),
+                        remove: Vec::new(),
+                    }
+                )]
+            );
+            assert_eq!(svc.pull_request_seen().unwrap(), first);
+            assert_eq!(
+                AppService::bootstrap(cfg.path().into())
+                    .pull_request_seen()
+                    .unwrap(),
+                first,
+                "stored, not only held"
+            );
+
+            // A seed of a key that is held, an adoption over a baseline
+            // that is not the one held, a pair already stored, one changed,
+            // one key gone and one that never was: the notice carries the
+            // two that changed anything.
+            svc.update_pull_request_seen(&PullRequestSeenUpdate {
+                seed: vec![pair("github/acme/api/1", "failing:0,0,0,0,0")],
+                adopt: vec![(
+                    "github/acme/api/1".to_string(),
+                    "pending:0,0,0,0,0".to_string(),
+                    "pending:0,0,0,0,0:abc:1:2".to_string(),
+                )],
+                set: vec![
+                    pair("github/acme/api/1", "passing:0,0,0,0,0"),
+                    pair("github/acme/api/3", "failing:0,0,0,0,0"),
+                ],
+                remove: vec![
+                    "github/acme/api/2".to_string(),
+                    "github/acme/api/9".to_string(),
+                ],
+            })
+            .unwrap();
+            assert_eq!(
+                heard(&mut notices),
+                [ServiceNotice::PullRequestSeenChanged(
+                    PullRequestSeenChange {
+                        set: vec![pair("github/acme/api/3", "failing:0,0,0,0,0")],
+                        remove: vec!["github/acme/api/2".to_string()],
+                    }
+                )]
+            );
+
+            let stored = svc.pull_request_seen().unwrap();
+            svc.update_pull_request_seen(&PullRequestSeenUpdate {
+                seed: vec![pair("github/acme/api/1", "failing:0,0,0,0,0")],
+                set: stored.clone(),
+                remove: vec!["github/acme/api/9".to_string()],
+                ..PullRequestSeenUpdate::default()
+            })
+            .unwrap();
+            assert!(
+                heard(&mut notices).is_empty(),
+                "a write that changes nothing announces nothing"
+            );
+
+            assert!(svc
+                .update_pull_request_seen(&PullRequestSeenUpdate {
+                    set: vec![pair("", "none:")],
+                    ..PullRequestSeenUpdate::default()
+                })
+                .is_err());
+            assert!(
+                heard(&mut notices).is_empty(),
+                "a refused write announces nothing"
+            );
+            assert_eq!(svc.pull_request_seen().unwrap(), stored);
         }
 
         #[tokio::test]

@@ -6,6 +6,7 @@ import {
     bitbucketPullRequests,
     emptyDashboard,
     githubPullRequests,
+    pullRequestSeenCommands,
     seenBeforeAPush,
     worldCommands,
 } from "../.storybook/world/world"
@@ -321,11 +322,7 @@ export const ProvidersUnreachable: Story = {
 /// "Waiting on you" card alike (`spec-browser`: *Pull-Request Update Badges*).
 export const PullRequestsUpdated: Story = {
     args: { at: { kind: "home" } },
-    beforeEach: () => {
-        const [key, value] = seenBeforeAPush
-        localStorage.setItem(key, value)
-        return () => localStorage.removeItem(key)
-    },
+    parameters: { commands: worldCommands(pullRequestSeenCommands(seenBeforeAPush)) },
 }
 
 /// A first launch: nothing registered, every provider off.

@@ -28,6 +28,7 @@ pub mod pull_request_detail;
 pub mod pull_request_limits;
 pub mod pull_request_links;
 pub(crate) mod pull_request_read;
+pub mod pull_request_seen;
 pub mod pull_requests;
 pub mod quota;
 pub mod review_action_io;
@@ -54,8 +55,8 @@ pub use events::{
     PullRequestProviderChangedPayload, ReviewFileGroupsChangedPayload,
     ReviewSkipPatternsChangedPayload, ServiceNotice, EVENT_APPEARANCE_CHANGED,
     EVENT_DOCUMENT_CHANGED, EVENT_PR_CONTENT_LOADING_CHANGED, EVENT_PULL_REQUEST_PROVIDER_CHANGED,
-    EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_FILE_GROUPS_CHANGED, EVENT_REVIEW_PROGRESS_CHANGED,
-    EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
+    EVENT_PULL_REQUEST_SEEN_CHANGED, EVENT_REVIEW_ACTION_CHANGED, EVENT_REVIEW_FILE_GROUPS_CHANGED,
+    EVENT_REVIEW_PROGRESS_CHANGED, EVENT_REVIEW_SKIP_PATTERNS_CHANGED,
 };
 pub use github::{GithubLimits, GithubPullRequestsHandle, GithubPullRequestsState};
 pub use proxy::ProxyConfigView;
@@ -72,6 +73,7 @@ pub use pull_request_links::{
     LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,
     PullRequestWorktrees, WorktreePullRequests,
 };
+pub use pull_request_seen::{PullRequestSeenChange, PullRequestSeenUpdate, SeenAdoption, SeenPair};
 pub use pull_requests::{ChecksState, PullRequestSummary, PullRequestsStatus, ReviewSummary};
 pub use quota::{ClaudeQuotaState, QuotaHandle, QuotaStatus, QuotaWindow, ScopedQuotaWindow};
 pub use review_actions::{

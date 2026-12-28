@@ -319,8 +319,10 @@ mod tests {
 
     /// The application commands the pull-request window's root and view call,
     /// and no others: the provider flags and snapshots it resolves against, its
-    /// detail/file/file-text/image reads, local review-progress operations, its checked
-    /// link and zoom-window operations, its remembered-size setter, and the
+    /// detail/file/file-text/image reads, local review-progress operations
+    /// (the update badges' baselines among them, which the window reads and
+    /// acknowledges: `spec-browser`: *Update Baselines Are Kept by the
+    /// Service*), its checked link and zoom-window operations, its remembered-size setter, and the
     /// desktop review actions (`pull-request-actions`: *Application Commands
     /// Are Granted Per Window Kind*), the stored appearance it paints in
     /// (`theme-system`: *The Appearance Persists and Reaches Every Window*),
@@ -328,7 +330,7 @@ mod tests {
     /// (`pr-review-workspace`: *A Default File Filter*). It never calls the
     /// pop-out command — the window is already detached — nor any settings
     /// writer, provider-writer, document-read or reader-window command.
-    const PULL_REQUEST_COMMANDS: [&str; 26] = [
+    const PULL_REQUEST_COMMANDS: [&str; 28] = [
         "act_on_pull_request",
         "get_appearance",
         "get_bitbucket_config",
@@ -344,6 +346,7 @@ mod tests {
         "get_pull_request_file_image",
         "get_pull_request_file_text",
         "get_pull_request_links",
+        "get_pull_request_seen",
         "get_review_action_state",
         "get_review_progress",
         "get_workspace_views",
@@ -355,6 +358,7 @@ mod tests {
         "set_file_viewed",
         "set_hunk_viewed",
         "set_pull_request_window_size",
+        "update_pull_request_seen",
     ];
 
     // ---- application-command manifest ----
@@ -449,13 +453,13 @@ mod tests {
 
         assert_eq!(
             handlers.len(),
-            103,
+            105,
             "the 81 handlers that predate the capability and outlived the pull-request panels, \
              its two review-action handlers, the appearance pair plus three PR loading \
              commands, the file-groups pair, the default-file-filter pair, the proxy \
              setting's pair, the two refresh-interval setters, the draft visibility pair, \
-             the two file text reads, the pull-request commits read, and the \
-             repository visibility pair"
+             the two file text reads, the pull-request commits read, the \
+             repository visibility pair, and the update baselines' pair"
         );
         for review_command in ["act_on_pull_request", "get_review_action_state"] {
             assert!(
@@ -583,7 +587,7 @@ mod tests {
         }
         assert_eq!(
             commands.len(),
-            95,
+            97,
             "src/api.ts's command wrappers changed shape"
         );
         commands.into_iter().collect()

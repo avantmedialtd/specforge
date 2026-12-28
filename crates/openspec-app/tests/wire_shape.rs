@@ -19,8 +19,8 @@
 //!   frontend *sends*. That is the direction the `ArchiveScope` bug actually
 //!   failed in (`missing field repo_id`).
 //! - `openspec-app/src/events.rs`'s `tests` covers a few event payload keys by
-//!   hand. All eleven payloads are now roots here too
-//!   (`event_payloads_are_camel_case`), so a twelfth cannot be added unchecked;
+//!   hand. All twelve payloads are now roots here too
+//!   (`event_payloads_are_camel_case`), so a thirteenth cannot be added unchecked;
 //!   that module's assertions stay as the more specific statement of intent.
 //!
 //! The trap that exploited that gap twice: `rename_all` on an **enum** renames
@@ -101,6 +101,7 @@ use openspec_app::pull_request_links::{
     LinkedPullRequest, LinkedWorktree, PullRequestLinks, PullRequestRepositories, PullRequestRole,
     PullRequestWorktrees, WorktreePullRequests,
 };
+use openspec_app::pull_request_seen::PullRequestSeenChange;
 use openspec_app::pull_requests::{
     ChecksState, PullRequestSummary, PullRequestsStatus, ReviewSummary,
 };
@@ -773,7 +774,7 @@ fn app_command_payloads_are_camel_case() {
 /// they are as much an IPC contract as any command return. Every one but the
 /// two notices' payloads and `ReviewSkipPatternsChangedPayload` carries a
 /// multi-word field. `events.rs`'s own `#[cfg(test)]` module asserts a few of
-/// these keys; this covers all eleven mechanically, so adding a twelfth
+/// these keys; this covers all twelve mechanically, so adding a thirteenth
 /// payload cannot quietly go unchecked. `ReviewSkipPatternsChangedPayload` is emitted directly by
 /// `set_review_skip_patterns`, through neither envelope.
 #[test]
@@ -838,6 +839,18 @@ fn event_payloads_are_camel_case() {
         },
     );
     assert_camel_case("ReviewSkipPatternsChangedPayload", skip_patterns_changed());
+    // `pull-request-seen-changed`: what a write to the update badges'
+    // baselines changed.
+    assert_camel_case(
+        "PullRequestSeenChange",
+        PullRequestSeenChange {
+            set: vec![(
+                "github/acme/api/7".to_string(),
+                "passing:0,0,0,0,0:abc:1:2".to_string(),
+            )],
+            remove: vec!["bitbucket/acme/api/3".to_string()],
+        },
+    );
 }
 
 /// `review-skip-patterns-changed`'s payload: the list now stored.

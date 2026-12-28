@@ -96,6 +96,8 @@ const APP_COMMANDS: &[&str] = &[
     "get_pull_request_content_image",
     "get_pr_content_loading",
     "set_pr_content_loading",
+    "get_pull_request_seen",
+    "update_pull_request_seen",
     "get_review_progress",
     "set_file_viewed",
     "set_hunk_viewed",

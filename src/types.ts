@@ -697,6 +697,40 @@ export const EVENT_APPEARANCE_CHANGED = "appearance-changed"
 export const EVENT_PR_CONTENT_LOADING_CHANGED = "pr-content-loading-changed"
 /// Service notice carrying the bare `FileFilter` just stored as the default.
 export const EVENT_DEFAULT_FILE_FILTER_CHANGED = "default-file-filter-changed"
+/// Service notice carrying a `PullRequestSeenChange`: what a write to the
+/// update badges' baselines changed (`spec-browser`: *Update Baselines Are
+/// Kept by the Service*).
+export const EVENT_PULL_REQUEST_SEEN_CHANGED = "pull-request-seen-changed"
+
+/// A pull request's key and its baseline, as the service stores them
+/// (`SeenPair` in `pull_request_seen.rs`).
+export type SeenPair = [key: string, baseline: string]
+
+/// A pull request's key, the baseline a new one was made from, and the new
+/// one (`SeenAdoption` in `pull_request_seen.rs`).
+export type SeenAdoption = [key: string, from: string, to: string]
+
+/// What `update_pull_request_seen` is asked to do: keys to drop, pairs to
+/// seed, each stored only while the service holds no baseline for its key,
+/// baselines to adopt, each stored only while the service still holds the
+/// one it was made from, and pairs to set whatever it holds; an adopted or
+/// set key moves to the end of the list. Mirrors `PullRequestSeenUpdate` in
+/// `pull_request_seen.rs`.
+export interface PullRequestSeenUpdate {
+    seed: SeenPair[]
+    adopt: SeenAdoption[]
+    set: SeenPair[]
+    remove: string[]
+}
+
+/// What `pull-request-seen-changed` says an update did: the pairs stored now
+/// that were not, a seed or an adoption that took among them, and the keys
+/// stored no longer.
+/// Mirrors `PullRequestSeenChange` in `pull_request_seen.rs`.
+export interface PullRequestSeenChange {
+    set: SeenPair[]
+    remove: string[]
+}
 /// The review skip patterns were stored, the empty list included; carries
 /// `ReviewSkipPatternsChangedPayload`. Every pull-request view reads its review
 /// progress again, and an open Settings view shows the list. A direct emit on
