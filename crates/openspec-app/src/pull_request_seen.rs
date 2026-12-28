@@ -8,7 +8,9 @@
 //! the first write. The file is a JSON list of `[key, baseline]` pairs, oldest
 //! first. Every call reads it afresh and every write replaces it atomically,
 //! so a standalone `specforge-serve` beside the desktop app reads what the app
-//! stored.
+//! stored. A write holds `pull-request-seen.json.lock` from its read to its
+//! replacement, against this process and any other, so neither loses a pair
+//! the other stored meanwhile.
 //!
 //! A pull request listed for the first time is *seeded*: its pair is stored
 //! only while the service holds none for its key, so a first observation
@@ -24,16 +26,19 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use openspec_core::config_file::{preserve_corrupt_config, read_if_present, write_atomic};
 use serde::{Deserialize, Serialize};
+
+use crate::file_lock::PathLock;
 
 /// The longest key stored, in bytes. A key is `provider/owner/repo/number`.
 pub const MAX_KEY_BYTES: usize = 512;
 /// The longest baseline stored, in bytes.
 pub const MAX_BASELINE_BYTES: usize = 256;
-/// The most pairs stored. A write that would exceed it drops the oldest.
+/// The most pairs stored. A write that would exceed it drops the oldest. Also
+/// the most entries an update carries in any one of its lists: applying one
+/// compares each entry with the pairs held, under the store's lock.
 pub const MAX_PAIRS: usize = 2048;
 
 /// A pull request's key and its baseline.
@@ -80,9 +85,22 @@ impl PullRequestSeenChange {
     }
 }
 
-/// Refuses an update that carries a key or a baseline out of bounds, so that
-/// nothing of it is stored.
+/// Refuses an update that carries a list, a key or a baseline out of bounds,
+/// so that nothing of it is stored.
 fn check(update: &PullRequestSeenUpdate) -> io::Result<()> {
+    for entries in [
+        update.seed.len(),
+        update.adopt.len(),
+        update.set.len(),
+        update.remove.len(),
+    ] {
+        if entries > MAX_PAIRS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("an update lists at most {MAX_PAIRS} entries of a kind"),
+            ));
+        }
+    }
     let adopted = || update.adopt.iter();
     let keys = update.seed.iter().chain(&update.set).map(|(key, _)| key);
     for key in keys
@@ -162,21 +180,20 @@ fn difference(before: &[SeenPair], after: &[SeenPair]) -> PullRequestSeenChange 
 
 /// `pull-request-seen.json`, read afresh by every call and replaced
 /// atomically by every write. `AppService` owns it and opens it in
-/// `bootstrap`; nothing is read until a call asks.
+/// `bootstrap`; nothing is read, and no lock file made, until a call asks.
 #[derive(Debug)]
 pub(crate) struct PullRequestSeenStore {
     path: PathBuf,
-    /// Held across each read, change and write, so this process's own writes
-    /// never interleave.
-    writing: Mutex<()>,
+    /// `pull-request-seen.json.lock`, held across each read, change and
+    /// write, so no two writes interleave: neither this process's own nor
+    /// those of a second SpecForge on the same configuration directory.
+    writing: PathLock,
 }
 
 impl PullRequestSeenStore {
     pub(crate) fn open(path: PathBuf) -> Self {
-        Self {
-            path,
-            writing: Mutex::new(()),
-        }
+        let writing = PathLock::for_resource(&path);
+        Self { path, writing }
     }
 
     /// The stored pairs, read from the file now: none when there is no file,
@@ -191,6 +208,10 @@ impl PullRequestSeenStore {
     /// replaced, as an unreadable review-progress store is; if it cannot be
     /// moved aside, the write is refused.
     ///
+    /// The store's lock is held from the read to the write, so an update
+    /// stored meanwhile by this process or another is applied to, never
+    /// written over. An update that is refused takes no lock.
+    ///
     /// `announce` is called with what changed, once it is stored and while
     /// the store's lock is still held, so announcements leave in the order
     /// the writes were stored. It is not called for an update that changes
@@ -201,7 +222,7 @@ impl PullRequestSeenStore {
         announce: impl FnOnce(&PullRequestSeenChange),
     ) -> io::Result<PullRequestSeenChange> {
         check(update)?;
-        let _writing = self.writing.lock().unwrap();
+        let _writing = self.writing.lock()?;
         let stored = self.read()?;
         let before = stored.as_deref().unwrap_or_default();
         let after = apply(before, update);
@@ -234,8 +255,9 @@ impl PullRequestSeenStore {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::fs::{self, OpenOptions};
 
+    use fs2::FileExt;
     use serde_json::{json, Value};
 
     use super::*;
@@ -400,6 +422,49 @@ mod tests {
             let err = check(&refused).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             assert_eq!(err.to_string(), "a baseline is at most 256 bytes");
+        }
+    }
+
+    /// Each list of an update holds up to `MAX_PAIRS` entries; one more in
+    /// any of them refuses the whole update, whatever the others hold.
+    #[test]
+    fn the_lists_of_an_update_are_bounded() {
+        let pair_at = |n: usize| pair(&format!("k/{n}"), "v");
+        let adoption_at = |n: usize| (format!("k/{n}"), "v".to_string(), "w".to_string());
+        let key_at = |n: usize| format!("k/{n}");
+        let full = PullRequestSeenUpdate {
+            seed: (0..MAX_PAIRS).map(pair_at).collect(),
+            adopt: (0..MAX_PAIRS).map(adoption_at).collect(),
+            set: (0..MAX_PAIRS).map(pair_at).collect(),
+            remove: (0..MAX_PAIRS).map(key_at).collect(),
+        };
+        assert!(check(&full).is_ok(), "exactly full is taken");
+
+        let one_more = [
+            PullRequestSeenUpdate {
+                seed: (0..=MAX_PAIRS).map(pair_at).collect(),
+                ..PullRequestSeenUpdate::default()
+            },
+            PullRequestSeenUpdate {
+                adopt: (0..=MAX_PAIRS).map(adoption_at).collect(),
+                ..PullRequestSeenUpdate::default()
+            },
+            PullRequestSeenUpdate {
+                set: (0..=MAX_PAIRS).map(pair_at).collect(),
+                ..PullRequestSeenUpdate::default()
+            },
+            PullRequestSeenUpdate {
+                remove: (0..=MAX_PAIRS).map(key_at).collect(),
+                ..PullRequestSeenUpdate::default()
+            },
+        ];
+        for refused in one_more {
+            let err = check(&refused).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(
+                err.to_string(),
+                "an update lists at most 2048 entries of a kind"
+            );
         }
     }
 
@@ -653,7 +718,10 @@ mod tests {
         assert!(done.is_empty());
         store
             .update(&set(&[(A, "a")]), |change| {
-                assert!(store.writing.try_lock().is_err(), "the lock is held");
+                assert!(
+                    store.writing.try_lock().unwrap().is_none(),
+                    "the lock is held"
+                );
                 assert_eq!(
                     fs::read_to_string(&path).unwrap(),
                     format!(r#"[["{A}","a"]]"#),
@@ -673,7 +741,10 @@ mod tests {
         assert!(store
             .update(&set(&[("", "a")]), |change| announced.push(change.clone()))
             .is_err());
-        assert!(store.writing.try_lock().is_ok(), "and released after");
+        assert!(
+            store.writing.try_lock().unwrap().is_some(),
+            "and released after"
+        );
         assert_eq!(
             announced,
             [stored(&[(A, "a")], &[]), stored(&[(A, "a2")], &[])]
@@ -688,7 +759,66 @@ mod tests {
         assert_eq!(announced.len(), 2);
     }
 
-    /// An update out of bounds stores nothing of itself.
+    /// A second SpecForge on the same directory is kept out for as long as a
+    /// write lasts: the lock beside the file is held, against another
+    /// process too, from before the read until what changed is announced,
+    /// and released after. An independent handle on the lock file stands in
+    /// for the other process.
+    #[test]
+    fn a_write_holds_the_lock_file_against_another_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(&dir);
+        let lock_file = dir.path().join("pull-request-seen.json.lock");
+        assert_eq!(store.writing.path(), lock_file);
+        let other_process = || {
+            OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(&lock_file)
+                .unwrap()
+        };
+
+        let mut announced = 0;
+        store
+            .update(&set(&[(A, "a")]), |_| {
+                assert!(
+                    FileExt::try_lock_exclusive(&other_process()).is_err(),
+                    "held while the write is announced"
+                );
+                announced += 1;
+            })
+            .unwrap();
+        assert_eq!(announced, 1);
+        let other = other_process();
+        FileExt::try_lock_exclusive(&other).expect("released once the write is done");
+
+        // And a write waits for the other process to finish its own: what it
+        // stored meanwhile is applied to, not written over.
+        let (started, starting) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| {
+                started.send(()).unwrap();
+                write(&store, &seed(&[(A, "seeded"), (B, "b")])).unwrap()
+            });
+            starting.recv().unwrap();
+            // The other process stores its pair, then lets go.
+            fs::write(
+                dir.path().join("pull-request-seen.json"),
+                format!(r#"[["{A}","a"],["{C}","c"]]"#),
+            )
+            .unwrap();
+            FileExt::unlock(&other).unwrap();
+            assert_eq!(waiting.join().unwrap(), stored(&[(B, "b")], &[]));
+        });
+        assert_eq!(
+            store.pairs().unwrap(),
+            pairs(&[(A, "a"), (C, "c"), (B, "b")])
+        );
+    }
+
+    /// An update out of bounds stores nothing of itself, and takes no lock.
     #[test]
     fn a_refused_update_stores_none_of_its_pairs() {
         let dir = tempfile::tempdir().unwrap();
@@ -699,7 +829,7 @@ mod tests {
             io::ErrorKind::InvalidInput
         );
         assert_eq!(store.pairs().unwrap(), Vec::new());
-        assert!(!dir.path().join("pull-request-seen.json").exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     /// A file that is not a list of pairs reads as no pairs, stays untouched
@@ -725,18 +855,23 @@ mod tests {
         }
     }
 
-    /// A readable file is never moved aside.
+    /// A readable file is never moved aside: the directory holds the file
+    /// and its lock, and nothing else.
     #[test]
     fn a_readable_file_is_replaced_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let store = store_in(&dir);
         write(&store, &set(&[(A, "a")])).unwrap();
         write(&store, &set(&[(B, "b")])).unwrap();
-        let names: Vec<String> = fs::read_dir(dir.path())
+        let mut names: Vec<String> = fs::read_dir(dir.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["pull-request-seen.json"]);
+        names.sort();
+        assert_eq!(
+            names,
+            ["pull-request-seen.json", "pull-request-seen.json.lock"]
+        );
     }
 
     /// A file that is not a list of pairs and cannot be moved aside is never

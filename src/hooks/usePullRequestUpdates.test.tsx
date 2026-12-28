@@ -54,6 +54,9 @@ function seenService(initial: SeenPair[] = []) {
         announces: true,
         /// While true a write is refused.
         failing: false,
+        /// How many of the next writes are refused, the ones after them
+        /// stored.
+        refusing: 0,
         /// While set, a read answers only once it settles, with what it
         /// settles to.
         gate: null as Promise<SeenPair[]> | null,
@@ -64,6 +67,10 @@ function seenService(initial: SeenPair[] = []) {
             }
             if (command !== "update_pull_request_seen") { return null }
             if (service.failing) { throw new FakeFailure(500, { error: "the disk is full" }) }
+            if (service.refusing > 0) {
+                service.refusing -= 1
+                throw new FakeFailure(500, { error: "the disk is full" })
+            }
             const update = args.update as PullRequestSeenUpdate
             service.writes.push(update)
             service.store(update)
@@ -449,6 +456,32 @@ test("local storage is kept until the service has stored it", async () => {
         expect(container.textContent).toBe("Build updated")
         expect(storage.value).toBeNull()
         expect(service.pairs).toEqual([[KEY, updateSignals(row)]])
+    } finally {
+        await close()
+    }
+})
+
+test("a baseline local storage could not hand over is not seeded over meanwhile", async () => {
+    const service = seenService()
+    const storage = legacyStorage([[KEY, updateSignals(row)]])
+    const { container, show, close } = await page(service, storage)
+    try {
+        // The hand-over is refused; the write after it would be stored.
+        service.refusing = 1
+        await show(<Probe current={failed} />)
+        // No first observation stands where the owed baseline belongs.
+        expect(service.refusing).toBe(0)
+        expect(service.writes).toEqual([])
+        expect(service.pairs).toEqual([])
+        expect(container.textContent).toBe("")
+        expect(storage.value).not.toBeNull()
+
+        // Handed over by the next read, and what it says is still news.
+        await show(<Probe current={{ ...failed }} />)
+        expect(service.writes).toEqual([{ seed: [[KEY, updateSignals(row)]], adopt: [], set: [], remove: [] }])
+        expect(service.pairs).toEqual([[KEY, updateSignals(row)]])
+        expect(container.textContent).toBe("Build updated")
+        expect(storage.value).toBeNull()
     } finally {
         await close()
     }

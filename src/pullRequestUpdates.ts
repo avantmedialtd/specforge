@@ -261,13 +261,17 @@ export const MAX_BASELINES = 512
 /// - past `MAX_BASELINES`, the oldest baselines of pull requests no longer
 ///   listed, dropped.
 ///
-/// A row whose key `skip` holds adopts nothing. `null` when there is nothing
-/// to store: an ordinary poll never replaces what the reader last saw.
+/// A row whose key `skip` holds adopts nothing. A key in `owed` is not
+/// seeded: an earlier version's baseline for it is still to reach the service
+/// (`usePullRequestUpdates`' hand-over), and a seed made from the row would
+/// stand in its place. `null` when there is nothing to store: an ordinary
+/// poll never replaces what the reader last saw.
 export function seedUpdate(
     seen: ReadonlyMap<string, string>,
     rows: readonly { provider: PullRequestProvider; row: PullRequestSummary }[],
     skip: (key: string, listed: string) => boolean,
     unread: ReadonlyMap<string, string> = new Map(),
+    owed: ReadonlySet<string> = new Set(),
 ): PullRequestSeenUpdate | null {
     const active = new Set<string>()
     const seed = new Map<string, string>()
@@ -283,7 +287,7 @@ export function seedUpdate(
             // Listed twice, by both lists of one provider: one write.
             if (damaged !== undefined) {
                 if (!adopt.has(key)) { adopt.set(key, { from: damaged, to: listed }) }
-            } else if (!seed.has(key)) {
+            } else if (!seed.has(key) && !owed.has(key)) {
                 seed.set(key, listed)
             }
             continue
