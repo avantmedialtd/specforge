@@ -30,6 +30,7 @@ import { shortHash } from "./routing/slug"
 import {
     apiDiagnostic, getPrContentLoading, setPrContentLoading, getPullRequestContentImage,
     onPrContentLoadingChanged, getDefaultFileFilter, setDefaultFileFilter, onDefaultFileFilterChanged,
+    getPullRequestSeen, updatePullRequestSeen, onPullRequestSeenChanged,
 } from "./api"
 import { installFakeTransport, FakeEventSource } from "./testing/fakeTransport"
 import type { Appearance, PullRequestAction, PullRequestReference } from "./types"
@@ -309,15 +310,19 @@ describe("the pull-request window, its links and its notices", () => {
         const heard: unknown[] = []
         await onPullRequestProviderChanged((payload) => heard.push(payload))
         await onReviewProgressChanged((reference) => heard.push(reference))
+        await onPullRequestSeenChanged((change) => heard.push(change))
         expect(
             host.sent.map(([command, args]) => [command, (args as { event: string }).event]),
         ).toEqual([
             ["plugin:event|listen", "pull-request-provider-changed"],
             ["plugin:event|listen", "review-progress-changed"],
+            ["plugin:event|listen", "pull-request-seen-changed"],
         ])
         host.callbacks[0]!({ payload: { provider: "github", enabled: false } })
         host.callbacks[1]!({ payload: REFERENCE })
-        expect(heard).toEqual([{ provider: "github", enabled: false }, REFERENCE])
+        const change = { set: [["bitbucket/acme/api/7", "none:0,0,0,0,0"]], remove: ["github/acme/api/1"] }
+        host.callbacks[2]!({ payload: change })
+        expect(heard).toEqual([{ provider: "github", enabled: false }, REFERENCE, change])
     })
 })
 
@@ -351,6 +356,13 @@ describe("the pull-request commands both transports serve", () => {
         await getPullRequestDetail(REFERENCE, true, false)
         await getPullRequestFile(REFERENCE, "src/api.ts", "head1", "base1")
         await getReviewProgress(REFERENCE)
+        await getPullRequestSeen()
+        await updatePullRequestSeen({
+            seed: [["github/acme/api/1", "passing:0,0,0,0,0"]],
+            adopt: [["github/acme/api/2", "pending:0,0,0,0,0", "pending:0,0,0,0,0:abc:1:2"]],
+            set: [["bitbucket/acme/api/7", "none:0,0,0,0,0:abc:1:2"]],
+            remove: ["github/acme/api/9"],
+        })
         await setFileViewed(REFERENCE, "src/api.ts", true, "head1", "base1")
         await setFileIncluded(REFERENCE, "tests/api.rs", false, "head1", "base1")
         await setReviewSkipPatterns(["**/tests/**", "/^docs//"])
@@ -366,6 +378,18 @@ describe("the pull-request commands both transports serve", () => {
             { reference: REFERENCE, path: "src/api.ts", head: "head1", base: "base1" },
         ],
         ["get_review_progress", { reference: REFERENCE }],
+        ["get_pull_request_seen", {}],
+        [
+            "update_pull_request_seen",
+            {
+                update: {
+                    seed: [["github/acme/api/1", "passing:0,0,0,0,0"]],
+                    adopt: [["github/acme/api/2", "pending:0,0,0,0,0", "pending:0,0,0,0,0:abc:1:2"]],
+                    set: [["bitbucket/acme/api/7", "none:0,0,0,0,0:abc:1:2"]],
+                    remove: ["github/acme/api/9"],
+                },
+            },
+        ],
         [
             "set_file_viewed",
             { reference: REFERENCE, path: "src/api.ts", viewed: true, head: "head1", base: "base1" },

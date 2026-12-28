@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import {
-    acknowledgedBaseline, adoptBaseline, readBaselines, sameCommit, updateReason, updateSignals,
+    acknowledgedBaseline, adoptBaseline, applySeenChange, baselinesOf, MAX_BASELINES, readBaselines,
+    sameBaselines, sameCommit, seedUpdate, unreadBaselines, updateKey, updateReason, updateSignals,
 } from "./pullRequestUpdates"
 import type { PullRequestSummary } from "./types"
 
@@ -175,4 +176,134 @@ test("stored baselines are read in either shape and anything else is dropped", (
     expect(readBaselines(null).size).toBe(0)
     expect(readBaselines("{").size).toBe(0)
     expect(readBaselines("{}").size).toBe(0)
+})
+
+test("the service's list is read as local storage's was, and anything that is no list is none", () => {
+    const pairs = [["a", "pending:0,0,0,0,0"], ["b", baseline], ["c", "junk"], ["d"], "loose", [1, baseline]]
+    expect([...baselinesOf(pairs)]).toEqual([["a", "pending:0,0,0,0,0"], ["b", baseline]])
+    expect(readBaselines(JSON.stringify(pairs))).toEqual(baselinesOf(pairs))
+    for (const none of [null, undefined, "text", 7, {}, { a: baseline }]) {
+        expect(baselinesOf(none).size).toBe(0)
+    }
+})
+
+test("an announced change is applied as the service applied it", () => {
+    const seen = new Map([["a", "none:"], ["b", "none:"], ["c", "none:"]])
+    const next = applySeenChange(seen, { set: [["a", "passing:"], ["d", "failing:"]], remove: ["b", "z"] })
+    // Removed first, then each set key at the end, in the order set.
+    expect([...next]).toEqual([["c", "none:"], ["a", "passing:"], ["d", "failing:"]])
+    expect([...seen.keys()]).toEqual(["a", "b", "c"])
+    // A set that changes nothing still moves its key, as the service's does.
+    expect([...applySeenChange(seen, { set: [["a", "none:"]], remove: [] }).keys()]).toEqual(["b", "c", "a"])
+    // A removal and a set of one key leave it set.
+    expect([...applySeenChange(seen, { set: [["b", "pending:"]], remove: ["b"] })])
+        .toEqual([["a", "none:"], ["c", "none:"], ["b", "pending:"]])
+    // What is no baseline is not held.
+    expect(applySeenChange(seen, { set: [["e", "junk"]], remove: [] }).has("e")).toBe(false)
+    expect(applySeenChange(seen, { set: [], remove: [] })).toEqual(seen)
+})
+
+const listed = (...rows: PullRequestSummary[]) => rows.map((row) => ({ provider: "github" as const, row }))
+const never = () => false
+const second = { ...row, id: 8, url: "https://github.com/Acme/api/pull/8" }
+const KEY = updateKey("github", row)!
+const SECOND = updateKey("github", second)!
+const OLD = "pending:0,0,0,0,0"
+
+test("a first observation is a seed with its signals, and a poll of what is held stores nothing", () => {
+    expect(seedUpdate(new Map(), listed(row, second), never))
+        .toEqual({ seed: [[KEY, baseline], [SECOND, updateSignals(second)]], adopt: [], set: [], remove: [] })
+    const held = new Map([[KEY, baseline], [SECOND, updateSignals(second)]])
+    expect(seedUpdate(held, listed(row, second), never)).toBeNull()
+    // News is never seeded over: the baseline stays what the reader last saw.
+    expect(seedUpdate(held, listed({ ...row, checks: "failing", comments: 9 }, second), never)).toBeNull()
+    expect(seedUpdate(held, [], never)).toBeNull()
+    // A row with no address has no key, and no baseline.
+    expect(seedUpdate(new Map(), listed({ ...row, url: "" }), never)).toBeNull()
+})
+
+test("a baseline that lacks signals adopts them, from the baseline it holds, once for a pull request listed twice", () => {
+    const old = new Map([[KEY, OLD]])
+    expect(seedUpdate(old, listed(row, row), never))
+        .toEqual({ seed: [], adopt: [[KEY, OLD, baseline]], set: [], remove: [] })
+    // The second row fills in what the first lacked, still from what is held.
+    const headless = { ...row, headCommit: null, commits: null }
+    expect(seedUpdate(old, listed(headless, row), never))
+        .toEqual({ seed: [], adopt: [[KEY, OLD, baseline]], set: [], remove: [] })
+    // Listed twice and seen for the first time: one seed, the first row's.
+    expect(seedUpdate(new Map(), listed(row, { ...row, comments: 9 }), never))
+        .toEqual({ seed: [[KEY, baseline]], adopt: [], set: [], remove: [] })
+    // One held and one not: an adoption and a seed.
+    expect(seedUpdate(old, listed(row, second), never))
+        .toEqual({ seed: [[SECOND, updateSignals(second)]], adopt: [[KEY, OLD, baseline]], set: [], remove: [] })
+})
+
+test("a stored value that is no baseline is replaced by the row's signals, over that value", () => {
+    const unread = new Map([[KEY, "v2;passing"]])
+    expect(seedUpdate(new Map(), listed(row, second, { ...row, comments: 9 }), never, unread)).toEqual({
+        seed: [[SECOND, updateSignals(second)]],
+        adopt: [[KEY, "v2;passing", baseline]],
+        set: [],
+        remove: [],
+    })
+    // Only for a pull request that is listed.
+    expect(seedUpdate(new Map(), listed(second), never, unread))
+        .toEqual({ seed: [[SECOND, updateSignals(second)]], adopt: [], set: [], remove: [] })
+})
+
+test("the pairs that are no baseline are told from those that are", () => {
+    const pairs = [["a", OLD], ["b", "junk"], ["c", ""], ["d"], "loose", [1, "junk"], ["e", 7], ["f", "v2;passing"]]
+    expect([...unreadBaselines(pairs)]).toEqual([["b", "junk"], ["c", ""], ["f", "v2;passing"]])
+    expect([...baselinesOf(pairs).keys()]).toEqual(["a"])
+    for (const none of [null, undefined, "text", 7, {}]) {
+        expect(unreadBaselines(none).size).toBe(0)
+    }
+})
+
+test("a row the open view knows to be behind adopts nothing, and is only asked about when held", () => {
+    const old = new Map([[KEY, OLD]])
+    const asked: [string, string][] = []
+    const behind = (key: string, signals: string) => {
+        asked.push([key, signals])
+        return key === KEY
+    }
+    expect(seedUpdate(old, listed(row, second), behind))
+        .toEqual({ seed: [[SECOND, updateSignals(second)]], adopt: [], set: [], remove: [] })
+    expect(asked).toEqual([[KEY, baseline]])
+    expect(seedUpdate(old, listed(row), behind)).toBeNull()
+})
+
+test("past the bound the oldest baselines no longer listed are dropped, and only when something is stored", () => {
+    const keys = Array.from({ length: MAX_BASELINES }, (_, index) => `github/acme/old/${index + 1}`)
+    const full = new Map<string, string>(keys.map((key) => [key, "none:0,0,0,0,0"]))
+    // Exactly full: room for nothing more, so the oldest goes for each new one.
+    expect(seedUpdate(full, listed(row), never))
+        .toEqual({ seed: [[KEY, baseline]], adopt: [], set: [], remove: [keys[0]!] })
+    expect(seedUpdate(full, listed(row, second), never)!.remove).toEqual([keys[0]!, keys[1]!])
+    // One below the bound takes one more without dropping any.
+    const room = new Map([...full].slice(1))
+    expect(seedUpdate(room, listed(row), never)).toEqual({ seed: [[KEY, baseline]], adopt: [], set: [], remove: [] })
+    // A baseline that only adopts signals adds no pair.
+    const adopting = new Map([...room, [KEY, OLD]])
+    expect(seedUpdate(adopting, listed(row), never))
+        .toEqual({ seed: [], adopt: [[KEY, OLD, baseline]], set: [], remove: [] })
+    // A still-listed pull request is never the one dropped.
+    const oldest = { ...row, repoFullName: "acme/old", id: 1, url: "https://github.com/acme/old/pull/1" }
+    expect(updateKey("github", oldest)).toBe(keys[0]!)
+    expect(seedUpdate(full, listed(oldest, row), never)!.remove).toEqual([keys[1]!])
+    // Over the bound already, with nothing to store: left alone.
+    const over = new Map([...full, ["github/acme/old/x", "none:0,0,0,0,0"]])
+    expect(seedUpdate(over, [], never)).toBeNull()
+    expect(seedUpdate(over, listed(row), never)!.remove).toEqual([keys[0]!, keys[1]!])
+})
+
+test("two lists are the same only with the same baselines in the same order", () => {
+    const list = new Map([["a", "none:"], ["b", "passing:"]])
+    expect(sameBaselines(list, new Map(list))).toBe(true)
+    expect(sameBaselines(new Map(), new Map())).toBe(true)
+    expect(sameBaselines(list, new Map([["b", "passing:"], ["a", "none:"]]))).toBe(false)
+    expect(sameBaselines(list, new Map([["a", "none:"], ["b", "failing:"]]))).toBe(false)
+    expect(sameBaselines(list, new Map([["a", "none:"], ["c", "passing:"]]))).toBe(false)
+    expect(sameBaselines(list, new Map([["a", "none:"]]))).toBe(false)
+    expect(sameBaselines(new Map([["a", "none:"]]), list)).toBe(false)
 })

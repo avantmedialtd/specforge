@@ -420,6 +420,29 @@ pub async fn dispatch(
                     .await,
             )?
         }
+        // ---- Pull requests: the update badges' baselines ----------------
+        // Both read `pull-request-seen.json` afresh, so they run on the
+        // blocking pool. A change is announced by the service's notice once
+        // stored, as `set_appearance` is.
+        "get_pull_request_seen" => {
+            let svc = svc.clone();
+            to_val(
+                tokio::task::spawn_blocking(move || svc.pull_request_seen())
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?,
+            )?
+        }
+        "update_pull_request_seen" => {
+            let a: SeenUpdateArg = parse(args)?;
+            let svc = svc.clone();
+            tokio::task::spawn_blocking(move || svc.update_pull_request_seen(&a.update))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            Value::Null
+        }
+
         // They read `review-progress.json` afresh, and a mark or an inclusion
         // syncs its write, so they run on the blocking pool rather than on the
         // runtime.
@@ -697,6 +720,12 @@ struct ReadArtifactArg {
 #[serde(rename_all = "camelCase")]
 struct RootArg {
     root: String,
+}
+
+/// The argument of `update_pull_request_seen`, as `src/api.ts` sends it.
+#[derive(Deserialize)]
+struct SeenUpdateArg {
+    update: openspec_app::PullRequestSeenUpdate,
 }
 
 #[derive(Deserialize)]
@@ -1014,6 +1043,140 @@ mod tests {
             "the getter reads back what was stored"
         );
         assert!(notices.try_recv().is_err(), "and a read announces nothing");
+    }
+
+    /// The update badges' baselines over the web transport (`spec-browser`:
+    /// *Update Baselines Are Kept by the Service*): read as a list of pairs,
+    /// written as a change, announced by the service with what changed, and a
+    /// change that alters nothing or is out of bounds announces nothing.
+    #[tokio::test]
+    async fn pull_request_seen_commands_store_and_raise_the_service_notice() {
+        let cfg = tempfile::tempdir().unwrap();
+        let svc = AppService::bootstrap(cfg.path().to_path_buf());
+        let (tx, mut rx) = broadcast::channel(8);
+        let mut notices = svc.subscribe_notices();
+
+        let initial = dispatch(&svc, &tx, "get_pull_request_seen", json!({}))
+            .await
+            .expect("get_pull_request_seen should succeed");
+        assert_eq!(initial, json!([]));
+        assert!(notices.try_recv().is_err(), "a read announces nothing");
+
+        let first = json!({ "seed": [
+            ["github/acme/api/1", "passing:0,0,0,0,0:abc:1:2"],
+            ["bitbucket/acme/api/7", "none:0,0,0,0,0"],
+        ] });
+        dispatch(
+            &svc,
+            &tx,
+            "update_pull_request_seen",
+            json!({ "update": first }),
+        )
+        .await
+        .expect("update_pull_request_seen should succeed");
+        let notice = notices.try_recv().expect("the service announced it");
+        assert_eq!(
+            notice_envelope(&notice),
+            (
+                openspec_app::events::EVENT_PULL_REQUEST_SEEN_CHANGED,
+                json!({ "set": first["seed"], "remove": [] })
+            )
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "nothing on this transport's channel"
+        );
+
+        dispatch(
+            &svc,
+            &tx,
+            "update_pull_request_seen",
+            json!({ "update": {
+                "seed": [["github/acme/api/1", "pending:0,0,0,0,0"]],
+                "set": [["github/acme/api/1", "failing:0,0,0,0,0:abc:1:2"]],
+                "remove": ["bitbucket/acme/api/7", "github/acme/api/9"],
+            } }),
+        )
+        .await
+        .expect("update_pull_request_seen should succeed");
+        let notice = notices.try_recv().expect("the service announced it");
+        assert_eq!(
+            notice_envelope(&notice).1,
+            json!({
+                "set": [["github/acme/api/1", "failing:0,0,0,0,0:abc:1:2"]],
+                "remove": ["bitbucket/acme/api/7"],
+            })
+        );
+        let read = dispatch(&svc, &tx, "get_pull_request_seen", json!({}))
+            .await
+            .expect("get_pull_request_seen should succeed");
+        assert_eq!(
+            read,
+            json!([["github/acme/api/1", "failing:0,0,0,0,0:abc:1:2"]]),
+            "the getter reads back what was stored"
+        );
+
+        dispatch(
+            &svc,
+            &tx,
+            "update_pull_request_seen",
+            json!({ "update": {
+                "seed": [["github/acme/api/1", "pending:0,0,0,0,0"]],
+                "adopt": [["github/acme/api/1", "pending:0,0,0,0,0", "pending:0,0,0,0,0:abc:1:2"]],
+                "remove": ["github/acme/api/9"],
+            } }),
+        )
+        .await
+        .expect("an update that alters nothing still succeeds");
+        assert!(notices.try_recv().is_err(), "and announces nothing");
+
+        // An adoption over the baseline that is held is stored and announced.
+        dispatch(
+            &svc,
+            &tx,
+            "update_pull_request_seen",
+            json!({ "update": { "adopt": [[
+                "github/acme/api/1",
+                "failing:0,0,0,0,0:abc:1:2",
+                "failing:0,0,0,0,0:def:2:2",
+            ]] } }),
+        )
+        .await
+        .expect("update_pull_request_seen should succeed");
+        let notice = notices.try_recv().expect("the service announced it");
+        assert_eq!(
+            notice_envelope(&notice).1,
+            json!({ "set": [["github/acme/api/1", "failing:0,0,0,0,0:def:2:2"]], "remove": [] })
+        );
+        let read = dispatch(&svc, &tx, "get_pull_request_seen", json!({}))
+            .await
+            .unwrap();
+
+        for refused in [
+            json!({}),
+            json!({ "change": { "set": [["github/acme/api/2", "none:"]] } }),
+            json!({ "update": { "set": [["", "none:"]] } }),
+            json!({ "update": { "seed": [["github/acme/api/2", "b".repeat(257)]] } }),
+            json!({ "update": { "set": [["github/acme/api/2"]] } }),
+        ] {
+            assert!(
+                dispatch(&svc, &tx, "update_pull_request_seen", refused.clone())
+                    .await
+                    .is_err(),
+                "{refused}"
+            );
+        }
+        assert!(
+            notices.try_recv().is_err(),
+            "a refused write announces nothing"
+        );
+        assert_eq!(
+            dispatch(&svc, &tx, "get_pull_request_seen", json!({}))
+                .await
+                .unwrap(),
+            read,
+            "and stores nothing"
+        );
     }
 
     #[tokio::test]

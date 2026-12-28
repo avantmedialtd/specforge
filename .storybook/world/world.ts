@@ -19,6 +19,7 @@ import {
     EVENT_DOCUMENT_WIDTH_CHANGED,
     EVENT_PR_CONTENT_LOADING_CHANGED,
     EVENT_PULL_REQUEST_PROVIDER_CHANGED,
+    EVENT_PULL_REQUEST_SEEN_CHANGED,
     EVENT_REVIEW_PROGRESS_CHANGED,
 } from "../../src/types"
 import type {
@@ -55,12 +56,14 @@ import type {
     PullRequestCommitsOutcome,
     PullRequestLinks,
     PullRequestReference,
+    PullRequestSeenUpdate,
     PullRequestSummary,
     RegisteredWorkspace,
     ReviewActionState,
     ReviewFileGroups,
     ReviewProgress,
     ReviewSkipPatterns,
+    SeenPair,
     Section,
     WebServerConfig,
     WorkspaceFileRow,
@@ -643,24 +646,57 @@ const onboardingRow = summary(41, "Rewrite the onboarding week", "northwind/hand
     comments: 4,
 })
 
-/// The tree's update baselines (`specforge.prSeen.v1`, kept by
-/// `usePullRequestUpdates`) as the reader last saw three pull requests: #212
+/// The tree's update baselines, as the service keeps them and
+/// `usePullRequestUpdates` reads them, as the reader last saw three pull
+/// requests: #212
 /// two commits and three comments ago, BitBucket's #41 before a push, which
 /// its listing cannot count, and #88 while its checks still passed. Their
 /// rows read Updated, named "2 new commits · 3 new comments", "New commits"
 /// and "Build updated" (`spec-browser`: *Pull-Request Update Badges*); #88's
 /// badge shows on the Dashboard's "Waiting on you" card too.
-export const seenBeforeAPush: [string, string] = [
-    "specforge.prSeen.v1",
-    JSON.stringify([
-        [
-            updateKey("github", offlineSyncRow),
-            updateSignals({ ...offlineSyncRow, headCommit: "1b2a3c4d".padEnd(40, "e"), commits: 3, comments: 6 }),
-        ],
-        [updateKey("bitbucket", onboardingRow), updateSignals({ ...onboardingRow, headCommit: "5eed5eed5eed" })],
-        [updateKey("github", webhookRetriesRow), updateSignals({ ...webhookRetriesRow, checks: "passing" })],
-    ]),
+export const seenBeforeAPush: SeenPair[] = [
+    [
+        updateKey("github", offlineSyncRow)!,
+        updateSignals({ ...offlineSyncRow, headCommit: "1b2a3c4d".padEnd(40, "e"), commits: 3, comments: 6 }),
+    ],
+    [updateKey("bitbucket", onboardingRow)!, updateSignals({ ...onboardingRow, headCommit: "5eed5eed5eed" })],
+    [updateKey("github", webhookRetriesRow)!, updateSignals({ ...webhookRetriesRow, checks: "passing" })],
 ]
+
+/// The service's side of the update badges' baselines (`spec-browser`:
+/// *Update Baselines Are Kept by the Service*), starting from `initial`: the
+/// list, and an update applied as `pull_request_seen.rs` applies it, the
+/// removals, the seeds of keys that hold nothing, the adoptions over the
+/// baseline they were made from, then the sets, announced with what it
+/// changed.
+export function pullRequestSeenCommands(initial: SeenPair[] = []): StoryCommands {
+    let pairs = initial
+    return {
+        get_pull_request_seen: () => pairs,
+        update_pull_request_seen: ({ update }) => {
+            const { seed = [], adopt = [], set = [], remove = [] } = update as Partial<PullRequestSeenUpdate>
+            const before = new Map(pairs)
+            const after = new Map(pairs.filter(([key]) => !remove.includes(key)))
+            for (const [key, baseline] of seed) {
+                if (!after.has(key)) { after.set(key, baseline) }
+            }
+            for (const [key, baseline] of [...adopt.filter(([key, from]) => after.get(key) === from)
+                .map(([key, , to]): SeenPair => [key, to]), ...set]) {
+                after.delete(key)
+                after.set(key, baseline)
+            }
+            pairs = [...after]
+            const change = {
+                set: pairs.filter(([key, baseline]) => before.get(key) !== baseline),
+                remove: [...before.keys()].filter((key) => !after.has(key)),
+            }
+            if (change.set.length + change.remove.length > 0) {
+                emitServerEvent(EVENT_PULL_REQUEST_SEEN_CHANGED, change)
+            }
+            return null
+        },
+    }
+}
 
 export const bitbucketPullRequests: BitbucketPullRequestsState = {
     status: "ok",
@@ -1065,6 +1101,7 @@ export function worldCommands(overrides: StoryCommands = {}): StoryCommands {
             lines: versionText(syncFiles.find((file) => file.newPath === path) ?? syncFiles[0]!),
         }),
         get_pull_request_commits: (): PullRequestCommitsOutcome => pullRequestCommits,
+        ...pullRequestSeenCommands(),
         get_review_progress: reviewProgress,
         set_file_viewed: ({ path, viewed }) => {
             if (viewed) { state.viewed.add(path as string) }

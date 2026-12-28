@@ -19,6 +19,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 use crate::pull_request_detail::PullRequestReference;
+use crate::pull_request_seen::PullRequestSeenChange;
 use crate::review_actions::ActionInvalidation;
 use crate::settings::{Appearance, FileFilter, PrContentLoading};
 
@@ -182,6 +183,13 @@ pub const EVENT_PR_CONTENT_LOADING_CHANGED: &str = "pr-content-loading-changed";
 /// the reason [`EVENT_APPEARANCE_CHANGED`] gives: a filter chosen in a served
 /// tab must reach every desktop window's open pull request, and the reverse.
 pub const EVENT_DEFAULT_FILE_FILTER_CHANGED: &str = "default-file-filter-changed";
+/// What a write to the update badges' baselines changed, as a
+/// [`PullRequestSeenChange`]: the pairs now stored that were not, a seed or
+/// an adoption that took among them, and the keys stored no longer (`spec-browser`: *Update Baselines Are Kept by the
+/// Service*). A [`ServiceNotice`] for the reason [`EVENT_APPEARANCE_CHANGED`]
+/// gives: a pull request read in a served tab must lose its badge in every
+/// desktop window, and the reverse.
+pub const EVENT_PULL_REQUEST_SEEN_CHANGED: &str = "pull-request-seen-changed";
 
 /// Which pull-request provider a row, a snapshot or a notice belongs to. The
 /// two providers are independent twins (`github-pull-requests`: *Opt-in GitHub
@@ -218,6 +226,8 @@ pub enum ServiceNotice {
     PrContentLoadingChanged(PrContentLoading),
     /// The default file filter was stored.
     DefaultFileFilterChanged(FileFilter),
+    /// The update badges' baselines were stored, changed by this much.
+    PullRequestSeenChanged(PullRequestSeenChange),
 }
 
 /// The payload of [`EVENT_REVIEW_SKIP_PATTERNS_CHANGED`]: the skip patterns now
@@ -331,6 +341,9 @@ pub fn notice_envelope(notice: &ServiceNotice) -> (&'static str, Value) {
         }
         ServiceNotice::DefaultFileFilterChanged(filter) => {
             (EVENT_DEFAULT_FILE_FILTER_CHANGED, to_value(filter))
+        }
+        ServiceNotice::PullRequestSeenChanged(change) => {
+            (EVENT_PULL_REQUEST_SEEN_CHANGED, to_value(change))
         }
     }
 }
@@ -587,6 +600,7 @@ mod tests {
             ServiceNotice::AppearanceChanged(Appearance::default()),
             ServiceNotice::PrContentLoadingChanged(PrContentLoading::default()),
             ServiceNotice::DefaultFileFilterChanged(FileFilter::default()),
+            ServiceNotice::PullRequestSeenChanged(PullRequestSeenChange::default()),
         ] {
             assert_ne!(notice_envelope(&notice).0, EVENT_REVIEW_ACTION_CHANGED);
         }
@@ -835,6 +849,39 @@ mod tests {
             EVENT_APPEARANCE_CHANGED,
             EVENT_REVIEW_PROGRESS_CHANGED,
             EVENT_DOCUMENT_WIDTH_CHANGED,
+        ] {
+            assert_ne!(name, other);
+        }
+    }
+
+    /// The literal `src/types.ts` mirrors, carrying the change as it
+    /// serializes: pairs as two-element lists, and no other event's name.
+    #[test]
+    fn pull_request_seen_notice_carries_the_change() {
+        let (name, payload) = notice_envelope(&ServiceNotice::PullRequestSeenChanged(
+            PullRequestSeenChange {
+                set: vec![(
+                    "github/acme/api/42".to_string(),
+                    "passing:0,0,0,0,0:abc123:3:4".to_string(),
+                )],
+                remove: vec!["bitbucket/acme/api/7".to_string()],
+            },
+        ));
+        assert_eq!(name, "pull-request-seen-changed");
+        assert_eq!(
+            payload,
+            serde_json::json!({
+                "set": [["github/acme/api/42", "passing:0,0,0,0,0:abc123:3:4"]],
+                "remove": ["bitbucket/acme/api/7"],
+            })
+        );
+        assert!(!CACHE_EVENT_NAMES.contains(&name));
+        for other in [
+            EVENT_DEFAULT_FILE_FILTER_CHANGED,
+            EVENT_PR_CONTENT_LOADING_CHANGED,
+            EVENT_APPEARANCE_CHANGED,
+            EVENT_REVIEW_PROGRESS_CHANGED,
+            EVENT_REVIEW_ACTION_CHANGED,
         ] {
             assert_ne!(name, other);
         }

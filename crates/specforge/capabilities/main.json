@@ -50,6 +50,7 @@
         "allow-get-pull-request-file-text",
         "allow-get-pull-request-links",
         "allow-get-review-action-state",
+        "allow-get-pull-request-seen",
         "allow-get-review-progress",
         "allow-get-review-file-groups",
         "allow-get-hidden-pull-request-repositories",
@@ -110,6 +111,7 @@
         "allow-unregister-workspace",
         "allow-unwatch-document",
         "allow-update-favorite-change-ids",
+        "allow-update-pull-request-seen",
         "allow-watch-document"
     ]
 }

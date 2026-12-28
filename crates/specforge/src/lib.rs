@@ -367,6 +367,8 @@ pub fn run() {
             commands::get_pull_request_content_image,
             commands::get_pr_content_loading,
             commands::set_pr_content_loading,
+            commands::get_pull_request_seen,
+            commands::update_pull_request_seen,
             commands::get_review_progress,
             commands::set_file_viewed,
             commands::set_hunk_viewed,

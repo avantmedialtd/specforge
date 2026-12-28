@@ -1,6 +1,8 @@
 import { pullRequestAddressFor } from "./pullRequestOpen"
 import { referenceKey } from "./pullRequestView"
-import type { PullRequestProvider, PullRequestSummary } from "./types"
+import type {
+    PullRequestProvider, PullRequestSeenChange, PullRequestSeenUpdate, PullRequestSummary,
+} from "./types"
 
 /// A baseline belongs to the PR, not to a particular clone, branch or list.
 export function updateKey(provider: PullRequestProvider, row: PullRequestSummary): string | null {
@@ -25,9 +27,11 @@ interface Signals {
 const BUILD_STATES = "none|passing|failing|pending"
 /// `build:feedback`, as stored before commits and comments were compared,
 /// optionally followed by `:head:commits:comments`; every part but the build
-/// is empty when unknown. The storage key (`specforge.prSeen.v1`) is
-/// unchanged, so a build from before these signals reads a value with the
-/// suffix as damaged and seeds that pull request again, quietly: a downgrade
+/// is empty when unknown. The grammar is the same wherever a baseline is
+/// kept, by the service now and in local storage before (`spec-browser`:
+/// *Update Baselines Are Kept by the Service*), so a build from before these
+/// signals reads a value with the suffix as damaged and replaces it with
+/// that pull request's signals, quietly (`unreadBaselines`): a downgrade
 /// forgets news, never invents it.
 const STORED = new RegExp(
     `^(${BUILD_STATES}):(\\d+(?:,\\d+){4})?(?::([0-9a-fA-F]*):(\\d*):(\\d*))?$`,
@@ -169,21 +173,143 @@ export function acknowledgedBaseline(
     })
 }
 
-export function readBaselines(raw: string | null): Map<string, string> {
+/// The baselines in a list of `[key, baseline]` pairs, in its order: what the
+/// service answers, and what local storage held. A pair that is not two
+/// strings, or whose baseline is not one, is left out, and that pull request
+/// is given its row's signals again, quietly (`unreadBaselines`).
+export function baselinesOf(pairs: unknown): Map<string, string> {
     const result = new Map<string, string>()
-    if (!raw) { return result }
-    try {
-        const entries: unknown = JSON.parse(raw)
-        if (!Array.isArray(entries)) { return result }
-        for (const entry of entries) {
-            if (!Array.isArray(entry)) { continue }
-            const [key, value] = entry
-            if (typeof key === "string" && typeof value === "string" && STORED.test(value)) {
-                result.set(key, value)
-            }
+    if (!Array.isArray(pairs)) { return result }
+    for (const pair of pairs) {
+        if (!Array.isArray(pair)) { continue }
+        const [key, value] = pair
+        if (typeof key === "string" && typeof value === "string" && STORED.test(value)) {
+            result.set(key, value)
         }
-    } catch {
-        // Damaged view state starts quietly, just like a first visit.
     }
     return result
+}
+
+/// The pairs of such a list whose value is no baseline, by key: written by
+/// a version with another grammar, or damaged. The tree replaces each with
+/// its row's signals, quietly (`seedUpdate`).
+export function unreadBaselines(pairs: unknown): Map<string, string> {
+    const result = new Map<string, string>()
+    if (!Array.isArray(pairs)) { return result }
+    for (const pair of pairs) {
+        if (!Array.isArray(pair)) { continue }
+        const [key, value] = pair
+        if (typeof key === "string" && typeof value === "string" && !STORED.test(value)) {
+            result.set(key, value)
+        }
+    }
+    return result
+}
+
+/// The baselines an earlier version kept in local storage, as it wrote them.
+export function readBaselines(raw: string | null): Map<string, string> {
+    if (!raw) { return new Map() }
+    try {
+        return baselinesOf(JSON.parse(raw))
+    } catch {
+        // Damaged view state starts quietly, just like a first visit.
+        return new Map()
+    }
+}
+
+/// `seen` with a change the service announced applied, as the service
+/// applied it: the removals, then each set, its key moving to the end. A
+/// baseline that is not one is left out, as `baselinesOf` leaves it.
+export function applySeenChange(
+    seen: ReadonlyMap<string, string>,
+    change: PullRequestSeenChange,
+): Map<string, string> {
+    const next = new Map(seen)
+    for (const key of change.remove) { next.delete(key) }
+    for (const [key, value] of baselinesOf(change.set)) {
+        next.delete(key)
+        next.set(key, value)
+    }
+    return next
+}
+
+/// Whether two lists hold the same baselines in the same order.
+export function sameBaselines(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+    if (a.size !== b.size) { return false }
+    const other = b.entries()
+    for (const [key, value] of a) {
+        const [otherKey, otherValue] = other.next().value!
+        if (key !== otherKey || value !== otherValue) { return false }
+    }
+    return true
+}
+
+/// The most baselines kept. The service's own bound is a ceiling above it
+/// (`MAX_PAIRS` in `pull_request_seen.rs`).
+export const MAX_BASELINES = 512
+
+/// What a refreshed list of pull requests asks to be stored. Neither kind of
+/// write may replace what a view showing the pull request acknowledges at the
+/// same moment, so neither is unconditional:
+///
+/// - a seed for each pull request listed for the first time, which the
+///   service stores only while it holds no baseline for it;
+/// - an adoption of the signals a baseline lacks and its row carries, and of
+///   the row's signals over a stored value that is no baseline (`unread`),
+///   which the service stores only while it still holds the value the
+///   adoption was made from;
+/// - past `MAX_BASELINES`, the oldest baselines of pull requests no longer
+///   listed, dropped.
+///
+/// A row whose key `skip` holds adopts nothing. `null` when there is nothing
+/// to store: an ordinary poll never replaces what the reader last saw.
+export function seedUpdate(
+    seen: ReadonlyMap<string, string>,
+    rows: readonly { provider: PullRequestProvider; row: PullRequestSummary }[],
+    skip: (key: string, listed: string) => boolean,
+    unread: ReadonlyMap<string, string> = new Map(),
+): PullRequestSeenUpdate | null {
+    const active = new Set<string>()
+    const seed = new Map<string, string>()
+    const adopt = new Map<string, { from: string; to: string }>()
+    for (const { provider, row } of rows) {
+        const key = updateKey(provider, row)
+        if (!key) { continue }
+        active.add(key)
+        const listed = updateSignals(row)
+        const previous = seen.get(key)
+        if (previous === undefined) {
+            const damaged = unread.get(key)
+            // Listed twice, by both lists of one provider: one write.
+            if (damaged !== undefined) {
+                if (!adopt.has(key)) { adopt.set(key, { from: damaged, to: listed }) }
+            } else if (!seed.has(key)) {
+                seed.set(key, listed)
+            }
+            continue
+        }
+        if (skip(key, listed)) { continue }
+        // A baseline stored before the head and the counts were compared,
+        // or acknowledged with them unknown, takes them quietly, keeping
+        // its build and feedback.
+        const next = adoptBaseline(adopt.get(key)?.to ?? previous, row)
+        if (next !== null) { adopt.set(key, { from: previous, to: next }) }
+    }
+    if (seed.size + adopt.size === 0) { return null }
+    // Bound history without evicting a still-listed PR.
+    const remove: string[] = []
+    let size = seen.size + seed.size
+    for (const key of seen.keys()) {
+        if (size <= MAX_BASELINES) { break }
+        if (!active.has(key)) {
+            remove.push(key)
+            size -= 1
+        }
+    }
+    return {
+        seed: [...seed],
+        adopt: [...adopt].map(([key, { from, to }]) => [key, from, to]),
+        set: [],
+        remove,
+    }
 }

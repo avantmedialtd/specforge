@@ -53,6 +53,7 @@
       - **One write rule:** every write goes through `MarkWrite::apply`, which keeps a file viewed exactly when every hunk is. A stale file key survives hunk marks, and unmarking one hunk of a file marked whole writes the others out first.
       - **States:** derived, `partlyViewed` included.
       - **Pruning:** only on complete lists.
+    - `pull_request_seen.rs`: `pull-request-seen.json`, the update badges' baselines (`spec-browser`: *Update Baselines Are Kept by the Service*), a list of `[key, baseline]` pairs, oldest first. The service interprets neither part: keys and baselines are the frontend's (`src/pullRequestUpdates.ts`). `get_pull_request_seen` reads the list; `update_pull_request_seen` takes `{ seed, adopt, set, remove }` (a seed is stored only for a key that holds nothing, and an adoption `[key, from, to]` only over `from`, so nothing the tree writes replaces what a view acknowledged) and the `pull-request-seen-changed` service notice carries what it changed, to both transports, raised under the store's lock so notices keep the order of the writes. Other programs read it too (the Stream Deck plugin counts updated pull requests from it), so the pair shape and the baseline grammar are a contract.
 
     A credential change goes through the `AppService` setters on every transport. They drop that provider's cache, advance its generation, notify, and publish `unavailable` when it is re-enabled inside a deadline. Writing the flag straight to settings would skip all of that.
 

@@ -49,6 +49,8 @@ import type {
     PullRequestLinks,
     PullRequestProviderChangedPayload,
     PullRequestReference,
+    PullRequestSeenChange,
+    PullRequestSeenUpdate,
     RegisteredWorkspace,
     ReviewActionState,
     ReviewProgress,
@@ -70,6 +72,7 @@ import {
     EVENT_APPEARANCE_CHANGED,
     EVENT_PR_CONTENT_LOADING_CHANGED,
     EVENT_DEFAULT_FILE_FILTER_CHANGED,
+    EVENT_PULL_REQUEST_SEEN_CHANGED,
     EVENT_BITBUCKET_PULL_REQUESTS_UPDATED,
     EVENT_CACHE_UPDATED,
     EVENT_COMMIT_HISTORY_ENABLED_CHANGED,
@@ -709,6 +712,21 @@ export async function getDefaultFileFilter(): Promise<FileFilter> {
 /// `default-file-filter-changed` once stored, to every window and tab.
 export async function setDefaultFileFilter(filter: FileFilter): Promise<void> {
     return invokeLogged<void>("set_default_file_filter", { filter })
+}
+
+/// The update badges' baselines, oldest first: how each pull request looked
+/// when the reader last saw it (`spec-browser`: *Update Baselines Are Kept by
+/// the Service*). Served on both transports and shared by every window and
+/// tab of one service. Typed as unknown pairs: `baselinesOf` checks them.
+export async function getPullRequestSeen(): Promise<unknown> {
+    return invokeLogged<unknown>("get_pull_request_seen")
+}
+
+/// Seed, adopt, store and drop baselines of the update badges. Nothing changes here
+/// until the service's `pull-request-seen-changed` comes back, carrying what
+/// changed, to this window as to every other.
+export async function updatePullRequestSeen(update: PullRequestSeenUpdate): Promise<void> {
+    return invokeLogged<void>("update_pull_request_seen", { update })
 }
 
 /// A pull request's review progress on this machine, for the files of its
@@ -1353,6 +1371,17 @@ export function onReviewProgressChanged(
     handler: (reference: PullRequestReference) => void,
 ): Promise<UnlistenFn> {
     return listenLogged<PullRequestReference>(EVENT_REVIEW_PROGRESS_CHANGED, handler)
+}
+
+/// The update badges' baselines changed, in any window or tab of the service:
+/// a pull request was read, or first listed. Carries what changed, so a
+/// listener applies it to the list it holds (`spec-browser`: *Update
+/// Baselines Are Kept by the Service*). A service notice, like
+/// `review-progress-changed`.
+export function onPullRequestSeenChanged(
+    handler: (change: PullRequestSeenChange) => void,
+): Promise<UnlistenFn> {
+    return listenLogged<PullRequestSeenChange>(EVENT_PULL_REQUEST_SEEN_CHANGED, handler)
 }
 
 /// The review skip patterns were stored, the empty list included, in any
