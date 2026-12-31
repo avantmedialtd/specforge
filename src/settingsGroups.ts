@@ -16,6 +16,7 @@ export const SETTINGS_GROUPS = [
     "integrations",
     "identity",
     "desktop",
+    "about",
 ] as const
 
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
@@ -33,6 +34,7 @@ export const SETTINGS_GROUP_LABELS: Record<SettingsGroup, string> = {
     integrations: "Integrations",
     identity: "Identity",
     desktop: "Desktop app",
+    about: "About",
 }
 
 /// What the current host can honour. Only the desktop shell can launch at

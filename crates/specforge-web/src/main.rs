@@ -25,13 +25,14 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 const DEFAULT_PORT: u16 = 4317;
 const DEFAULT_BIND: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
-const USAGE: &str = "usage: specforge-serve [--bind <addr>] [--port <port>] [--help] [--version]";
+const USAGE: &str =
+    "usage: specforge-serve [--bind <addr>] [--port <port>] [--licences] [--help] [--version]";
 
 #[tokio::main]
 async fn main() {
-    // Argument validation (help/version/unknown flags) happens before any of
+    // Argument validation (help/version/licences/unknown flags) happens before any of
     // config-dir resolution, AppService bootstrap, or socket work, so
-    // `--help`/`--version` are cheap and side-effect-free no matter the
+    // `--help`/`--version`/`--licences` are cheap and side-effect-free no matter the
     // environment.
     validate_cli_args();
 
@@ -116,7 +117,7 @@ fn network_bind_announcement() -> &'static str {
      reviewed. Bind loopback (the default) to review from the browser."
 }
 
-/// Handle `--help`/`--version` (exit 0) and reject any unrecognized
+/// Handle `--help`/`--version`/`--licences` (exit 0) and reject any unrecognized
 /// `-`-prefixed flag (exit 2), matching `specforge-tui`'s existing unknown-flag
 /// behaviour. `--bind`/`--port` (and their `--flag=value` spelling) are the
 /// only recognized value-taking flags; their value is consumed here too, so it
@@ -132,6 +133,13 @@ fn validate_cli_args() {
             }
             "--version" => {
                 println!("specforge-serve {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            "--licences" => {
+                if let Err(e) = openspec_app::notices::write_notices(&mut std::io::stdout()) {
+                    eprintln!("could not print the licences: {e}");
+                    std::process::exit(1);
+                }
                 std::process::exit(0);
             }
             "--bind" | "--port" => {
@@ -160,6 +168,7 @@ repositories (the same AppService the desktop app and specforge-tui read).\n\
 \n\
   --bind <addr>   interface to bind [env: SPECFORGE_WEB_BIND] (default: 127.0.0.1)\n\
   --port <port>   port to listen on [env: SPECFORGE_WEB_PORT] (default: 4317)\n\
+  --licences      print the licences of the software this contains and exit\n\
   --help          print this message and exit\n\
   --version       print the version and exit\n\
 \n\

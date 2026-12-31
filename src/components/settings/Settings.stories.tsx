@@ -23,16 +23,18 @@ type Story = StoryObj<typeof meta>
 export const Workspaces: Story = { args: { group: "workspaces" } }
 export const Appearance: Story = { args: { group: "appearance" } }
 
-/// The font licences opened (`settings-view`: *The Appearance Group Shows the
-/// Font Licences*).
-export const FontLicences: Story = {
-    args: { group: "appearance" },
-    play: async ({ canvas, userEvent }) => {
-        await userEvent.click(await canvas.findByRole("button", { name: "Show licences" }))
-        await canvas.findByRole("region", { name: "Font licences" })
-    },
-}
-
 export const Layout: Story = { args: { group: "layout" } }
 export const Integrations: Story = { args: { group: "integrations" } }
 export const Identity: Story = { args: { group: "identity" } }
+export const About: Story = { args: { group: "about" } }
+
+/// The third-party notices opened (`settings-view`: *The About Group Shows the
+/// Licences*). The font row beside it opens the same way.
+export const ThirdPartyLicences: Story = {
+    args: { group: "about" },
+    play: async ({ canvas, userEvent }) => {
+        const [first] = await canvas.findAllByRole("button", { name: "Show licences" })
+        await userEvent.click(first!)
+        await canvas.findByRole("region", { name: "Third-party licences" })
+    },
+}

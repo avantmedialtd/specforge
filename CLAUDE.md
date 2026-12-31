@@ -24,6 +24,7 @@ Package manager is **bun**. Tauri dev/build commands are invoked through bun scr
 | Lint + format-check Rust (what CI gates on) | `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all -- --check`; extra lints in `[workspace.lints.clippy]` |
 | Run Rust tests (workspace) | `bun install && bun run build` **once per fresh worktree**, then `cargo test` |
 | Line coverage of the headless crates (what CI gates on) | `bun run coverage` — `cargo llvm-cov` over `openspec-core` + `openspec-app`, then `scripts/coverage-gate.ts` (install: `cargo install --locked cargo-llvm-cov`) |
+| Update the third-party notices after changing a dependency (CI gates on them) | `bun run licences` — what it covers and what fails it is at the top of `scripts/third-party-notices.ts` |
 | Mutation-test your changes (what CI gates on) | `git fetch origin master && git diff $(git merge-base origin/master HEAD) HEAD > /tmp/sf.diff && cargo mutants --in-diff /tmp/sf.diff` (install: `cargo install --locked cargo-mutants`) |
 | Open the component workbench (Storybook) | `bun run storybook` — port 6006; `bun run storybook:build` is what CI builds (see `src/CLAUDE.md`) |
 | Run the marketing site in dev mode | `bun run site:dev` (see *The marketing site* below) |

@@ -20,6 +20,7 @@ describe("the settings groups", () => {
             "integrations",
             "identity",
             "desktop",
+            "about",
         ])
     })
 
@@ -31,6 +32,7 @@ describe("the settings groups", () => {
             "Integrations",
             "Identity",
             "Desktop app",
+            "About",
         ])
     })
 
@@ -54,7 +56,7 @@ describe("isSettingsGroup", () => {
 })
 
 describe("groupsForHost", () => {
-    test("the desktop offers all six, in order", () => {
+    test("the desktop offers all seven, in order", () => {
         expect(groupsForHost(DESKTOP)).toEqual([...SETTINGS_GROUPS])
     })
 
@@ -65,6 +67,7 @@ describe("groupsForHost", () => {
             "layout",
             "integrations",
             "identity",
+            "about",
         ])
     })
 
