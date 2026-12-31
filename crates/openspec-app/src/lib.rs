@@ -20,6 +20,7 @@ pub mod file_lock;
 pub(crate) mod gitattributes;
 pub mod github;
 pub(crate) mod github_detail;
+pub mod notices;
 pub mod proxy;
 pub mod pull_request_actions;
 pub mod pull_request_cache;

@@ -1,8 +1,9 @@
 //! `specforge-tui` — the terminal frontend for SpecForge.
 //!
 //! One binary, three faces: the default interactive TUI, `--status` (print a
-//! snapshot and exit), and `--line` (one ambient status line and exit). All
-//! three read the same headless [`openspec_app::AppService`] the desktop shell
+//! snapshot and exit), and `--line` (one ambient status line and exit). A
+//! fourth flag, `--licences`, prints the third-party notices and exits. The
+//! three faces read the same headless [`openspec_app::AppService`] the desktop shell
 //! uses — in-process, with no IPC.
 
 mod app;
@@ -40,6 +41,12 @@ use app::{Model, Msg};
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
+    // Before any configuration is read: it needs none
+    // (`product-identity`: *Command-Line Binaries Print the
+    // Notices*).
+    if std::env::args().nth(1).as_deref() == Some("--licences") {
+        return openspec_app::notices::write_notices(&mut io::stdout());
+    }
     // The screen is ours: the root set's one-time line, written when the
     // quota poller's first HTTPS request builds it, would land on it
     // (`outbound-https-trust`: *The Root Set Is Reported Once*). This frontend
@@ -70,7 +77,9 @@ async fn main() -> io::Result<()> {
             Ok(())
         }
         Some(other) if other.starts_with('-') => {
-            eprintln!("unknown flag: {other}\nusage: specforge-tui [--status | --line]");
+            eprintln!(
+                "unknown flag: {other}\nusage: specforge-tui [--status | --line | --licences]"
+            );
             std::process::exit(2);
         }
         _ => run_tui(svc, config_dir).await,

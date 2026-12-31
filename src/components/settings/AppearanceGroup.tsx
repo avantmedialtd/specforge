@@ -1,4 +1,4 @@
-import { useId, useState, type MouseEvent } from "react"
+import { useState, type MouseEvent } from "react"
 import { useAppearance } from "../../hooks/useAppearance"
 import type { ColorScheme, Theme } from "../../types"
 import { ChoiceGroup, type ChoiceOption } from "../ChoiceGroup"
@@ -98,10 +98,6 @@ export function AppearanceGroup() {
                 <h3 className="settings-subheading">Sample</h3>
                 <AppearanceSample />
             </section>
-
-            <section className="settings-section">
-                <FontLicences />
-            </section>
         </>
     )
 }
@@ -183,60 +179,5 @@ function AppearanceSample() {
                 as a state of its own.
             </p>
         </div>
-    )
-}
-
-/// The bundled typefaces' copyright notices and licences (`settings-view`:
-/// *The Appearance Group Shows the Font Licences*). The text is a chunk of the
-/// bundle, fetched when first asked for, so it is there offline and on both
-/// hosts and costs nothing until opened.
-function FontLicences() {
-    const [open, setOpen] = useState(false)
-    const [text, setText] = useState<string | null>(null)
-    const [error, setError] = useState<string | null>(null)
-    const titleId = useId()
-    const textId = useId()
-
-    const toggle = () => {
-        setOpen(!open)
-        if (open || text !== null) { return }
-        setError(null)
-        import("../../assets/fonts/LICENCES.txt?raw")
-            .then((file) => setText(file.default))
-            .catch((err) => {
-                setOpen(false)
-                setError(`Couldn't load the font licences. Reload the page to try again — ${prettifyError(err)}`)
-            })
-    }
-
-    return (
-        <>
-            <SettingsRow
-                title="Font licences"
-                titleId={titleId}
-                description="Copyright notices and licences of the fonts SpecForge bundles."
-                error={error}
-                control={
-                    <button
-                        type="button"
-                        className="btn-secondary"
-                        aria-expanded={open}
-                        aria-controls={textId}
-                        aria-describedby={titleId}
-                        onClick={toggle}
-                    >
-                        {open ? "Hide licences" : "Show licences"}
-                    </button>
-                }
-            />
-            <div id={textId} hidden={!open}>
-                {open && text !== null && (
-                    // Focusable, so the keyboard can scroll it.
-                    <pre className="font-licences" role="region" aria-labelledby={titleId} tabIndex={0}>
-                        {text}
-                    </pre>
-                )}
-            </div>
-        </>
     )
 }

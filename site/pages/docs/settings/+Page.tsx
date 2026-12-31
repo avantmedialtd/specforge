@@ -4,7 +4,7 @@ export default function Settings() {
     return (
         <DocsLayout
             title="Settings"
-            intro="Open the gear in the sidebar footer. Choose Workspaces, Appearance, Layout, Integrations or Identity. The desktop app adds a group for desktop controls. In the terminal, press 5 for Settings."
+            intro="Open the gear in the sidebar footer. Choose Workspaces, Appearance, Layout, Integrations, Identity or About. The desktop app adds a group for desktop controls. In the terminal, press 5 for Settings."
             currentPath="/docs/settings"
         >
             <DocsSection id="workspaces" heading="Workspaces">
@@ -210,6 +210,15 @@ export default function Settings() {
                     is written to the terminal UI&rsquo;s own <code>tui.json</code>, beside the
                     other files. See{' '}
                     <a href="/docs/terminal-ui">Terminal UI</a>.
+                </p>
+            </DocsSection>
+
+            <DocsSection id="about" heading="About">
+                <p>
+                    Read the licences of the open-source software and the fonts SpecForge contains.
+                    The command-line programs print the software list with{' '}
+                    <code>specforge-serve --licences</code> and{' '}
+                    <code>specforge-tui --licences</code>.
                 </p>
             </DocsSection>
 

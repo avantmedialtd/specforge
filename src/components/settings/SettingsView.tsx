@@ -8,6 +8,7 @@ import {
 } from "../../settingsGroups"
 import type { DocumentWidth, RegisteredWorkspace } from "../../types"
 import { Close } from "../icons"
+import { AboutGroup } from "./AboutGroup"
 import { AppearanceGroup } from "./AppearanceGroup"
 import { DesktopGroup } from "./DesktopGroup"
 import { IdentityGroup } from "./IdentityGroup"
@@ -38,7 +39,7 @@ interface SettingsViewProps {
     onCommitHistoryEnabledChange: (enabled: boolean) => Promise<void>
 }
 
-/// The Settings view (`settings-view`): six groups, one shown at a time in the
+/// The Settings view (`settings-view`): seven groups, one shown at a time in the
 /// center pane, where the tree and the rail stay beside it — so a renamed or
 /// tinted workspace, or the rail leaving with commit history, updates in plain
 /// view.
@@ -107,6 +108,7 @@ export function SettingsView({
                         )}
                         {shown === "identity" && <IdentityGroup />}
                         {shown === "desktop" && <DesktopGroup />}
+                        {shown === "about" && <AboutGroup />}
                     </section>
                 </div>
             </div>

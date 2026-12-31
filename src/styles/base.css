@@ -3580,9 +3580,9 @@ label.settings-row-title {
     justify-self: stretch;
 }
 
-.font-licences {
+.licence-text {
     max-height: 24rem;
-    margin: var(--space-2) 0 0;
+    margin: var(--space-2) 0 var(--space-3);
     padding: var(--space-3);
     overflow-y: auto;
     border: var(--border-width) solid var(--border);
