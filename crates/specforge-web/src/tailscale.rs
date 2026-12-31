@@ -7,8 +7,8 @@
 //! `tailscale status --json` and reads `.Self.DNSName`, which is an FQDN *with a
 //! trailing dot* (`machine.tailnet.ts.net.`) that we strip.
 
-use std::io::Read;
-use std::process::{Command, Stdio};
+use std::io::{self, Read};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -40,43 +40,67 @@ fn resolve_name_with(
     discover()
 }
 
+/// Where macOS installs keep the CLI, tried when `PATH` has none: an app
+/// started from the Dock or at login gets only the system directories. The last
+/// is the Tailscale app itself, which acts as the CLI when told to.
+#[cfg(target_os = "macos")]
+const INSTALLED_CLIS: &[&str] = &[
+    "/usr/local/bin/tailscale",
+    "/opt/homebrew/bin/tailscale",
+    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+];
+#[cfg(not(target_os = "macos"))]
+const INSTALLED_CLIS: &[&str] = &[];
+
 /// Discover the name from `tailscale status --json`. Returns `None` when the
 /// command is missing/fails (Tailscale not installed or stopped), MagicDNS is
 /// off, or the command outlives [`TAILSCALE_DISCOVERY_TIMEOUT`] — never panics,
 /// never surfaces an error to the request path.
 fn discover_name() -> Option<String> {
-    let mut cmd = Command::new("tailscale");
-    cmd.args(["status", "--json"]);
-    discover_with(cmd, TAILSCALE_DISCOVERY_TIMEOUT)
+    let clis = std::iter::once("tailscale").chain(INSTALLED_CLIS.iter().copied());
+    let commands = clis.map(|cli| {
+        let mut cmd = Command::new(cli);
+        cmd.args(["status", "--json"]).env("TAILSCALE_BE_CLI", "1");
+        cmd
+    });
+    discover_first(commands, TAILSCALE_DISCOVERY_TIMEOUT)
+}
+
+/// The name from the first of `candidates` that exists, giving up after `bound`
+/// overall. Only a missing CLI is passed over: one that ran and failed has
+/// answered, and asking another could only delay the same answer.
+fn discover_first(
+    candidates: impl IntoIterator<Item = Command>,
+    bound: Duration,
+) -> Option<String> {
+    let deadline = Instant::now() + bound;
+    for cmd in candidates {
+        match discover_child(cmd, deadline.saturating_duration_since(Instant::now())) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+            Ok((name, _)) => return name,
+        }
+    }
+    None
 }
 
 /// Run `cmd` and parse `.Self.DNSName` from its stdout, giving up after
 /// `bound`. Stdout is read to the end on a thread of its own, because a large
 /// tailnet's JSON can outgrow the pipe buffer, and a parent that only waited
 /// for the child would then deadlock with it. On timeout the child is killed
-/// and reaped, so no process outlives the call, and the result is `None`.
-fn discover_with(cmd: Command, bound: Duration) -> Option<String> {
-    discover_child(cmd, bound).0
-}
-
-/// [`discover_with`], also handing back the child so a test can check that it
-/// was reaped.
-fn discover_child(
-    mut cmd: Command,
-    bound: Duration,
-) -> (Option<String>, Option<std::process::Child>) {
-    let Ok(mut child) = cmd
+/// and reaped, so no process outlives the call, and the name is `None`. The
+/// child is handed back so a test can check that it was reaped; the error is
+/// the one that kept `cmd` from starting.
+fn discover_child(mut cmd: Command, bound: Duration) -> io::Result<(Option<String>, Child)> {
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
-    else {
-        return (None, None);
-    };
+        .spawn()?;
     let Some(mut stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
-        return (None, Some(child));
+        return Ok((None, child));
     };
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -94,13 +118,13 @@ fn discover_child(
     // is stopped, and reap it. Both are no-ops on a child already reaped.
     let _ = child.kill();
     let _ = child.wait();
-    (name, Some(child))
+    Ok((name, child))
 }
 
 /// Whether `child`, whose stdout has closed, exits successfully by `deadline`.
 /// Polls rather than waits, so a CLI that closes its stdout and then hangs
 /// still cannot hold the caller past the bound.
-fn exited_successfully_by(child: &mut std::process::Child, deadline: Instant) -> bool {
+fn exited_successfully_by(child: &mut Child, deadline: Instant) -> bool {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
@@ -184,13 +208,13 @@ mod tests {
     #[test]
     fn a_cli_that_never_exits_is_killed_and_reaped_within_the_bound() {
         let started = std::time::Instant::now();
-        let (name, child) = discover_child(sh("sleep 60"), Duration::from_millis(50));
+        let (name, mut child) =
+            discover_child(sh("sleep 60"), Duration::from_millis(50)).expect("the child spawned");
         assert_eq!(name, None);
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "gave up within the bound, not after the child's own minute"
         );
-        let mut child = child.expect("the child was spawned");
         assert!(
             matches!(child.try_wait(), Ok(Some(_))),
             "the child has exited and been reaped, not left running"
@@ -208,29 +232,61 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("status.json");
         std::fs::write(&file, payload).unwrap();
-        let name = discover_with(
-            sh(&format!("cat '{}'", file.display())),
+        let name = discover_first(
+            [sh(&format!("cat '{}'", file.display()))],
             Duration::from_secs(30),
         );
         assert_eq!(name, Some("big.ts.net".to_string()));
     }
 
+    fn missing() -> Command {
+        Command::new("specforge-no-such-tailscale-binary")
+    }
+
     #[cfg(unix)]
     #[test]
-    fn a_failed_cli_resolves_no_name() {
-        let name = discover_with(
-            sh(r#"echo '{"Self":{"DNSName":"no.ts.net."}}'; exit 3"#),
+    fn a_failed_cli_resolves_no_name_and_is_not_followed_by_another() {
+        let name = discover_first(
+            [
+                sh(r#"echo '{"Self":{"DNSName":"no.ts.net."}}'; exit 3"#),
+                sh(r#"echo '{"Self":{"DNSName":"second.ts.net."}}'"#),
+            ],
             Duration::from_secs(30),
         );
         assert_eq!(name, None, "a non-zero exit is not trusted");
     }
 
+    #[cfg(unix)]
     #[test]
-    fn a_missing_cli_resolves_no_name() {
-        let name = discover_with(
-            Command::new("specforge-no-such-tailscale-binary"),
-            Duration::from_secs(1),
+    fn a_cli_missing_from_the_path_is_found_where_it_is_installed() {
+        let name = discover_first(
+            [
+                missing(),
+                sh(r#"echo '{"Self":{"DNSName":"box.ts.net."}}'"#),
+            ],
+            Duration::from_secs(30),
         );
+        assert_eq!(name, Some("box.ts.net".to_string()));
+    }
+
+    #[test]
+    fn no_cli_anywhere_resolves_no_name() {
+        let name = discover_first([missing(), missing()], Duration::from_secs(1));
+        assert_eq!(name, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_bound_covers_every_candidate_together() {
+        // The first candidate uses up the whole bound. Given a bound of its
+        // own, the CLI after it would answer in time.
+        let slow = std::iter::once_with(|| {
+            std::thread::sleep(Duration::from_millis(600));
+            missing()
+        });
+        let answering =
+            std::iter::once_with(|| sh(r#"sleep 0.1; echo '{"Self":{"DNSName":"late.ts.net."}}'"#));
+        let name = discover_first(slow.chain(answering), Duration::from_millis(500));
         assert_eq!(name, None);
     }
 
