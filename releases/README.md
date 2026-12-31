@@ -13,6 +13,7 @@ commits the file and tags that commit. Pushing the tag triggers
 and uses this file as the release body (GitHub's auto-generated notes are off).
 
 Each file is self-contained: the curated highlights followed by a Downloads
-footer that documents every platform's artifact and its install caveats — the
-macOS Gatekeeper workaround for the unsigned build, and the Windows portable
-build's WebView2 prerequisite — plus a Full-Changelog compare link.
+footer that documents every platform's artifact and its install caveats —
+whether the macOS build is signed and notarized, with the Gatekeeper workaround
+when it is not, and the Windows portable build's WebView2 prerequisite — plus a
+Full-Changelog compare link.

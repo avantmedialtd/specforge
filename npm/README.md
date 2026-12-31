@@ -172,8 +172,15 @@ node npm/publish.mjs --dist /tmp/npm-dist --dry-run
 platform's executable (`specforge-serve`, or `specforge-serve.exe` on win32).
 The same shape is asserted in CI's `npm-packaging` job against stubs.
 
+`--macos-signed true` makes the published README say the macOS binaries are
+signed and notarized. The default is `false`. `release.yml` passes whether it
+signed this release, because a published README can never be corrected.
+
 ## Things that are deliberately the way they are
 
+- **Provenance is not called code signing.** It says where a package was built.
+  A signature exists only on the macOS binaries of a signed release; see
+  [`docs/macos-signing.md`](../docs/macos-signing.md).
 - **Linux platform packages declare no `libc` field.** The Linux binaries are
   statically linked against musl, so they run on glibc distributions too.
   Declaring `libc: ["musl"]` looks obviously correct and would exclude most

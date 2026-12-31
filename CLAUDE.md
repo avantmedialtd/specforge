@@ -18,6 +18,7 @@ Package manager is **bun**. Tauri dev/build commands are invoked through bun scr
 | Action | Command |
 |---|---|
 | Run the dev app on this worktree's slot (side-by-side) | `bun run wt:dev` (see *Concurrent worktrees* below) |
+| Install the shipped `master` as this Mac's SpecForge | `bun run install:local` from the main checkout (see *Shipping* below); `--print` shows the plan, `--build-only` builds a signed app in any checkout and installs nothing |
 | Run dev with WebView devtools auto-opened | `bun run tauri:devtools` (or set `SPECFORGE_OPEN_DEVTOOLS=1`) |
 | Lint the frontend (what CI gates on) | `bun run lint` — oxlint, type-aware; rules and the reason for each in `.oxlintrc.json` |
 | Lint + format-check Rust (what CI gates on) | `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all -- --check`; extra lints in `[workspace.lints.clippy]` |
@@ -64,6 +65,16 @@ Per-layer detail lives next to the code it describes: `crates/CLAUDE.md` (Rust w
 ## OpenSpec workflow
 
 This repo dogfoods OpenSpec: each active change directory under `openspec/changes/` may contain `proposal.md`, `design.md`, `tasks.md`, and a `specs/<capability>/spec.md` subtree — the same four-artifact structure SpecForge browses for any registered workspace. When adding or modifying behaviour, check the relevant capability spec for the contract you're working against.
+
+## Shipping
+
+"Ship it" has one more step in this repo. Once the work is merged and the main checkout is on the updated `master`, run `bun run install:local` from the main checkout, before the final report. It replaces `/Applications/SpecForge.app` with a signed release build of what just shipped, or says the installed app is already current.
+
+- Run it in the background: a release build takes minutes.
+- It may quit the installed app and the main checkout's `tauri dev`. That is expected and needs no further go-ahead, but an unsent review comment is lost. Apps from other worktrees are left alone.
+- Report the outcome: installed, running, and web UI answering are separate lines. If the web UI is silent, a keychain dialog may be waiting for the user.
+- A failed install is reported and never undoes the merge.
+- `drain-openspec` runs it once, at the end of the run, not after each change.
 
 ## Conventions
 

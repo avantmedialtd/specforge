@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change add-npm-distribution. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Published Package Graph
 
 The project SHALL publish the standalone `specforge-serve` executable to the public npm registry as a wrapper package named `@avantmedia/specforge` together with one platform package per supported target, named `@avantmedia/specforge-<platform>` where `<platform>` is the npm `<os>-<cpu>` pair. The supported set SHALL be `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, and `win32-x64`. The wrapper SHALL declare every platform package in `optionalDependencies`, pinned to the exact version being published, and SHALL itself contain no executable. The unscoped name `specforge` on the public registry belongs to an unrelated project and SHALL NOT be used — see the *Application Crate and Package Names* requirement in the `product-identity` capability.
@@ -168,9 +170,7 @@ A tag whose version carries a prerelease suffix SHALL be published under the `ne
 
 ### Requirement: Publication Attaches Build Provenance
 
-Publication SHALL attach npm build provenance, established from the release workflow's OIDC identity, to every package the release pipeline publishes. Provenance is a registry-verifiable statement about where and from which commit the package was built; it is not code signing, and it SHALL NOT be described as making the binaries signed — see the *Serve Binaries Unsigned* requirement in the `release-pipeline` capability.
-
-The one-time placeholder publications described in the *Package Names Are Bootstrapped Before Automated Publication* requirement are necessarily unattested, because they are performed by hand rather than by the workflow. They SHALL be the only unattested versions of these packages.
+Publication SHALL attach npm build provenance, established from the release workflow's OIDC identity, to every package the release pipeline publishes. Provenance states where a package was built; it SHALL NOT be described as code signing. The published README SHALL state whether that version's macOS binaries are signed. The one-time placeholder publications (*Package Names Are Bootstrapped Before Automated Publication*) SHALL be the only unattested versions of these packages.
 
 #### Scenario: Published packages carry provenance
 
@@ -180,7 +180,7 @@ The one-time placeholder publications described in the *Package Names Are Bootst
 #### Scenario: Provenance does not imply a signed binary
 
 - **WHEN** documentation or release notes describe the npm channel
-- **THEN** they do not state or imply that the distributed executables are code-signed
+- **THEN** they do not present provenance as code signing, and claim a signature only for the macOS binaries of a signed release
 
 ### Requirement: Package Names Are Bootstrapped Before Automated Publication
 
@@ -244,4 +244,3 @@ Because files extracted by a package manager receive neither the macOS quarantin
 
 - **WHEN** a platform package is installed on macOS or Linux
 - **THEN** its binary's executable bit is set without a manual permission change
-

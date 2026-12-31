@@ -1,0 +1,51 @@
+name: Signing rehearsal
+
+# Builds, signs and notarizes the macOS artifacts exactly as a signed release
+# does, and publishes nothing. Run it from master after changing a signing
+# secret or anything in the signing path. See docs/macos-signing.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-signing-secrets:
+    name: Check the signing secrets
+    runs-on: ubuntu-latest
+    environment: release-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Assert every signing secret is set
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: scripts/macos-sign.sh --check-secrets
+
+  # 0.0.0 keeps the artifacts from being mistaken for a release.
+  build-macos:
+    name: Build macOS universal bundle
+    needs: check-signing-secrets
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      version: 0.0.0
+      for-signing: true
+
+  sign-macos:
+    name: Sign macOS artifacts
+    needs: build-macos
+    uses: ./.github/workflows/sign-macos.yml
+    with:
+      version: 0.0.0
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}

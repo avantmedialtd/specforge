@@ -1,5 +1,5 @@
 import { DocsLayout, DocsSection, Note } from '../../src/components/DocsLayout';
-import { DOCS_NAV, NPM_PACKAGE, OPENSPEC_URL } from '../../src/site-config';
+import { DOCS_NAV, MACOS_BUILDS_SIGNED, NPM_PACKAGE, OPENSPEC_URL } from '../../src/site-config';
 
 export default function DocsIndex() {
     return (
@@ -24,8 +24,11 @@ export default function DocsIndex() {
             <DocsSection id="install" heading="1. Install">
                 <p>
                     Get the build for your platform from the{' '}
-                    <a href="/download">download page</a>. Releases are unsigned, so the
-                    first launch needs one extra click — see{' '}
+                    <a href="/download">download page</a>.{' '}
+                    {MACOS_BUILDS_SIGNED
+                        ? 'macOS builds are signed and notarised. Windows builds are unsigned, so the first launch there needs one extra click'
+                        : 'Releases are unsigned, so the first launch takes an extra step or two'}{' '}
+                    — see{' '}
                     <a href="/docs/troubleshooting">Troubleshooting</a> for the exact path on each
                     operating system.
                 </p>

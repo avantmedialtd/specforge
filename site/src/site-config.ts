@@ -24,6 +24,37 @@ export const REPO_URL = 'https://github.com/avantmedialtd/specforge';
  */
 export const RELEASE_VERSION = '0.30.1';
 
+/**
+ * The first release whose macOS downloads are signed and notarised, as `x.y.z`,
+ * or `null` while none is. `release.yml` and `/release` read it too, so keep it
+ * on one line in this shape.
+ */
+export const FIRST_SIGNED_RELEASE: string | null = null;
+
+/** Splits `x.y.z` into numbers, rejecting anything else. */
+function versionParts(version: string): number[] {
+    if (!/^\d+\.\d+\.\d+$/.test(version)) {
+        throw new Error(`"${version}" is not an x.y.z version.`);
+    }
+    return version.split('.').map(Number);
+}
+
+/**
+ * Whether `version` is a signed release, given the first one that is. It takes
+ * plain strings on purpose: comparing the constants directly stops compiling
+ * when `/release` changes `RELEASE_VERSION`, whose type is its literal value.
+ */
+export function isSignedRelease(version: string, first: string | null): boolean {
+    if (first === null) return false;
+    const a = versionParts(version);
+    const b = versionParts(first);
+    const i = a.findIndex((part, index) => part !== b[index]);
+    return i === -1 || a[i] > b[i];
+}
+
+/** Whether the advertised release's macOS downloads are signed and notarised. */
+export const MACOS_BUILDS_SIGNED = isSignedRelease(RELEASE_VERSION, FIRST_SIGNED_RELEASE);
+
 // Repository previews and the PR Tasks tab landed after the 0.30 release series.
 export const SHOW_SOURCE_BUILD_NOTES = RELEASE_VERSION.startsWith('0.30.');
 
@@ -269,7 +300,7 @@ export const DOCS_NAV: DocsNavItem[] = [
         href: '/docs/troubleshooting',
         label: 'Troubleshooting',
         group: 'Reference',
-        description: 'Unsigned builds on each platform, WSL2 and the unauthenticated server.',
+        description: 'First-launch warnings on each platform, WSL2 and the unauthenticated server.',
     },
 ];
 

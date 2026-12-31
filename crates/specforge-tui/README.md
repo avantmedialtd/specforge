@@ -34,9 +34,10 @@ ships the TUI as a standalone archive — no need to build from source:
 | **Linux** (x64) | `specforge-tui_<version>_linux-x64.tar.gz` |
 | **Windows** (x64) | `specforge-tui_<version>_windows-x64.zip` |
 
-Extract and run `./specforge-tui`. The binaries are **unsigned**; on macOS a
-terminal binary has no Gatekeeper "right-click ▸ Open" dialog, so clear the
-quarantine flag before the first run:
+Extract and run `./specforge-tui`. The Windows and Linux binaries are
+**unsigned**, and so is the macOS one unless its release notes say it is signed
+and notarized. For an unsigned macOS download, clear the quarantine flag before
+the first run:
 
 ```bash
 xattr -dr com.apple.quarantine specforge-tui

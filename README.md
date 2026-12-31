@@ -68,13 +68,13 @@ The **desktop app** and the **terminal UI** are prebuilt bundles from the [**lat
 | **Windows** (x64) | NSIS installer `.exe`, or a single-file portable `.exe` |
 | **Linux** (x64) | `.deb` or `.AppImage` |
 
-A few caveats, because releases are **unsigned**:
+Windows and Linux downloads are **unsigned**, and so are the macOS ones unless their release notes say they are signed and notarized. For an unsigned download:
 
-- **macOS** — Gatekeeper will warn on first launch. Right-click the app → **Open**, then confirm.
+- **macOS** — Gatekeeper blocks the first launch. On macOS 15 and later, try to open the app once, then choose **Open Anyway** in **System Settings → Privacy & Security**. Before macOS 15, right-click the app → **Open**, then confirm.
 - **Windows** — SmartScreen may warn; choose **More info → Run anyway**. The **portable** `.exe` relies on the system **WebView2 runtime** (preinstalled on current Windows; install it manually on older machines). The installer handles this for you.
 - **Linux** — install the `.deb` with your package manager, or `chmod +x` the `.AppImage` and run it.
 
-Prefer the keyboard? The same release ships the **terminal UI** as a standalone download — `specforge-tui_<version>_macos-universal.tar.gz`, `_linux-x64.tar.gz`, or `_windows-x64.zip`. Extract and run `./specforge-tui`. On macOS clear the quarantine flag first (a terminal binary has no right-click ▸ Open): `xattr -dr com.apple.quarantine specforge-tui`. Press `5` for a **Settings** screen that toggles the two quota gauges (Claude, ChatGPT) and pull-request tracking for both providers (BitBucket, GitHub) — and adds, removes, renames, and recolours workspaces — straight from the terminal. It does not store provider credentials or submit reviews. See [the TUI README](crates/specforge-tui/README.md).
+Prefer the keyboard? The same release ships the **terminal UI** as a standalone download — `specforge-tui_<version>_macos-universal.tar.gz`, `_linux-x64.tar.gz`, or `_windows-x64.zip`. Extract and run `./specforge-tui`. On macOS, clear the quarantine flag first if the release is unsigned: `xattr -dr com.apple.quarantine specforge-tui`. Press `5` for a **Settings** screen that toggles the two quota gauges (Claude, ChatGPT) and pull-request tracking for both providers (BitBucket, GitHub) — and adds, removes, renames, and recolours workspaces — straight from the terminal. It does not store provider credentials or submit reviews. See [the TUI README](crates/specforge-tui/README.md).
 
 ### The browser UI, from npm
 
@@ -91,7 +91,7 @@ Pass `--bind 0.0.0.0` (or another interface address) to publish it on the networ
 
 On the default loopback bind, which is also what Tailscale Serve connects to, the browser can draft and submit pull-request reviews. The server has no login of its own: any program on the machine running it, and any Tailscale login you admit, can review as the configured account. Provider credentials are never entered in the browser.
 
-If you'd rather not involve npm, the same release ships `specforge-serve` as a standalone archive — `specforge-serve_<version>_macos-universal.tar.gz`, `_linux-x64.tar.gz`, `_linux-arm64.tar.gz`, or `_windows-x64.zip` (that route does need the quarantine step on macOS: `xattr -dr com.apple.quarantine specforge-serve`). The Linux builds are statically linked against musl, so one binary covers Alpine and containers as well as current and older glibc distributions.
+If you'd rather not involve npm, the same release ships `specforge-serve` as a standalone archive — `specforge-serve_<version>_macos-universal.tar.gz`, `_linux-x64.tar.gz`, `_linux-arm64.tar.gz`, or `_windows-x64.zip` (on macOS, an unsigned release needs the quarantine flag cleared on that route: `xattr -dr com.apple.quarantine specforge-serve`). The Linux builds are statically linked against musl, so one binary covers Alpine and containers as well as current and older glibc distributions.
 
 ## Getting started
 
