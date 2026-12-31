@@ -38,7 +38,7 @@ _None._
 
 ## Impact
 
-- **Fonts:** new `src/assets/fonts/LICENCES.txt` and a test beside it; `src/fonts.css` comment; `src/components/settings/AppearanceGroup.tsx`, its test and its story.
+- **Fonts:** new `src/assets/fonts/LICENCES.txt` and a test beside it; `src/fonts.css` comment; `src/components/settings/AppearanceGroup.tsx`, its test, and `src/styles/base.css`.
 - **Website:** new `site/public/licences/fonts.txt`, linked from the footer. Merging to `master` publishes it.
 - **Dependencies:** `package.json`, `bun.lock`, `site/package.json`, `site/bun.lock`, `Cargo.lock`, `crates/openspec-app/Cargo.toml`.
 - **Unchanged:** no IPC command, event or setting is added. `katex` stays on 0.16 and `notify` on 6. The terminal UI bundles no fonts. The fonts themselves, the release workflows and the signing scripts are not touched.

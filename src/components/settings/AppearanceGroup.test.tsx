@@ -234,6 +234,39 @@ describe("the Appearance group", () => {
         }
     })
 
+    // `settings-view`: *The Appearance Group Shows the Font Licences*, *The
+    // Font Licences Control Is Accessible*.
+    test("the font licences are hidden until asked for, and hide again", async () => {
+        const desktop = installDesktop({ theme: "forge", scheme: "light" })
+        const mounted = await mount()
+        const toggle = () => {
+            const found = mounted.container
+                .findAll("button")
+                .find((button) => button.getAttribute("aria-controls") !== null)
+            if (!found) { throw new Error("expected the font licences control") }
+            return found
+        }
+        const shown = () => mounted.container.findAll("pre").map((pre) => pre.textContent)
+        try {
+            expect(toggle().getAttribute("aria-expanded")).toBe("false")
+            expect(shown()).toEqual([])
+
+            await click(toggle())
+            await settle()
+            expect(toggle().getAttribute("aria-expanded")).toBe("true")
+            expect(shown()).toHaveLength(1)
+            expect(shown()[0]).toContain("InterVariable.woff2")
+            expect(shown()[0]).toContain("SIL OPEN FONT LICENSE")
+
+            await click(toggle())
+            expect(toggle().getAttribute("aria-expanded")).toBe("false")
+            expect(shown()).toEqual([])
+        } finally {
+            await mounted.unmount()
+            desktop.uninstall()
+        }
+    })
+
     // `settings-view`: *Appearance is offered in the browser skin* — the
     // controls are operable over the web transport, and a change made in
     // another window arrives as the service's notice.

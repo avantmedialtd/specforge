@@ -313,6 +313,10 @@ export function Layout({ currentPath, children }: { currentPath: string; childre
                         <a href={REPO_URL} className="text-[var(--accent)]">
                             GitHub
                         </a>
+                        . Fonts under the{' '}
+                        <a href="/licences/fonts.txt" className="text-[var(--accent)]">
+                            SIL Open Font License
+                        </a>
                         .
                     </p>
                 </div>
