@@ -205,7 +205,7 @@ function FontLicences() {
             .then((file) => setText(file.default))
             .catch((err) => {
                 setOpen(false)
-                setError(`Couldn't load the font licences — ${prettifyError(err)}`)
+                setError(`Couldn't load the font licences. Reload the page to try again — ${prettifyError(err)}`)
             })
     }
 

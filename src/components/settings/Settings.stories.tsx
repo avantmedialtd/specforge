@@ -22,6 +22,17 @@ type Story = StoryObj<typeof meta>
 
 export const Workspaces: Story = { args: { group: "workspaces" } }
 export const Appearance: Story = { args: { group: "appearance" } }
+
+/// The font licences opened (`settings-view`: *The Appearance Group Shows the
+/// Font Licences*).
+export const FontLicences: Story = {
+    args: { group: "appearance" },
+    play: async ({ canvas, userEvent }) => {
+        await userEvent.click(await canvas.findByRole("button", { name: "Show licences" }))
+        await canvas.findByRole("region", { name: "Font licences" })
+    },
+}
+
 export const Layout: Story = { args: { group: "layout" } }
 export const Integrations: Story = { args: { group: "integrations" } }
 export const Identity: Story = { args: { group: "identity" } }

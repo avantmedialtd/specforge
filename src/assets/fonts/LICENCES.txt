@@ -4,9 +4,9 @@ SpecForge itself is MIT licensed. The fonts it bundles are the work of
 others, under the licences below: first each font with its copyright
 notice, then the licence texts in full.
 
-========================================================================
+========================================
 Under the SIL Open Font License, Version 1.1
-========================================================================
+========================================
 
 Archivo Black
   ArchivoBlack-400.woff2
@@ -46,9 +46,9 @@ Newsreader
   Newsreader-Variable.woff2
 Copyright 2020 The Newsreader Project Authors (http://github.com/productiontype/Newsreader)
 
-========================================================================
+========================================
 Under the Apache License, Version 2.0
-========================================================================
+========================================
 
 Meslo LG M
   MesloLGM-Bold.woff2
@@ -72,9 +72,9 @@ DejaVu. Menlo carries this notice:
 Menlo is a trademark of Apple Inc. The Bitstream Vera, DejaVu and Arev notices
 follow the Apache License below.
 
-========================================================================
+========================================
 SIL Open Font License, Version 1.1
-========================================================================
+========================================
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
@@ -163,9 +163,9 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-========================================================================
+========================================
 Apache License, Version 2.0
-========================================================================
+========================================
 
                                  Apache License
                            Version 2.0, January 2004
@@ -369,9 +369,9 @@ Apache License, Version 2.0
    See the License for the specific language governing permissions and
    limitations under the License.
 
-========================================================================
+========================================
 Bitstream Vera, DejaVu and Arev fonts
-========================================================================
+========================================
 
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain.
 Glyphs imported from Arev fonts are (c) Tavmjong Bah (see below)
