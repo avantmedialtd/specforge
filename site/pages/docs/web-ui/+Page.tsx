@@ -1,5 +1,11 @@
 import { DocsLayout, DocsSection, Note } from '../../../src/components/DocsLayout';
-import { LATEST_RELEASE_URL, NPM_PACKAGE, NPM_PACKAGE_URL } from '../../../src/site-config';
+import {
+    FIRST_SIGNED_RELEASE,
+    LATEST_RELEASE_URL,
+    MACOS_BUILDS_SIGNED,
+    NPM_PACKAGE,
+    NPM_PACKAGE_URL,
+} from '../../../src/site-config';
 
 export default function WebUi() {
     return (
@@ -78,7 +84,11 @@ specforge-serve`}</code>
                 <Note>
                     <strong>Nothing to unquarantine.</strong> Files a package manager unpacks are
                     not flagged the way a browser download is, so the <code>xattr</code> step{' '}
-                    <a href="/docs/troubleshooting#macos-binaries">the standalone archives need</a>{' '}
+                    <a href="/docs/troubleshooting#macos-binaries">
+                        {MACOS_BUILDS_SIGNED
+                            ? `standalone archives before v${FIRST_SIGNED_RELEASE} need`
+                            : 'the standalone archives need'}
+                    </a>{' '}
                     does not apply to an npm install.
                 </Note>
                 <p>

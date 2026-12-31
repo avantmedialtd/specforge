@@ -1,0 +1,180 @@
+name: Build macOS
+
+# Compiles the macOS artifacts, for `release.yml` and `signing-rehearsal.yml`.
+# It never sees a signing credential. With `for-signing` it hands everything to
+# `sign-macos.yml` as one artifact; otherwise it uploads the unsigned artifacts
+# a release publishes.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version to stamp, without a leading "v".
+        type: string
+        required: true
+      for-signing:
+        description: Hand the output to sign-macos.yml instead of publishing it.
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Stamp version from tag
+        uses: ./.github/actions/stamp-version
+        with:
+          tag: v${{ inputs.version }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: bun install
+        run: bun install --frozen-lockfile
+
+      - name: Tauri build (universal-apple-darwin)
+        if: ${{ !inputs.for-signing }}
+        run: bun tauri build --target universal-apple-darwin
+
+      # The signing job signs the app and builds the disk image around it.
+      - name: Tauri build for signing (universal-apple-darwin, app only)
+        if: inputs.for-signing
+        run: bun tauri build --target universal-apple-darwin --bundles app --no-sign
+
+      - name: Verify universal binary contains both arches
+        run: |
+          set -euo pipefail
+          BIN=target/universal-apple-darwin/release/bundle/macos/SpecForge.app/Contents/MacOS/SpecForge
+          info=$(lipo -info "$BIN")
+          echo "$info"
+          echo "$info" | grep -q "x86_64" || { echo "missing x86_64 slice"; exit 1; }
+          echo "$info" | grep -q "arm64"  || { echo "missing arm64 slice";  exit 1; }
+
+      # The GUI ships universal, so the TUI should too. `tauri build
+      # --target universal-apple-darwin` only lipo's the GUI binary, so build
+      # both arches of the TUI explicitly and merge them ourselves. Both targets
+      # are already installed (above) for the universal GUI build.
+      - name: Build TUI binary (both arches)
+        run: |
+          cargo build --release -p specforge-tui --target x86_64-apple-darwin
+          cargo build --release -p specforge-tui --target aarch64-apple-darwin
+
+      - name: Lipo TUI universal binary
+        run: |
+          set -euo pipefail
+          lipo -create -output specforge-tui \
+            target/x86_64-apple-darwin/release/specforge-tui \
+            target/aarch64-apple-darwin/release/specforge-tui
+          info=$(lipo -info specforge-tui)
+          echo "$info"
+          echo "$info" | grep -q "x86_64" || { echo "missing x86_64 slice"; exit 1; }
+          echo "$info" | grep -q "arm64"  || { echo "missing arm64 slice";  exit 1; }
+
+      - name: Package TUI archive
+        if: ${{ !inputs.for-signing }}
+        run: |
+          tar -czf "specforge-tui_${{ inputs.version }}_macos-universal.tar.gz" specforge-tui
+
+      # Ship the standalone headless web server too, universal like the GUI
+      # and the TUI. Both darwin targets are already installed above.
+      - name: Verify frontend bundle is present
+        run: |
+          test -f dist/index.html || {
+            echo "dist/index.html missing — frontend bundle is empty or absent"
+            exit 1
+          }
+
+      - name: Build specforge-serve binary (both arches)
+        run: |
+          cargo build --release -p specforge-web --bin specforge-serve --target x86_64-apple-darwin
+          cargo build --release -p specforge-web --bin specforge-serve --target aarch64-apple-darwin
+
+      - name: Lipo specforge-serve universal binary
+        run: |
+          set -euo pipefail
+          lipo -create -output specforge-serve \
+            target/x86_64-apple-darwin/release/specforge-serve \
+            target/aarch64-apple-darwin/release/specforge-serve
+          info=$(lipo -info specforge-serve)
+          echo "$info"
+          echo "$info" | grep -q "x86_64" || { echo "missing x86_64 slice"; exit 1; }
+          echo "$info" | grep -q "arm64"  || { echo "missing arm64 slice";  exit 1; }
+
+      - name: Package specforge-serve archive
+        if: ${{ !inputs.for-signing }}
+        run: |
+          tar -czf "specforge-serve_${{ inputs.version }}_macos-universal.tar.gz" specforge-serve
+
+      # npm packages are per-architecture, so the channel takes the thin slices
+      # the step above already built rather than the merged universal binary.
+      # This costs no compilation — both slices exist on disk before `lipo` runs
+      # — and it spares every macOS user downloading an architecture they cannot
+      # execute. The release asset stays universal.
+      - name: Stage serve binaries for npm
+        if: ${{ !inputs.for-signing }}
+        run: |
+          set -euo pipefail
+          mkdir -p npm-binaries/darwin-x64 npm-binaries/darwin-arm64
+          cp target/x86_64-apple-darwin/release/specforge-serve \
+            npm-binaries/darwin-x64/specforge-serve
+          cp target/aarch64-apple-darwin/release/specforge-serve \
+            npm-binaries/darwin-arm64/specforge-serve
+
+      - name: Upload macOS npm binaries
+        if: ${{ !inputs.for-signing }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-binaries-macos
+          if-no-files-found: error
+          path: npm-binaries/**
+
+      - name: Upload macOS bundles
+        if: ${{ !inputs.for-signing }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-bundles
+          if-no-files-found: error
+          path: |
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            specforge-tui_*_macos-universal.tar.gz
+            specforge-serve_*_macos-universal.tar.gz
+
+      # One tar, because artifacts drop the executable bit. Its name matches
+      # neither `*-bundles` nor `npm-binaries-*`, so no publishing job can pick
+      # up the unsigned files.
+      - name: Collect the output for signing
+        if: inputs.for-signing
+        run: |
+          set -euo pipefail
+          mkdir -p unsigned/universal unsigned/darwin-x64 unsigned/darwin-arm64
+          ditto target/universal-apple-darwin/release/bundle/macos/SpecForge.app \
+            unsigned/SpecForge.app
+          cp specforge-tui specforge-serve unsigned/universal/
+          cp target/x86_64-apple-darwin/release/specforge-serve unsigned/darwin-x64/
+          cp target/aarch64-apple-darwin/release/specforge-serve unsigned/darwin-arm64/
+          COPYFILE_DISABLE=1 tar -cf macos-unsigned.tar unsigned
+
+      - name: Upload the output for signing
+        if: inputs.for-signing
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-unsigned
+          if-no-files-found: error
+          path: macos-unsigned.tar

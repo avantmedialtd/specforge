@@ -2,8 +2,10 @@
 
 ## Purpose
 
-Defines the tag-driven release workflow (`.github/workflows/release.yml`): stamping the version from a pushed `v*` tag into `Cargo.toml` and `crates/specforge/tauri.conf.json`, then building — unsigned, serialized, on three jobs — the Linux `.deb`/`.AppImage`, the Windows NSIS setup and portable `.exe` cross-compiled with `cargo-xwin`, the macOS universal `.app`/`.dmg`, and the standalone `specforge-tui` and `specforge-serve` archives, and publishing them together as one GitHub Release whose body is the committed `releases/<tag>.md`. It also owns the caveats that published body must carry: the portable build's WebView2 prerequisite, the Gatekeeper quarantine workaround for the unsigned macOS CLI binaries, and the serve binary's unauthenticated non-loopback bind. It starts at the pushed tag and stops at the published release — it does not author the notes or push the tag (`release-command`), and it is not the per-push build-and-test gate (`continuous-integration`).
+Defines the tag-driven release workflow (`.github/workflows/release.yml`): stamping the version from a pushed `v*` tag into `Cargo.toml` and `crates/specforge/tauri.conf.json`, then building, serialized, the Linux `.deb`/`.AppImage`, the Windows NSIS setup and portable `.exe` cross-compiled with `cargo-xwin`, the macOS universal `.app`/`.dmg`, and the standalone `specforge-tui` and `specforge-serve` archives, signing and notarizing the macOS artifacts from a named release onwards, and publishing them together as one GitHub Release whose body is the committed `releases/<tag>.md`. It also owns the caveats that published body must carry: the portable build's WebView2 prerequisite, the macOS signing status, with the quarantine workaround while a release is unsigned, and the serve binary's unauthenticated non-loopback bind. It starts at the pushed tag and stops at the published release — it does not author the notes or push the tag (`release-command`), and it is not the per-push build-and-test gate (`continuous-integration`).
+
 ## Requirements
+
 ### Requirement: Tag-Driven Trigger
 
 The release pipeline SHALL execute when, and only when, a git tag matching the glob `v*` is pushed to the repository.
@@ -78,15 +80,6 @@ The pipeline SHALL produce an `.app` bundle and a `.dmg` for macOS, built on a `
 
 - **WHEN** the macOS build job completes
 - **THEN** the `.app` bundle's main executable, inspected with `lipo -info`, contains both `arm64` and `x86_64` architectures
-
-### Requirement: Unsigned Artifacts
-
-The pipeline SHALL produce artifacts without code signing on any platform. The pipeline SHALL NOT invoke `codesign`, `xcrun notarytool`, `signtool`, or any other signing tooling.
-
-#### Scenario: No signing secrets are consumed
-
-- **WHEN** the pipeline runs
-- **THEN** no step references `secrets.APPLE_*`, `secrets.WINDOWS_CERTIFICATE_*`, or equivalent signing credentials
 
 ### Requirement: Release Job Depends on All Build Jobs
 
@@ -171,7 +164,7 @@ The pipeline SHALL produce a single-file portable Windows executable as a releas
 #### Scenario: Portable executable is unsigned
 
 - **WHEN** the pipeline produces the portable Windows `.exe`
-- **THEN** no Authenticode signing step is applied to it, consistent with the pipeline's unsigned-artifacts requirement
+- **THEN** no Authenticode signing step is applied to it, consistent with the *Windows And Linux Artifacts Unsigned* requirement
 
 ### Requirement: Portable Executable WebView2 Prerequisite Documented
 
@@ -255,15 +248,6 @@ Each standalone `specforge-tui` binary SHALL be distributed as a compressed arch
 - **WHEN** a build job's TUI build or packaging produces no archive
 - **THEN** that job's upload step fails (`if-no-files-found: error`) and, because the publish job depends on all build jobs, no GitHub Release is published for the tag
 
-### Requirement: TUI Binaries Unsigned
-
-The pipeline SHALL produce the standalone `specforge-tui` binaries without code signing on any platform, consistent with the pipeline's unsigned-artifacts requirement for the GUI bundles.
-
-#### Scenario: No signing applied to the TUI binaries
-
-- **WHEN** the pipeline produces a `specforge-tui` binary or archive
-- **THEN** no `codesign`, `xcrun notarytool`, `signtool`, or other signing tooling is invoked against it
-
 ### Requirement: TUI Binary Version Matches Tag
 
 The version of each standalone `specforge-tui` binary SHALL match the tag that triggered the build, with the leading `v` stripped. The binary inherits `[workspace.package].version`, which the pipeline already stamps from the tag before building, and the archive filename SHALL encode that version.
@@ -272,15 +256,6 @@ The version of each standalone `specforge-tui` binary SHALL match the tag that t
 
 - **WHEN** the tag `v0.2.0` triggers the pipeline
 - **THEN** each `specforge-tui` archive's filename includes `0.2.0`, matching the stamped `[workspace.package].version` the binary was built from
-
-### Requirement: TUI macOS Gatekeeper Quarantine Documented
-
-Because the macOS `specforge-tui` binary is unsigned and, being a terminal executable, has no Gatekeeper "right-click ▸ Open" dialog, the release SHALL document how to clear the quarantine flag so a browser-downloaded binary will run.
-
-#### Scenario: Release notes state the macOS quarantine workaround for the CLI
-
-- **WHEN** a release is published that includes the macOS `specforge-tui` archive
-- **THEN** the release notes state that the macOS TUI binary is unsigned and document clearing the quarantine flag (e.g. `xattr -dr com.apple.quarantine specforge-tui`) so it can be run
 
 ### Requirement: Standalone Serve Binary Emitted For Each Platform
 
@@ -350,15 +325,6 @@ Each standalone `specforge-serve` binary SHALL be distributed as a compressed ar
 - **WHEN** a build job's serve build or packaging produces no archive
 - **THEN** that job's upload step fails (`if-no-files-found: error`) and, because the publish job depends on all build jobs, no GitHub Release is published for the tag
 
-### Requirement: Serve Binaries Unsigned
-
-The pipeline SHALL produce the standalone `specforge-serve` binaries without code signing on any platform, consistent with the pipeline's unsigned-artifacts requirement for the GUI bundles and TUI binaries.
-
-#### Scenario: No signing applied to the serve binaries
-
-- **WHEN** the pipeline produces a `specforge-serve` binary or archive
-- **THEN** no `codesign`, `xcrun notarytool`, `signtool`, or other signing tooling is invoked against it
-
 ### Requirement: Serve Binary Version Matches Tag
 
 The version of each standalone `specforge-serve` binary SHALL match the tag that triggered the build, with the leading `v` stripped. The binary inherits `[workspace.package].version`, which the pipeline already stamps from the tag before building, and the archive filename SHALL encode that version.
@@ -367,15 +333,6 @@ The version of each standalone `specforge-serve` binary SHALL match the tag that
 
 - **WHEN** the tag `v0.2.0` triggers the pipeline
 - **THEN** each `specforge-serve` archive's filename includes `0.2.0`, matching the stamped `[workspace.package].version` the binary was built from
-
-### Requirement: Serve macOS Gatekeeper Quarantine Documented
-
-Because the macOS `specforge-serve` binary is unsigned and, being a terminal executable, has no Gatekeeper "right-click ▸ Open" dialog, the release SHALL document how to clear the quarantine flag so a browser-downloaded binary will run.
-
-#### Scenario: Release notes state the macOS quarantine workaround for the serve binary
-
-- **WHEN** a release is published that includes the macOS `specforge-serve` archive
-- **THEN** the release notes state that the macOS serve binary is unsigned and document clearing the quarantine flag (e.g. `xattr -dr com.apple.quarantine specforge-serve`) so it can be run
 
 ### Requirement: Network Bind Exposure Documented For Downloaders
 
@@ -441,11 +398,11 @@ The pipeline SHALL produce a standalone `specforge-serve` executable for Linux `
 
 ### Requirement: macOS Per-Architecture Serve Slices Retained
 
-The macOS build job already compiles the `x86_64-apple-darwin` and `aarch64-apple-darwin` `specforge-serve` binaries separately before merging them into the universal binary. The job SHALL retain both single-architecture binaries as job artifacts, so that downstream publication can consume them without recompiling. Retaining them SHALL NOT replace or alter the universal archive published as a release asset.
+The macOS build job already compiles the `x86_64-apple-darwin` and `aarch64-apple-darwin` `specforge-serve` binaries separately before merging them into the universal binary. The pipeline SHALL retain both single-architecture binaries as job artifacts, so that downstream publication can consume them without recompiling. For a signed release, the retained binaries that reach npm SHALL be the signed ones. Retaining them SHALL NOT replace or alter the universal archive published as a release asset.
 
 #### Scenario: Both darwin slices are available downstream
 
-- **WHEN** the macOS build job completes
+- **WHEN** the macOS build job completes, followed by the signing job for a signed release
 - **THEN** the single-architecture `x86_64` and `arm64` `specforge-serve` binaries are both available to downstream jobs as artifacts
 
 #### Scenario: Universal release asset is unchanged
@@ -541,3 +498,82 @@ SHALL surface in seconds rather than after the platform builds have run.
 - **THEN** the workflow SHALL fail and name both values
 - **AND** no platform build job SHALL have started
 
+### Requirement: macOS Artifacts Signed From A Named Release
+
+The repository SHALL name the first signed release in one committed constant, which may be unset. A release SHALL be a signed release when the constant is set and the release's version is not lower than it. For a signed release, the pipeline SHALL sign every macOS artifact it publishes with a Developer ID Application certificate. For any other release it SHALL use no signing credential.
+
+#### Scenario: A signed release
+
+- **WHEN** a tag at or after the named version triggers the pipeline
+- **THEN** the app, the disk image, and each `specforge-tui` and `specforge-serve` binary published on the GitHub Release or npm carry a valid Developer ID signature with a secure timestamp
+- **AND** every executable among them uses the hardened runtime
+
+#### Scenario: Signing is not switched on
+
+- **WHEN** the constant is unset
+- **THEN** the pipeline publishes unsigned macOS artifacts and reads no signing secret
+
+### Requirement: macOS Artifacts Notarized
+
+For a signed release, the pipeline SHALL have Apple notarize the app, the disk image and the command-line binaries. It SHALL staple the tickets to the app and the disk image and SHALL validate both. Command-line binaries cannot carry a stapled ticket and SHALL be notarized without one.
+
+#### Scenario: Notarization is rejected
+
+- **WHEN** Apple does not accept a submission
+- **THEN** the job fails, prints Apple's log, and nothing is published
+
+#### Scenario: The ticket is missing after stapling
+
+- **WHEN** the app or the disk image does not validate after stapling
+- **THEN** the job fails and nothing is published
+
+### Requirement: A Signed Release Never Falls Back To Unsigned
+
+For a signed release, the pipeline SHALL check that every signing secret is present before any platform build starts. Any missing secret or failed signing step SHALL fail the release before the GitHub Release or any npm package is published.
+
+#### Scenario: A secret is missing
+
+- **WHEN** a signed release starts and a signing secret is not set
+- **THEN** the pipeline fails before the platform builds and names the missing secret
+
+### Requirement: Signing Credentials Are Kept From Build Code
+
+Signing credentials SHALL be available only to jobs that do not install packages, compile code or run third-party actions.
+
+#### Scenario: The macOS build job
+
+- **WHEN** the job that compiles the macOS binaries runs
+- **THEN** no signing secret is present in its environment
+
+### Requirement: Signing Can Be Rehearsed
+
+The repository SHALL provide a manually started workflow that builds, signs and notarizes the macOS artifacts through the same steps a release uses, and publishes nothing.
+
+#### Scenario: Rehearsing with new credentials
+
+- **WHEN** the rehearsal workflow is started
+- **THEN** it succeeds only if every artifact is signed, notarized and validated
+- **AND** it creates no GitHub Release and no npm publication
+
+### Requirement: Windows And Linux Artifacts Unsigned
+
+The pipeline SHALL produce Windows and Linux artifacts without code signing.
+
+#### Scenario: No signing applied outside macOS
+
+- **WHEN** the pipeline produces a Windows or Linux artifact
+- **THEN** no signing tool is invoked against it
+
+### Requirement: Release Notes State macOS Signing Status
+
+The release notes SHALL state whether the release's macOS artifacts are signed and notarized. For an unsigned release they SHALL document clearing the quarantine flag for the `specforge-tui` and `specforge-serve` archives. For a signed release they SHALL say that those binaries are run from a terminal and that the first launch may need a network connection.
+
+#### Scenario: Notes for an unsigned release
+
+- **WHEN** notes are published for a release that is not signed
+- **THEN** they document `xattr -dr com.apple.quarantine` for each macOS command-line archive
+
+#### Scenario: Notes for a signed release
+
+- **WHEN** notes are published for a signed release
+- **THEN** they say the macOS artifacts are signed and notarized and ask for no quarantine step

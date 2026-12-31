@@ -3,6 +3,7 @@
 // produced.
 //
 //   node npm/build-packages.mjs --version 0.19.0 --binaries <dir> --out <dir>
+//                               [--macos-signed true|false]
 //
 // `--binaries` is a directory holding one subdirectory per platform key, each
 // containing that platform's executable:
@@ -10,6 +11,9 @@
 //   <binaries>/darwin-arm64/specforge-serve
 //   <binaries>/linux-x64/specforge-serve
 //   <binaries>/win32-x64/specforge-serve.exe
+//
+// `--macos-signed` is what the published README says about the macOS binaries.
+// It defaults to false; the release workflow passes what it actually did.
 //
 // This script compiles nothing. The binaries it copies are the same ones
 // attached to the GitHub Release, so the two channels ship identical bytes.
@@ -45,7 +49,7 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 function parseArgs(argv) {
-  const args = {};
+  const args = { "macos-signed": "false" };
   for (let i = 0; i < argv.length; i += 1) {
     const [flag, inline] = argv[i].split(/=(.*)/s);
     if (!flag.startsWith("--")) { continue; }
@@ -56,9 +60,12 @@ function parseArgs(argv) {
     if (!args[required]) {
       throw new Error(
         `Missing --${required}.\n` +
-          `usage: build-packages.mjs --version <x.y.z> --binaries <dir> --out <dir>`,
+          `usage: build-packages.mjs --version <x.y.z> --binaries <dir> --out <dir> [--macos-signed true|false]`,
       );
     }
+  }
+  if (!["true", "false"].includes(args["macos-signed"])) {
+    throw new Error(`--macos-signed must be true or false, got ${args["macos-signed"]}`);
   }
   return args;
 }
@@ -95,7 +102,18 @@ function platformReadme(platform, version) {
   ].join("\n");
 }
 
-function wrapperReadme(version) {
+// Each continues a paragraph of the README below.
+const SIGNED_NOTE = `The macOS
+binaries in this version are signed with Avant Media LTD's Developer ID and
+notarized by Apple. The Windows and Linux binaries are not code-signed. Packages
+also carry npm build provenance, which is not a code signature: it attests where
+they were built.`;
+
+const UNSIGNED_NOTE = `The binaries are
+**not** code-signed — packages carry npm build provenance, which attests where
+they were built, not who authored them.`;
+
+function wrapperReadme(version, macosSigned) {
   // A prerelease publishes to the `next` dist-tag, so the bare package name
   // resolves to `latest` — which is NOT this version. Pin the install commands
   // to the exact version instead. This matters more than it looks: a published
@@ -165,9 +183,7 @@ long-term-support releases.
 ## Notes
 
 Installing through npm needs no macOS quarantine step: files extracted by a
-package manager are not flagged the way a browser download is. The binaries are
-**not** code-signed — packages carry npm build provenance, which attests where
-they were built, not who authored them.
+package manager are not flagged the way a browser download is. ${macosSigned ? SIGNED_NOTE : UNSIGNED_NOTE}
 
 The desktop application and the terminal UI are distributed separately, from
 [GitHub Releases](https://github.com/avantmedialtd/specforge/releases/latest).
@@ -211,7 +227,10 @@ function main() {
   copySources(path.join(HERE, "wrapper", "bin"), path.join(wrapperOut, "bin"));
   copySources(path.join(HERE, "wrapper", "lib"), path.join(wrapperOut, "lib"));
   writeJson(path.join(wrapperOut, "package.json"), wrapperManifest(version));
-  writeFileSync(path.join(wrapperOut, "README.md"), wrapperReadme(version));
+  writeFileSync(
+    path.join(wrapperOut, "README.md"),
+    wrapperReadme(version, args["macos-signed"] === "true"),
+  );
 
   const plan = {
     version,

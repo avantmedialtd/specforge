@@ -38,6 +38,10 @@ gh run list --branch master --limit 1 --json conclusion,status   # not success �
 - The target **tag already exists** (checked in step 4 once the version is known) → HARD FAIL.
 - **Dirty tree**, **local `master` ahead of `origin/master`**, or **latest master CI not green** → show the specific condition and ask to continue (AskUserQuestion: Continue / Cancel).
 
+Also read `FIRST_SIGNED_RELEASE` in `site/src/site-config.ts` and report it. It
+decides whether this release's macOS artifacts are signed: `null` means no, and
+otherwise every version from the named one on is. Do not change it here.
+
 ### 2. Resolve the current version and the release window
 
 ```bash
@@ -95,6 +99,16 @@ user-facing product voice. Group into the sections below (omit any empty
 section). Then append the Downloads footer **with the real version substituted**
 and a generated compare link.
 
+The footer has two variants for macOS. Choose with the target version, without
+its leading `v`:
+
+```bash
+bun -e 'import { FIRST_SIGNED_RELEASE, isSignedRelease } from "./site/src/site-config.ts"; console.log(isSignedRelease("0.6.0", FIRST_SIGNED_RELEASE) ? "signed" : "unsigned")'
+```
+
+The template below is the **unsigned** variant. For a **signed** release, replace
+its three macOS bullets with the ones that follow the template.
+
 ```markdown
 SpecForge v0.6.0
 
@@ -117,8 +131,10 @@ SpecForge v0.6.0
 ### Downloads
 
 - **macOS** — `SpecForge_<version>_universal.dmg` (Apple Silicon + Intel).
-  This build is **unsigned**: on first launch, right-click the app ▸ **Open** and
-  confirm, or clear the quarantine flag:
+  This build is **unsigned**, so macOS blocks its first launch. On macOS 15 and
+  later, try to open it once, then choose **Open Anyway** in **System Settings ▸
+  Privacy & Security**. Before macOS 15, right-click the app ▸ **Open** and
+  confirm. Or clear the quarantine flag:
   `xattr -dr com.apple.quarantine /Applications/SpecForge.app`.
 - **Windows** — `SpecForge_<version>_x64-setup.exe` (installer, recommended —
   ensures the Microsoft Edge WebView2 runtime) or
@@ -133,8 +149,7 @@ The standalone terminal client, one archive per platform — extract and run
 `./specforge-tui`:
 
 - **macOS** — `specforge-tui_<version>_macos-universal.tar.gz` (Apple Silicon +
-  Intel). **Unsigned**, and a terminal binary has no right-click ▸ Open dialog,
-  so clear the quarantine flag before the first run:
+  Intel). **Unsigned**, so clear the quarantine flag before the first run:
   `xattr -dr com.apple.quarantine specforge-tui`.
 - **Linux** — `specforge-tui_<version>_linux-x64.tar.gz`.
 - **Windows** — `specforge-tui_<version>_windows-x64.zip`.
@@ -161,8 +176,7 @@ Prefer a direct download? One archive per platform — extract and run
 `./specforge-serve`:
 
 - **macOS** — `specforge-serve_<version>_macos-universal.tar.gz` (Apple
-  Silicon + Intel). **Unsigned**, and a terminal binary has no right-click ▸
-  Open dialog, so clear the quarantine flag before the first run:
+  Silicon + Intel). **Unsigned**, so clear the quarantine flag before the first run:
   `xattr -dr com.apple.quarantine specforge-serve`. (This does not apply to
   the npm install above.)
 - **Linux** — `specforge-serve_<version>_linux-x64.tar.gz` or
@@ -172,6 +186,21 @@ Prefer a direct download? One archive per platform — extract and run
 - **Windows** — `specforge-serve_<version>_windows-x64.zip`.
 
 **Full Changelog**: https://github.com/avantmedialtd/specforge/compare/<lastTag>...v0.6.0
+```
+
+The macOS bullets of a **signed** release, in the same order:
+
+```markdown
+- **macOS** — `SpecForge_<version>_universal.dmg` (Apple Silicon + Intel).
+  Signed and notarized.
+
+- **macOS** — `specforge-tui_<version>_macos-universal.tar.gz` (Apple Silicon +
+  Intel). Signed and notarized. Run it from a terminal; the first launch may
+  need a network connection.
+
+- **macOS** — `specforge-serve_<version>_macos-universal.tar.gz` (Apple
+  Silicon + Intel). Signed and notarized. Run it from a terminal; the first
+  launch may need a network connection.
 ```
 
 ### 6. Write the notes file (no mutation yet)
@@ -227,6 +256,13 @@ The changelog page renders this release's notes, so a `modified` left at the
 previous release's date would misreport the page's freshness in `sitemap.xml`
 from here on. The site build requires the field and never derives it — there is
 no fallback that would notice.
+
+**The first signed release only:** when the target version equals
+`FIRST_SIGNED_RELEASE`, the bump also changes the macOS copy on five more pages.
+Set the same `modified` date in the `+documentProps.ts` of
+`site/pages/download`, `site/pages/docs`, `site/pages/docs/terminal-ui`,
+`site/pages/docs/troubleshooting` and `site/pages/docs/web-ui`, and `git add`
+those five files to the same commit.
 
 Four things make this ordering load-bearing:
 

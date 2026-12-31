@@ -15,6 +15,7 @@
         "tauri": "tauri",
         "tauri:devtools": "SPECFORGE_OPEN_DEVTOOLS=1 tauri dev",
         "wt:dev": "bun scripts/worktree-slot.ts",
+        "install:local": "bun scripts/install-local.ts",
         "version": "bun run scripts/bump-version.ts",
         "icons:web": "bun scripts/gen-web-icons.ts",
         "site:dev": "bun run --cwd site dev",

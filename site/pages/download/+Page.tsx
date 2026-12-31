@@ -2,6 +2,7 @@ import { PrimaryDownload } from '../../src/components/PrimaryDownload';
 import {
     DOWNLOAD_GROUPS,
     LATEST_RELEASE_URL,
+    MACOS_BUILDS_SIGNED,
     NPM_PACKAGE,
     NPM_PACKAGE_URL,
     RELEASE_URL,
@@ -86,9 +87,15 @@ export default function Download() {
 
             <section className="site-shell download-notes">
                 <div>
-                    <h2>Downloaded releases are unsigned</h2>
+                    <h2>
+                        {MACOS_BUILDS_SIGNED
+                            ? 'Windows downloads are unsigned'
+                            : 'Downloaded releases are unsigned'}
+                    </h2>
                     <p>
-                        macOS Gatekeeper and Windows SmartScreen may warn on first launch.{' '}
+                        {MACOS_BUILDS_SIGNED
+                            ? 'macOS downloads are signed and notarised. Windows SmartScreen may warn on first launch.'
+                            : 'macOS Gatekeeper and Windows SmartScreen may warn on first launch.'}{' '}
                         <a href="/docs/troubleshooting">Troubleshooting</a> gives the exact steps
                         for each platform. The npm route above avoids the prompt altogether.
                     </p>

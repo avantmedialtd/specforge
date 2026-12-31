@@ -1,0 +1,77 @@
+name: Sign macOS
+
+# Signs and notarizes what `build-macos.yml` compiled, for `release.yml` and
+# `signing-rehearsal.yml`. The signing key is here, so this workflow installs
+# nothing, compiles nothing and uses only GitHub's own actions, pinned by commit.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version used in the artifact names, without a leading "v".
+        type: string
+        required: true
+    # Callers must pass these by name, although the values come from the
+    # release-signing environment. `required` checks the passing, not the value;
+    # the script checks the value.
+    secrets:
+      APPLE_CERTIFICATE:
+        required: true
+      APPLE_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_API_KEY_P8:
+        required: true
+      APPLE_API_KEY_ID:
+        required: true
+      APPLE_API_ISSUER:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    name: Sign and notarize
+    runs-on: macos-latest
+    environment: release-signing
+    # Apple can be slow with a team's first submissions; the script allows 90
+    # minutes for each of three.
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Kept out of the checkout: build code wrote this artifact, and unpacked
+      # there it could replace the signing script.
+      - name: Download the unsigned output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-unsigned
+          path: ${{ runner.temp }}/unsigned-artifact
+
+      - name: Unpack
+        run: tar -xf "$RUNNER_TEMP/unsigned-artifact/macos-unsigned.tar" -C "$RUNNER_TEMP/unsigned-artifact"
+
+      - name: Sign, notarize and package
+        env:
+          VERSION: ${{ inputs.version }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: scripts/macos-sign.sh "$RUNNER_TEMP/unsigned-artifact/unsigned" "$VERSION" signed
+
+      - name: Upload macOS npm binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-binaries-macos
+          if-no-files-found: error
+          path: signed/npm-binaries/**
+
+      - name: Upload macOS bundles
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-bundles
+          if-no-files-found: error
+          path: signed/bundles/*

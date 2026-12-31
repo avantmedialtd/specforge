@@ -1,5 +1,9 @@
 import { DocsLayout, DocsSection, Note } from '../../../src/components/DocsLayout';
-import { LATEST_RELEASE_URL } from '../../../src/site-config';
+import {
+    FIRST_SIGNED_RELEASE,
+    LATEST_RELEASE_URL,
+    MACOS_BUILDS_SIGNED,
+} from '../../../src/site-config';
 
 export default function TerminalUi() {
     return (
@@ -14,16 +18,24 @@ export default function TerminalUi() {
                     standalone archive — macOS universal, Linux x64, and Windows x64. Extract it and
                     run <code>./specforge-tui</code>.
                 </p>
-                <Note>
-                    <p className="m-0 mb-2">
-                        <strong>macOS: clear the quarantine flag first.</strong> A terminal binary
-                        has no Gatekeeper &ldquo;right-click ▸ Open&rdquo; dialog, so the desktop
-                        workaround does not apply here. Run:
-                    </p>
-                    <pre className="m-0">
-                        <code>xattr -dr com.apple.quarantine specforge-tui</code>
-                    </pre>
-                </Note>
+                {MACOS_BUILDS_SIGNED ? (
+                    <Note>
+                        <strong>macOS: signed and notarised.</strong> Run it from a terminal rather
+                        than the Finder. The first launch may need a network connection. For a
+                        release before v{FIRST_SIGNED_RELEASE}, see{' '}
+                        <a href="/docs/troubleshooting#macos-binaries">Troubleshooting</a>.
+                    </Note>
+                ) : (
+                    <Note>
+                        <p className="m-0 mb-2">
+                            <strong>macOS: clear the quarantine flag first.</strong> Before the
+                            first run:
+                        </p>
+                        <pre className="m-0">
+                            <code>xattr -dr com.apple.quarantine specforge-tui</code>
+                        </pre>
+                    </Note>
+                )}
             </DocsSection>
 
             <DocsSection id="modes" heading="Three ways to run it">

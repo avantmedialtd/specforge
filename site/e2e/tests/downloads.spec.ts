@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { DOWNLOAD_GROUPS, RELEASE_TAG, RELEASE_VERSION } from '../../src/site-config';
+import {
+    DOWNLOAD_GROUPS,
+    MACOS_BUILDS_SIGNED,
+    RELEASE_TAG,
+    RELEASE_VERSION,
+} from '../../src/site-config';
 
 const RELEASES_LATEST = 'https://github.com/avantmedialtd/specforge/releases/latest';
 const DOWNLOAD_BASE = `https://github.com/avantmedialtd/specforge/releases/download/${RELEASE_TAG}`;
@@ -154,7 +159,16 @@ test.describe('Downloads', () => {
 
     test('the unsigned caveat is stated and links troubleshooting', async ({ page }) => {
         const downloads = page.locator('#downloads');
-        await expect(downloads).toContainText('unsigned');
+        await expect(
+            downloads.getByRole('heading', {
+                name: MACOS_BUILDS_SIGNED
+                    ? 'Windows downloads are unsigned'
+                    : 'Downloaded releases are unsigned',
+            }),
+        ).toBeVisible();
+        await expect(downloads.getByText('macOS downloads are signed and notarised')).toHaveCount(
+            MACOS_BUILDS_SIGNED ? 1 : 0,
+        );
         await expect(downloads.locator('a[href="/docs/troubleshooting"]')).toHaveCount(1);
     });
 
@@ -245,5 +259,45 @@ test.describe('The npm channel', () => {
     test('the quarantine section points at the route that avoids it', async ({ page }) => {
         await page.goto('/docs/troubleshooting');
         await expect(page.locator('a[href="/docs/web-ui#install"]')).toHaveCount(1);
+    });
+});
+
+// `/release` changes the advertised version, and the first signed one flips this
+// copy with it. Each branch holds for its own state of the constants.
+test.describe('macOS signing copy follows the advertised release', () => {
+    test('the guides claim a signature only for a signed release', async ({ page }) => {
+        for (const path of ['/docs', '/docs/terminal-ui', '/docs/troubleshooting']) {
+            await page.goto(path);
+            const claims = page.locator('article').getByText(/signed and notarised/);
+            if (MACOS_BUILDS_SIGNED) {
+                await expect(claims.first(), path).toBeVisible();
+            } else {
+                await expect(claims, path).toHaveCount(0);
+            }
+        }
+    });
+
+    test('the terminal UI asks for the quarantine step only when unsigned', async ({ page }) => {
+        await page.goto('/docs/terminal-ui');
+        await expect(page.getByText('xattr -dr com.apple.quarantine specforge-tui')).toHaveCount(
+            MACOS_BUILDS_SIGNED ? 0 : 1,
+        );
+    });
+
+    test('troubleshooting keeps the workarounds in either state', async ({ page }) => {
+        await page.goto('/docs/troubleshooting');
+        const app = page.locator('h2#macos').locator('..');
+        await expect(app).toContainText('Privacy & Security');
+        await expect(app).toContainText('Open Anyway');
+        await expect(app).toContainText('right-click');
+        await expect(app.getByText('for earlier releases')).toHaveCount(
+            MACOS_BUILDS_SIGNED ? 1 : 0,
+        );
+        const binaries = page.locator('h2#macos-binaries').locator('..');
+        await expect(binaries).toContainText('xattr -dr com.apple.quarantine specforge-tui');
+        await expect(binaries).toContainText('xattr -dr com.apple.quarantine specforge-serve');
+        await expect(binaries.getByText('for earlier releases')).toHaveCount(
+            MACOS_BUILDS_SIGNED ? 1 : 0,
+        );
     });
 });

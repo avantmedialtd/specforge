@@ -1,20 +1,42 @@
 import { DocsLayout, DocsSection, Note } from '../../../src/components/DocsLayout';
+import { FIRST_SIGNED_RELEASE, MACOS_BUILDS_SIGNED } from '../../../src/site-config';
+
+const FIRST_LAUNCH = MACOS_BUILDS_SIGNED
+    ? 'macOS releases are signed and notarised. Windows releases are unsigned, so Windows asks a question the first time you run one. Here is the answer, and the steps for older macOS releases'
+    : 'SpecForge releases are unsigned, so every operating system asks a question the first time you run one. Here is the answer on each';
 
 export default function Troubleshooting() {
     return (
         <DocsLayout
             title="Troubleshooting"
-            intro="SpecForge releases are unsigned, so every operating system asks a question the first time you run one. Here is the answer on each — plus the other things that most often need explaining: WSL2 latency, specforge-serve exposure, and workspace validation."
+            intro={`${FIRST_LAUNCH} — plus the other things that most often need explaining: WSL2 latency, specforge-serve exposure, and workspace validation.`}
             currentPath="/docs/troubleshooting"
         >
             <DocsSection id="macos" heading="macOS — Gatekeeper">
+                {MACOS_BUILDS_SIGNED && (
+                    <p>
+                        Releases from v{FIRST_SIGNED_RELEASE} are signed and notarised, and need
+                        none of this. The steps below are for earlier releases.
+                    </p>
+                )}
                 <p>
-                    Gatekeeper warns on first launch. Instead of double-clicking,{' '}
-                    <strong>right-click the app and choose Open</strong>, then confirm in the
-                    dialog. macOS remembers the decision, so this is a one-time step.
+                    Gatekeeper blocks the first launch. macOS remembers your decision, so this is a
+                    one-time step:
                 </p>
+                <ul>
+                    <li>
+                        <strong>macOS 15 and later</strong> — try to open the app once and dismiss
+                        the warning. Then open{' '}
+                        <strong>System Settings ▸ Privacy &amp; Security</strong>, scroll to
+                        Security and choose <strong>Open Anyway</strong>.
+                    </li>
+                    <li>
+                        <strong>Before macOS 15</strong> — <strong>right-click</strong> the app,
+                        choose <strong>Open</strong>, then confirm in the dialog.
+                    </li>
+                </ul>
                 <p>
-                    If that dialog does not appear — some managed Macs suppress it — clear the
+                    If you are not offered that choice — some managed Macs suppress it — clear the
                     quarantine flag from the installed app instead, which has the same effect:
                 </p>
                 <pre>
@@ -23,11 +45,16 @@ export default function Troubleshooting() {
             </DocsSection>
 
             <DocsSection id="macos-binaries" heading="macOS — the standalone binaries">
+                {MACOS_BUILDS_SIGNED && (
+                    <p>
+                        These are signed and notarised too, from v{FIRST_SIGNED_RELEASE}. Run them
+                        from a terminal rather than the Finder. The first launch may need a network
+                        connection. The step below is for earlier releases.
+                    </p>
+                )}
                 <p>
-                    The terminal UI and the headless server ship as command-line binaries. For these
-                    clearing the quarantine flag is the only route, not an alternative one: there is
-                    no right-click ▸ Open affordance, because that dialog belongs to the Finder and
-                    these are not launched from it. Clear the flag before the first run:
+                    The terminal UI and the headless server ship as command-line binaries, run from
+                    a terminal. Clear the quarantine flag before the first run:
                 </p>
                 <pre>
                     <code>{`xattr -dr com.apple.quarantine specforge-tui
