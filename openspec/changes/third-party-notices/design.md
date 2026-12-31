@@ -14,7 +14,7 @@ The downloads are a desktop app per platform, `specforge-serve` and `specforge-t
 
 1. **Generated and committed, not built.** Builds need no extra step, the text is reviewed in the pull request that changes it, and CI compares it with the lock files. `cargo-about` was considered: it covers crates only, so npm and the embedded code would still need this script.
 2. **One file for every download.** It names some code a given download does not contain, and says so. Six lists would be exact and harder to keep right.
-3. **Shipped means the normal dependency tree** for the release targets, procedural macros included, and everything reachable from `dependencies`. A test holds that production source imports only those packages, so a bundled `devDependency` cannot escape the list.
+3. **Shipped means the normal dependency tree** for the release targets, and everything reachable from `dependencies`. A test holds that production source imports only those packages, so a bundled `devDependency` cannot escape the list. Build scripts and procedural macros run during the build and are left out; cargo resolves their dependencies for the building machine, so listing them also made the file differ between macOS and Linux.
 4. **MIT is chosen where offered**, so the Apache text is left out for such a package when it has an MIT file.
 5. **Native code is reviewed by hand.** `libdbus-sys` is labelled MIT and compiles in dbus, which is AFL-2.1 or GPL. SpecForge uses it under AFL-2.1. The same review found the WebView2 loader. A new crate with native code fails the check until someone says what it is.
 6. **MPL-2.0 is accepted.** It covers its own files only; the notices link to their source, which SpecForge does not modify.
