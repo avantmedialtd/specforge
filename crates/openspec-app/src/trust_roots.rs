@@ -164,6 +164,16 @@ pub(crate) mod fixtures {
 
     use super::RootSet;
 
+    /// The provider the loopback TLS servers use: the one ureq gives the
+    /// clients under test.
+    #[expect(
+        deprecated,
+        reason = "ureq 3.4 is built on ring; rustls deprecates it for lacking post-quantum key exchange"
+    )]
+    pub(crate) fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+        std::sync::Arc::new(rustls::crypto::ring::default_provider())
+    }
+
     /// A root CA in neither the Mozilla set nor any system store, standing
     /// in for a corporate TLS-inspection root.
     pub(crate) const CA: &[u8] = include_bytes!("../tests/fixtures/tls/ca.pem");

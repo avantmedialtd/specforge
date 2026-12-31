@@ -34,13 +34,12 @@ pub fn install_tray(app: &AppHandle, scale: f64, initial: TrayGlyph) -> tauri::R
     let menu = Menu::with_items(app, &[&show_item, &separator, &quit_item])?;
 
     let tray = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
         // macOS: tells the system to render non-transparent pixels in the
         // menu bar's current foreground colour (white on dark menu bars,
         // black on light). Requires the rasterized buffer to be pure
         // black + alpha — `tray_icon::rasterize` debug-asserts that.
         // No-op on other platforms.
-        .icon_as_template(true)
+        .icon_templated(icon)
         .menu(&menu)
         // Left click should focus the main window, not show the menu. The
         // menu still appears on right-click via Tauri's defaults.
@@ -99,10 +98,9 @@ pub fn set_badge(tray: &TrayIcon, count: Option<u32>) -> tauri::Result<()> {
 
     #[cfg(target_os = "macos")]
     {
-        // tray-icon 0.23.x silently ignores `set_title(None)` on macOS —
-        // `setTitle:` is never invoked, so the previous title remains
-        // attached to the status item. Always pass `Some(&str)` and use the
-        // empty string to clear, which routes through `setTitle:@""`.
+        // Always `Some`, with the empty string to clear (`tray-indicator`):
+        // before 0.27, tray-icon ignored `set_title(None)` on macOS and left
+        // the previous title on the status item.
         let title = macos_badge_title(count);
         tray.set_title(Some(title.as_str()))?;
     }
@@ -171,10 +169,7 @@ pub fn spawn_tray_glyph_updater(
     tauri::async_runtime::spawn(async move {
         let initial = current_variant(&watcher);
         state.store(initial);
-        let _ = tray.set_icon_with_as_template(
-            Some(tray_icon::rasterize_glyph(initial, initial_scale)),
-            true,
-        );
+        let _ = tray.set_icon_templated(Some(tray_icon::rasterize_glyph(initial, initial_scale)));
 
         let mut rx = watcher.subscribe();
         loop {
@@ -189,10 +184,8 @@ pub fn spawn_tray_glyph_updater(
                     if next != state.load() {
                         state.store(next);
                         let scale = current_scale(&app, initial_scale);
-                        let _ = tray.set_icon_with_as_template(
-                            Some(tray_icon::rasterize_glyph(next, scale)),
-                            true,
-                        );
+                        let _ =
+                            tray.set_icon_templated(Some(tray_icon::rasterize_glyph(next, scale)));
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
@@ -220,8 +213,8 @@ fn current_scale(app: &AppHandle, fallback: f64) -> f64 {
 mod tests {
     use super::*;
 
-    // tray-icon 0.23.x's `set_title(None)` is a no-op on macOS — the
-    // previous title stays attached to the status item. `macos_badge_title`
+    // Before 0.27, tray-icon's `set_title(None)` was a no-op on macOS, which
+    // left the previous title on the status item. `macos_badge_title`
     // exists so the macOS branch of `set_badge` can always pass `Some(&str)`,
     // substituting the empty string for the no-count case so `setTitle:@""`
     // is actually invoked and the title collapses.

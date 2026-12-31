@@ -68,13 +68,17 @@ A test lists `src/assets/fonts/*.woff2` and fails if a file is not named in `LIC
 | `zbus_names`, `zvariant`, `zvariant_derive` 5 | Unmaintained | Used only on Linux, by Tauri plugins. They follow when Tauri does. |
 | `zbus` 4.4, `zvariant` 4.2 and their helpers | Denial of service, unmaintained | Lockfile entries only: `cargo tree --target all` finds nothing that compiles them. |
 
-The implementer repeats the audits, because advisories and versions will have moved by then.
+`rustls` also deprecated its `ring` backend, for lacking post-quantum key exchange. That is not an advisory. SpecForge gets `ring` from `ureq`, which is pinned to a reviewed version, so it changes when that pin does. Only the tests name `ring` directly, in one helper.
+
+The audits were repeated after the updates, with `bun audit` and `cargo audit`.
 
 ## Risks / Trade-offs
 
 - **[Tauri's minor update changes window, tray or notification behaviour]** → Walk the native shell on macOS by hand, and keep the updates in their own commit so they can be reverted alone.
 - **[No pull-request job compiles the Windows code]** → Run `cargo check` and `clippy` for `x86_64-pc-windows-msvc` locally before merging.
 - **[The Linux build needs newer system libraries, as `glib` moves from 0.18 to 0.22]** → The Tauri smoke job builds on Linux. If its image lacks a library, hold that update and record why.
+- **[The new tray library draws the macOS menu-bar icon at 22pt instead of 18pt]** → Pad the glyph inside its canvas, so it stays the size it was.
+- **[On Windows, turning on launch at login from an elevated SpecForge now registers it for every user, and only an elevated run can turn it off]** → Accepted. The new `auto-launch` does this, the Tauri plugin offers no setting for it, and SpecForge does not normally run elevated.
 - **[A diagram or formula renders differently]** → Compare the Storybook stories for Mermaid and maths before and after.
 - **[A very large lockfile diff hides something]** → Review the list of added crates, not just the versions.
 

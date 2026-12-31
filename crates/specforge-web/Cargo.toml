@@ -29,9 +29,8 @@ mime_guess = "2"
 async-stream = "0.3"
 futures = "0.3"
 # On-the-fly Brotli/gzip of the bundle and `/api/invoke` results (`web-ui`:
-# *Compressed Responses Except the Event Stream*). 0.6 is already in the
-# lock file through other crates; only the two compression features (and
-# `async-compression` with its codecs) are new to this crate's graph.
+# *Compressed Responses Except the Event Stream*). Only the two
+# compression features are on, which bring in `async-compression` and its codecs.
 tower-http = { version = "0.6", features = ["compression-br", "compression-gzip"] }
 
 [dev-dependencies]

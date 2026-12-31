@@ -16,9 +16,9 @@ openspec-core = { path = "../openspec-core" }
 #
 # Held at the same major as `tauri`'s own `dirs` edge so that "identical path"
 # is a property of the dependency graph — one crate, one implementation —
-# rather than two majors that happen to agree. Tauri 2.11 resolves `dirs` 6;
-# pinning 5 here reintroduces the coincidence.
-dirs = "6"
+# rather than two majors that happen to agree. Tauri 2.13 resolves `dirs` 7;
+# pinning 6 here reintroduces the coincidence.
+dirs = "7"
 # Opt-in usage-quota pollers (`crate::quota`, `crate::chatgpt_quota`): a blocking
 # HTTPS client and RFC-3339 parsing for window reset times. `ureq` (rustls) is
 # small and blocking, so it fits the std::thread poller without dragging an async
@@ -46,7 +46,7 @@ rustls-native-certs = "0.8.5"
 # pinned to the `webpki-roots` version ureq locks, so the bundled set is the one
 # ureq trusted before. The change's other new download: pure data on
 # `rustls-pki-types`, which is already locked, so the musl build still holds.
-webpki-root-certs = "=1.0.9"
+webpki-root-certs = "=1.0.12"
 # rustls itself, at ureq's version, for two reads ureq does not offer: the TLS
 # error inside a failed request (a rejected certificate arrives wrapped in an
 # `io::Error`), and whether a system root parses at all. Already resolved in
@@ -72,7 +72,7 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 # patch text is keyed by the SHA-256 of its bytes as received, never by a short
 # or non-cryptographic hash, since the author controls the patch and the keys
 # persist across runs and toolchains. Already resolved in Cargo.lock at 0.10.9,
-# an edge of `wry`, `tauri-codegen` and `termwiz`, so this adds no new download.
+# an edge of `termwiz` and `dbus-secret-service`, so this adds no new download.
 sha2 = "0.10"
 # The review skip patterns (`crate::review_skip`): globs that behave like
 # `.gitignore`'s, compiled with `literal_separator` so `*` never crosses a `/`.

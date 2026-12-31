@@ -11,16 +11,16 @@
 
 ## 3. Dependency Updates
 
-- [ ] 3.1 Run `cargo update`, move the `webpki-root-certs` pin in `crates/openspec-app/Cargo.toml` to the version of `webpki-roots` now locked, and review the added crates
-- [ ] 3.2 Run `bun audit fix` at the root, and move the `@tauri-apps/*` packages in `package.json` to the minor versions that match the Tauri crates. Keep `katex` on 0.16
-- [ ] 3.3 Run `bun audit fix` in `site/`
-- [ ] 3.4 Repeat the audits: `bun audit` in both package roots, and `cargo audit` (install with `cargo install --locked cargo-audit`). Update the accepted list in `design.md` if anything differs from it, and fix whatever has a compatible fix
+- [x] 3.1 Run `cargo update`, move the `webpki-root-certs` pin in `crates/openspec-app/Cargo.toml` to the version of `webpki-roots` now locked, and review the added crates
+- [x] 3.2 Run `bun audit fix` at the root, and move the `@tauri-apps/*` packages in `package.json` to the minor versions that match the Tauri crates. Keep `katex` on 0.16
+- [x] 3.3 Run `bun audit fix` in `site/`
+- [x] 3.4 Repeat the audits: `bun audit` in both package roots, and `cargo audit` (install with `cargo install --locked cargo-audit`). Update the accepted list in `design.md` if anything differs from it, and fix whatever has a compatible fix
 
 ## 4. Verification
 
-- [ ] 4.1 Run `bun run build`, `cargo test`, `bun test`, `bun run lint`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check` and `bun run coverage`
-- [ ] 4.2 Compile-check Windows: `cargo clippy --target x86_64-pc-windows-msvc -p openspec-core --all-targets -- -D warnings`
-- [ ] 4.3 Run the site's typecheck, unit tests, spelling check, build and e2e suite
-- [ ] 4.4 Compare the Storybook stories with Mermaid diagrams and maths before and after the updates
-- [ ] 4.5 Walk the Font licences scenarios in a browser against `specforge-serve`, including a narrow window
+- [x] 4.1 Run `bun run build`, `cargo test`, `bun test`, `bun run lint`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check` and `bun run coverage`
+- [x] 4.2 Compile-check Windows: `cargo clippy --target x86_64-pc-windows-msvc -p openspec-core --all-targets -- -D warnings`
+- [x] 4.3 Run the site's typecheck, unit tests, spelling check, build and e2e suite
+- [x] 4.4 Compare the Storybook stories with Mermaid diagrams and maths before and after the updates
+- [x] 4.5 Walk the Font licences scenarios in a browser against `specforge-serve`, including a narrow window
 - [ ] 4.6 Walk the native shell with `bun run wt:dev`: tray icon and menu, a notification, a folder picker, launch at login, window position after a restart, a reader window, and the Font licences row
