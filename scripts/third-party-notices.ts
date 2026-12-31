@@ -10,7 +10,9 @@
  *
  * WHAT IS LISTED
  *   - every crate in the normal dependency tree of the workspace, for each
- *     target a release is built for (build scripts do not ship);
+ *     target a release is built for. Build scripts and procedural macros do not
+ *     ship, and cargo resolves what they need for the machine it runs on, so
+ *     listing them would also make the file differ between machines;
  *   - every npm package reachable from `dependencies` in package.json;
  *   - the code neither list names, because it arrives inside something else
  *     (`EMBEDDED` below).
@@ -75,7 +77,6 @@ const SUPPLIED: Record<string, string> = {
   block2: "objc2.txt",
   dispatch2: "objc2.txt",
   dlopen2: "dlopen2.txt",
-  dlopen2_derive: "dlopen2.txt",
   fastdom: "fastdom.txt",
   "libappindicator-sys": "libappindicator-sys.txt",
   "mac-notification-sys": "mac-notification-sys.txt",
@@ -94,10 +95,8 @@ const SUPPLIED: Record<string, string> = {
   "objc2-web-kit": "objc2.txt",
   "rehype-katex": "remark-math.txt",
   "remark-math": "remark-math.txt",
-  selectors: "mpl-2.0.txt",
   strictdom: "strictdom.txt",
   "webview2-com": "webview2-com.txt",
-  "webview2-com-macros": "webview2-com.txt",
   "webview2-com-sys": "webview2-com.txt",
 };
 
@@ -270,8 +269,13 @@ function crates(problems: string[]): Package[] {
   const metadata = JSON.parse(run(["cargo", "metadata", "--locked", "--format-version", "1"])) as { packages: CargoPackage[] };
   const known = new Map(metadata.packages.map((p) => [`${p.name} v${p.version}`, p]));
   const targets = TARGETS.flatMap((target) => ["--target", target]);
-  const tree = run(["cargo", "tree", "--locked", "--workspace", "--edges", "normal", "--prefix", "none", "--format", "{p}", ...targets]);
+  const tree = run(["cargo", "tree", "--locked", "--workspace", "--edges", "normal,no-proc-macro", "--prefix", "none", "--format", "{p}", ...targets]);
   const shipped = new Set(tree.split("\n").flatMap((line) => line.match(/^\S+ v\S+/)?.[0] ?? []));
+  for (const name of Object.keys(REVIEWED_NATIVE)) {
+    if (![...shipped].some((id) => id.startsWith(`${name} v`))) {
+      problems.push(`REVIEWED_NATIVE names ${name}, which no longer ships`);
+    }
+  }
   return [...shipped].flatMap((id) => {
     const p = known.get(id);
     if (!p) {throw new Error(`cargo tree names ${id}, which cargo metadata does not`);}

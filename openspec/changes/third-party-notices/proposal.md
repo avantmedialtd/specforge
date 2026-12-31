@@ -2,7 +2,7 @@
 
 ## Why
 
-SpecForge compiles in about 490 Rust crates and 250 npm packages. Nearly all of their licences ask for the copyright notice to travel with each copy, and no download carries them. This is the last licence gap found while preparing 1.0.0; the fonts were settled in `prepare-1-0`.
+SpecForge compiles in about 410 Rust crates and 250 npm packages. Nearly all of their licences ask for the copyright notice to travel with each copy, and no download carries them. This is the last licence gap found while preparing 1.0.0; the fonts were settled in `prepare-1-0`.
 
 ## What Changes
 
