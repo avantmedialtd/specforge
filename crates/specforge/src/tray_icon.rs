@@ -28,6 +28,15 @@ pub const SVG_SPECS: &[u8] = include_bytes!("../icons/tray-specs.svg");
 /// areas, accepted per design until we measure it).
 pub const LOGICAL_SIZE: u32 = 22;
 
+/// How much of the canvas the glyph spans. On macOS, 18 of its 22 points, the
+/// size the menu bar has always shown it at: tray-icon drew every icon 18pt
+/// tall until 0.27, which fills the bar's 22pt instead. The rest is padding.
+const GLYPH_SPAN: f32 = if cfg!(target_os = "macos") {
+    18.0 / 22.0
+} else {
+    1.0
+};
+
 /// Which glyph variant the tray is currently showing.
 ///
 /// Discriminants are explicit so the value round-trips losslessly through
@@ -108,10 +117,10 @@ pub fn rasterize(svg_bytes: &[u8], logical_size: u32, scale: f64) -> Image<'stat
     let mut pixmap = Pixmap::new(pixel_size, pixel_size).expect("pixel_size > 0");
 
     let svg_size = tree.size();
-    let transform = Transform::from_scale(
-        pixel_size as f32 / svg_size.width(),
-        pixel_size as f32 / svg_size.height(),
-    );
+    let span = pixel_size as f32 * GLYPH_SPAN;
+    let padding = (pixel_size as f32 - span) / 2.0;
+    let transform = Transform::from_scale(span / svg_size.width(), span / svg_size.height())
+        .post_translate(padding, padding);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
     // tiny_skia stores premultiplied RGBA. For a pure-black source (R=G=B=0)
@@ -157,6 +166,26 @@ mod tests {
                     "{variant:?} @ {scale}: buffer dims = side² × 4",
                 );
             }
+        }
+    }
+
+    /// The glyph's painted width, which its artwork fills edge to edge.
+    #[test]
+    fn the_glyph_spans_its_share_of_the_canvas() {
+        for scale in [1.0_f64, 2.0] {
+            let img = rasterize_glyph(TrayGlyph::Default, scale);
+            let side = img.width() as usize;
+            let painted: Vec<usize> = (0..side)
+                .filter(|x| (0..side).any(|y| img.rgba()[(y * side + x) * 4 + 3] > 0))
+                .collect();
+            let width = painted[painted.len() - 1] - painted[0] + 1;
+            let points = if cfg!(target_os = "macos") {
+                18.0
+            } else {
+                22.0
+            };
+            assert_eq!(width, (points * scale) as usize, "@ {scale}");
+            assert_eq!(painted[0], (side - width) / 2, "@ {scale}: centred");
         }
     }
 
