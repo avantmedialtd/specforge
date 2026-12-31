@@ -3,19 +3,16 @@
    --font-doc (src/styles/themes/) gives first paint the right shape before
    the swap.
 
-   Licences:
-   - Inter, JetBrains Mono, Geist, Geist Mono, IBM Plex Sans, IBM Plex Mono,
-     Instrument Sans and Newsreader: SIL Open Font License 1.1, as published
-     by @fontsource-variable (and @fontsource for IBM Plex Mono, which has
-     no variable cut).
-   - Meslo LG M: Apache License 2.0, copyright 2009, 2010, 2013 André Berg —
-     Meslo LG v1.2.1 from github.com/andreberg/Meslo-Font, dist/v1.2.1 at
-     commit 09a431d. Changed from the upstream TrueType files: subset to the
-     same Latin range as the fonts above and converted to woff2 with
-     fontTools, which drops the FontForge timestamp and the Apple-only
-     `feat` and `morx` tables. Meslo is derived from Apple's Menlo, DejaVu
-     Sans Mono and Bitstream Vera Sans Mono, whose copyright notices each
-     file keeps in its name table.
+   Copyright notices and licence texts are in assets/fonts/LICENCES.txt, which
+   Settings → Appearance shows; a test fails if it does not name a font file.
+   Where the files came from:
+   - Inter, JetBrains Mono, Geist, Geist Mono, IBM Plex Sans, Instrument Sans
+     and Newsreader: @fontsource-variable. IBM Plex Mono (no variable cut) and
+     Archivo Black: @fontsource.
+   - Meslo LG M: Meslo LG v1.2.1 from github.com/andreberg/Meslo-Font,
+     dist/v1.2.1 at commit 09a431d, subset to the same Latin range as the fonts
+     above and converted to woff2 with fontTools, which drops the FontForge
+     timestamp and the Apple-only `feat` and `morx` tables.
 
    A browser downloads a declared face only when a rendered element uses it,
    so the faces of the themes not in use cost disk, not load time
@@ -24,9 +21,7 @@
    Sans ~46KB and IBM Plex Mono 400/500/600 ~45KB (Blueprint); Instrument
    Sans ~30KB, Newsreader ~132KB with its optical-size axis and JetBrains
    Mono ~40KB (Folio); Archivo Black ~19KB (Avant, which sets its interface
-   in Mycelium's Inter and its code in Folio's JetBrains Mono).
-
-   - Archivo Black: SIL Open Font License 1.1, as published by @fontsource. */
+   in Mycelium's Inter and its code in Folio's JetBrains Mono). */
 
 /* ---- Mycelium: Inter + Meslo LG M ---- */
 

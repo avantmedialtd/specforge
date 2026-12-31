@@ -226,6 +226,18 @@ test.describe('SpecForge routes', () => {
         ).toBeVisible();
     });
 
+    test('every page links the licence of the fonts it serves', async ({ page, request }) => {
+        for (const route of ROUTES) {
+            await page.goto(route.path);
+            await expect(page.locator('footer a[href="/licences/fonts.txt"]')).toHaveCount(1);
+        }
+        const licence = await request.get('/licences/fonts.txt');
+        expect(licence.status()).toBe(200);
+        const text = await licence.text();
+        expect(text).toContain('Geist Mono');
+        expect(text).toContain('SIL OPEN FONT LICENSE Version 1.1');
+    });
+
     test('an unknown path renders the 404 document', async ({ page }) => {
         const response = await page.goto('/does-not-exist');
         expect(response?.status()).toBe(404);

@@ -3580,6 +3580,19 @@ label.settings-row-title {
     justify-self: stretch;
 }
 
+.font-licences {
+    max-height: 24rem;
+    margin: var(--space-2) 0 0;
+    padding: var(--space-3);
+    overflow-y: auto;
+    border: var(--border-width) solid var(--border);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
 .settings-row-error {
     grid-column: 1 / -1;
     margin: 0;
