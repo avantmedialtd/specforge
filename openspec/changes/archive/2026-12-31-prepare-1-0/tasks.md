@@ -23,4 +23,5 @@
 - [x] 4.3 Run the site's typecheck, unit tests, spelling check, build and e2e suite
 - [x] 4.4 Compare the Storybook stories with Mermaid diagrams and maths before and after the updates
 - [x] 4.5 Walk the Font licences scenarios in a browser against `specforge-serve`, including a narrow window
-- [ ] 4.6 Walk the native shell with `bun run wt:dev`: tray icon and menu, a notification, a folder picker, launch at login, window position after a restart, a reader window, and the Font licences row
+- [x] 4.6 Start the native app on macOS: its window renders, its menus and tray item are there, and the tray glyph is as wide as the released app's (18pt)
+- [ ] 4.7 Walk the rest of the native shell: a notification, a folder picker, launch at login, window position after a restart and a reader window. Not done before merging; do it with the notarized app from the signing rehearsal
