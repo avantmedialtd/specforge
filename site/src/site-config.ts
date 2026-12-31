@@ -29,7 +29,7 @@ export const RELEASE_VERSION = '0.30.1';
  * or `null` while none is. `release.yml` and `/release` read it too, so keep it
  * on one line in this shape.
  */
-export const FIRST_SIGNED_RELEASE: string | null = null;
+export const FIRST_SIGNED_RELEASE: string | null = '1.0.0';
 
 /** Splits `x.y.z` into numbers, rejecting anything else. */
 function versionParts(version: string): number[] {

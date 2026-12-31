@@ -78,8 +78,8 @@ Work in a private folder outside the repository, and delete it at the end.
 
 ## Renew the certificate
 
-A Developer ID Application certificate lasts five years; Keychain Access shows
-the date. Releases already published keep working after it expires, because their
+The current certificate expires on 30 January 2028; Keychain Access shows the
+date. Releases already published keep working after it expires, because their
 signatures carry a timestamp. New ones cannot be signed.
 
 Before it expires, repeat steps 1 and 2, replace `APPLE_CERTIFICATE` and
