@@ -195,6 +195,7 @@ The frontend-only `bun run dev` (plain Vite) also works for CSS/markup tweaks, b
 | Format check | `cargo fmt --all -- --check` |
 | Lint (warnings as errors) | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Line coverage of the headless crates (what CI gates on) | `bun run coverage` (needs `cargo install --locked cargo-llvm-cov`) |
+| Update the third-party notices after changing a dependency (what CI gates on) | `bun run licences` |
 | Mutation-test your changes (what CI gates on) | `git fetch origin master && git diff $(git merge-base origin/master HEAD) HEAD > /tmp/sf.diff && cargo mutants --in-diff /tmp/sf.diff` |
 | List every mutant in scope (instant, no build) | `cargo mutants --list` |
 | Mutation-test one file | `cargo mutants -f crates/openspec-core/src/git.rs` |
@@ -212,7 +213,7 @@ A few things worth knowing:
 
 | Job | What it does |
 |---|---|
-| **lint** | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` |
+| **lint** | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` + `bun run licences --check` |
 | **test** | `cargo test --workspace` |
 | **coverage** | `cargo llvm-cov` over `openspec-core` + `openspec-app`, then `scripts/coverage-gate.ts`: every production line covered or excused in writing |
 | **frontend** | `bun install --frozen-lockfile` + `bun run lint` + `bun test` + `bun run build` + `bun run storybook:build` |

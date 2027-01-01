@@ -31,7 +31,7 @@ Every SpecForge download SHALL contain the licence notices of the third-party so
 
 ### Requirement: Third-Party Notices Match the Dependencies
 
-Continuous integration SHALL fail when the committed notices differ from what the locked dependencies call for. It SHALL also fail when a shipped package has a licence that has not been accepted, publishes no licence text and has none supplied, or contains native code whose origin has not been recorded.
+Continuous integration SHALL fail when the committed notices differ from what the locked dependencies call for. It SHALL also fail when a shipped package has a licence that has not been accepted, publishes no licence text and has none supplied, contains native code whose origin has not been recorded, or contains a copy of an npm package that has not been listed.
 
 #### Scenario: A dependency is updated without its notices
 
@@ -42,3 +42,8 @@ Continuous integration SHALL fail when the committed notices differ from what th
 
 - **WHEN** a pull request adds a dependency under a licence that has not been accepted
 - **THEN** the check fails and names the package and its licence
+
+#### Scenario: A package carries a copy of another
+
+- **WHEN** an npm package that ships contains a copy of a package the notices do not list
+- **THEN** the check fails and names the copied package

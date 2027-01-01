@@ -804,7 +804,7 @@ The foreground green `--ok-strong` covers the disc fill, the rail, and the compl
 
 ### Requirement: Bundled Typefaces Carry Their Licences
 
-SpecForge SHALL ship, with the typefaces it bundles, one text that names every bundled font file and gives its family's copyright notice and the full text of its licence. Where a licence asks for changes to be stated, the text SHALL state them. The text SHALL be readable inside the product (see the *The Appearance Group Shows the Font Licences* requirement in the `settings-view` capability).
+SpecForge SHALL ship, with the typefaces it bundles, one text that names every bundled font file and gives its family's copyright notice and the full text of its licence. Where a licence asks for changes to be stated, the text SHALL state them. The text SHALL be readable inside the product (see the *The About Group Shows the Licences* requirement in the `settings-view` capability).
 
 #### Scenario: Every bundled font is covered
 

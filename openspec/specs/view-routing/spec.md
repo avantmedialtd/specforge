@@ -98,7 +98,7 @@ A settings Address SHALL encode its group as the path segment that follows the s
 
 #### Scenario: Every settings group survives a round trip
 
-- **WHEN** the Address of each of the five settings groups is encoded and the resulting path is decoded again
+- **WHEN** the Address of each settings group is encoded and the resulting path is decoded again
 - **THEN** each decoded Address names the same group as the original
 
 #### Scenario: An unknown settings group does not open a view
