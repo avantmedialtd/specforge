@@ -16,6 +16,8 @@
  *   - every npm package reachable from `dependencies` in package.json;
  *   - the code neither list names, because it arrives inside something else
  *     (`EMBEDDED` below).
+ *   For each package: its licence files, in whatever folder, and the notices
+ *   that stand only in the header of a source file.
  *   One file serves every download, so it names some code a given download does
  *   not contain. Fonts have a notice of their own, src/assets/fonts/LICENCES.txt.
  *
@@ -23,6 +25,8 @@
  *   - a licence nobody has accepted here (`ACCEPTED`);
  *   - a package that publishes no licence text and has none in scripts/licences;
  *   - a supplied text no package needs any more;
+ *   - a package copied into another's JavaScript that nobody has listed
+ *     (`INLINED`), found by the paths bundlers leave in comments and source maps;
  *   - a crate carrying native sources or libraries nobody has looked at
  *     (`REVIEWED_NATIVE`): the wrapper's licence says nothing about them.
  *
@@ -30,8 +34,8 @@
  *   bun run licences           rewrite the file, after changing a dependency
  *   bun run licences --check   fail when the committed file is out of date (CI)
  */
-import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 const ROOT = dirname(import.meta.dir);
 const OUTPUT = join(ROOT, "src/assets/licences/THIRD-PARTY.txt");
@@ -100,10 +104,28 @@ const SUPPLIED: Record<string, string> = {
   "webview2-com-sys": "webview2-com.txt",
 };
 
+/** Packages that other npm packages copy into their own files. */
+const INLINED: Record<string, { licence: string; file: string }> = {
+  "@chevrotain/gast": { licence: "Apache-2.0", file: "chevrotain.txt" },
+  "@chevrotain/regexp-to-ast": { licence: "Apache-2.0", file: "chevrotain.txt" },
+  "@chevrotain/utils": { licence: "Apache-2.0", file: "chevrotain.txt" },
+  chevrotain: { licence: "Apache-2.0", file: "chevrotain.txt" },
+  "chevrotain-allstar": { licence: "MIT", file: "chevrotain-allstar.txt" },
+  "js-yaml": { licence: "MIT", file: "js-yaml.txt" },
+  langium: { licence: "MIT", file: "langium.txt" },
+  "path-browserify": { licence: "MIT", file: "path-browserify.txt" },
+  "vscode-jsonrpc": { licence: "MIT", file: "vscode-languageserver.txt" },
+  "vscode-languageserver-protocol": { licence: "MIT", file: "vscode-languageserver.txt" },
+  "vscode-languageserver-textdocument": { licence: "MIT", file: "vscode-languageserver.txt" },
+  "vscode-languageserver-types": { licence: "MIT", file: "vscode-languageserver.txt" },
+  "vscode-uri": { licence: "MIT", file: "vscode-uri.txt" },
+};
+
 /** Code that ships inside something else, so no package list names it. */
 const EMBEDDED: { entry: string; file: string }[] = [
   { entry: "Rust standard library — MIT OR Apache-2.0 — https://github.com/rust-lang/rust", file: "rust-std.txt" },
   { entry: "Vite, Rolldown and Oxc build helpers — MIT — https://github.com/vitejs, https://github.com/rolldown, https://github.com/oxc-project", file: "build-helpers.txt" },
+  { entry: "Lucide icons, some of the app's own icons — ISC AND MIT — https://github.com/lucide-icons/lucide", file: "lucide.txt" },
   { entry: "musl (Linux server builds) — MIT — https://musl.libc.org", file: "musl.txt" },
   { entry: "dbus (Linux builds) — AFL-2.1 — https://gitlab.freedesktop.org/dbus/dbus", file: "dbus.txt" },
   {
@@ -121,12 +143,19 @@ const REVIEWED_NATIVE: Record<string, string> = {
   "libdbus-sys": "all of dbus: in EMBEDDED",
   "mac-notification-sys": "the crate's own Objective-C, under its licence",
   "objc2-exception-helper": "the crate's own Objective-C, under its licence",
-  ring: "BoringSSL and fiat-crypto code, whose licences are files of the crate",
+  ring: "BoringSSL and fiat-crypto code, whose licences and headers are in the crate",
   "signal-hook": "the crate's own C, under its licence",
   walkdir: "a benchmark, not compiled in",
   "webview2-com-sys": "Microsoft's WebView2 loader: in EMBEDDED",
   windows_x86_64_msvc: "import libraries, under the crate's licence",
 };
+
+/** Folders of a package that do not ship, so neither do their notices. */
+const NOT_SHIPPED = /(^|\/)(node_modules|tests?|examples|benches|fuzz|docs?)\//;
+
+/** More of the same, for one crate: dbus's licence choice is in EMBEDDED, and
+ * its daemon, build files and Windows and macOS parts are not compiled. */
+const NOT_SHIPPED_IN: Record<string, RegExp> = { "libdbus-sys": /^vendor\/dbus\/(COPYING$|cmake\/|bus\/|dbus\/[^/]*-(win|launchd))/ };
 
 export interface Package {
   name: string;
@@ -134,6 +163,8 @@ export interface Package {
   licence: string;
   url: string;
   texts: string[];
+  /** Notices found only in the headers of its source files. */
+  headers?: string[];
 }
 
 /** Whether an SPDX expression can be met with accepted licences alone. */
@@ -230,18 +261,105 @@ export function render(packages: Package[], embedded: { entry: string; text: str
   };
   for (const { entry, text } of embedded) {add(entry, text);}
   const sorted = [...packages].sort((a, b) => compare(a.name, b.name) || compare(a.version, b.version) || compare(a.url, b.url));
-  for (const p of sorted) {for (const text of p.texts) {add(`${p.name} ${p.version} — ${p.licence} — ${p.url}`, text);}}
+  for (const p of sorted) {
+    for (const text of p.texts) {
+      add(`${p.name} ${p.version} — ${p.licence} — ${p.url}`, text);
+    }
+    for (const text of p.headers ?? []) {
+      add(`${p.name} ${p.version}, in its source files — ${p.url}`, text);
+    }
+  }
   const body = [...sections.values()].map(({ entries, text }) => `${RULE}\n${[...entries].join("\n")}\n${RULE}\n\n${text}\n`);
   return [HEADER, ...body].join("\n");
 }
 
-function readTexts(dir: string, licence: string): string[] {
-  return licenceFiles(
-    readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => !entry.isDirectory())
-      .map((entry) => entry.name),
-    licence,
-  ).map((name) => readFileSync(join(dir, name), "utf8"));
+/** The notices in a source file's comments that grant a permission, as the
+ * licences that ask to be reproduced do. A bare copyright line is not one. */
+export function headerNotices(source: string): string[] {
+  const comments = source.match(/\/\*[\s\S]*?\*\/|(?:^[ \t]*(?:\/\/|#|;)[^\n]*(?:\n|$))+/gm) ?? [];
+  return comments
+    .filter((comment) => /copyright/i.test(comment) && /(permission (is|to)|redistribut|verbatim|hereby grant)/i.test(comment))
+    .map((comment) =>
+      tidy(
+        comment
+          .replace(/\r\n?/g, "\n")
+          .replace(/^\/\*[*!]*|\*+\/$/g, "")
+          .replace(/^[ \t]*(?:\/\/[/!]*|\*+(?!\S)|[#;]+)[ \t]?/gm, "")
+          .replace(/^ (?=\S)/gm, ""),
+      ),
+    );
+}
+
+const COPYRIGHT_LINE = /^\s*(portions )?(copyright\b.*\d{4}|©|\(c\) \d{4})/i;
+
+/** One text per licence: notices that differ only in whose copyright they
+ * state are given once, under all of the copyright lines. */
+export function mergeNotices(notices: string[]): string[] {
+  const groups = new Map<string, { lines: Set<string>; variants: Map<string, string>; rest: string }>();
+  for (const notice of notices) {
+    // What stands above the first copyright line names the file.
+    const all = notice.split("\n");
+    const lines = all.slice(Math.max(0, all.findIndex((line) => COPYRIGHT_LINE.test(line))));
+    const rest = tidy(lines.filter((line) => !COPYRIGHT_LINE.test(line)).join("\n"));
+    const key = rest.replace(/\s+/g, " ");
+    const group = groups.get(key) ?? { lines: new Set(), variants: new Map(), rest };
+    for (const line of lines) {
+      if (COPYRIGHT_LINE.test(line)) {
+        group.lines.add(line.trim());
+      }
+    }
+    group.variants.set(notice.replace(/\s+/g, " "), notice);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ lines, variants, rest }) =>
+    // A notice that stands alone is given word for word.
+    variants.size === 1 ? [...variants.values()][0]! : `${[...lines].sort(compare).join("\n")}\n\n${rest}`,
+  );
+}
+
+const SOURCE = /(?<!\.min)\.(rs|c|h|inl|S|asm|m|js|mjs|cjs|css)$/;
+
+interface Contents {
+  texts: string[];
+  headers: string[];
+  /** Names of the packages whose paths appear in its JavaScript. */
+  inlined: Set<string>;
+}
+
+function readPackage(name: string, dir: string, licence: string): Contents {
+  const files = [...new Bun.Glob("**/*").scanSync({ cwd: dir, dot: false })]
+    .filter((path) => !NOT_SHIPPED.test(path) && !NOT_SHIPPED_IN[name]?.test(path))
+    .sort(compare);
+  const folders = Map.groupBy(files, (path) => dirname(path));
+  // The package's own folder first: its licence is what readers look for.
+  const texts = [...folders]
+    .sort(([a], [b]) => compare(a, b))
+    .flatMap(([folder, paths]) => licenceFiles(paths.map((path) => basename(path)), licence).map((file) => readFileSync(join(dir, folder, file), "utf8")));
+  const notices: string[] = [];
+  const inlined = new Set<string>();
+  for (const path of files) {
+    const script = /\.(js|mjs|cjs|map)$/.test(path);
+    if (!script && !SOURCE.test(path)) {
+      continue;
+    }
+    const source = readFileSync(join(dir, path), "utf8");
+    if (SOURCE.test(path) && /copyright/i.test(source)) {
+      notices.push(...headerNotices(source));
+    }
+    if (script) {
+      for (const found of inlinedPackages(source)) {
+        inlined.add(found);
+      }
+    }
+  }
+  return { texts, headers: mergeNotices(notices), inlined };
+}
+
+/** The packages a bundler copied into a file, by the paths it left behind. */
+export function inlinedPackages(source: string): string[] {
+  const store = String.raw`(?:\.(?:pnpm|bun)\/[^/"\s]+\/node_modules\/)?`;
+  const paths = source.matchAll(new RegExp(String.raw`node_modules\/${store}((?:@[\w-][\w.-]*\/)?[\w-][\w.-]*)\/`, "g"));
+  return [...new Set([...paths].map((match) => match[1]!))];
 }
 
 function run(command: string[]): string {
@@ -282,11 +400,11 @@ function crates(problems: string[]): Package[] {
     if (p.source === null) {return [];}
     const dir = dirname(p.manifest_path);
     const licence = p.license ?? STATED[p.name] ?? "unstated";
-    const texts = readTexts(dir, licence);
+    const { texts, headers } = readPackage(p.name, dir, licence);
     if (!(p.name in REVIEWED_NATIVE) && hasNativeCode(dir)) {
       problems.push(`${id} contains native code: find out whose it is and give its notice, then add the crate to REVIEWED_NATIVE`);
     }
-    return [{ name: p.name, version: p.version, licence, url: `https://crates.io/crates/${p.name}/${p.version}`, texts }];
+    return [{ name: p.name, version: p.version, licence, url: `https://crates.io/crates/${p.name}/${p.version}`, texts, headers }];
   });
 }
 
@@ -313,7 +431,7 @@ function resolvePackage(name: string, from: string): string | null {
   }
 }
 
-function npmPackages(): Package[] {
+function npmPackages(problems: string[]): Package[] {
   const found = new Map<string, Manifest>();
   const queue = Object.keys(readManifest(ROOT).dependencies ?? {}).map((name) => ({ name, from: ROOT, required: true }));
   for (let next = queue.pop(); next; next = queue.pop()) {
@@ -331,10 +449,25 @@ function npmPackages(): Package[] {
     const peers = Object.keys(manifest.peerDependencies ?? {});
     follow(peers.filter((name) => !manifest.peerDependenciesMeta?.[name]?.optional), false);
   }
-  return [...found].map(([dir, { name, version, license }]) => {
+  const inlined = new Set<string>();
+  const packages = [...found].map(([dir, { name, version, license }]) => {
     const licence = typeof license === "string" ? license : (STATED[name] ?? "unstated");
-    return { name, version, licence, url: `https://www.npmjs.com/package/${name}/v/${version}`, texts: readTexts(dir, licence) };
+    const contents = readPackage(name, dir, licence);
+    for (const other of contents.inlined) {
+      inlined.add(other);
+    }
+    return { name, version, licence, url: `https://www.npmjs.com/package/${name}/v/${version}`, texts: contents.texts, headers: contents.headers };
   });
+  problems.push(...unlisted(inlined, new Set(packages.map((p) => p.name)), Object.keys(INLINED)));
+  return packages;
+}
+
+/** What `INLINED` lacks, and what it no longer needs. */
+export function unlisted(inlined: ReadonlySet<string>, listed: ReadonlySet<string>, known: string[]): string[] {
+  return [
+    ...[...inlined].filter((name) => !listed.has(name) && !known.includes(name)).map((name) => `${name} is copied into another npm package: add it and its licence text to INLINED`),
+    ...known.filter((name) => !inlined.has(name) || listed.has(name)).map((name) => `INLINED names ${name}, which no longer needs it`),
+  ];
 }
 
 /** Fill in supplied texts, and say what still needs a person. */
@@ -359,13 +492,17 @@ export function settle(packages: Package[], supplied: Record<string, string>, re
 function generate(): string {
   const problems: string[] = [];
   const read = (file: string) => readFileSync(join(SUPPLIED_DIR, file), "utf8");
-  const result = settle([...crates(problems), ...npmPackages()], SUPPLIED, read);
+  const result = settle([...crates(problems), ...npmPackages(problems)], SUPPLIED, read);
   problems.push(...result.problems);
   if (problems.length > 0) {
     console.error(problems.map((problem) => `✗ ${problem}`).join("\n"));
     process.exit(1);
   }
-  return render(result.packages, EMBEDDED.map(({ entry, file }) => ({ entry, text: read(file) })));
+  const copied = Object.entries(INLINED).map(([name, { licence, file }]) => ({
+    entry: `${name}, inside another package — ${licence} — https://www.npmjs.com/package/${name}`,
+    file,
+  }));
+  return render(result.packages, [...EMBEDDED, ...copied].map(({ entry, file }) => ({ entry, text: read(file) })));
 }
 
 if (import.meta.main) {

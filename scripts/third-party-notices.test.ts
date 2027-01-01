@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isAccepted, licenceFiles, render, settle, type Package } from "./third-party-notices.ts";
+import { headerNotices, inlinedPackages, isAccepted, licenceFiles, mergeNotices, render, settle, unlisted, type Package } from "./third-party-notices.ts";
 
 const ROOT = dirname(import.meta.dir);
 
@@ -46,6 +46,58 @@ describe("licenceFiles", () => {
     expect(
       licenceFiles(["NOTICE", "LICENSE-MIT", "LICENSE-UNICODE", "license.html", "LICENSE.spdx"], "(MIT OR Apache-2.0) AND Unicode-3.0"),
     ).toEqual(["LICENSE-MIT", "LICENSE-UNICODE", "NOTICE"]);
+  });
+});
+
+describe("headerNotices", () => {
+  const MIT = "Copyright (c) 2015 Ada\n\nPermission is hereby granted, free of charge";
+
+  test.each([
+    ["a block comment", `/*\n * Copyright (c) 2015 Ada\n *\n * Permission is hereby granted, free of charge\n */\ncode()`],
+    ["line comments", `// Copyright (c) 2015 Ada\n//\n// Permission is hereby granted, free of charge\n\n// other\ncode();`],
+    ["Windows line endings", `// Copyright (c) 2015 Ada\r\n//\r\n// Permission is hereby granted, free of charge\r\n`],
+    ["a legal comment", `/*! Copyright (c) 2015 Ada\n\nPermission is hereby granted, free of charge */`],
+  ])("reads %s", (_, source) => {
+    expect(headerNotices(source)).toEqual([MIT]);
+  });
+
+  test("finds a second notice further down a file", () => {
+    const source = "/* Copyright 2001 A. Redistribution is permitted */\nint a;\n/* Copyright 2002 B. Included verbatim */\n";
+    expect(headerNotices(source)).toHaveLength(2);
+  });
+
+  test("leaves out a bare copyright line, and code that speaks of permission", () => {
+    expect(headerNotices("// Copyright 2015 Ada\nfn a() {}\n// permission is checked here\n")).toEqual([]);
+  });
+});
+
+describe("mergeNotices", () => {
+  test("states one licence once, under every copyright line", () => {
+    const merged = mergeNotices(["a.c does this\n\nCopyright 2002 B\n\nTerms.", "Copyright 2001 A\n\nTerms."]);
+    expect(merged).toEqual(["Copyright 2001 A\nCopyright 2002 B\n\nTerms."]);
+  });
+
+  test("gives a notice that stands alone word for word", () => {
+    const notice = "This applies to Tcl code.\nCopyright 1991 A\nInclude this verbatim.";
+    expect(mergeNotices([notice, notice, "Copyright 2001 B\nOther terms."])).toEqual([notice, "Copyright 2001 B\nOther terms."]);
+  });
+});
+
+describe("copied-in packages", () => {
+  test("are found by the paths bundlers leave", () => {
+    const source = [
+      "// node_modules/langium/lib/a.js",
+      "// ../../node_modules/.pnpm/@chevrotain+gast@11.1.2/node_modules/@chevrotain/gast/lib/b.js",
+      '"sources":["../node_modules/js-yaml/index.js"]',
+    ].join("\n");
+    expect(inlinedPackages(source).sort()).toEqual(["@chevrotain/gast", "js-yaml", "langium"]);
+  });
+
+  test("must be listed, and an entry must still be needed", () => {
+    const problems = unlisted(new Set(["react", "langium", "surprise"]), new Set(["react"]), ["langium", "gone"]);
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toContain("surprise is copied into another npm package");
+    expect(problems[1]).toContain("INLINED names gone");
   });
 });
 

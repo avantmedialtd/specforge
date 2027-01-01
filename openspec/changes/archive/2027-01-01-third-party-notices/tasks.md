@@ -20,4 +20,4 @@
 
 ## 4. On archive
 
-- [ ] 4.1 In `settings-view`, name seven groups in the Purpose and retitle the scenario *The browser skin offers four groups*
+- [x] 4.1 In `settings-view`, name seven groups in the Purpose and retitle the scenario *The browser skin offers four groups*

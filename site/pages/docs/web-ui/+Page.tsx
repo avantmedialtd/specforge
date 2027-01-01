@@ -49,7 +49,7 @@ SPECFORGE_WEB_PORT=8080 specforge-serve`}</code>
                 <p>
                     <code>specforge-serve --help</code> prints the whole surface, which is
                     deliberately small: <code>--bind</code>, <code>--port</code>,{' '}
-                    <code>--help</code> and <code>--version</code>.
+                    <code>--licences</code>, <code>--help</code> and <code>--version</code>.
                 </p>
             </DocsSection>
 
