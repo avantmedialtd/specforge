@@ -7,7 +7,7 @@ SpecForge compiles in about 410 Rust crates and 250 npm packages. Nearly all of 
 ## What Changes
 
 - **One notices file:** a script gathers the licence text of every crate and npm package that ships, plus code no package list names: the Rust standard library, musl, dbus, packages copied into other packages, the Lucide icons and Microsoft's WebView2 loader. The file is committed.
-- **Settings:** a new **About** group holds two rows, *Third-party licences* and *Font licences*. The font row moves there from Appearance.
+- **Settings:** a new **About** group holds two rows, *Third-party licences* and *Font licences*. The font row moves there from Appearance. Its text now names the KaTeX mathematics fonts too, which `prepare-1-0` missed.
 - **Command line:** `specforge-serve --licences` and `specforge-tui --licences` print the notices.
 - **CI:** the lint job fails when the file is out of date, when a dependency brings a licence nobody has accepted, when a package publishes no licence text, or when a crate carries native code nobody has looked at.
 

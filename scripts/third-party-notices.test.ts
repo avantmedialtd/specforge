@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { headerNotices, inlinedPackages, isAccepted, licenceFiles, mergeNotices, render, settle, unlisted, type Package } from "./third-party-notices.ts";
+import { creditLines, headerNotices, inlinedPackages, isAccepted, licenceFiles, mergeNotices, render, settle, unlisted, type Package } from "./third-party-notices.ts";
 
 const ROOT = dirname(import.meta.dir);
 
@@ -68,6 +68,24 @@ describe("headerNotices", () => {
 
   test("leaves out a bare copyright line, and code that speaks of permission", () => {
     expect(headerNotices("// Copyright 2015 Ada\nfn a() {}\n// permission is checked here\n")).toEqual([]);
+  });
+});
+
+test("a Rust attribute under a notice is not part of it", () => {
+  const [notice] = headerNotices("// Copyright 2015 Ada. Redistribution is permitted\n#[derive(Debug)]\nstruct A;");
+  expect(notice).toBe("Copyright 2015 Ada. Redistribution is permitted");
+});
+
+describe("credits in passing", () => {
+  test("are the comment lines that say whose copyright it is", () => {
+    const source = "/*! Spring physics, copyright Koen Bok. MIT License */\n// Copyright 2018 the Deno authors.\n// the copyright notice above\nlet copyright = 'Copyright 2020 Code'";
+    expect(creditLines(source)).toEqual(["Spring physics, copyright Koen Bok. MIT License", "Copyright 2018 the Deno authors."]);
+  });
+
+  test("are listed once, and only where the package's own texts do not state them", () => {
+    const text = render([pkg("a", { texts: ["Copyright 2015 Ada"], credits: ["Copyright 2015 Ada", "Copyright 2016 Bo", "Copyright  2016 Bo."] })], []);
+    expect(text.match(/2015 Ada/g)).toHaveLength(1);
+    expect(text.match(/2016 Bo/g)).toHaveLength(1);
   });
 });
 

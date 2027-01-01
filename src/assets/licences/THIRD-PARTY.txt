@@ -162,6 +162,157 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================
+Code ported into cytoscape, muda, tauri and zmij — MIT — named below
+========================================
+
+Copyright (c) 2025 Victor Zverovich (zmij, which the zmij crate ports)
+Copyright (c) 2021 adzm / Adam D. Walling (win32-custom-menubar-aero-theme, in muda)
+Copyright (c) 2019 Richard Yu (win32-darkmode, in muda)
+Copyright OpenJS Foundation and other contributors (jQuery events, in cytoscape)
+Copyright (c) 2013-2014 Ralf S. Engelschall (Thenable, in cytoscape)
+Copyright Gaetan Renaudeau (Bezier curve generator, in cytoscape)
+Copyright Koen Bok (Framer.js spring physics, in cytoscape)
+Copyright 2018-2023 the Deno authors (resource table, in tauri)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================
+ego-tree, inside roxmltree — ISC — https://github.com/causal-agent/ego-tree
+========================================
+
+Copyright © 2016, June McEnroe <june@causal.agency>
+Copyright © 2024-2025, rust-scraper Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+========================================
+Gaussian blur, inside resvg — BSD-2-Clause — http://www.getreuer.info/home/gaussianiir
+========================================
+
+Copyright (c) 2011 Pascal Getreuer
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+ * Redistributions in binary form must reproduce the above
+   copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided
+   with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+========================================
+W3C key names, inside tao — W3C Software License — https://github.com/tauri-apps/tao
+========================================
+
+This file contains a substantial portion of the UI Events Specification by the W3C. In
+particular, the variant names within `Key` and `KeyCode` and their documentation are modified
+versions of contents of the aforementioned specification.
+
+The original documents are:
+
+### For `Key`
+UI Events KeyboardEvent key Values
+https://www.w3.org/TR/2017/CR-uievents-key-20170601/
+Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang).
+
+### For `KeyCode`
+UI Events KeyboardEvent code Values
+https://www.w3.org/TR/2017/CR-uievents-code-20170601/
+Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang).
+
+These documents were used under the terms of the following license. This W3C license as well as
+the W3C short notice apply to the `Key` and `KeyCode` enums and their variants and the
+documentation attached to their variants.
+
+--------- BEGGINING OF W3C LICENSE --------------------------------------------------------------
+
+License
+
+By obtaining and/or copying this work, you (the licensee) agree that you have read, understood,
+and will comply with the following terms and conditions.
+
+Permission to copy, modify, and distribute this work, with or without modification, for any
+purpose and without fee or royalty is hereby granted, provided that you include the following on
+ALL copies of the work or portions thereof, including modifications:
+
+- The full text of this NOTICE in a location viewable to users of the redistributed or derivative
+  work.
+- Any pre-existing intellectual property disclaimers, notices, or terms and conditions. If none
+  exist, the W3C Software and Document Short Notice should be included.
+- Notice of any changes or modifications, through a copyright statement on the new code or
+  document such as "This software or document includes material copied from or derived from
+  [title and URI of the W3C document]. Copyright © [YEAR] W3C® (MIT, ERCIM, Keio, Beihang)."
+
+Disclaimers
+
+THIS WORK IS PROVIDED "AS IS," AND COPYRIGHT HOLDERS MAKE NO REPRESENTATIONS OR WARRANTIES,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR
+ANY PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR DOCUMENT WILL NOT INFRINGE ANY THIRD
+PARTY PATENTS, COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+
+COPYRIGHT HOLDERS WILL NOT BE LIABLE FOR ANY DIRECT, INDIRECT, SPECIAL OR CONSEQUENTIAL DAMAGES
+ARISING OUT OF ANY USE OF THE SOFTWARE OR DOCUMENT.
+
+The name and trademarks of copyright holders may NOT be used in advertising or publicity
+pertaining to the work without specific, written prior permission. Title to copyright in this
+work will at all times remain with copyright holders.
+
+--------- END OF W3C LICENSE --------------------------------------------------------------------
+
+--------- BEGGINING OF W3C SHORT NOTICE ---------------------------------------------------------
+
+tao: https://github.com/tauri-apps/tao
+
+Copyright © 2021 World Wide Web Consortium, (Massachusetts Institute of Technology, European
+Research Consortium for Informatics and Mathematics, Keio University, Beihang). All Rights
+Reserved. This work is distributed under the W3C® Software License [1] in the hope that it will
+be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.
+
+[1] http://www.w3.org/Consortium/Legal/copyright-software
+
+--------- END OF W3C SHORT NOTICE ---------------------------------------------------------------
+
+========================================
 musl (Linux server builds) — MIT — https://musl.libc.org
 ========================================
 
@@ -2004,7 +2155,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-[derive(Debug, Eq, PartialEq, Clone)]
 
 ========================================
 axum-core 0.5.6 — MIT — https://crates.io/crates/axum-core/0.5.6
@@ -13371,3 +13521,505 @@ async-broadcast crate (https://github.com/smol-rs/async-broadcast), under the li
 this notice:
 
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
+
+========================================
+Other copyright lines in source files
+========================================
+
+The licences are those given above for each package.
+
+@mermaid-js/parser 1.2.1
+  Copyright Jeremy Ashkenas, DocumentCloud and Investigative Reporters & Editors
+  Copyright OpenJS Foundation and other contributors <https://openjsf.org/>
+
+@tauri-apps/api 2.13.0
+  Copyright 2019-2024 Tauri Programme within The Commons Conservancy
+
+@tauri-apps/plugin-autostart 2.7.0
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+@tauri-apps/plugin-dialog 2.9.0
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+@tauri-apps/plugin-notification 2.8.1
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+@tauri-apps/plugin-window-state 2.5.1
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+arrayvec 0.7.9
+  Copyright 2012-2016 The Rust Project Developers. See the COPYRIGHT
+
+bitflags 1.3.2
+  Copyright 2014 The Rust Project Developers. See the COPYRIGHT
+
+bitflags 2.13.4
+  Copyright 2014 The Rust Project Developers. See the COPYRIGHT
+
+brotli 9.1.6
+  Copyright 2010 Google Inc. All Rights Reserved.
+
+brotli-decompressor 6.4.2
+  Copyright 2013 Google Inc. All Rights Reserved.
+
+chrono 0.4.46
+  Copyright 2012-2014 The Rust Project Developers. See the COPYRIGHT
+  Portions copyright (c) 2015, John Nagle.
+
+cookie 0.18.4
+  This is courtesty of `static_assertions`. That library is Copyright (c) 2017
+
+core-foundation 0.10.1
+  Copyright 2013 The Servo Project Developers. See the COPYRIGHT
+  Copyright 2016 The Servo Project Developers. See the COPYRIGHT
+  Copyright 2019 The Servo Project Developers. See the COPYRIGHT
+
+core-foundation-sys 0.8.7
+  Copyright 2013 The Servo Project Developers. See the COPYRIGHT
+  Copyright 2013-2015 The Servo Project Developers. See the COPYRIGHT
+  Copyright 2016 The Servo Project Developers. See the COPYRIGHT
+  Copyright 2019 The Servo Project Developers. See the COPYRIGHT
+  Copyright 2023 The Servo Project Developers. See the COPYRIGHT
+
+cytoscape 3.34.2
+  Bezier curve function generator. Copyright Gaetan Renaudeau. MIT License: http://en.wikipedia.org/wiki/MIT_License
+  Copyright (c) 2013-2014 Ralf S. Engelschall (http://engelschall.com)
+  Runge-Kutta spring physics function generator. Adapted from Framer.js, copyright Koen Bok. MIT License: http://en.wikipedia.org/wiki/MIT_License
+
+d3 7.9.0
+  ISC license, Copyright 2018 Vladimir Agafonkin.
+  https://d3js.org v7.9.0 Copyright 2010-2023 Mike Bostock
+
+d3-array 2.12.1
+  ISC license, Copyright 2018 Vladimir Agafonkin.
+  https://d3js.org/d3-array/ v2.12.1 Copyright 2021 Mike Bostock
+
+d3-array 3.2.4
+  ISC license, Copyright 2018 Vladimir Agafonkin.
+  https://d3js.org/d3-array/ v3.2.4 Copyright 2010-2023 Mike Bostock
+
+d3-axis 3.0.0
+  https://d3js.org/d3-axis/ v3.0.0 Copyright 2010-2021 Mike Bostock
+
+d3-brush 3.0.0
+  https://d3js.org/d3-brush/ v3.0.0 Copyright 2010-2021 Mike Bostock
+
+d3-chord 3.0.1
+  https://d3js.org/d3-chord/ v3.0.1 Copyright 2010-2021 Mike Bostock
+
+d3-color 3.1.0
+  https://d3js.org/d3-color/ v3.1.0 Copyright 2010-2022 Mike Bostock
+
+d3-contour 4.0.2
+  https://d3js.org/d3-contour/ v4.0.2 Copyright 2012-2023 Mike Bostock
+
+d3-delaunay 6.0.4
+  https://github.com/d3/d3-delaunay v6.0.4 Copyright 2018-2021 Observable, Inc., 2021 Mapbox
+
+d3-dispatch 3.0.1
+  https://d3js.org/d3-dispatch/ v3.0.1 Copyright 2010-2021 Mike Bostock
+
+d3-drag 3.0.0
+  https://d3js.org/d3-drag/ v3.0.0 Copyright 2010-2021 Mike Bostock
+
+d3-dsv 3.0.1
+  https://d3js.org/d3-dsv/ v3.0.1 Copyright 2013-2021 Mike Bostock
+
+d3-ease 3.0.1
+  https://d3js.org/d3-ease/ v3.0.1 Copyright 2010-2021 Mike Bostock, 2001 Robert Penner
+
+d3-fetch 3.0.1
+  https://d3js.org/d3-fetch/ v3.0.1 Copyright 2016-2021 Mike Bostock
+
+d3-force 3.0.0
+  https://d3js.org/d3-force/ v3.0.0 Copyright 2010-2021 Mike Bostock
+
+d3-format 3.1.2
+  https://d3js.org/d3-format/ v3.1.2 Copyright 2010-2026 Mike Bostock
+
+d3-geo 3.1.1
+  https://d3js.org/d3-geo/ v3.1.1 Copyright 2010-2024 Mike Bostock, 2008-2012 Charles Karney
+
+d3-hierarchy 3.1.2
+  https://d3js.org/d3-hierarchy/ v3.1.2 Copyright 2010-2021 Mike Bostock
+
+d3-interpolate 3.0.1
+  https://d3js.org/d3-interpolate/ v3.0.1 Copyright 2010-2021 Mike Bostock
+
+d3-path 1.0.9
+  https://d3js.org/d3-path/ v1.0.9 Copyright 2019 Mike Bostock
+
+d3-path 3.1.0
+  https://d3js.org/d3-path/ v3.1.0 Copyright 2015-2022 Mike Bostock
+
+d3-polygon 3.0.1
+  https://d3js.org/d3-polygon/ v3.0.1 Copyright 2010-2021 Mike Bostock
+
+d3-quadtree 3.0.1
+  https://d3js.org/d3-quadtree/ v3.0.1 Copyright 2010-2021 Mike Bostock
+
+d3-random 3.0.1
+  https://d3js.org/d3-random/ v3.0.1 Copyright 2010-2021 Mike Bostock
+
+d3-sankey 0.12.3
+  https://github.com/d3/d3-sankey v0.12.3 Copyright 2019 Mike Bostock
+
+d3-scale 4.0.2
+  https://d3js.org/d3-scale/ v4.0.2 Copyright 2010-2021 Mike Bostock
+
+d3-scale-chromatic 3.1.0
+  https://d3js.org/d3-scale-chromatic/ v3.1.0 Copyright 2010-2024 Mike Bostock; 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University
+
+d3-selection 3.0.0
+  https://d3js.org/d3-selection/ v3.0.0 Copyright 2010-2021 Mike Bostock
+
+d3-shape 1.3.7
+  https://d3js.org/d3-shape/ v1.3.7 Copyright 2019 Mike Bostock
+
+d3-shape 3.2.0
+  https://d3js.org/d3-shape/ v3.2.0 Copyright 2010-2022 Mike Bostock
+
+d3-time 3.1.0
+  https://d3js.org/d3-time/ v3.1.0 Copyright 2010-2022 Mike Bostock
+
+d3-time-format 4.1.0
+  https://d3js.org/d3-time-format/ v4.1.0 Copyright 2010-2021 Mike Bostock
+
+d3-timer 3.0.1
+  https://d3js.org/d3-timer/ v3.0.1 Copyright 2010-2021 Mike Bostock
+
+d3-transition 3.0.1
+  https://d3js.org/d3-transition/ v3.0.1 Copyright 2010-2021 Mike Bostock
+
+d3-zoom 3.0.0
+  https://d3js.org/d3-zoom/ v3.0.0 Copyright 2010-2021 Mike Bostock
+
+dbus-secret-service 4.2.1
+  Copyright 2016-2024 dbus-secret-service Contributors
+
+dompurify 3.5.0
+  regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE
+
+errno 0.3.15
+  Copyright 2014 The Rust Project Developers. See the COPYRIGHT
+  Copyright 2015 The Rust Project Developers. See the COPYRIGHT
+
+flate2 1.2.0
+  Copyright 2013 The Rust Project Developers. See the COPYRIGHT
+
+float-cmp 0.9.0
+  Copyright 2014-2020 Optimal Computing (NZ) Ltd.
+
+form_urlencoded 1.2.3
+  Copyright 2013-2016 The rust-url developers.
+
+glib 0.22.11
+  Copyright (c) 2020 Igor Aleksanov
+
+glob 0.3.4
+  Copyright 2014 The Rust Project Developers. See the COPYRIGHT
+
+highlight.js 11.11.2
+  Copyright (c) 2017-present Arctic Ice Studio <development@arcticicestudio.com>
+  Copyright (c) 2017-present Sven Greb <development@svengreb.de>
+
+icu_provider 2.4.0
+  Copyright 2015 The Rust Project Developers. See the COPYRIGHT
+
+idna 1.1.0
+  Copyright 2013 The rust-url developers.
+  Copyright 2013-2014 The rust-url developers.
+  Copyright 2016 The rust-url developers.
+
+internmap 1.0.1
+  https://github.com/mbostock/internmap/ v1.0.1 Copyright 2021 Mike Bostock
+
+internmap 2.0.3
+  https://github.com/mbostock/internmap/ v2.0.3 Copyright 2021 Mike Bostock
+
+javascriptcore-rs 2.1.0
+  Copyright 2013-2017, The Gtk-rs Project Developers.
+  See the COPYRIGHT file at the top-level directory of this distribution.
+
+katex 0.16.47
+  Copyright (C) and registered (R) symbols. Use raw symbol in MathML.
+  Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)
+  Copyright (c) 2011-2015 The MathJax Consortium
+  Copyright (c) 2014-2017 Khan Academy (<www.khanacademy.org>)
+  Copyright (c) 2015-2018 Martin Hensel
+  \DeclareTextCommandDefault{\textcopyright}{\textcircled{c}}
+  \ifmmode{\nfss@text{\textcopyright}}\else\textcopyright\fi}
+
+kurbo 0.13.2
+  Copyright 2018 the Kurbo Authors
+  Copyright 2019 the Kurbo Authors
+  Copyright 2020 the Kurbo Authors
+  Copyright 2021 the Kurbo Authors
+  Copyright 2022 the Kurbo Authors
+  Copyright 2023 the Kurbo Authors
+  Copyright 2024 the Kurbo Authors
+  Copyright 2025 the Kurbo Authors
+  Copyright 2026 the Kurbo Authors
+
+layout-base 1.0.2
+  Copyright: i-Vis Research Group, Bilkent University, 2007 - present
+
+layout-base 2.0.1
+  Copyright: i-Vis Research Group, Bilkent University, 2007 - present
+
+libappindicator 0.10.0
+  Copyright 2017-2021 qDot
+  Copyright 2021 Tauri Programme within The Commons Conservancy
+
+line-clipping 0.3.9
+  Copyright (c) Josh McKinney
+
+lock_api 0.4.14
+  Copyright 2016 Amanieu d'Antras
+  Copyright 2018 Amanieu d'Antras
+
+log 0.4.35
+  Copyright 2014-2015 The Rust Project Developers. See the COPYRIGHT
+  Copyright 2015 The Rust Project Developers. See the COPYRIGHT
+
+marked 16.4.2
+  Copyright (c) 2011-2018, Christopher Jeffrey. (MIT License)
+  Copyright (c) 2018+, MarkedJS. (MIT License)
+  Copyright (c) 2018-2025, MarkedJS. (MIT License)
+
+mermaid 11.17.2
+  (*! Bezier curve function generator. Copyright Gaetan Renaudeau. MIT License: http://en.wikipedia.org/wiki/MIT_License *)
+  (*! Runge-Kutta spring physics function generator. Adapted from Framer.js, copyright Koen Bok. MIT License: http://en.wikipedia.org/wiki/MIT_License *)
+  Copyright (c) 2013-2014 Ralf S. Engelschall (http://engelschall.com)
+  Copyright Jeremy Ashkenas, DocumentCloud and Investigative Reporters & Editors
+  Copyright OpenJS Foundation and other contributors <https://openjsf.org/>
+
+muda 0.22.3
+  Copyright 2014-2021 The winit contributors
+  Copyright 2021-2022 Tauri Programme within The Commons Conservancy
+  Copyright 2022-2022 Tauri Programme within The Commons Conservancy
+  Sets the copyright of the application.
+  The copyright of the application.
+
+num 0.4.3
+  Copyright 2014-2016 The Rust Project Developers. See the COPYRIGHT
+
+num-bigint 0.4.8
+  Copyright 2013-2014 The Rust Project Developers. See the COPYRIGHT
+
+num-complex 0.4.6
+  Copyright 2013 The Rust Project Developers. See the COPYRIGHT
+
+num-integer 0.1.47
+  Copyright 2013-2014 The Rust Project Developers. See the COPYRIGHT
+
+num-iter 0.1.46
+  Copyright 2013-2014 The Rust Project Developers. See the COPYRIGHT
+
+num-rational 0.4.2
+  Copyright 2013-2014 The Rust Project Developers. See the COPYRIGHT
+
+num-traits 0.2.19
+  Copyright 2013-2014 The Rust Project Developers. See the COPYRIGHT
+
+parking_lot 0.12.5
+  Copyright 2016 Amanieu d'Antras
+
+parking_lot_core 0.9.12
+  Copyright 2016 Amanieu d'Antras
+
+percent-encoding 2.3.2
+  Copyright 2013-2016 The rust-url developers.
+
+polycool 0.4.0
+  Copyright 2025 the Kurbo Authors
+
+rand 0.10.5
+  Copyright 2013-2017 The Rust Project Developers.
+  Copyright 2017 The Rust Project Developers.
+  Copyright 2018-2020 Developers of the Rand project.
+  Copyright 2018-2023 Developers of the Rand project.
+  Copyright 2018-2024 Developers of the Rand project.
+  Copyright 2021 Developers of the Rand project.
+
+resvg 0.48.1
+  Copyright 2018 the Resvg Authors
+  Copyright 2019 the Resvg Authors
+  Copyright 2020 the Resvg Authors
+  Copyright 2023 the Resvg Authors
+
+ring 0.17.14
+  Copyright (c) 2002, Oracle and/or its affiliates. All rights reserved.
+  Copyright (c) 2014, Intel Corporation. All Rights Reserved.
+  Copyright (c) 2015, Intel Inc.
+  Copyright 1995-2016 The OpenSSL Project Authors. All Rights Reserved.
+  Copyright 1999-2016 The OpenSSL Project Authors. All Rights Reserved.
+  Copyright 2001-2016 The OpenSSL Project Authors. All Rights Reserved.
+  Copyright 2002-2016 The OpenSSL Project Authors. All Rights Reserved.
+  Copyright 2014 The BoringSSL Authors
+  Copyright 2014-2016 The OpenSSL Project Authors. All Rights Reserved.
+  Copyright 2014-2020 The OpenSSL Project Authors. All Rights Reserved.
+  Copyright 2015 The BoringSSL Authors
+  Copyright 2020 The BoringSSL Authors
+  Copyright 2023 The BoringSSL Authors
+
+ryu 1.0.23
+  Copyright 2018 Ulf Adams
+
+schannel 0.1.31
+  Adapted from windows-link, copyright (c) Microsoft Corporation, under the MIT license.
+
+serde_json 1.0.158
+  copyright Alexander Huszagh.
+
+simplecss 0.2.2
+  Copyright 2016 the SimpleCSS Authors
+  Copyright 2019 the SimpleCSS Authors
+
+siphasher 1.0.6
+  Copyright 2012-2015 The Rust Project Developers. See the COPYRIGHT
+  Copyright 2014 The Rust Project Developers. See the COPYRIGHT
+
+socket2 0.6.7
+  Copyright 2015 The Rust Project Developers.
+
+soup3 0.9.0
+  Copyright 2013-2017, The Gtk-rs Project Developers.
+  See the COPYRIGHT file at the top-level directory of this distribution.
+
+stable_deref_trait 1.2.1
+  Copyright 2017 Robert Grosse
+
+subtle 2.6.1
+  Copyright (c) 2016-2018 isis lovecruft, Henry de Valence
+
+svgtypes 0.16.2
+  Copyright 2018 the SVG Types Authors
+  Copyright 2021 the SVG Types Authors
+  Copyright 2022 the SVG Types Authors
+  Copyright 2023 the SVG Types Authors
+  Copyright 2024 the SVG Types Authors
+
+sync_wrapper 1.0.3
+  Copyright 2020 Actyx AG
+
+tao 0.38.1
+  Copyright 2014-2021 The tao contributors
+  Copyright 2014-2021 The winit contributors
+  Copyright 2021-2023 Tauri Programme within The Commons Conservancy
+  Copyright 2021-2025 Tauri Programme within The Commons Conservancy
+  Copyright © 2017 W3C® (MIT, ERCIM, Keio, Beihang).
+  Copyright © 2021 World Wide Web Consortium, (Massachusetts Institute of Technology, European
+  [1] http://www.w3.org/Consortium/Legal/copyright-software
+
+tauri 2.13.1
+  Copyright 2018-2023 the Deno authors. All rights reserved. MIT license.
+  Copyright 2019-2024 Tauri Programme within The Commons Conservancy
+  Sets the copyright of the application.
+  The copyright of the application.
+
+tauri-plugin-autostart 2.7.0
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+tauri-plugin-dialog 2.9.0
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+tauri-plugin-fs 2.8.0
+  Copyright 2018-2023 the Deno authors.
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+tauri-plugin-notification 2.8.1
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+tauri-plugin-opener 2.7.3
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+tauri-plugin-window-state 2.5.1
+  Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+
+tauri-runtime 2.13.1
+  Copyright 2019-2024 Tauri Programme within The Commons Conservancy
+
+tauri-runtime-wry 2.14.0
+  Copyright 2019-2024 Tauri Programme within The Commons Conservancy
+
+tauri-utils 2.11.1
+  A copyright string associated with your application.
+  Copyright 2019-2024 Tauri Programme within The Commons Conservancy
+
+tauri-winrt-notification 0.8.1
+  Copyright 2017-2022 allenbenz <allenbenz@users.noreply.github.com>
+  Copyright 2022-2022 Tauri Programme within The Commons Conservancy
+
+tempfile 3.27.0
+  Copyright 2015 The Rust Project Developers.
+
+tiny-skia 0.12.0
+  Copyright 2006 The Android Open Source Project
+  Copyright 2009 The Android Open Source Project
+  Copyright 2011 Google Inc.
+  Copyright 2011 The Android Open Source Project
+  Copyright 2012 Google Inc.
+  Copyright 2016 Google Inc.
+  Copyright 2018 Google Inc.
+  Copyright 2020 Yevhenii Reizner
+
+tiny-skia-path 0.12.0
+  Copyright 2006 The Android Open Source Project
+  Copyright 2008 The Android Open Source Project
+  Copyright 2014 Google Inc.
+  Copyright 2020 Yevhenii Reizner
+
+toml 1.2.3+spec-1.1.0
+  Copyright 2017 Serde Developers
+
+tower 0.5.3
+  license. Copyright 2017, Twitter Inc.
+
+tray-icon 0.27.0
+  Copyright 2022-2022 Tauri Programme within The Commons Conservancy
+
+unicode-segmentation 1.14.0
+  Copyright 2012-2014 The Rust Project Developers. See the COPYRIGHT
+  Copyright 2012-2015 The Rust Project Developers. See the COPYRIGHT
+  Copyright 2012-2018 The Rust Project Developers. See the COPYRIGHT
+
+unicode-truncate 2.0.1
+  Copyright 2019 Aetf <aetf at unlimitedcodeworks dot xyz>.
+  See the COPYRIGHT file at the top-level directory of this distribution.
+
+unicode-width 0.2.3
+  Copyright 2012-2025 The Rust Project Developers. See the COPYRIGHT
+  Copyright 2012-2026 The Rust Project Developers. See the COPYRIGHT
+
+url 2.5.9
+  Copyright 2013-2015 The rust-url developers.
+  Copyright 2013-2016 The rust-url developers.
+  Copyright 2016 The rust-url developers.
+
+urlpattern 0.6.0
+  Copyright 2018-2021 the Deno authors. All rights reserved. MIT license.
+
+usvg 0.48.1
+  Copyright 2018 the Resvg Authors
+  Copyright 2019 the Resvg Authors
+  Copyright 2021 the Resvg Authors
+  Copyright 2022 the Resvg Authors
+  Copyright 2023 the Resvg Authors
+  Copyright 2024 the Resvg Authors
+  Copyright 2025 the Resvg Authors
+
+utf_types 1.0.0
+  Any copyright to the test code below this comment is dedicated to the
+
+uuid 1.30.1
+  Copyright 2013-2014 The Rust Project Developers.
+  Copyright 2018 The Uuid Project Developers.
+  See the COPYRIGHT file at the top-level directory of this distribution.
+
+window-vibrancy 0.8.1
+  Copyright 2019-2022 Tauri Programme within The Commons Conservancy
+
+wry 0.58.3
+  Copyright 2020-2023 Tauri Programme within The Commons Conservancy
+  Copyright 2020-2024 Tauri Programme within The Commons Conservancy

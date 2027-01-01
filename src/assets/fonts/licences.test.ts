@@ -12,6 +12,17 @@ test("the licence text names every bundled font file", () => {
     expect(fonts.filter((file) => !named.has(file))).toEqual([])
 })
 
+// The mathematics fonts come with the KaTeX stylesheet rather than this folder.
+test("the licence text names every KaTeX font", () => {
+    const named = new Set(text.split("\n").map((line) => line.trim()))
+    const folder = `${import.meta.dir}/../../../node_modules/katex/dist/fonts`
+    const fonts = new Set(readdirSync(folder).map((file) => file.replace(/\.[^.]+$/, "")))
+    expect(fonts.size).toBeGreaterThan(0)
+    expect([...fonts].filter((font) => !named.has(font))).toEqual([])
+    for (const font of fonts) { expect(text).toMatch(new RegExp(`\\b${font.split("-")[0]}\\b[,. ]`)) }
+    expect(text).toContain("Design Science, Inc.")
+})
+
 // `visual-identity`: *Bundled Typefaces Carry Their Licences*. The last words
 // of each licence, so a text cut short fails.
 test("the licence text holds each licence in full", () => {
