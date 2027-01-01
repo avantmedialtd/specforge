@@ -17,7 +17,8 @@
  *   - the code neither list names, because it arrives inside something else
  *     (`EMBEDDED` below).
  *   For each package: its licence files, in whatever folder, and the notices
- *   that stand only in the header of a source file.
+ *   that stand only in the header of a source file. Every other copyright line
+ *   in its source is listed at the end, so a credit in passing is not lost.
  *   One file serves every download, so it names some code a given download does
  *   not contain. Fonts have a notice of their own, src/assets/fonts/LICENCES.txt.
  *
@@ -126,6 +127,10 @@ const EMBEDDED: { entry: string; file: string }[] = [
   { entry: "Rust standard library — MIT OR Apache-2.0 — https://github.com/rust-lang/rust", file: "rust-std.txt" },
   { entry: "Vite, Rolldown and Oxc build helpers — MIT — https://github.com/vitejs, https://github.com/rolldown, https://github.com/oxc-project", file: "build-helpers.txt" },
   { entry: "Lucide icons, some of the app's own icons — ISC AND MIT — https://github.com/lucide-icons/lucide", file: "lucide.txt" },
+  { entry: "Code ported into cytoscape, muda, tauri and zmij — MIT — named below", file: "mit-ports.txt" },
+  { entry: "ego-tree, inside roxmltree — ISC — https://github.com/causal-agent/ego-tree", file: "ego-tree.txt" },
+  { entry: "Gaussian blur, inside resvg — BSD-2-Clause — http://www.getreuer.info/home/gaussianiir", file: "gaussianiir.txt" },
+  { entry: "W3C key names, inside tao — W3C Software License — https://github.com/tauri-apps/tao", file: "w3c.txt" },
   { entry: "musl (Linux server builds) — MIT — https://musl.libc.org", file: "musl.txt" },
   { entry: "dbus (Linux builds) — AFL-2.1 — https://gitlab.freedesktop.org/dbus/dbus", file: "dbus.txt" },
   {
@@ -165,6 +170,8 @@ export interface Package {
   texts: string[];
   /** Notices found only in the headers of its source files. */
   headers?: string[];
+  /** Every line of its source comments that states a copyright. */
+  credits?: string[];
 }
 
 /** Whether an SPDX expression can be met with accepted licences alone. */
@@ -270,14 +277,39 @@ export function render(packages: Package[], embedded: { entry: string; text: str
     }
   }
   const body = [...sections.values()].map(({ entries, text }) => `${RULE}\n${[...entries].join("\n")}\n${RULE}\n\n${text}\n`);
+  const credited = sorted.flatMap((p) => {
+    const stated = words([...p.texts, ...(p.headers ?? [])].join("\n"));
+    const lines = [...new Map((p.credits ?? []).map((line) => [words(line), line])).entries()].filter(([key]) => !stated.includes(key)).map(([, line]) => `  ${line}`);
+    return lines.length > 0 ? [`${p.name} ${p.version}\n${lines.sort(compare).join("\n")}`] : [];
+  });
+  if (credited.length > 0) {
+    body.push(`${RULE}\nOther copyright lines in source files\n${RULE}\n\nThe licences are those given above for each package.\n\n${credited.join("\n\n")}\n`);
+  }
   return [HEADER, ...body].join("\n");
+}
+
+function comments(source: string): string[] {
+  // `#[` opens a Rust attribute, not a comment.
+  return source.match(/\/\*[\s\S]*?\*\/|(?:^[ \t]*(?:\/\/|#(?!!?\[)|;)[^\n]*(?:\n|$))+/gm) ?? [];
+}
+
+/** The lines of a source file's comments that say whose copyright it is. */
+export function creditLines(source: string): string[] {
+  return comments(source)
+    .flatMap((comment) => comment.split(/\r?\n/))
+    .filter((line) => /copyright\b.*(\d{4}|[A-Z][a-z]+)/i.test(line) && !/copyright (notice|holder|owner|law|statement|license|ownership|and|infring|interest|the)/i.test(line))
+    .map((line) => line.replace(/^[\s/*!#;]+|[\s*/]+$/g, ""));
+}
+
+/** Letters and digits only, to ask whether one text states another. */
+function words(text: string): string {
+  return text.replace(/[^\p{L}\p{N}]+/gu, " ").trim().toLowerCase();
 }
 
 /** The notices in a source file's comments that grant a permission, as the
  * licences that ask to be reproduced do. A bare copyright line is not one. */
 export function headerNotices(source: string): string[] {
-  const comments = source.match(/\/\*[\s\S]*?\*\/|(?:^[ \t]*(?:\/\/|#|;)[^\n]*(?:\n|$))+/gm) ?? [];
-  return comments
+  return comments(source)
     .filter((comment) => /copyright/i.test(comment) && /(permission (is|to)|redistribut|verbatim|hereby grant)/i.test(comment))
     .map((comment) =>
       tidy(
@@ -322,6 +354,7 @@ const SOURCE = /(?<!\.min)\.(rs|c|h|inl|S|asm|m|js|mjs|cjs|css)$/;
 interface Contents {
   texts: string[];
   headers: string[];
+  credits: string[];
   /** Names of the packages whose paths appear in its JavaScript. */
   inlined: Set<string>;
 }
@@ -336,6 +369,7 @@ function readPackage(name: string, dir: string, licence: string): Contents {
     .sort(([a], [b]) => compare(a, b))
     .flatMap(([folder, paths]) => licenceFiles(paths.map((path) => basename(path)), licence).map((file) => readFileSync(join(dir, folder, file), "utf8")));
   const notices: string[] = [];
+  const credits = new Set<string>();
   const inlined = new Set<string>();
   for (const path of files) {
     const script = /\.(js|mjs|cjs|map)$/.test(path);
@@ -345,6 +379,9 @@ function readPackage(name: string, dir: string, licence: string): Contents {
     const source = readFileSync(join(dir, path), "utf8");
     if (SOURCE.test(path) && /copyright/i.test(source)) {
       notices.push(...headerNotices(source));
+      for (const line of creditLines(source)) {
+        credits.add(line);
+      }
     }
     if (script) {
       for (const found of inlinedPackages(source)) {
@@ -352,7 +389,7 @@ function readPackage(name: string, dir: string, licence: string): Contents {
       }
     }
   }
-  return { texts, headers: mergeNotices(notices), inlined };
+  return { texts, headers: mergeNotices(notices), credits: [...credits], inlined };
 }
 
 /** The packages a bundler copied into a file, by the paths it left behind. */
@@ -400,11 +437,11 @@ function crates(problems: string[]): Package[] {
     if (p.source === null) {return [];}
     const dir = dirname(p.manifest_path);
     const licence = p.license ?? STATED[p.name] ?? "unstated";
-    const { texts, headers } = readPackage(p.name, dir, licence);
+    const { texts, headers, credits } = readPackage(p.name, dir, licence);
     if (!(p.name in REVIEWED_NATIVE) && hasNativeCode(dir)) {
       problems.push(`${id} contains native code: find out whose it is and give its notice, then add the crate to REVIEWED_NATIVE`);
     }
-    return [{ name: p.name, version: p.version, licence, url: `https://crates.io/crates/${p.name}/${p.version}`, texts, headers }];
+    return [{ name: p.name, version: p.version, licence, url: `https://crates.io/crates/${p.name}/${p.version}`, texts, headers, credits }];
   });
 }
 
@@ -456,7 +493,7 @@ function npmPackages(problems: string[]): Package[] {
     for (const other of contents.inlined) {
       inlined.add(other);
     }
-    return { name, version, licence, url: `https://www.npmjs.com/package/${name}/v/${version}`, texts: contents.texts, headers: contents.headers };
+    return { name, version, licence, url: `https://www.npmjs.com/package/${name}/v/${version}`, texts: contents.texts, headers: contents.headers, credits: contents.credits };
   });
   problems.push(...unlisted(inlined, new Set(packages.map((p) => p.name)), Object.keys(INLINED)));
   return packages;
