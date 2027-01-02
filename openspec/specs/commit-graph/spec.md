@@ -486,11 +486,6 @@ The terminal frontend SHALL NOT consult the switch. Its commit graph is a screen
 - **THEN** the Commit history switch is shown
 - **AND** changing it takes effect as it does in the desktop application
 
-#### Scenario: The terminal ignores the switch
-
-- **WHEN** the switch is off
-- **THEN** the terminal frontend's History screen still renders the commit graph
-
 ### Requirement: Overlapping Graph Refreshes Settle on the Newest
 
 The rail's live refreshes (see the *Live Graph Updates* requirement) SHALL be coalesced. Ref-change notices for the shown repository that arrive while a read is pending or in flight SHALL cause at most one further read after it. The rail SHALL apply only the reply to the newest read it requested for the shown repository and window size. An older reply SHALL NOT replace a newer graph, even when it arrives last. A reply for a repository or window size that is no longer shown SHALL be discarded.

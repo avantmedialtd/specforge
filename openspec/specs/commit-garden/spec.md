@@ -262,11 +262,6 @@ Every frontend that renders the commit garden SHALL present the same caption, pe
 - **WHEN** an entry holds active changes that the canonical developer did not create
 - **THEN** the caption's active-change count includes them
 
-#### Scenario: The terminal frontend presents the same caption
-
-- **WHEN** the terminal frontend renders its commit-garden screen
-- **THEN** each plot's caption presents the same label, commit count, author count and active-change count the desktop presents, under the same suppression rules
-
 #### Scenario: A narrow pane does not collapse the entry's name
 
 - **WHEN** the available width cannot hold a plot's whole caption

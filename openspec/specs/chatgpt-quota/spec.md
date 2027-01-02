@@ -92,10 +92,6 @@ Because the terminal title bar is width-constrained and renders provider groups 
 - **WHEN** ChatGPT quota tracking is enabled and a snapshot is available in the web frontend
 - **THEN** the web frontend shows the same "ChatGPT" strip as the desktop sidebar footer
 
-#### Scenario: Terminal gauge
-- **WHEN** ChatGPT quota tracking is enabled and a snapshot is available
-- **THEN** the TUI shows a ChatGPT-labeled gauge group in its title bar, distinguishable from the Claude group, honoring the TUI's ASCII/emoji and color-depth fallbacks
-
 #### Scenario: Both providers shown side by side
 - **WHEN** both the Claude and ChatGPT quota features are enabled with snapshots available
 - **THEN** each provider renders its own labeled gauge and neither replaces, hides, or restyles the other
@@ -131,10 +127,6 @@ Because the terminal title bar is width-constrained and renders provider groups 
 #### Scenario: Elapsed fraction is clamped
 - **WHEN** a window's reset time has already passed or lies further out than its window length
 - **THEN** the marker stays within the bar's bounds rather than being drawn outside it
-
-#### Scenario: Narrow terminal drops the ChatGPT group first
-- **WHEN** both provider gauges are enabled in the TUI and the title bar is too narrow to fit both groups
-- **THEN** the ChatGPT group is dropped and the Claude group still renders, rather than both gauges disappearing
 
 #### Scenario: Unknown reset time falls back to the plain bar
 - **WHEN** a window's reset time is unknown

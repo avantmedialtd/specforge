@@ -28,9 +28,9 @@ Rejected: deleting it at startup. That is code which exists only to remove one s
 
 The static host has no redirects and answers with the site's 404 page. Rejected: a stub page for a feature that no longer exists.
 
-### Dropped scenarios come out of the main specs before archiving
+### Dropped scenarios come out of the main specs directly
 
-`openspec archive` refuses a MODIFIED requirement that lacks a scenario the main spec has. Where a requirement survives but its terminal scenario does not, that scenario is deleted from the main spec just before archiving. Rejected: renaming each requirement through REMOVED and ADDED, which breaks every cross-reference to it.
+`openspec archive` refuses a MODIFIED requirement that lacks a scenario the main spec has. Where a requirement survives but its terminal scenario does not, that scenario is deleted from the main spec as part of this change. Rejected: renaming each requirement through REMOVED and ADDED, which breaks every cross-reference to it.
 
 The word "terminal" stays where it means a shell window or a finished state.
 

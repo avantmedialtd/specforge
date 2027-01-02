@@ -64,10 +64,6 @@ When the usage snapshot includes per-model scoped weekly limits — the usage re
 - **WHEN** quota tracking is enabled and a snapshot is available
 - **THEN** the desktop app shows a quota pill in the sidebar footer with 5-hour and weekly utilization bars colored by threshold
 
-#### Scenario: Terminal gauge
-- **WHEN** quota tracking is enabled and a snapshot is available
-- **THEN** the TUI shows the same 5-hour and weekly utilization in its title bar, honoring its ASCII/emoji and color-depth fallbacks
-
 #### Scenario: Exhausted window shows reset countdown
 - **WHEN** a tracked window is at 100% utilization
 - **THEN** the gauge shows a countdown to that window's reset time instead of the percentage

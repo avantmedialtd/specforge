@@ -22,7 +22,7 @@
 ## 4. Specs
 
 - [ ] 4.1 Write the deltas, and update each affected spec's Purpose
-- [ ] 4.2 Delete the dropped scenarios from the main specs just before archiving
+- [ ] 4.2 Delete the dropped scenarios from the main specs
 
 ## 5. Verification
 
