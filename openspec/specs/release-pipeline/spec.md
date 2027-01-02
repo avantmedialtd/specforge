@@ -195,76 +195,14 @@ The release-publication job SHALL render the GitHub Release body from a versione
 - **WHEN** the pipeline publishes a release
 - **THEN** the release body is not GitHub's auto-generated commit/PR list and is not a hard-coded inline body
 
-### Requirement: Standalone TUI Binary Emitted For Each Platform
-
-The pipeline SHALL produce a standalone `specforge-tui` command-line executable for macOS (universal), Linux (x64), and Windows (x64) as release assets, in addition to the GUI bundles. Each TUI binary SHALL be built with the plain Rust toolchain — `cargo` natively, `cargo-xwin` for the Windows cross-compile — NOT through Tauri bundling, and SHALL be built within the existing per-platform build job, reusing that job's runner, toolchain, and cache.
-
-#### Scenario: TUI binary appears on the release for every platform
-
-- **WHEN** the pipeline completes successfully for a tag
-- **THEN** the GitHub Release for that tag contains a standalone `specforge-tui` asset for macOS, one for Linux, and one for Windows, alongside the GUI bundles
-
-#### Scenario: TUI binaries are built without Tauri bundling
-
-- **WHEN** a build job produces its `specforge-tui` binary
-- **THEN** the binary is produced by a direct `cargo`/`cargo-xwin` build of the `specforge-tui` package, not by `tauri build` and not as a Tauri `externalBin` sidecar inside the GUI bundle
-
-#### Scenario: No new runner is introduced for the TUI
-
-- **WHEN** the pipeline builds the TUI binaries
-- **THEN** each is built inside the platform's existing build job (the Linux, Windows, and macOS jobs that already produce the GUI bundles), with no additional job or runner added
-
-#### Scenario: macOS TUI binary is universal
-
-- **WHEN** the macOS build job produces its `specforge-tui` binary
-- **THEN** the binary, inspected with `lipo -info`, contains both `arm64` and `x86_64` architectures
-
-#### Scenario: Windows TUI binary is cross-compiled on a Linux runner
-
-- **WHEN** the pipeline produces the Windows `specforge-tui.exe`
-- **THEN** it is cross-compiled on a runner labelled `ubuntu-latest` via `cargo-xwin` targeting `x86_64-pc-windows-msvc`, not on a `windows-latest` runner
-
-### Requirement: TUI Binaries Packaged As Compressed Archives
-
-Each standalone `specforge-tui` binary SHALL be distributed as a compressed archive — `.tar.gz` for macOS and Linux, `.zip` for Windows — rather than as a raw binary, so the executable permission bit is preserved on extraction. Each archive SHALL contain the single `specforge-tui` executable. The upload of each archive SHALL fail the build job if the archive is absent (i.e. retain `if-no-files-found: error`), so a missing TUI artifact blocks release publication rather than shipping silently.
-
-#### Scenario: Unix archives are tarballs, Windows is a zip
-
-- **WHEN** the pipeline completes successfully for a tag
-- **THEN** the macOS and Linux `specforge-tui` assets are `.tar.gz` archives and the Windows `specforge-tui` asset is a `.zip` archive
-
-#### Scenario: Extracted unix binary keeps its executable bit
-
-- **WHEN** the macOS or Linux `.tar.gz` is extracted on a unix machine
-- **THEN** the contained `specforge-tui` is executable directly (its mode bit is set) without a manual `chmod +x`
-
-#### Scenario: Archive filename is versioned and identifies platform and arch
-
-- **WHEN** the tag `v0.2.0` triggers the pipeline
-- **THEN** each TUI archive's filename includes `0.2.0`, the `specforge-tui` name, and a platform/arch marker (e.g. `specforge-tui_0.2.0_macos-universal.tar.gz`, `specforge-tui_0.2.0_linux-x64.tar.gz`, `specforge-tui_0.2.0_windows-x64.zip`), so it is distinguishable from the GUI bundles and from the other platforms
-
-#### Scenario: Missing TUI archive blocks the release
-
-- **WHEN** a build job's TUI build or packaging produces no archive
-- **THEN** that job's upload step fails (`if-no-files-found: error`) and, because the publish job depends on all build jobs, no GitHub Release is published for the tag
-
-### Requirement: TUI Binary Version Matches Tag
-
-The version of each standalone `specforge-tui` binary SHALL match the tag that triggered the build, with the leading `v` stripped. The binary inherits `[workspace.package].version`, which the pipeline already stamps from the tag before building, and the archive filename SHALL encode that version.
-
-#### Scenario: TUI archive filename version matches the tag
-
-- **WHEN** the tag `v0.2.0` triggers the pipeline
-- **THEN** each `specforge-tui` archive's filename includes `0.2.0`, matching the stamped `[workspace.package].version` the binary was built from
-
 ### Requirement: Standalone Serve Binary Emitted For Each Platform
 
-The pipeline SHALL produce a standalone `specforge-serve` command-line executable for macOS (universal), Linux (x64 and arm64), and Windows (x64) as release assets, in addition to the GUI bundles and the `specforge-tui` binaries. Each serve binary SHALL be built with the plain Rust toolchain — `cargo` natively, a musl cross-compile for the Linux targets, `cargo-xwin` for the Windows cross-compile — NOT through Tauri bundling, and SHALL be built within the existing per-platform build job, reusing that job's runner, toolchain, and cache.
+The pipeline SHALL produce a standalone `specforge-serve` command-line executable for macOS (universal), Linux (x64 and arm64), and Windows (x64) as release assets, in addition to the GUI bundles. Each serve binary SHALL be built with the plain Rust toolchain — `cargo` natively, a musl cross-compile for the Linux targets, `cargo-xwin` for the Windows cross-compile — NOT through Tauri bundling, and SHALL be built within the existing per-platform build job, reusing that job's runner, toolchain, and cache.
 
 #### Scenario: Serve binary appears on the release for every platform
 
 - **WHEN** the pipeline completes successfully for a tag
-- **THEN** the GitHub Release for that tag contains a standalone `specforge-serve` asset for macOS, one for Linux `x64`, one for Linux `arm64`, and one for Windows, alongside the GUI bundles and the `specforge-tui` assets
+- **THEN** the GitHub Release for that tag contains a standalone `specforge-serve` asset for macOS, one for Linux `x64`, one for Linux `arm64`, and one for Windows, alongside the GUI bundles
 
 #### Scenario: Serve binaries are built without Tauri bundling
 
@@ -274,7 +212,7 @@ The pipeline SHALL produce a standalone `specforge-serve` command-line executabl
 #### Scenario: No new runner is introduced for the serve binary
 
 - **WHEN** the pipeline builds the serve binaries
-- **THEN** each is built inside the platform's existing build job (the Linux, Windows, and macOS jobs that already produce the GUI bundles and TUI binaries), with no additional job or runner added
+- **THEN** each is built inside the platform's existing build job (the Linux, Windows, and macOS jobs that already produce the GUI bundles), with no additional job or runner added
 - **AND** both Linux targets are cross-compiled inside the existing Linux job rather than on a separate runner
 
 #### Scenario: macOS serve binary is universal
@@ -318,7 +256,7 @@ Each standalone `specforge-serve` binary SHALL be distributed as a compressed ar
 #### Scenario: Archive filename is versioned and identifies platform and arch
 
 - **WHEN** the tag `v0.2.0` triggers the pipeline
-- **THEN** each serve archive's filename includes `0.2.0`, the `specforge-serve` name, and a platform/arch marker (e.g. `specforge-serve_0.2.0_macos-universal.tar.gz`, `specforge-serve_0.2.0_linux-x64.tar.gz`, `specforge-serve_0.2.0_linux-arm64.tar.gz`, `specforge-serve_0.2.0_windows-x64.zip`), so it is distinguishable from the GUI bundles, from the TUI archives, and from the other platforms and architectures
+- **THEN** each serve archive's filename includes `0.2.0`, the `specforge-serve` name, and a platform/arch marker (e.g. `specforge-serve_0.2.0_macos-universal.tar.gz`, `specforge-serve_0.2.0_linux-x64.tar.gz`, `specforge-serve_0.2.0_linux-arm64.tar.gz`, `specforge-serve_0.2.0_windows-x64.zip`), so it is distinguishable from the GUI bundles and from the other platforms and architectures
 
 #### Scenario: Missing serve archive blocks the release
 
@@ -505,7 +443,7 @@ The repository SHALL name the first signed release in one committed constant, wh
 #### Scenario: A signed release
 
 - **WHEN** a tag at or after the named version triggers the pipeline
-- **THEN** the app, the disk image, and each `specforge-tui` and `specforge-serve` binary published on the GitHub Release or npm carry a valid Developer ID signature with a secure timestamp
+- **THEN** the app, the disk image, and each `specforge-serve` binary published on the GitHub Release or npm carry a valid Developer ID signature with a secure timestamp
 - **AND** every executable among them uses the hardened runtime
 
 #### Scenario: Signing is not switched on
@@ -566,7 +504,7 @@ The pipeline SHALL produce Windows and Linux artifacts without code signing.
 
 ### Requirement: Release Notes State macOS Signing Status
 
-The release notes SHALL state whether the release's macOS artifacts are signed and notarized. For an unsigned release they SHALL document clearing the quarantine flag for the `specforge-tui` and `specforge-serve` archives. For a signed release they SHALL say that those binaries are run from a terminal and that the first launch may need a network connection.
+The release notes SHALL state whether the release's macOS artifacts are signed and notarized. For an unsigned release they SHALL document clearing the quarantine flag for the `specforge-serve` archive. For a signed release they SHALL say that that binary is run from a terminal and that the first launch may need a network connection.
 
 #### Scenario: Notes for an unsigned release
 

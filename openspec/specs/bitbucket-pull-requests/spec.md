@@ -455,21 +455,6 @@ Embedded description/comment images SHALL be a separate, credentialless content 
 - **WHEN** a pull request's payload names a `links.commits` on a host other than `api.bitbucket.org`
 - **THEN** the commits read is unavailable and sends nothing
 
-### Requirement: The Terminal Frontend Does Not Render the Panel
-
-The terminal frontend SHALL expose the enabled toggle on its Settings screen (see the *Terminal Settings Screen* requirement in the `terminal-ui` capability) but SHALL NOT start the poller and SHALL NOT render pull requests: its tree holds no pull-request row, no "Other repositories" section and no provider notice. The absence is deliberate: pull requests in the terminal are a separate change. The terminal frontend SHALL load a settings file carrying a `bitbucket` block without error.
-
-#### Scenario: The terminal loads the settings block
-
-- **WHEN** the terminal frontend starts with a settings file containing a `bitbucket` block
-- **THEN** it starts successfully and makes no request to BitBucket
-
-#### Scenario: The terminal flips the shared toggle
-
-- **WHEN** the user flips the BitBucket pull-requests toggle on the terminal's Settings screen
-- **THEN** `bitbucket.enabled` is written to the shared application settings
-- **AND** the terminal itself still renders no pull-request row
-
 ### Requirement: Connection Reuse
 
 The system SHALL reuse an open connection to `api.bitbucket.org`, where one is idle, rather than opening a new TCP and TLS connection for each request. This applies to the requests of one poll cycle, where the poller's account, workspace and pull-request listings follow one another, and to the requests of a detail read or an image read.
@@ -564,7 +549,7 @@ When the snapshot is unavailable, BitBucket's unavailable notice beneath the wor
 
 ### Requirement: Failures Are Reported on Standard Error
 
-`specforge-serve` and the desktop application SHALL write one line to standard error when the poller's failure reason changes, including when the first failure occurs, and one line when a refresh succeeds after a failure. A refresh that fails with the same reason as the previous one SHALL write nothing. A failed detail read SHALL write one line. The terminal frontend SHALL write none of these lines.
+`specforge-serve` and the desktop application SHALL write one line to standard error when the poller's failure reason changes, including when the first failure occurs, and one line when a refresh succeeds after a failure. A refresh that fails with the same reason as the previous one SHALL write nothing. A failed detail read SHALL write one line.
 
 A refresh that a reply leaves unauthenticated, an HTTP 401 or an HTTP 403 on an account request, SHALL count as a failure whose reason is that status, and SHALL be reported by the same rule, although its snapshot carries no reason. A refresh that is unauthenticated because no credential is configured SHALL write nothing.
 

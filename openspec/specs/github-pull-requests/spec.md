@@ -499,21 +499,6 @@ Embedded description/comment images SHALL be a separate, credentialless content 
 - **WHEN** the cached detail's base commit is empty, a branch name or not 40 hexadecimal digits
 - **THEN** the attributes read sends nothing
 
-### Requirement: The Terminal Frontend Does Not Render the GitHub Panel
-
-The terminal frontend SHALL expose the GitHub enabled toggle on its Settings screen (see the *Terminal Settings Screen* requirement in the `terminal-ui` capability) but SHALL NOT start the GitHub poller and SHALL NOT render pull requests: its tree holds no pull-request row, no "Other repositories" section and no provider notice. The terminal frontend SHALL load a settings file carrying a `github` block without error.
-
-#### Scenario: The terminal loads the settings block
-
-- **WHEN** the terminal frontend starts with a settings file containing a `github` block
-- **THEN** it starts successfully and makes no request to GitHub
-
-#### Scenario: The terminal flips the shared toggle
-
-- **WHEN** the user flips the GitHub pull-requests toggle on the terminal's Settings screen
-- **THEN** `github.enabled` is written to the shared application settings
-- **AND** the terminal itself still renders no pull-request row
-
 ### Requirement: GitHub Connection Reuse
 
 The system SHALL reuse an open connection to `api.github.com`, where one is idle, for the requests of a detail read, a file read or an image read, rather than opening a new TCP and TLS connection for each request. These requests are a detail read's GraphQL `POST` and its files pages, and a file or image read's compare and contents `GET`s.

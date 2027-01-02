@@ -1394,21 +1394,6 @@ In the browser skin, an absolute `http` or `https` link in pull-request content 
 - **THEN** it opens in a new tab with `noopener noreferrer` semantics
 - **AND** the SpecForge page does not navigate
 
-### Requirement: The Terminal Frontend Has No Pull-Request View
-
-The terminal frontend SHALL NOT render a pull-request view, list or window, and SHALL make no detail read. The pull-request address kind SHALL NOT reach it, since it has no address bar. Its Settings screen SHALL gain no row for this capability: review progress is not a setting, and the pull-request window's size is a desktop-only setting.
-
-#### Scenario: The terminal shows no pull request
-
-- **WHEN** the terminal frontend runs while a pull-request provider is enabled
-- **THEN** it renders no pull-request view or list
-- **AND** it sends no detail request
-
-#### Scenario: The terminal's Settings screen gains no row
-
-- **WHEN** the terminal's Settings screen is shown
-- **THEN** it offers no row for review progress or for the pull-request window's size
-
 ### Requirement: Pull-Request Image Reads
 
 `get_pull_request_file_image(reference, path, head, base)` SHALL read one image file's two versions (see the *Image Comparison* requirement in the `diff-view` capability). It SHALL name the head and base commits the view rendered, and SHALL answer with one of three outcomes:
@@ -1567,8 +1552,6 @@ $$\text{accepted}(P) \iff |P| \le 64 \;\wedge\; \forall p \in P:\ 1 \le |\text{t
 - **An empty field** after them, which adds a pattern. While the list is empty, this field alone SHALL be shown, and its placeholder SHALL suggest `**/tests/**`.
 
 Each field SHALL persist as the *Settings Persist by One Rule* requirement in the `settings-view` capability says for a free-text field. Committing an edited or added pattern SHALL store the whole list with it. Committing a field emptied of its pattern SHALL remove that pattern. A pattern that is not accepted SHALL be reported on its own field, and nothing SHALL be stored. Removing a pattern SHALL persist when activated.
-
-The terminal UI SHALL offer no skip patterns, since it has no pull-request view.
 
 #### Scenario: The list starts empty
 

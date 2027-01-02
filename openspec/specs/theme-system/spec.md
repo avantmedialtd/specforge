@@ -264,12 +264,3 @@ In the browser skin, the colour the browser is told to use for its own chrome SH
 
 - **WHEN** the browser skin is rendered in Forge's dark scheme
 - **THEN** the theme colour reported to the browser is Forge's dark background
-
-### Requirement: The Terminal Frontend Does Not Apply the Appearance
-
-The terminal frontend SHALL NOT apply the theme or the scheme. It SHALL continue to use its own palette, and a stored appearance SHALL have no effect on it.
-
-#### Scenario: The terminal UI ignores the stored theme
-
-- **WHEN** the stored theme is Blueprint and the terminal frontend is started
-- **THEN** it renders with its own palette, unchanged

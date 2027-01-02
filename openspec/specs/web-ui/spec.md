@@ -20,7 +20,7 @@ When bound to a non-loopback interface the server SHALL announce, at startup, th
 
 - **WHEN** the application starts with no web-serving configuration enabled
 - **THEN** no local HTTP server is listening
-- **AND** the desktop and terminal frontends behave exactly as before
+- **AND** the desktop app behaves exactly as before
 
 #### Scenario: Enabled embedded server binds loopback only
 
@@ -61,7 +61,7 @@ When bound to a non-loopback interface the server SHALL announce, at startup, th
 
 - **WHEN** a browser loads the served UI
 - **THEN** the workspaces, changes, and dashboard rendered are those of the registered workspaces on the machine running the server
-- **AND** they are the same data the desktop and terminal frontends render from the shared `AppService`
+- **AND** they are the same data the desktop app renders from the shared `AppService`
 
 #### Scenario: The network-bind announcement says review actions are off
 
