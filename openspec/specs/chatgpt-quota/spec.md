@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines an opt-in ChatGPT usage-quota status line for SpecForge: resolving the Codex CLI's local OAuth credentials read-only from `auth.json`, polling ChatGPT's usage endpoint with caching and backoff, and rendering the primary (5-hour) and secondary (weekly) rate-limit windows as a labeled gauge in the desktop, web, and terminal frontends alongside — but independent of — the Claude quota gauge, disabled by default, degrading quietly when the feature is off, unauthenticated, or offline, never writing to the Codex CLI's session, and only ever transmitting credentials to the official endpoint.
+Defines an opt-in ChatGPT usage-quota status line for SpecForge: resolving the Codex CLI's local OAuth credentials read-only from `auth.json`, polling ChatGPT's usage endpoint with caching and backoff, and rendering the primary (5-hour) and secondary (weekly) rate-limit windows as a labeled gauge in the desktop and web frontends alongside — but independent of — the Claude quota gauge, disabled by default, degrading quietly when the feature is off, unauthenticated, or offline, never writing to the Codex CLI's session, and only ever transmitting credentials to the official endpoint.
 ## Requirements
 ### Requirement: Opt-in quota tracking
 

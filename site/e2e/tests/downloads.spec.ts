@@ -31,7 +31,6 @@ const ROUTES = [
     '/docs/dashboard',
     '/docs/commit-graph',
     '/docs/pull-requests',
-    '/docs/terminal-ui',
     '/docs/web-ui',
     '/docs/settings',
     '/docs/troubleshooting',
@@ -84,7 +83,7 @@ test.describe('Downloads', () => {
     // these assets too once detection has run, so an unscoped count would be 2
     // for whichever platform the test browser reports.
     test('every advertised artefact links its release asset', async ({ page }) => {
-        expect(ASSET_FILES, 'the release publishes twelve assets').toHaveLength(12);
+        expect(ASSET_FILES, 'the release publishes nine assets').toHaveLength(9);
         const downloads = page.locator('#downloads .download-list');
         for (const file of ASSET_FILES) {
             await expect(
@@ -152,7 +151,6 @@ test.describe('Downloads', () => {
         await expect(downloads).toContainText('Linux');
         await expect(downloads).toContainText('.deb');
         await expect(downloads).toContainText('.AppImage');
-        await expect(downloads).toContainText('Terminal UI');
         await expect(downloads).toContainText('Local web server');
         await expect(downloads).toContainText('arm64');
     });
@@ -266,7 +264,7 @@ test.describe('The npm channel', () => {
 // copy with it. Each branch holds for its own state of the constants.
 test.describe('macOS signing copy follows the advertised release', () => {
     test('the guides claim a signature only for a signed release', async ({ page }) => {
-        for (const path of ['/docs', '/docs/terminal-ui', '/docs/troubleshooting']) {
+        for (const path of ['/docs', '/docs/troubleshooting']) {
             await page.goto(path);
             const claims = page.locator('article').getByText(/signed and notarised/);
             if (MACOS_BUILDS_SIGNED) {
@@ -275,13 +273,6 @@ test.describe('macOS signing copy follows the advertised release', () => {
                 await expect(claims, path).toHaveCount(0);
             }
         }
-    });
-
-    test('the terminal UI asks for the quarantine step only when unsigned', async ({ page }) => {
-        await page.goto('/docs/terminal-ui');
-        await expect(page.getByText('xattr -dr com.apple.quarantine specforge-tui')).toHaveCount(
-            MACOS_BUILDS_SIGNED ? 0 : 1,
-        );
     });
 
     test('troubleshooting keeps the workarounds in either state', async ({ page }) => {
@@ -294,7 +285,6 @@ test.describe('macOS signing copy follows the advertised release', () => {
             MACOS_BUILDS_SIGNED ? 1 : 0,
         );
         const binaries = page.locator('h2#macos-binaries').locator('..');
-        await expect(binaries).toContainText('xattr -dr com.apple.quarantine specforge-tui');
         await expect(binaries).toContainText('xattr -dr com.apple.quarantine specforge-serve');
         await expect(binaries.getByText('for earlier releases')).toHaveCount(
             MACOS_BUILDS_SIGNED ? 1 : 0,

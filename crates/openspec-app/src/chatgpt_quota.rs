@@ -22,7 +22,7 @@
 //!
 //! The poll loop runs on a plain `std::thread` (like `quota::spawn_poller`)
 //! so the app layer stays runtime-agnostic — it is consumed by both the Tauri
-//! runtime and the terminal frontend's runtime.
+//! runtime and the web server's runtime.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

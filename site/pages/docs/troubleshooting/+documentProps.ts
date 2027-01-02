@@ -5,7 +5,7 @@ const documentProps: SiteDocumentProps = {
     description:
         'Getting past macOS Gatekeeper and Windows SmartScreen when you first run SpecForge, WebView2 on older Windows, and installing the Linux .deb and .AppImage.',
     path: '/docs/troubleshooting',
-    modified: '2026-12-31',
+    modified: '2027-01-02',
 };
 
 export default documentProps;

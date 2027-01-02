@@ -1,6 +1,6 @@
 //! The `/api/invoke` command table.
 //!
-//! One arm per command the browser skin and terminal may drive, mirroring the
+//! One arm per command the browser skin may drive, mirroring the
 //! Tauri `#[command]` handlers in `specforge/commands.rs` — but both sides are
 //! thin: they deserialize args and call the shared `AppService` /
 //! `SettingsStore` / `WatcherManager` surface, where the real logic lives. New

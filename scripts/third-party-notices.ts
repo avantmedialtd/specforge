@@ -4,9 +4,8 @@
  *
  * Every download compiles in code by other people, under licences that ask for
  * their notice to travel with each copy. This writes them all to one committed
- * file, which Settings → About shows and `--licences` prints from the two
- * command-line binaries (`product-identity`: *Third-Party Notices Ship With
- * Every Download*).
+ * file, which Settings → About shows and `specforge-serve --licences` prints
+ * (`product-identity`: *Third-Party Notices Ship With Every Download*).
  *
  * WHAT IS LISTED
  *   - every crate in the normal dependency tree of the workspace, for each
@@ -149,7 +148,6 @@ const REVIEWED_NATIVE: Record<string, string> = {
   "mac-notification-sys": "the crate's own Objective-C, under its licence",
   "objc2-exception-helper": "the crate's own Objective-C, under its licence",
   ring: "BoringSSL and fiat-crypto code, whose licences and headers are in the crate",
-  "signal-hook": "the crate's own C, under its licence",
   walkdir: "a benchmark, not compiled in",
   "webview2-com-sys": "Microsoft's WebView2 loader: in EMBEDDED",
   windows_x86_64_msvc: "import libraries, under the crate's licence",

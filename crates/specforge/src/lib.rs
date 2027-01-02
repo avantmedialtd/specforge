@@ -94,7 +94,7 @@ pub fn run() {
 
             // Resolve the app-data directory through the shared resolver in
             // `openspec-app` rather than Tauri's `app_config_dir()`, so the
-            // desktop shell and the terminal frontend (which has no Tauri)
+            // desktop shell and the web server (which has no Tauri)
             // agree on one path. `openspec_app::config_dir()` is the same
             // computation Tauri v2 performs (`dirs::config_dir()` + identifier),
             // so this is path-preserving for the desktop app.
@@ -102,7 +102,7 @@ pub fn run() {
 
             // The headless application service owns the registry, settings,
             // presentation store, activity log, and watcher, plus first-run
-            // identity seeding. The terminal frontend builds the same
+            // identity seeding. The standalone web server builds the same
             // service; the shell layers only its OS integration (tray,
             // notifications, dock badge, menu) on top.
             let svc = openspec_app::AppService::bootstrap(config_dir);

@@ -11,7 +11,7 @@ tokio = { workspace = true }
 openspec-core = { path = "../openspec-core" }
 # Low-level platform config-dir resolution. `dirs::config_dir()` is exactly the
 # base Tauri v2's `app_config_dir()` joins the identifier onto, so the shell and
-# the terminal frontend resolve the identical path. (Not `directories`, whose
+# the web server resolve the identical path. (Not `directories`, whose
 # qualifier.org.app scheme diverges from the identifier path on Linux.)
 #
 # Held at the same major as `tauri`'s own `dirs` edge so that "identical path"

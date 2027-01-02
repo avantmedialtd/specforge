@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines an opt-in Claude Code usage-quota status line for SpecForge: resolving the active account's local OAuth token (read-only), polling Anthropic's usage endpoint with caching and backoff, and rendering the 5-hour and weekly utilization as a gauge in both the desktop sidebar footer and the terminal UI's title bar — disabled by default, degrading quietly when the feature is off, unauthenticated, or offline, and only ever transmitting the token to the official endpoint.
+Defines an opt-in Claude Code usage-quota status line for SpecForge: resolving the active account's local OAuth token (read-only), polling Anthropic's usage endpoint with caching and backoff, and rendering the 5-hour and weekly utilization as a gauge in the sidebar footer of the desktop app and the browser skin — disabled by default, degrading quietly when the feature is off, unauthenticated, or offline, and only ever transmitting the token to the official endpoint.
 ## Requirements
 ### Requirement: Opt-in quota tracking
 

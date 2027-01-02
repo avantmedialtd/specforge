@@ -199,7 +199,6 @@ describe("isCurrent", () => {
         ".github/workflows/ci.yml",
         "README.md",
         "crates/CLAUDE.md",
-        "crates/specforge-tui/src/main.rs",
         "crates/openspec-core/tests/parser.rs",
         "src/api.test.ts",
         "src/components/A.stories.tsx",

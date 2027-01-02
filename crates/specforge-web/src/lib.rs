@@ -1,7 +1,7 @@
 //! The optional local web server for SpecForge.
 //!
 //! A transport adapter, not new behaviour: it wraps an [`openspec_app::AppService`]
-//! (the same brain the desktop shell and terminal frontend render) with an HTTP
+//! (the same brain the desktop shell renders) with an HTTP
 //! command endpoint and a one-way SSE event stream, and serves the same React
 //! bundle the desktop app uses.
 //!

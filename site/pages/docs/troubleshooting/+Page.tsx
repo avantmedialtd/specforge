@@ -44,21 +44,20 @@ export default function Troubleshooting() {
                 </pre>
             </DocsSection>
 
-            <DocsSection id="macos-binaries" heading="macOS — the standalone binaries">
+            <DocsSection id="macos-binaries" heading="macOS — the standalone server">
                 {MACOS_BUILDS_SIGNED && (
                     <p>
-                        These are signed and notarised too, from v{FIRST_SIGNED_RELEASE}. Run them
+                        It is signed and notarised too, from v{FIRST_SIGNED_RELEASE}. Run it
                         from a terminal rather than the Finder. The first launch may need a network
                         connection. The step below is for earlier releases.
                     </p>
                 )}
                 <p>
-                    The terminal UI and the headless server ship as command-line binaries, run from
-                    a terminal. Clear the quarantine flag before the first run:
+                    <code>specforge-serve</code> ships as a command-line binary, run from a
+                    terminal. Clear the quarantine flag before the first run:
                 </p>
                 <pre>
-                    <code>{`xattr -dr com.apple.quarantine specforge-tui
-xattr -dr com.apple.quarantine specforge-serve`}</code>
+                    <code>xattr -dr com.apple.quarantine specforge-serve</code>
                 </pre>
                 <Note>
                     Installing the server from npm skips this entirely — a package manager does not

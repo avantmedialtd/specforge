@@ -93,8 +93,8 @@ export interface DownloadItem {
     detail: string;
     /**
      * Set when this is the artefact to lead with for a detected platform. Only
-     * the desktop bundles carry it — the terminal and server archives are
-     * secondary routes, never the hero's primary control.
+     * the desktop bundles carry it — the server archives are secondary
+     * routes, never the hero's primary control.
      */
     lead?: Platform;
 }
@@ -144,28 +144,6 @@ export const DOWNLOAD_GROUPS: DownloadGroup[] = [
                 file: `SpecForge_${RELEASE_VERSION}_amd64.AppImage`,
                 label: 'Linux',
                 detail: '.AppImage · x64',
-            },
-        ],
-    },
-    {
-        id: 'tui',
-        title: 'Terminal UI',
-        blurb: 'Interactive browser, one-shot --status and a compact --line for your prompt.',
-        items: [
-            {
-                file: `specforge-tui_${RELEASE_VERSION}_macos-universal.tar.gz`,
-                label: 'macOS',
-                detail: 'universal · .tar.gz',
-            },
-            {
-                file: `specforge-tui_${RELEASE_VERSION}_linux-x64.tar.gz`,
-                label: 'Linux',
-                detail: 'x64 · .tar.gz',
-            },
-            {
-                file: `specforge-tui_${RELEASE_VERSION}_windows-x64.zip`,
-                label: 'Windows',
-                detail: 'x64 · .zip',
             },
         ],
     },
@@ -277,12 +255,6 @@ export const DOCS_NAV: DocsNavItem[] = [
         label: 'Pull requests',
         group: 'Follow a change',
         description: 'Check the spec, follow the diff and respond to GitHub and BitBucket reviews.',
-    },
-    {
-        href: '/docs/terminal-ui',
-        label: 'Terminal UI',
-        group: 'Run it',
-        description: 'The interactive browser, the one-shot status and the prompt line.',
     },
     {
         href: '/docs/web-ui',

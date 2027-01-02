@@ -2524,8 +2524,8 @@ mod tests {
         assert_eq!(archived.change.change_id, "2026-09-05-add-thing");
     }
 
-    /// The serialized `active` section is the one every frontend and the TUI
-    /// read, and none of them checks `is_archived_here`. An archived instance
+    /// The serialized `active` section is the one every frontend
+    /// reads, and none of them checks `is_archived_here`. An archived instance
     /// carries a content-less stub (no title, no tasks, no artifacts) because
     /// the archive is never parsed on the aggregation path, so one reaching
     /// `active` renders an unlabelled, unclickable row, folds a 0/0 task count

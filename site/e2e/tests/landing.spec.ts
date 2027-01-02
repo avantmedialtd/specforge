@@ -344,7 +344,7 @@ test.describe('SpecForge landing page', () => {
         await expect(page.locator('main')).not.toContainText(/confirm.*draft|nothing is posted until/i);
         await expect(term).toContainText('merge or close a pull request only when you ask');
         await expect(term).toContainText('after one more confirmation');
-        await expect(term).toContainText('the terminal never sends anything to a pull-request provider');
+        await expect(term).toContainText('Nothing is merged, closed or posted by itself');
 
         // The page said "never merges a pull request" for two days after the
         // application learned to merge one. The claim must not return anywhere on
@@ -366,15 +366,24 @@ test.describe('SpecForge landing page', () => {
         );
     });
 
-    test('names the three ways to run it and links each one onward', async ({ page }) => {
+    test('names the two ways to run it and links each one onward', async ({ page }) => {
         const cells = page.locator('#surfaces .surface-grid article');
-        await expect(cells.locator('h3')).toHaveText(['Desktop', 'Browser', 'Terminal']);
+        await expect(cells.locator('h3')).toHaveText(['Desktop', 'Browser']);
         await expect(cells.nth(0).locator('a')).toHaveAttribute('href', '/download');
         await expect(cells.nth(1)).toContainText('npx @avantmedia/specforge');
         await expect(cells.nth(1).locator('a')).toHaveAttribute('href', '/docs/web-ui');
-        await expect(cells.nth(2).locator('a')).toHaveAttribute('href', '/docs/terminal-ui');
         // The menu bar is where the count appears, never what SpecForge is.
         await expect(cells.nth(0)).toContainText('count');
+    });
+
+    test('the ways to run it fill their row at every width', async ({ page }) => {
+        for (const [width, columns] of [[390, 1], [899, 1], [900, 2], [1280, 2]]) {
+            await page.setViewportSize({ width, height: 900 });
+            const tracks = await page
+                .locator('#surfaces .surface-grid')
+                .evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length);
+            expect(tracks, `columns at ${width}px`).toBe(columns);
+        }
     });
 
     test('stays within the viewport at every landing-page breakpoint', async ({ page }) => {

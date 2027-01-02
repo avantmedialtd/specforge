@@ -1,7 +1,7 @@
 # pull-request-actions Specification
 
 ## Purpose
-Lets a reviewer act on a pull request on GitHub or BitBucket from the native desktop application or the browser skin: comment on one line or a range of lines, reply to a thread, approve or request changes, resolve a thread, comment in the conversation, and merge, close or reopen. Each is one action the reviewer explicitly sends, posted at once in one provider request; nothing is drafted, queued or retried. Every action re-checks the current credential, actor, listing and commits before its request, the browser skin's actions hold to the server's trusted boundary, and the terminal stays unable to write to a provider.
+Lets a reviewer act on a pull request on GitHub or BitBucket from the native desktop application or the browser skin: comment on one line or a range of lines, reply to a thread, approve or request changes, resolve a thread, comment in the conversation, and merge, close or reopen. Each is one action the reviewer explicitly sends, posted at once in one provider request; nothing is drafted, queued or retried. Every action re-checks the current credential, actor, listing and commits before its request, and the browser skin's actions hold to the server's trusted boundary.
 
 ## Requirements
 

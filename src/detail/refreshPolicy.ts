@@ -66,9 +66,6 @@ export type DetailEvent =
 /// top of the pane and a failure must be reported rather than silently leaving
 /// the previous artifact's body on screen. Without this the newer, fresher read
 /// would be presented as if nobody were waiting for it.
-///
-/// Mirrors `pending_trigger` in the terminal frontend, so both surfaces resolve
-/// the same race the same way.
 export function effectiveTrigger(
     requested: LoadTrigger,
     pending: LoadTrigger | null,

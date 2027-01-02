@@ -51,8 +51,7 @@ pub use openspec_app::events::{
 /// Whether a window with this label shows review-action state: the main window
 /// and every detached `pull-request-*` window do; readers, image windows and
 /// anything else do not. This filter is the desktop's own: the web server's
-/// event stream carries the same `review-action-changed` frame to every tab,
-/// and the terminal subscribes to nothing.
+/// event stream carries the same `review-action-changed` frame to every tab.
 pub fn receives_action_events(label: &str) -> bool {
     label == "main" || crate::pull_request_window::is_pull_request_label(label)
 }

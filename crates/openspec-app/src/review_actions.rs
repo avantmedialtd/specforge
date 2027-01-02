@@ -159,7 +159,7 @@ pub struct ReviewActionState {
 /// reference, never prose or a credential-derived value. It rides a
 /// broadcast of its own, mapped to its wire form by
 /// `events::action_envelope` (`pull-request-actions`: *An Action Reaches
-/// Every Review Surface*); the terminal subscribes to nothing here.
+/// Every Review Surface*).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionInvalidation {

@@ -1,13 +1,13 @@
 //! Headless application service for SpecForge.
 //!
 //! Sits between the pure-primitive core (`openspec-core`) and the user-facing
-//! frontends (the Tauri shell `specforge`, and the terminal frontend
-//! `specforge-tui`). Owns the stateful "brain" that neither frontend should
+//! frontends (the Tauri shell `specforge`, and the web server
+//! `specforge-web`). Owns the stateful "brain" that neither frontend should
 //! duplicate: the file-backed settings store, the dashboard assembly,
 //! first-launch backfill/seeding, the watcher lifecycle, and resolution of the
 //! shared configuration directory.
 //!
-//! Nothing here depends on Tauri or on a terminal, so the orchestration stays
+//! Nothing here depends on Tauri or on a web server, so the orchestration stays
 //! testable from `cargo test` and identical across both frontends.
 
 pub mod bitbucket;

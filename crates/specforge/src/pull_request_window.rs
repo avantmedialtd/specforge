@@ -900,7 +900,7 @@ mod tests {
         assert!(long.contains("never changes local work or git state"));
         assert!(long.contains(
             "The desktop app and the browser skin post a pull-request review, and only after \
-             explicit confirmation; the terminal does not post reviews"
+             explicit confirmation,"
         ));
         assert!(!long.contains("Only the native desktop app"));
         assert!(long.contains("never merges"));

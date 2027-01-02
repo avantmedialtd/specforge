@@ -117,8 +117,7 @@ specforge-serve`}</code>
                     The web UI reads GitHub and BitBucket pull requests, files, conversations and
                     checks. Like the desktop app, it sends each comment or reply immediately when
                     you submit it. Use <strong>Review</strong> separately to approve or request
-                    changes. Merging and closing each require an extra confirmation. The terminal
-                    does not post reviews.
+                    changes. Merging and closing each require an extra confirmation.
                 </p>
                 <p>
                     Review actions are offered only on a loopback bind, which is also what{' '}

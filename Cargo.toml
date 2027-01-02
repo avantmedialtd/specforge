@@ -4,7 +4,6 @@ members = [
     "crates/openspec-core",
     "crates/openspec-app",
     "crates/specforge",
-    "crates/specforge-tui",
     "crates/specforge-web",
 ]
 

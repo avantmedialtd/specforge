@@ -208,7 +208,6 @@ export function signatureProblems(output: string): string[] {
 /** Paths known not to reach the app. Anything not listed here means a build. */
 const OUTSIDE_THE_APP = [
   /^(openspec|site|docs|releases|npm|\.github|\.agents|\.claude|\.storybook)\//,
-  /^crates\/specforge-tui\//,
   /^crates\/[^/]+\/tests\//,
   /^src\/.*\.(test|stories)\.tsx?$/,
   /^scripts\/(?!install-local\.ts$)/,

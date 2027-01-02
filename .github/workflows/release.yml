@@ -140,28 +140,14 @@ jobs:
       - name: Tauri build (.deb, .AppImage)
         run: bun tauri build
 
-      # Ship the terminal frontend as a standalone download. It's a plain
-      # binary (no webview), so a direct cargo build is all it needs — and the
-      # shared openspec-app/openspec-core graph is already compiled by the
-      # Tauri build above, so this is mostly just the specforge-tui crate.
-      - name: Build TUI binary
-        run: cargo build --release -p specforge-tui
-
-      # tar (not a raw binary) so the executable bit survives download/extract.
-      - name: Package TUI archive
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          tar -czf "specforge-tui_${VERSION}_linux-x64.tar.gz" \
-            -C target/release specforge-tui
-
-      # Ship the standalone headless web server too — but unlike the TUI above,
-      # not as a plain host build. A binary linked against this runner's glibc
-      # will not start on distributions older than the runner image, which is
-      # most long-term-support ones, so the headless binary is built for musl
-      # and statically linked. One static binary then runs everywhere: Alpine
-      # and other musl distributions, current glibc distributions, and older
-      # ones alike. Only the headless binary changes; the .deb and .AppImage
-      # above link webkit and GTK and stay dynamically linked.
+      # Ship the standalone headless web server too, but not as a plain host
+      # build. A binary linked against this runner's glibc will not start on
+      # distributions older than the runner image, which is most
+      # long-term-support ones, so the headless binary is built for musl and
+      # statically linked. One static binary then runs everywhere: Alpine and
+      # other musl distributions, current glibc distributions, and older ones
+      # alike. Only the headless binary changes; the .deb and .AppImage above
+      # link webkit and GTK and stay dynamically linked.
       - name: Verify frontend bundle is present
         run: |
           test -f dist/index.html || {
@@ -210,6 +196,7 @@ jobs:
             }
           done
 
+      # tar (not a raw binary) so the executable bit survives download/extract.
       - name: Package specforge-serve archives
         run: |
           set -euo pipefail
@@ -246,7 +233,6 @@ jobs:
           path: |
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
-            specforge-tui_*_linux-x64.tar.gz
             specforge-serve_*_linux-x64.tar.gz
             specforge-serve_*_linux-arm64.tar.gz
 
@@ -323,23 +309,10 @@ jobs:
           cp "target/x86_64-pc-windows-msvc/release/specforge.exe" \
              "target/x86_64-pc-windows-msvc/release/SpecForge_${VERSION}_x64-portable.exe"
 
-      # Cross-compile the TUI from the same xwin toolchain this job already set
-      # up. `cargo xwin build` is the direct subcommand (the Tauri step above
-      # uses cargo-xwin only as a --runner); both rely on the same installed
-      # cargo-xwin + clang/lld + windows-msvc target.
-      - name: Build TUI binary
-        run: cargo xwin build --release -p specforge-tui --target x86_64-pc-windows-msvc
-
-      # A Windows .exe needs no executable bit, but we still zip it for a
-      # consistent "download an archive, extract, run" story across platforms.
-      - name: Package TUI archive
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          zip -j "specforge-tui_${VERSION}_windows-x64.zip" \
-            target/x86_64-pc-windows-msvc/release/specforge-tui.exe
-
       # Ship the standalone headless web server too, cross-compiled from the
-      # same xwin toolchain this job already set up for the TUI above.
+      # same xwin toolchain this job already set up. `cargo xwin build` is the
+      # direct subcommand (the Tauri step above uses cargo-xwin only as a
+      # --runner).
       - name: Verify frontend bundle is present
         run: |
           test -f dist/index.html || {
@@ -350,6 +323,8 @@ jobs:
       - name: Build specforge-serve binary
         run: cargo xwin build --release -p specforge-web --bin specforge-serve --target x86_64-pc-windows-msvc
 
+      # A Windows .exe needs no executable bit, but we still zip it for a
+      # consistent "download an archive, extract, run" story across platforms.
       - name: Package specforge-serve archive
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
@@ -379,7 +354,6 @@ jobs:
           path: |
             target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
             target/x86_64-pc-windows-msvc/release/SpecForge_*_x64-portable.exe
-            specforge-tui_*_windows-x64.zip
             specforge-serve_*_windows-x64.zip
 
   # In a signed release this hands its output to sign-macos and publishes nothing.

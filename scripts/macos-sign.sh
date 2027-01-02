@@ -9,7 +9,7 @@
 # place:
 #
 #   SpecForge.app
-#   universal/specforge-tui, universal/specforge-serve
+#   universal/specforge-serve
 #   darwin-x64/specforge-serve, darwin-arm64/specforge-serve
 #
 # <out-dir> receives bundles/ (the release assets) and npm-binaries/.
@@ -195,11 +195,10 @@ create_dmg() {
 # ----------------------------------------------------------------------------
 
 app="$unsigned/SpecForge.app"
-tui="$unsigned/universal/specforge-tui"
 serve="$unsigned/universal/specforge-serve"
 serve_x64="$unsigned/darwin-x64/specforge-serve"
 serve_arm64="$unsigned/darwin-arm64/specforge-serve"
-for path in "$app" "$tui" "$serve" "$serve_x64" "$serve_arm64"; do
+for path in "$app" "$serve" "$serve_x64" "$serve_arm64"; do
   [ -e "$path" ] || fail "Missing $path"
 done
 
@@ -219,12 +218,10 @@ step "Sign the app and the command-line binaries"
 app_id=com.avantmedia.specforge
 xattr -cr "$unsigned" # codesign refuses an app that carries some attributes
 sign_code "$app"
-sign_code --identifier "$app_id.tui" "$tui"
 for path in "$serve" "$serve_x64" "$serve_arm64"; do
   sign_code --identifier "$app_id.serve" "$path"
 done
 verify_code "$app" "$app/Contents/MacOS/SpecForge" "$app_id" x86_64 arm64
-verify_code "$tui" "$tui" "$app_id.tui" x86_64 arm64
 verify_code "$serve" "$serve" "$app_id.serve" x86_64 arm64
 verify_code "$serve_x64" "$serve_x64" "$app_id.serve" x86_64
 verify_code "$serve_arm64" "$serve_arm64" "$app_id.serve" arm64
@@ -267,8 +264,6 @@ if ! $adhoc; then
 fi
 
 step "Pack the command-line binaries"
-tar -czf "$out/bundles/specforge-tui_${version}_macos-universal.tar.gz" \
-  -C "$unsigned/universal" specforge-tui
 tar -czf "$out/bundles/specforge-serve_${version}_macos-universal.tar.gz" \
   -C "$unsigned/universal" specforge-serve
 cp "$serve_x64" "$out/npm-binaries/darwin-x64/"

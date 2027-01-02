@@ -395,9 +395,8 @@ mod tests {
         assert!(!node(&g, "c1").is_me);
         assert_eq!(node(&g, "c1").author_key, "rando@x.io");
         // `author` is the only human-readable name the garden carries now that
-        // the resolved label is gone. Only the desktop renders it (the hover
-        // title); the terminal draws colour and subject and shows no author at
-        // all — so this assertion is the payload's sole guard.
+        // the resolved label is gone. It is shown only in the hover title, so
+        // this assertion is the payload's sole guard.
         assert_eq!(node(&g, "c1").author, "Rando");
         // Jane's two identities do NOT fold: two keys, hence two colours.
         assert_ne!(node(&g, "c2").author_key, node(&g, "c3").author_key);

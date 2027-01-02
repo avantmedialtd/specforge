@@ -267,10 +267,6 @@ export default function PullRequests() {
                         <strong>The web UI on a network bind</strong> reads pull requests but
                         refuses every review action. No setting or flag changes that.
                     </li>
-                    <li>
-                        <strong>The terminal UI</strong> shows no pull requests and writes nothing
-                        to a provider. Its Settings screen has the two provider switches only.
-                    </li>
                 </ul>
             </DocsSection>
 

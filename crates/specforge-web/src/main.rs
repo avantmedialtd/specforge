@@ -1,7 +1,7 @@
 //! `specforge-serve` — the standalone headless web server for SpecForge.
 //!
 //! Bootstraps its own [`openspec_app::AppService`] from the shared config
-//! directory (exactly as `specforge-tui` does) and serves only the web UI — no
+//! directory (exactly as the desktop app does) and serves only the web UI — no
 //! tray, no dock, no native window. The browser is the only skin.
 //!
 //! Port resolution: `--port <n>` / `--port=<n>`, else `SPECFORGE_WEB_PORT`, else
@@ -72,7 +72,7 @@ async fn main() {
     }
 
     svc.populate().await;
-    // Mirror the other frontends' startup so the dashboard has history and the
+    // Mirror the desktop app's startup so the dashboard has history and the
     // opt-in quota gauge works when enabled.
     svc.spawn_backfill();
     svc.spawn_quota_poller();
@@ -118,11 +118,10 @@ fn network_bind_announcement() -> &'static str {
 }
 
 /// Handle `--help`/`--version`/`--licences` (exit 0) and reject any unrecognized
-/// `-`-prefixed flag (exit 2), matching `specforge-tui`'s existing unknown-flag
-/// behaviour. `--bind`/`--port` (and their `--flag=value` spelling) are the
-/// only recognized value-taking flags; their value is consumed here too, so it
-/// is never mistaken for a separate flag. Actual value validation happens in
-/// [`resolve_bind`] / [`resolve_port`].
+/// `-`-prefixed flag (exit 2). `--bind`/`--port` (and their `--flag=value`
+/// spelling) are the only recognized value-taking flags; their value is
+/// consumed here too, so it is never mistaken for a separate flag. Actual value
+/// validation happens in [`resolve_bind`] / [`resolve_port`].
 fn validate_cli_args() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -162,7 +161,7 @@ fn help_text() -> String {
         "specforge-serve {version} — standalone SpecForge web server\n\
 \n\
 Serves the web UI from this machine's registered OpenSpec workspaces and git\n\
-repositories (the same AppService the desktop app and specforge-tui read).\n\
+repositories (the same AppService the desktop app reads).\n\
 \n\
 {USAGE}\n\
 \n\

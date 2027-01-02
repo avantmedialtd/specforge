@@ -51,13 +51,13 @@ State is **shared by design**: every instance resolves the same `config_dir()` (
 
 ## Architecture
 
-Five crates in two library layers and three frontends:
+Four crates: two library layers and two frontends.
 
 - **`openspec-core`** — pure primitives: parsing, the registry, the cache, filesystem watching, git, and the data shapes that cross the IPC boundary.
 - **`openspec-app`** — the headless application service. Owns the stateful brain neither frontend should duplicate: `AppService`, the file-backed `SettingsStore`, dashboard assembly, watcher lifecycle, the shared config directory, and every event name and payload shape.
-- **`specforge`** (Tauri desktop), **`specforge-tui`** (ratatui terminal), **`specforge-web`** (browser, standalone binary `specforge-serve`) — three thin frontends over the same service.
+- **`specforge`** (Tauri desktop), **`specforge-web`** (browser, standalone binary `specforge-serve`) — two thin frontends over the same service.
 
-A user-visible change usually has to land in more than one frontend. Logic that ends up inside a frontend crate is invisible to the other two.
+A user-visible change usually has to land in both frontends. Logic that ends up inside a frontend crate is invisible to the other one.
 
 `specforge-web` is also a **distribution channel**: its `specforge-serve` binary ships on npm as `@avantmedia/specforge` (a wrapper) plus five `@avantmedia/specforge-<platform>` packages, assembled from the `npm/` tree and published by `release.yml`'s `publish-npm` job on every `v*` tag — a prerelease tag lands on the `next` dist-tag, a final one on `latest`. Changing the binary's CLI surface or the supported platform matrix means updating `npm/packaging.mjs` in the same change — `npm/README.md` is the maintainer runbook.
 
@@ -87,5 +87,5 @@ This repo dogfoods OpenSpec: each active change directory under `openspec/change
 - **Mutation testing gates on changed lines.** `.github/workflows/mutants.yml` runs `cargo mutants --in-diff` against `origin/master` on every push, scoped to `openspec-core` + `openspec-app` (`.cargo/mutants.toml`). A survivor means a line you changed can be broken without any test noticing — add the assertion, or exclude the mutant in `.cargo/mutants.toml` with a written reason. Never reach for `--baseline=skip` to get past a failing test: with a red baseline every mutant's test run also fails, so every mutant reports as caught and the score is meaningless. Fix the test instead — and if its assertion depends on machine speed, make it deterministic rather than widening the margin (see `watcher.rs`'s `recompute_gate` for the pattern).
 - **A nightly sweep gates every mutant, not just the diff.** `.github/workflows/mutants-full.yml` runs the whole scope in eight shards and fails on any survivor or timeout; it skips a night when nothing in scope changed since the last green sweep. So a survivor is never "backlog": kill it or exclude it with a reason.
 - **Line coverage of those two crates is held at 100%.** The `coverage` job in `ci.yml` fails on any production line no test runs (`#[cfg(test)]` items are exempt). A line no test *can* run is wrapped in `// coverage:off — <reason>` … `// coverage:on`; the reason is mandatory, and a block whose lines are all covered fails as stale. "Laborious" is not a reason — extract the decision from the I/O function and test it. rustfmt may move a trailing `// coverage:on` onto a closing brace's line, which the gate accepts. The rule and its rationale are at the top of `scripts/coverage-gate.ts`.
-- **Only those two crates are gated.** A diff touching only `crates/specforge/`, `crates/specforge-tui/` or `crates/specforge-web/` short-circuits the Mutants job — it reports green in seconds without running anything. Green there means "not run", not "covered"; cover those crates with ordinary tests.
+- **Only those two crates are gated.** A diff touching only `crates/specforge/` or `crates/specforge-web/` short-circuits the Mutants job — it reports green in seconds without running anything. Green there means "not run", not "covered"; cover those crates with ordinary tests.
 - After every `git push` to upstream, monitor the GitHub build (`gh run watch` or `gh run list --branch <branch>` then `gh run view <id> --log-failed` on failure) and report the outcome.

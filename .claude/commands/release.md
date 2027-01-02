@@ -99,6 +99,11 @@ user-facing product voice. Group into the sections below (omit any empty
 section). Then append the Downloads footer **with the real version substituted**
 and a generated compare link.
 
+**The first release after v0.30.1 only:** put a `## ⚠️ Breaking` section
+directly after the opening paragraph. It must say that the terminal UI
+(`specforge-tui`) is gone, including its `--status` and `--line` modes, and that
+0.30.1 is the last release with it.
+
 The footer has two variants for macOS. Choose with the target version, without
 its leading `v`:
 
@@ -107,7 +112,7 @@ bun -e 'import { FIRST_SIGNED_RELEASE, isSignedRelease } from "./site/src/site-c
 ```
 
 The template below is the **unsigned** variant. For a **signed** release, replace
-its three macOS bullets with the ones that follow the template.
+its two macOS bullets with the ones that follow the template.
 
 ```markdown
 SpecForge v0.6.0
@@ -142,17 +147,6 @@ SpecForge v0.6.0
   runtime, preinstalled on Windows 11 and maintained Windows 10 — use the
   installer if your machine lacks it).
 - **Linux** — `.deb` or `.AppImage`.
-
-#### Terminal UI (`specforge-tui`)
-
-The standalone terminal client, one archive per platform — extract and run
-`./specforge-tui`:
-
-- **macOS** — `specforge-tui_<version>_macos-universal.tar.gz` (Apple Silicon +
-  Intel). **Unsigned**, so clear the quarantine flag before the first run:
-  `xattr -dr com.apple.quarantine specforge-tui`.
-- **Linux** — `specforge-tui_<version>_linux-x64.tar.gz`.
-- **Windows** — `specforge-tui_<version>_windows-x64.zip`.
 
 #### Standalone Web Server (`specforge-serve`)
 
@@ -193,10 +187,6 @@ The macOS bullets of a **signed** release, in the same order:
 ```markdown
 - **macOS** — `SpecForge_<version>_universal.dmg` (Apple Silicon + Intel).
   Signed and notarized.
-
-- **macOS** — `specforge-tui_<version>_macos-universal.tar.gz` (Apple Silicon +
-  Intel). Signed and notarized. Run it from a terminal; the first launch may
-  need a network connection.
 
 - **macOS** — `specforge-serve_<version>_macos-universal.tar.gz` (Apple
   Silicon + Intel). Signed and notarized. Run it from a terminal; the first
@@ -258,11 +248,10 @@ from here on. The site build requires the field and never derives it — there i
 no fallback that would notice.
 
 **The first signed release only:** when the target version equals
-`FIRST_SIGNED_RELEASE`, the bump also changes the macOS copy on five more pages.
+`FIRST_SIGNED_RELEASE`, the bump also changes the macOS copy on four more pages.
 Set the same `modified` date in the `+documentProps.ts` of
-`site/pages/download`, `site/pages/docs`, `site/pages/docs/terminal-ui`,
-`site/pages/docs/troubleshooting` and `site/pages/docs/web-ui`, and `git add`
-those five files to the same commit.
+`site/pages/download`, `site/pages/docs`, `site/pages/docs/troubleshooting` and
+`site/pages/docs/web-ui`, and `git add` those four files to the same commit.
 
 Four things make this ordering load-bearing:
 

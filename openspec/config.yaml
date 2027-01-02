@@ -5,11 +5,11 @@ schema: spec-driven
 # Keep it durable and short; deep detail lives in CLAUDE.md and openspec/specs/.
 context: |
   SpecForge follows OpenSpec changes across repositories and worktrees, from
-  proposal to pull request, through a Tauri 2 desktop app, a terminal UI and a
-  local web server. It never changes local work or git state; the desktop app
+  proposal to pull request, through a Tauri 2 desktop app and a local web
+  server. It never changes local work or git state; the desktop app
   and the browser skin act on a pull request (comment, approve or request
   changes, resolve, merge, close) only on the reviewer's explicit action, each
-  action sent at once; the terminal writes nothing to a provider. This
+  action sent at once. This
   repo dogfoods OpenSpec (active changes in openspec/changes/<id>/, archive in
   openspec/changes/archive/, capability specs in openspec/specs/<capability>/spec.md).
 
@@ -24,11 +24,10 @@ context: |
 
   Architecture: crates/openspec-core is headless and Tauri-free — parsers,
   registries, caches, and file watchers belong there so `cargo test` covers them.
-  crates/openspec-app holds shared orchestration consumed by every frontend.
+  crates/openspec-app holds shared orchestration consumed by both frontends.
   crates/specforge is the Tauri desktop shell (commands, events, tray,
-  notifications); crates/specforge-tui (ratatui) and crates/specforge-web are
-  the terminal and web frontends. The React frontend (src/) is a pure consumer
-  of Tauri commands and events.
+  notifications); crates/specforge-web is the web frontend. The React
+  frontend (src/) is a pure consumer of Tauri commands and events.
 
   IPC boundary: Rust types crossing IPC use #[serde(rename_all = "camelCase")]
   and are hand-mirrored in src/types.ts — no codegen, both sides move together.
