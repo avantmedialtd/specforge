@@ -3,7 +3,9 @@
 ## Purpose
 
 Defines how the application discovers, persists, and observes the set of workspaces the user has registered — OpenSpec workspaces and git repositories without OpenSpec — including the filesystem watching and in-memory cache that feed the tree pane and tray badge, plus the user-facing settings surface for managing the registry.
+
 ## Requirements
+
 ### Requirement: Manual Workspace Registration
 
 The application SHALL allow the user to register a workspace by selecting a folder on disk that either contains an `openspec/` subdirectory or lies inside a git working tree. A folder that contains an `openspec/` subdirectory SHALL be registered at the selected path. A folder that lacks an `openspec/` subdirectory but lies inside a git working tree SHALL be registered at that working tree's root, as git itself reports it (`git rev-parse --show-toplevel`). That root is the deepest linked worktree containing the folder, or a submodule's or `--separate-git-dir` repository's own work tree. It is never a git directory. A folder that neither contains an `openspec/` subdirectory nor lies inside a git working tree MUST be rejected with a user-visible message that names both accepted forms. When the `git` binary cannot be invoked, only a folder containing an `openspec/` subdirectory SHALL be accepted.
@@ -168,7 +170,7 @@ alters the disabled state.
 A per-workspace control whose change cannot be persisted SHALL report the failure
 on the control the user operated, and SHALL continue to show the stored state
 rather than the attempted one. Reporting the failure only to a developer console
-does not satisfy this: the desktop and terminal frontends have no console the user
+does not satisfy this: the desktop and browser frontends have no console the user
 can see, so a rejected write would otherwise be indistinguishable from a control
 that silently does nothing.
 
@@ -930,7 +932,7 @@ in the *Disabled Rows Excluded From the Tree Pane* requirement.
 The aggregated view returned to a frontend SHALL exclude every disabled
 top-level row, so the tree pane shows only enabled workspaces. The exclusion
 SHALL be applied once, in the shared command that serves the aggregated view, so
-that the desktop, web, and terminal frontends all observe it without
+that the desktop and web frontends both observe it without
 frontend-specific filtering.
 
 That exclusion — together with the presentation join (display name and tint)
@@ -951,13 +953,13 @@ launching a frontend.
 #### Scenario: Every frontend observes the same exclusion
 
 - **WHEN** a workspace is disabled
-- **AND** the aggregated view is requested by the desktop, web, or terminal frontend
-- **THEN** none of the three responses contains the disabled workspace's row
+- **AND** the aggregated view is requested by the desktop or web frontend
+- **THEN** neither response contains the disabled workspace's row
 
 #### Scenario: The exclusion and the presentation join have a single implementation
 
 - **WHEN** the disabled-row exclusion or the presentation join is changed in the shared aggregated-view accessor
-- **THEN** the desktop, web, and terminal frontends all observe the change with no per-frontend edit
+- **THEN** the desktop and web frontends both observe the change with no per-frontend edit
 - **AND** no frontend shell contains a second copy of the filter or the join to fall out of step with it
 
 #### Scenario: Enabled workspaces keep their relative order
@@ -1237,4 +1239,3 @@ Every command's result SHALL be unchanged. That covers the listed and filtered r
 
 - **WHEN** a command names a root that is neither a tracked folder nor inside a registered repository
 - **THEN** it is refused with the same error as before, and nothing is read or watched
-

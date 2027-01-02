@@ -23,12 +23,11 @@ The system SHALL generate mutants only from the headless crates
 `.cargo/mutants.toml` rather than on the command line, so that `cargo mutants`
 invoked with no arguments from the repository root is already correctly scoped.
 
-The three shell crates SHALL be out of scope. `specforge` and `specforge-web`
+The two shell crates, `specforge` and `specforge-web`, SHALL be out of scope. They
 cannot be built in a mutation scratch tree at all: both require the built
 frontend at compile time — Tauri's `generate_context!` validates `frontendDist`
 and `specforge-web` embeds the same directory via `RustEmbed` — and that
-directory is gitignored, which the scratch-tree copy honours. `specforge-tui`
-is excluded for signal-to-noise, its largest module having no direct tests.
+directory is gitignored, which the scratch-tree copy honours.
 
 Individual files and mutant patterns MAY be excluded, and every exclusion SHALL
 carry a written reason in `.cargo/mutants.toml` stating why a mutant there
@@ -46,7 +45,7 @@ therefore expressed as exclusions.
 #### Scenario: Bare invocation is already scoped
 - **WHEN** a developer runs `cargo mutants` with no arguments from the repository root
 - **THEN** every generated mutant is in `crates/openspec-core/src/` or `crates/openspec-app/src/`
-- **AND** no mutant is generated from `specforge`, `specforge-tui`, or `specforge-web`
+- **AND** no mutant is generated from `specforge` or `specforge-web`
 
 #### Scenario: The Tauri dependency graph is never built
 - **WHEN** a mutation run builds its baseline in a scratch tree that lacks the gitignored `dist/` directory

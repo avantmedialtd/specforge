@@ -430,8 +430,6 @@ A main window SHALL reflect the switch from its first frame. It SHALL NOT render
 
 Turning the switch on from Settings SHALL show the rail on the surface where it was turned on, even if the rail had been hidden there (see the *Side-Pane Visibility Toggles* requirement in the `spec-browser` capability). Every other surface SHALL keep its own rail visibility.
 
-The terminal frontend SHALL NOT consult the switch. Its commit graph is a screen the user opens, not a pane sharing the window with the reading surface, and it renders unconditionally (see the *Progress Surfaces in the Terminal* requirement in the `terminal-ui` capability).
-
 #### Scenario: History is on by default
 
 - **WHEN** SpecForge starts with a settings file that does not record the switch

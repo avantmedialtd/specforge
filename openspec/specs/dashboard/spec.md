@@ -582,8 +582,7 @@ The Dashboard SHALL keep this vertical order even in quiet states: developer
 profile and streak, today's progress counts, “Recently updated” when present
 (see *Recently Updated Pull Requests*), "Waiting on you" while a pull-request
 provider is enabled (see *Waiting on You*), today's ships feed, contribution
-heatmap, then commit garden. The terminal frontend SHALL present the sections
-it renders in the same relative order.
+heatmap, then commit garden.
 
 #### Scenario: Updates precede the review queue
 

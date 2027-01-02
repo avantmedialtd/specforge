@@ -3,7 +3,9 @@
 ## Purpose
 
 Defines an opt-in ChatGPT usage-quota status line for SpecForge: resolving the Codex CLI's local OAuth credentials read-only from `auth.json`, polling ChatGPT's usage endpoint with caching and backoff, and rendering the primary (5-hour) and secondary (weekly) rate-limit windows as a labeled gauge in the desktop and web frontends alongside — but independent of — the Claude quota gauge, disabled by default, degrading quietly when the feature is off, unauthenticated, or offline, never writing to the Codex CLI's session, and only ever transmitting credentials to the official endpoint.
+
 ## Requirements
+
 ### Requirement: Opt-in quota tracking
 
 The system SHALL provide a "ChatGPT quota" feature that is disabled by default and controlled by a persisted `chatgpt_quota_enabled` setting, independent of the Claude quota setting. Usage polling and the status-line gauge SHALL be active only while the setting is enabled.
@@ -74,15 +76,13 @@ While enabled, the system SHALL poll ChatGPT's usage endpoint on an interval gov
 
 ### Requirement: Quota status-line gauge
 
-When the feature is enabled and a usage snapshot is available, the system SHALL render a "ChatGPT"-labeled status-line gauge in the desktop, web, and terminal frontends, beside — and visually distinguishable from — any Claude quota gauge, showing the utilization of the primary (5-hour) and secondary (weekly) rate-limit windows sourced from the usage response's `rate_limit.primary_window` and `rate_limit.secondary_window`. The gauge SHALL use the same visual grammar as the *Quota status-line gauge* requirement in the `claude-quota` capability: green below 70%, orange at or above 70%, red at or above 90% utilization, and a countdown to the window's reset in place of the percentage when a window is fully consumed.
+When the feature is enabled and a usage snapshot is available, the system SHALL render a "ChatGPT"-labeled status-line gauge in the desktop and web frontends, beside — and visually distinguishable from — any Claude quota gauge, showing the utilization of the primary (5-hour) and secondary (weekly) rate-limit windows sourced from the usage response's `rate_limit.primary_window` and `rate_limit.secondary_window`. The gauge SHALL use the same visual grammar as the *Quota status-line gauge* requirement in the `claude-quota` capability: green below 70%, orange at or above 70%, red at or above 90% utilization, and a countdown to the window's reset in place of the percentage when a window is fully consumed.
 
 Windows of a recognised standard length SHALL be labeled with the same vocabulary as the Claude gauge — `wk` for a week-length window and `5h` for a five-hour one, each matched within a tolerance so a length that is not exactly 604800 or 18000 seconds still resolves — and any other length SHALL keep the label derived from its reported duration.
 
 When a window's reset time is known, the gauge SHALL render the time axis (segment ticks and a live "now" marker) using the window length reported by the usage response (`limit_window_seconds`) rather than a hardcoded duration: segmented by hours for windows up to 24 hours ($$n = \mathrm{round}(secs/3600)$$ segments) and by days for longer windows ($$n = \mathrm{round}(secs/86400)$$ segments), falling back to a 5-hour primary and 7-day secondary length only when the response omits the window length. A window whose reset time is unknown SHALL render the unsegmented utilization bar with neither segments nor a marker.
 
 The marker SHALL behave as it does for the Claude gauge: the elapsed fraction SHALL be derived from the window's reset time and length and SHALL be clamped to the window's bounds, and the marker SHALL advance between polls so the axis stays live. The utilization fill and the time marker are independent — the fill shows budget spent and the marker shows time elapsed — so the two together convey whether usage is running ahead of or behind the elapsed time.
-
-Because the terminal title bar is width-constrained and renders provider groups side by side, the TUI gauge SHALL degrade group by group when the row is too narrow: it SHALL drop whole trailing provider groups until the remainder fits, preferring to show the Claude group over the ChatGPT group, and SHALL render no gauge only when even a single group cannot fit. Enabling the ChatGPT gauge SHALL NOT cause an already-visible Claude gauge to disappear at any terminal width.
 
 #### Scenario: Desktop gauge
 - **WHEN** ChatGPT quota tracking is enabled and a snapshot is available

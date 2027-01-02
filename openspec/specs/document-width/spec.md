@@ -5,7 +5,9 @@
 Defines the reading width of the markdown content column: a four-rung ladder — `compact`, `default`, `wide`, `full` — where each rung sets **both** tiers of the two-tier column together, held as one application-wide preference in the app settings, stamped onto the document before the first frame from a synchronous mirror so no surface reflows into it, and announced to windows already open by a dedicated event on both transports. Scope is the preference and its delivery: which rungs exist and what each one sets, where the value lives and how it survives a restart, how it reaches every reading surface in both hosts, and how a value the running version does not recognise degrades without taking the settings file down with it.
 
 The two-tier column itself is **not** defined here. That prose is held to a measure while objects (tables, fenced code, diagrams, SVG images, display mathematics) get the full column, that the `:has()` guard lifts the measure from any prose block containing an object, and that headings are exempt so the hairline rules bound the reading surface — all belong to `visual-identity`'s *Markdown Body Adopts the Type System*. This capability parameterises that arrangement rather than replacing it, and the default rung reproduces it exactly.
+
 ## Requirements
+
 ### Requirement: Reading Width Is a Selectable Preference
 
 The application SHALL offer the reader a choice of reading width for the markdown
@@ -272,21 +274,3 @@ default the reader can re-select is not in the same class as the data beside it.
 - **WHEN** the settings file contains an unrecognised reading width alongside favourited changes, a developer identity and other preferences
 - **THEN** the settings load successfully
 - **AND** those preferences are unchanged rather than reset to their defaults
-
-### Requirement: The Terminal Frontend Does Not Apply the Reading Width
-
-The terminal frontend renders its detail pane wrapped to the pane's own width and
-has no prose measure. It SHALL NOT be required to implement the reading width, and
-the absence is deliberate rather than an omission: a measure expressed in
-characters of a proportional font has no direct equivalent in terminal cells, and
-giving the terminal frontend a measure is a separate change.
-
-The terminal frontend SHALL nonetheless load a settings file carrying a reading
-width without error, ignoring the field.
-
-#### Scenario: The terminal frontend ignores the field
-
-- **WHEN** the terminal frontend loads a settings file containing a reading width
-- **THEN** it starts successfully
-- **AND** its detail pane renders as it did before this capability existed
-

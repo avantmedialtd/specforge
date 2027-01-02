@@ -3,7 +3,9 @@
 ## Purpose
 
 Defines the append-only achievement log behind SpecForge's progress views: task completions, artifact statuses, change creations, and archivals observed live when the watcher re-parses a registered workspace, plus a bounded backfill reconstructed from git history, each event stamped with the raw `(name, email)` author it was seen with rather than a pre-resolved developer. The log persists in the application's data directory as `activity.jsonl`, one event per line and written only by the instance holding the persistence lease — never inside a workspace's `openspec/` tree, and never via a git operation that mutates history or the working tree — and answers bounded queries bucketed by the viewer's local calendar day. It owns recording, storage, and querying only: the Dashboard surfaces that read it (today, streak, heatmap) are specified by `dashboard`, and the rules that fold a raw author onto a canonical developer by `developer-identity`.
+
 ## Requirements
+
 ### Requirement: Activity Event Log
 
 The system SHALL maintain an append-only activity log of observed achievement events. Each event SHALL record its type — task completed, artifact reached, change created, or change archived — together with a timestamp and, where applicable, the owning workspace and change identifier. Each event SHALL additionally record the **author** it was observed with, as a raw `(name, email)` identity in which either component MAY be absent. The author SHALL be stored verbatim rather than pre-resolved to a particular developer, so that attribution to the canonical developer is determined at query time against the current identity configuration; an event recorded before authorship was captured (an author-less event) SHALL be treated as the local developer's. The log SHALL be append-only: recorded events SHALL NOT be retroactively removed or rewritten. The activity log SHALL be the source of truth for the Dashboard's today, streak, and heatmap views.
@@ -225,7 +227,7 @@ No failure SHALL lose an event that was already persisted:
 
 ### Requirement: Single Persisting Instance
 
-When several SpecForge instances share the application's data directory, for example the desktop app beside a standalone web server, the terminal UI or a worktree dev slot, at most one of them SHALL persist activity events at any moment. An instance SHALL persist only while it holds an exclusive advisory lock on the persisted log. An instance that does not hold the lock SHALL still record events in memory for its own session's views, and SHALL NOT write them to the persisted log. An instance that acquires the lock after another releases it SHALL persist only the events it records from then on. A process that exits SHALL release the lock without any clean-shutdown step.
+When several SpecForge instances share the application's data directory, for example the desktop app beside a standalone web server or a worktree dev slot, at most one of them SHALL persist activity events at any moment. An instance SHALL persist only while it holds an exclusive advisory lock on the persisted log. An instance that does not hold the lock SHALL still record events in memory for its own session's views, and SHALL NOT write them to the persisted log. An instance that acquires the lock after another releases it SHALL persist only the events it records from then on. A process that exits SHALL release the lock without any clean-shutdown step.
 
 #### Scenario: Two instances observing one achievement persist it once
 
@@ -273,4 +275,3 @@ The reconstructed completions SHALL be identical to those the per-commit derivat
 - **WHEN** a commit deletes a change's `tasks.md` and a later commit re-creates it with two completed tasks
 - **THEN** no completion is emitted for the deletion
 - **AND** a completion of magnitude two is emitted for the re-creation
-

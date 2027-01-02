@@ -25,7 +25,7 @@ is not part of an item compiled only for tests (`#[cfg(test)]`). Test-only
 items SHALL be exempt: an unexecuted line there is a helper's failure arm,
 which runs only when a test fails.
 
-The three shell crates and the TypeScript frontend are out of scope, on the
+The two shell crates and the TypeScript frontend are out of scope, on the
 grounds given by the *Mutation-testing scope* requirement in the
 `mutation-testing` capability.
 

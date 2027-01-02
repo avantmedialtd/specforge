@@ -35,7 +35,7 @@ The repository SHALL host the SpecForge marketing site at `site/`, a Vike applic
 
 ### Requirement: Product routes
 
-The site SHALL provide twelve routes: `/`, `/download`, `/changelog`, `/docs`, `/docs/workspaces`, `/docs/dashboard`, `/docs/commit-graph`, `/docs/pull-requests`, `/docs/terminal-ui`, `/docs/web-ui`, `/docs/settings`, and `/docs/troubleshooting`. Each SHALL prerender to a static HTML document and appear in the site's `sitemap.xml`.
+The site SHALL provide eleven routes: `/`, `/download`, `/changelog`, `/docs`, `/docs/workspaces`, `/docs/dashboard`, `/docs/commit-graph`, `/docs/pull-requests`, `/docs/web-ui`, `/docs/settings`, and `/docs/troubleshooting`. Each SHALL prerender to a static HTML document and appear in the site's `sitemap.xml`.
 
 `/changelog` is a top-level route rather than a documentation page: its audience includes visitors who are not reading the documentation, and its content is authored by the release command rather than by the site. Its behaviour is defined by the `changelog-page` capability.
 
@@ -47,13 +47,13 @@ The site publishes no feed — it has no dated articles — so `/feed.xml` SHALL
 
 #### Scenario: Every route is reachable
 
-- **WHEN** a visitor navigates to any of the twelve routes
+- **WHEN** a visitor navigates to any of the eleven routes
 - **THEN** the page is served with status 200 and renders its own H1
 
 #### Scenario: Every route is in the sitemap
 
 - **WHEN** the site is built
-- **THEN** `site/dist/client/sitemap.xml` contains a `<loc>` for each of the twelve routes and nothing else
+- **THEN** `site/dist/client/sitemap.xml` contains a `<loc>` for each of the eleven routes and nothing else
 - **AND** it contains no `<loc>` for the 404 document
 
 #### Scenario: Adding a page without a date fails the build
@@ -90,7 +90,7 @@ Below the hero, the landing page SHALL present four feature sections in two grou
 
 - **WHEN** the docs index at `/docs` renders
 - **THEN** its intro SHALL say that SpecForge follows changes from proposal to pull request
-- **AND** it SHALL name the desktop app, the terminal and the browser as the ways to run it
+- **AND** it SHALL name the desktop app and the browser as the ways to run it
 - **AND** it SHALL NOT say that SpecForge lives in the menu bar
 
 #### Scenario: The product is never introduced as a viewer or a menu-bar app
@@ -114,7 +114,6 @@ The landing page SHALL dedicate a section to the design boundary between local r
 - **WHEN** the landing page's safety section renders
 - **THEN** it SHALL state that GitHub and BitBucket access remains off until configured
 - **AND** it SHALL say the desktop app and loopback web UI send each comment and reply immediately on submission and send review decisions separately
-- **AND** it SHALL state that the terminal never sends anything to a pull-request provider
 - **AND** it SHALL state that a server published on a network address offers no review actions
 
 #### Scenario: The safety section covers local work and merges
@@ -128,7 +127,7 @@ The landing page SHALL dedicate a section to the design boundary between local r
 
 - **WHEN** the hero, safety section and pull-request documentation are read together
 - **THEN** none describes all of SpecForge as read-only
-- **AND** any use of "read-only" is scoped to a specific browser, terminal, token or data-reading behaviour
+- **AND** any use of "read-only" is scoped to a specific browser, token or data-reading behaviour
 
 ### Requirement: The npm channel is offered as the no-download route
 
@@ -152,7 +151,7 @@ The downloads block and `/docs/web-ui` SHALL offer `@avantmedia/specforge` as a 
 
 ### Requirement: Troubleshooting covers every unsigned-build path
 
-`/docs/troubleshooting` SHALL cover each way an unsigned build is blocked: macOS Gatekeeper (System Settings ▸ Privacy & Security, or right-click ▸ Open before macOS 15), Windows SmartScreen (More info → Run anyway), WebView2 for the portable `.exe`, the Linux `.deb` and `.AppImage`, and `xattr -dr com.apple.quarantine` for the standalone terminal-UI and `specforge-serve` binaries. Once the advertised release is signed, the macOS paths SHALL be presented as applying to earlier releases.
+`/docs/troubleshooting` SHALL cover each way an unsigned build is blocked: macOS Gatekeeper (System Settings ▸ Privacy & Security, or right-click ▸ Open before macOS 15), Windows SmartScreen (More info → Run anyway), WebView2 for the portable `.exe`, the Linux `.deb` and `.AppImage`, and `xattr -dr com.apple.quarantine` for the standalone `specforge-serve` binary. Once the advertised release is signed, the macOS paths SHALL be presented as applying to earlier releases.
 
 #### Scenario: Each blocked path has a documented remedy
 
@@ -262,7 +261,7 @@ Rendered page copy SHALL use British `-ise`/`-isation`/`-yse` forms. A build che
 
 The download block SHALL live on the `/download` route. It SHALL name the release it is offering and SHALL link each advertised artefact directly to that release's asset URL.
 
-It SHALL advertise the macOS universal `.dmg` (macOS 11.0+), the Windows NSIS installer and portable `.exe` (x64), the Linux `.deb` and `.AppImage` (x64), the standalone terminal-UI archives, and the standalone `specforge-serve` archives including `linux-arm64`. Unsigned-build caveats SHALL appear inline and link to `/docs/troubleshooting`.
+It SHALL advertise the macOS universal `.dmg` (macOS 11.0+), the Windows NSIS installer and portable `.exe` (x64), the Linux `.deb` and `.AppImage` (x64), and the standalone `specforge-serve` archives including `linux-arm64`. Unsigned-build caveats SHALL appear inline and link to `/docs/troubleshooting`.
 
 Every control styled as a download SHALL resolve to an asset. A control that merely navigates — to the releases page, the documentation, the download route or the package registry — SHALL be visually distinct from one that downloads.
 
@@ -505,7 +504,7 @@ The docs index at `/docs` SHALL link every other documentation page with a one-l
 - **THEN** it SHALL state that provider access needs an enabled integration and a credential
 - **AND** it SHALL describe the sidebar, Overview, Change, Discussion, Files, marking files and hunks as viewed, and resuming after a push
 - **AND** it SHALL describe immediate comments and replies, separate approval or request for changes, thread resolution and pull-request actions
-- **AND** it SHALL state which surfaces can act on a pull request and that the terminal cannot
+- **AND** it SHALL state which surfaces can act on a pull request
 
 #### Scenario: The browser guide explains the consequences of submitting
 

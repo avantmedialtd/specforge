@@ -40,7 +40,7 @@ The root set SHALL be built at most once per process, on first use. A system cer
 
 ### Requirement: The Root Set Is Reported Once
 
-When the root set is first built, `specforge-serve` and the desktop application SHALL write one line to standard error stating how many bundled roots and how many system roots it holds, or that the system roots could not be loaded. The line SHALL be written at most once per process. The terminal frontend SHALL NOT write it.
+When the root set is first built, `specforge-serve` and the desktop application SHALL write one line to standard error stating how many bundled roots and how many system roots it holds, or that the system roots could not be loaded. The line SHALL be written at most once per process.
 
 #### Scenario: The startup line counts system roots
 
@@ -116,7 +116,7 @@ The row SHALL say what the serving machine's environment offers the setting: tha
 
 ### Requirement: The Proxy Posture Is Reported
 
-When the service starts, and whenever the proxy setting changes, `specforge-serve` and the desktop application SHALL write at most one line to standard error, saying whether an exported proxy is ignored or used. The line SHALL name the proxy variables that are set and SHALL NOT contain the value of any of them. The terminal frontend SHALL NOT write it.
+When the service starts, and whenever the proxy setting changes, `specforge-serve` and the desktop application SHALL write at most one line to standard error, saying whether an exported proxy is ignored or used. The line SHALL name the proxy variables that are set and SHALL NOT contain the value of any of them.
 
 #### Scenario: An ignored proxy is named
 

@@ -3,7 +3,9 @@
 ## Purpose
 
 Defines the commit garden: a section at the bottom of the Dashboard that renders, for each top-level registered entry (a repository group or a non-git flat workspace), a faithful git graph of that entry's commits for the viewer's current local calendar day — real lanes, nodes, edges, ref decorations, and subjects, exactly as the commit-graph rail would draw those same commits, with no stylized abstraction. Nodes are coloured by the author of each commit, resolved with you-precedence (the canonical developer first, else the raw git author), with the canonical developer accented; two git identities of one teammate therefore receive two colours. The garden updates live within the watcher's debounce window, re-scopes to the new day at the local midnight boundary, persists no new state, is an unconditional part of the Dashboard's progress layer, and is strictly read-only.
+
 ## Requirements
+
 ### Requirement: Per-Workspace Commit Graphs at the Dashboard Bottom
 
 The Dashboard SHALL present a commit-garden section at the **bottom** of its content — the final section, below the contribution heatmap — with one plot per top-level registered entry that has commits on the viewer's current local calendar day: a repository group or a non-git (flat) workspace, mirroring the one-entry-per-top-level-item rule the `dashboard` capability's *Cross-Workspace Summary Metrics* requirement applies to its retained data, so that multiple worktrees of one repository resolve to a single plot. Entries without commits today are omitted per the *Dormant and Degraded States* requirement. Plots SHALL be stacked vertically, each labelled with the same display name the Dashboard uses for that top-level entry, and ordered per the *Deterministic Plot Order* requirement. The section SHALL be an unconditional part of the Dashboard's progress layer and SHALL NOT be gated by any setting.
@@ -234,7 +236,7 @@ The active-change count SHALL be that entry's **registry-wide** count of active 
 
 The caption SHALL keep the entry's label legible when the available width cannot hold the whole caption: the label SHALL NOT be the element that collapses, since the commit garden is the only Dashboard surface that names these entries.
 
-Every frontend that renders the commit garden SHALL present the same caption, per the `terminal-ui` capability's *In-Process Shared Application Service* requirement.
+Every frontend that renders the commit garden SHALL present the same caption, from the plot data the shared application service returns.
 
 #### Scenario: Caption names the entry and its day
 
@@ -314,4 +316,3 @@ Only the mined commit list SHALL be retained. On every fetch the plots SHALL sti
 - **WHEN** garden commits are cached and the application is restarted
 - **THEN** no garden file exists under the application's data directory
 - **AND** the first fetch after restart mines each repository afresh
-
