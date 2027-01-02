@@ -610,11 +610,6 @@ it renders in the same relative order.
 - **THEN** the commit garden is the final section of the Dashboard's content
 - **AND** no analytics band is rendered between the heatmap and the garden
 
-#### Scenario: The terminal frontend agrees on the order
-
-- **WHEN** the terminal frontend renders its dashboard screen
-- **THEN** its ships-today section appears above its activity section
-
 ### Requirement: Change Lifecycle Mining
 
 The Dashboard SHALL derive each registered repository's change lifecycles from git history, so that today's ships feed can present each entry's archival instant. A change's creation date SHALL be the date of the earliest commit that added a file under its `openspec/changes/<id>/` directory; its archive date SHALL be the date of the earliest commit that added a file under `openspec/changes/archive/<id>/`.

@@ -306,7 +306,3 @@ The terminal frontend SHALL NOT provide reader windows and SHALL be unaffected b
 - **THEN** a browser window or tab opens showing that document as a reader
 - **AND** repeating the gesture for the same document reuses and focuses it
 
-#### Scenario: The terminal frontend is unaffected
-
-- **WHEN** the terminal frontend is run
-- **THEN** it presents no reader-window affordance and behaves exactly as before

@@ -382,11 +382,6 @@ This host boundary SHALL apply whether the active credential comes from the envi
 - **WHEN** browser code attempts to call a provider credential setter directly
 - **THEN** the frontend refuses the native-only call and the web server has no matching dispatch operation
 
-#### Scenario: Terminal settings cannot edit a credential
-
-- **WHEN** the terminal Settings screen shows the GitHub and BitBucket integrations
-- **THEN** it offers their enabled toggles but no credential value, source, field, save action or clear action
-
 ### Requirement: The Appearance Group Offers Theme and Scheme
 
 The Appearance group SHALL offer two choices and a sample:

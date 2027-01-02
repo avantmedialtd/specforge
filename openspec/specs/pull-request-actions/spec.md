@@ -376,12 +376,6 @@ The center-pane and detached-window presentations of a pull request SHALL offer 
 - **WHEN** the same pull request is opened in the browser skin of a server bound to loopback
 - **THEN** it offers the controls the native presentations offer, with the same outcomes
 
-#### Scenario: The terminal offers no review action
-
-- **WHEN** the terminal frontend is used
-- **THEN** it offers no review control and no provider-write operation
-- **AND** it reads no review-action state
-
 #### Scenario: A comment changes nothing but the conversation
 
 - **WHEN** a comment, a reply or a decision is sent
