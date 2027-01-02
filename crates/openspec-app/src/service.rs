@@ -2,7 +2,7 @@
 //!
 //! `AppService` owns the stateful handles (registry, settings, presentation,
 //! activity log, watcher) and exposes the read surface both the Tauri shell and
-//! the terminal frontend render. The orchestration that previously lived behind
+//! the web server render. The orchestration that previously lived behind
 //! `#[tauri::command]` in the shell — most importantly the ~270-line dashboard
 //! assembly — lives here as plain methods, so it is callable in-process by
 //! either frontend and reachable from `cargo test`.
@@ -190,8 +190,8 @@ impl WorkspacePreview {
 /// The developer-identity payload for the Settings → Identity section: the saved
 /// configuration and the distinct git identities detected across registered
 /// workspaces, offered as alias suggestions. Lives here (rather than behind a
-/// `#[tauri::command]`) so every frontend — the shell, the terminal UI, and the
-/// web server — returns the identical shape.
+/// `#[tauri::command]`) so every frontend — the shell and the web
+/// server — returns the identical shape.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityInfo {
@@ -724,9 +724,8 @@ impl AppService {
     /// [`crate::events::action_envelope`] (`pull-request-actions`: *Review
     /// Action State Synchronises Every Review Surface*). Deliberately not a
     /// [`ServiceNotice`], so the desktop can forward it only to the windows
-    /// that show review state; the terminal starts neither an action client
-    /// nor an action UI and never subscribes. Each invalidation carries only
-    /// the canonical reference, enough for a re-read and nothing more.
+    /// that show review state. Each invalidation carries only the canonical
+    /// reference, enough for a re-read and nothing more.
     pub fn subscribe_action_notices(
         &self,
     ) -> broadcast::Receiver<review_actions::ActionInvalidation> {
@@ -1287,8 +1286,7 @@ impl AppService {
     /// the loop only re-checks the flag and never reads a credential or touches
     /// the network; when enabled it refreshes on the configured interval and
     /// emits `CacheEvent::BitbucketPullRequestsUpdated` when the snapshot changes. Call
-    /// once at startup — from the desktop shell and the standalone web server,
-    /// never from the terminal frontend, which renders no pull-request list.
+    /// once at startup — from the desktop shell and the standalone web server.
     pub fn spawn_bitbucket_poller(&self) {
         crate::bitbucket::spawn_poller(
             self.settings.clone(),
@@ -1302,8 +1300,7 @@ impl AppService {
     /// Start the opt-in GitHub pull-request poll loop on a background thread,
     /// the twin of [`AppService::spawn_bitbucket_poller`], emitting
     /// `CacheEvent::GithubPullRequestsUpdated` when the snapshot changes. Call
-    /// once at startup — from the desktop shell and the standalone web server,
-    /// never from the terminal frontend.
+    /// once at startup — from the desktop shell and the standalone web server.
     pub fn spawn_github_poller(&self) {
         crate::github::spawn_poller(
             self.settings.clone(),
@@ -2269,9 +2266,8 @@ impl AppService {
     ///
     /// This is the *tree pane's* accessor and it excludes disabled rows. It is
     /// the single implementation of that exclusion and of the presentation
-    /// join: the desktop shell, the web server, and the terminal UI all serve
-    /// their aggregated view from here rather than each filtering and joining
-    /// for itself.
+    /// join: the desktop shell and the web server both serve their aggregated
+    /// view from here rather than each filtering and joining for itself.
     ///
     /// The Dashboard, commit garden, and author sweep deliberately read
     /// `self.watcher.workspace_views()` directly instead, so a parked workspace
@@ -2326,7 +2322,7 @@ impl AppService {
     /// the watcher's `CacheEvent` subscribers) reflect the addition immediately.
     ///
     /// This is the single orchestration both frontends call — the Tauri command
-    /// and the terminal UI — so watcher lifecycle stays owned by the service.
+    /// and the web server — so watcher lifecycle stays owned by the service.
     pub async fn add_workspace(&self, path: PathBuf) -> Result<RegisteredWorkspace, String> {
         // `primary` is the folder that ended up user-registered — the selected
         // path, or the worktree root a subfolder resolved to — whether newly

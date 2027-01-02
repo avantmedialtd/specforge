@@ -13,8 +13,8 @@
 ## Where logic belongs
 
 - `crates/openspec-core` owns parsers, registry, cache, watchers and git primitives. Shared state/orchestration belongs in `crates/openspec-app/src/service.rs` (`AppService`) and `crates/openspec-app/src/settings.rs` (`SettingsStore`).
-- `specforge` (Tauri), `specforge-tui`, and `specforge-web` are thin adapters over that service. The same React bundle runs in desktop and browser through `src/api.ts`; frontend-local domain logic does not reach the other hosts.
-- SpecForge reads workspace files and local git state without changing them. Desktop and browser can merge pull requests through the provider (`crates/openspec-app/src/pull_request_actions.rs`); the terminal does not submit reviews.
+- `specforge` (Tauri) and `specforge-web` are thin adapters over that service. The same React bundle runs in desktop and browser through `src/api.ts`; frontend-local domain logic does not reach the other host.
+- SpecForge reads workspace files and local git state without changing them. Desktop and browser can merge pull requests through the provider (`crates/openspec-app/src/pull_request_actions.rs`).
 
 ## Build and verification
 

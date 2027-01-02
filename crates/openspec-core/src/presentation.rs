@@ -306,7 +306,7 @@ impl WorkspacePresentationStore {
     /// private cache. `AppService::list_workspaces` reads it through
     /// [`Self::lookup_row`], and the aggregator stamps each row's `is_disabled`
     /// from the [`Self::disabled_keys`] snapshot, so a map that has drifted from
-    /// the file is user-visible on *every* frontend — desktop, web and terminal.
+    /// the file is user-visible on *every* frontend — desktop and web.
     /// Leaving the attempted value in memory would meet only half of the
     /// workspace-registry *Settings View* requirement: a per-workspace control
     /// whose change cannot be persisted must report the failure **and** "continue

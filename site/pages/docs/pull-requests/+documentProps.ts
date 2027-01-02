@@ -5,7 +5,7 @@ const documentProps: SiteDocumentProps = {
     description:
         'Review GitHub and BitBucket pull requests in SpecForge. Read the OpenSpec change, track viewed hunks, post comments immediately and send a separate decision.',
     path: '/docs/pull-requests',
-    modified: '2026-12-26',
+    modified: '2027-01-02',
 };
 
 export default documentProps;

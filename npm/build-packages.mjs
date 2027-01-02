@@ -185,7 +185,7 @@ long-term-support releases.
 Installing through npm needs no macOS quarantine step: files extracted by a
 package manager are not flagged the way a browser download is. ${macosSigned ? SIGNED_NOTE : UNSIGNED_NOTE}
 
-The desktop application and the terminal UI are distributed separately, from
+The desktop application is distributed separately, from
 [GitHub Releases](https://github.com/avantmedialtd/specforge/releases/latest).
 `;
 }

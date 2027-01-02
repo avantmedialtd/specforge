@@ -660,7 +660,7 @@
     }
 
     /* -----------------------------------------------------------------
-       Surfaces: three cells of one bordered table, not three cards.
+       Surfaces: two cells of one bordered table, not two cards.
        ----------------------------------------------------------------- */
     .band-heading {
         max-width: 22ch;
@@ -668,7 +668,7 @@
 
     .surface-grid {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         margin-top: 44px;
         overflow: hidden;
         border: 1px solid var(--border);
@@ -701,7 +701,7 @@
     }
 
     /* `margin-top: auto` pins the platform line and the link to the foot of
-       each cell, so the three line up whatever the paragraph above wraps to. */
+       each cell, so the two line up whatever the paragraph above wraps to. */
     .surface-grid .surface-meta {
         margin-top: auto;
         padding-top: 8px;
@@ -1228,7 +1228,7 @@
             margin-top: 40px;
         }
 
-        /* On a phone a nine-link column above the page pushed its title a full
+        /* On a phone an eight-link column above the page pushed its title a full
            screen down. The groups dissolve and the links wrap as chips, so the
            whole table of contents costs three short rows. */
         .docs-shell {

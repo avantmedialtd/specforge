@@ -54,8 +54,8 @@ fn credits_text() -> String {
     format!(
         "Follow OpenSpec changes from proposal to pull request, across your repositories.\n\n\
          It never changes local work or git state. The desktop app and the browser skin \
-         post a pull-request review, and only after explicit confirmation; the terminal \
-         does not post reviews. It never merges.\n\n\
+         post a pull-request review, and only after explicit confirmation. \
+         It never merges.\n\n\
          {REPOSITORY_URL}\nMIT License"
     )
 }
@@ -211,7 +211,7 @@ mod tests {
         assert!(credits.contains("never changes local work or git state"));
         assert!(credits.contains(
             "The desktop app and the browser skin post a pull-request review, and only after \
-             explicit confirmation; the terminal does not post reviews"
+             explicit confirmation."
         ));
         assert!(!credits.contains("Only the native desktop app"));
         assert!(credits.contains("It never merges."));

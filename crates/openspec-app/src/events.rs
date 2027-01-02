@@ -75,7 +75,7 @@ pub const EVENT_GITHUB_PULL_REQUESTS_UPDATED: &str = "github-pull-requests-updat
 /// [`openspec_core::document_watch`], travels its own channel, and is mapped by
 /// [`document_envelope`] rather than by [`event_envelope`]. Expressing it as a
 /// `CacheEvent` variant would have forced every existing consumer of that
-/// stream, in three frontends, to grow an arm that ignores it.
+/// stream, in both frontends, to grow an arm that ignores it.
 pub const EVENT_DOCUMENT_CHANGED: &str = "document-changed";
 /// Emitted by the desktop shell's View menu to toggle the sidebar's visibility.
 /// Not a [`CacheEvent`]: the macOS menu item emits it directly, and only the
@@ -100,7 +100,7 @@ pub const EVENT_OPEN_SETTINGS: &str = "open-settings";
 /// Not derived from a [`CacheEvent`] — the command (or web dispatch) emits it
 /// directly, for the reason [`EVENT_DOCUMENT_CHANGED`] gives at length: a
 /// `CacheEvent` variant would force every existing consumer of that stream, in
-/// three frontends, to grow an arm that ignores it. Unlike the two toggles
+/// both frontends, to grow an arm that ignores it. Unlike the two toggles
 /// above, this one travels BOTH transports — the browser skin renders the same
 /// documents and honours the same preference.
 pub const EVENT_DOCUMENT_WIDTH_CHANGED: &str = "document-width-changed";
@@ -124,7 +124,7 @@ pub const EVENT_COMMIT_HISTORY_ENABLED_CHANGED: &str = "commit-history-enabled-c
 /// window and every served tab of that service, whichever transport set the
 /// mark. A direct emit would reach only its own transport, and a `CacheEvent`
 /// variant would reach every exhaustive consumer of the cache stream — the
-/// notifications, the tray, the Dock badge and the terminal (design D9).
+/// notifications, the tray and the Dock badge (design D9).
 pub const EVENT_REVIEW_PROGRESS_CHANGED: &str = "review-progress-changed";
 /// Emitted whenever a pull-request provider's enabled flag is set, carrying
 /// [`PullRequestProviderChangedPayload`], so every root that resolves

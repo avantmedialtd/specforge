@@ -33,11 +33,6 @@ export default function Workspaces() {
                     also inside the desktop app&rsquo;s own Web UI tab — see{' '}
                     <a href="/docs/web-ui">Web UI &amp; remote access</a>.
                 </p>
-                <p>
-                    Workspaces can also be added, removed, renamed and recoloured from the terminal
-                    UI&rsquo;s Settings screen — see <a href="/docs/terminal-ui">Terminal UI</a>.
-                    All three surfaces share one registry.
-                </p>
             </DocsSection>
 
             <DocsSection id="worktrees" heading="Git-worktree discovery">
@@ -156,12 +151,13 @@ export default function Workspaces() {
             <DocsSection id="remote" heading="Local and remote state">
                 <p>
                     The registry lives in SpecForge&rsquo;s own configuration directory, shared by
-                    the desktop app and the terminal UI on the same machine — register a workspace
-                    in one and the other sees it, a running desktop app on its next launch.
+                    the desktop app and <code>specforge-serve</code> on the same machine — register a
+                    workspace in one and the other sees it, on its next launch if it is already running.
                 </p>
                 <p>
-                    Over SSH that directory belongs to the <em>remote</em> machine, so a remote
-                    terminal UI reflects whatever is registered there, independent of your laptop.
+                    Over SSH that directory belongs to the <em>remote</em> machine, so a remote{' '}
+                    <code>specforge-serve</code> shows whatever is registered there, independent of
+                    your laptop.
                     There is no network sync: register workspaces on the host where you run it.
                 </p>
             </DocsSection>

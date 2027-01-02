@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines an optional, local, self-served browser skin for SpecForge that renders the same OpenSpec state the desktop and terminal frontends do — a transport adapter over the shared headless application service rather than new behaviour. It covers the loopback HTTP command endpoint (mirroring the in-process `invoke(command, args)` surface), the one-way SSE event stream (reproducing the desktop's named cache events), the single host-detected frontend bundle, the two entry points (an embedded toggle in the desktop app and a standalone headless server), the localhost trust boundary, and the web-flavoured affordances (path-based workspace registration, hidden desktop-only settings). Parallels the `terminal-ui` capability: a thin presentation transport with no parsing, watching, git, or dashboard computation of its own.
+Defines an optional, local, self-served browser skin for SpecForge that renders the same OpenSpec state the desktop app does — a transport adapter over the shared headless application service rather than new behaviour. It covers the loopback HTTP command endpoint (mirroring the in-process `invoke(command, args)` surface), the one-way SSE event stream (reproducing the desktop's named cache events), the single host-detected frontend bundle, the two entry points (an embedded toggle in the desktop app and a standalone headless server), the localhost trust boundary, and the web-flavoured affordances (path-based workspace registration, hidden desktop-only settings). It is a thin presentation transport with no parsing, watching, git, or dashboard computation of its own.
 
 ## Requirements
 

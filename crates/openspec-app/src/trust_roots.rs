@@ -20,10 +20,8 @@
 //!
 //! When the set is built, one line on standard error says how many roots of
 //! each kind it holds, or that the system roots could not be loaded
-//! (`outbound-https-trust`: *The Root Set Is Reported Once*). The terminal
-//! frontend owns its screen and turns that line off with [`silence_report`].
+//! (`outbound-https-trust`: *The Root Set Is Reported Once*).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use rustls::pki_types::CertificateDer;
@@ -31,19 +29,8 @@ use rustls::RootCertStore;
 use rustls_native_certs::CertificateResult;
 use ureq::tls::{Certificate, RootCerts};
 
-/// Whether the root set's line stays off standard error.
-static SILENT: AtomicBool = AtomicBool::new(false);
-
 /// This process's root set.
 static ROOTS: TrustRoots = TrustRoots::new();
-
-/// Keeps the root set's line, and the proxy posture's, off standard error. The terminal frontend calls
-/// this before anything else: the line would land on the screen it draws,
-/// and its quota poller still makes HTTPS requests (`outbound-https-trust`:
-/// *The Root Set Is Reported Once*).
-pub fn silence_report() {
-    SILENT.store(true, Ordering::Relaxed);
-}
 
 /// The root set every HTTPS client trusts. The first call builds it from the
 /// system store and writes its line; every later call returns the same set.
@@ -51,12 +38,10 @@ pub(crate) fn root_certs() -> RootCerts {
     ROOTS.get(rustls_native_certs::load_native_certs, report)
 }
 
-/// Writes a once-per-process line to standard error, unless it was silenced:
-/// the root set's, and the proxy posture's (`crate::proxy`).
+/// Writes a once-per-process line to standard error: the root set's, and the
+/// proxy posture's (`crate::proxy`).
 pub(crate) fn report(line: &str) {
-    if !SILENT.load(Ordering::Relaxed) {
-        eprintln!("{line}");
-    }
+    eprintln!("{line}");
 }
 
 /// A root set built at most once, on first use.
@@ -386,23 +371,5 @@ mod tests {
         };
         assert!(Arc::ptr_eq(&first, &second));
         assert!(first.len() >= bundled());
-    }
-
-    /// The terminal frontend's switch keeps the line off standard error for
-    /// the rest of the process (`outbound-https-trust`: *The Root Set Is
-    /// Reported Once*: the terminal frontend does not write it). Turning it on
-    /// here only quiets this test process.
-    #[test]
-    fn silencing_the_report_lasts() {
-        // Until it is silenced a line is written, and afterwards none is.
-        // Only this test turns the switch, so these two calls are the ones
-        // sure to find it off and then on; what reaches standard error is
-        // not observable from here, so they prove only that neither panics.
-        report("specforge: trust roots: a test's line, written before the report is silenced");
-        silence_report();
-        assert!(SILENT.load(Ordering::Relaxed));
-        report("specforge: trust roots: a test's line, never written");
-        silence_report();
-        assert!(SILENT.load(Ordering::Relaxed), "and stays on");
     }
 }

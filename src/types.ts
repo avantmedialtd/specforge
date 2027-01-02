@@ -746,9 +746,8 @@ export const EVENT_REVIEW_FILE_GROUPS_CHANGED = "review-file-groups-changed"
 /// a thread or pull-request action. Carries `ActionInvalidation` and reaches
 /// the desktop's main and detached pull-request windows and, as an SSE frame,
 /// every browser tab: the action broadcast, never a service notice or cache
-/// event, and the terminal never hears it. A receiver reads the pull request
-/// and `get_review_action_state` again; the event itself names only the pull
-/// request.
+/// event. A receiver reads the pull request and `get_review_action_state`
+/// again; the event itself names only the pull request.
 export const EVENT_REVIEW_ACTION_CHANGED = "review-action-changed"
 
 /// Which provider a pull request, its snapshot or its notice belongs to.

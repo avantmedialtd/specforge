@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the structure of the graphical Settings view that the desktop app and the browser skin share:
+Defines the structure of the Settings view that the desktop app and the browser skin share:
 - **Groups.** Settings are split into seven groups (Workspaces, Appearance, Layout, Integrations, Identity, Desktop app and About), each with fixed membership, and shown one at a time in the center pane.
 - **Navigation.** The group navigation adapts to the width of the Settings view itself, not the window's.
 - **Host differences.** A group with nothing to offer on the current host is omitted, as Desktop app is in the browser skin.
@@ -12,7 +12,7 @@ Defines the structure of the graphical Settings view that the desktop app and th
 - **Integrations.** Opt-in integrations collapse to a single row while off.
 - **Layout.** The Layout group holds the reading width and the Commit history switch, which alone decides whether the rail exists.
 
-Other capabilities own what each individual setting does. Each setting's capability also owns the copy that setting requires, such as a token's instructions. The terminal frontend's Settings screen is specified separately, in the `terminal-ui` capability.
+Other capabilities own what each individual setting does. Each setting's capability also owns the copy that setting requires, such as a token's instructions.
 
 ## Requirements
 

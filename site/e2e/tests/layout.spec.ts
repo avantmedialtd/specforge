@@ -9,7 +9,6 @@ const ROUTES = [
     '/docs/dashboard',
     '/docs/commit-graph',
     '/docs/pull-requests',
-    '/docs/terminal-ui',
     '/docs/web-ui',
     '/docs/settings',
     '/docs/troubleshooting',
@@ -54,7 +53,7 @@ test.describe('Layout regressions', () => {
     test('the current docs page is visually distinct in the sidebar', async ({ page }) => {
         await page.goto('/docs/settings');
         const links = page.locator('nav[aria-label="Documentation"] a');
-        await expect(links).toHaveCount(9);
+        await expect(links).toHaveCount(8);
 
         const styles = await links.evaluateAll(nodes =>
             nodes.map(n => {

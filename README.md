@@ -16,7 +16,7 @@
 
 ---
 
-SpecForge is a companion for **spec-driven development**. It follows every change in flight across your repositories and their worktrees: the proposal, design, specs and tasks, the commits and diffs behind them, and, once you opt in, the GitHub or BitBucket pull request each change became, with your review progress kept per hunk. It runs as a desktop app with the active-change count in your menu bar (macOS), system tray (Windows) or status area (Linux), as a terminal UI, or as a local web server any browser can open. The spec format it reads today is [OpenSpec](https://github.com/Fission-AI/OpenSpec); this repository is itself an OpenSpec workspace ([`openspec/`](openspec/)) if you want a live example.
+SpecForge is a companion for **spec-driven development**. It follows every change in flight across your repositories and their worktrees: the proposal, design, specs and tasks, the commits and diffs behind them, and, once you opt in, the GitHub or BitBucket pull request each change became, with your review progress kept per hunk. It runs as a desktop app with the active-change count in your menu bar (macOS), system tray (Windows) or status area (Linux), or as a local web server any browser can open. The spec format it reads today is [OpenSpec](https://github.com/Fission-AI/OpenSpec); this repository is itself an OpenSpec workspace ([`openspec/`](openspec/)) if you want a live example.
 
 > SpecForge is in early, active development (`v0.x`) — expect rough edges. Grab the newest build from the [latest release](https://github.com/avantmedialtd/specforge/releases/latest).
 
@@ -30,7 +30,7 @@ SpecForge is a companion for **spec-driven development**. It follows every chang
 
 Peeking at your spec-driven-development state across multiple workspaces today means opening your editor and navigating away from the version-control view to a separate panel. That context switch is heavy enough that the state goes unchecked between deliberate visits — which defeats the whole point of *ambient* awareness.
 
-SpecForge keeps that state in one place, from the count in your menu bar to the pull request a change became, so you can check any registered workspace without bouncing through an IDE. Its boundary is deliberate: it **never changes local work or git state** — it does not edit specs or toggle task checkboxes — and it **never merges a pull request**. The **desktop app and the browser skin** can post a pull-request review, and only after explicit confirmation; the **terminal never posts reviews**. GitHub and BitBucket access stays off until you configure it.
+SpecForge keeps that state in one place, from the count in your menu bar to the pull request a change became, so you can check any registered workspace without bouncing through an IDE. Its boundary is deliberate: it **never changes local work or git state** — it does not edit specs or toggle task checkboxes — and it **never merges a pull request**. The **desktop app and the browser skin** can post a pull-request review, and only after explicit confirmation. GitHub and BitBucket access stays off until you configure it.
 
 ## Features
 
@@ -40,7 +40,7 @@ SpecForge keeps that state in one place, from the count in your menu bar to the 
 - **Rich markdown.** Proposals, designs, specs, and `tasks.md` render with GitHub-Flavored Markdown and syntax-highlighted code blocks. Click a section or task to jump straight to it. Task checkboxes render but are inert.
 - **Live commit graph.** A faithful `git log --all` DAG with lanes, branch/merge topology, ref decorations, and commits grouped into day bands (*Today*, *Yesterday*, weekday names, then absolute dates). Click a commit to see its changed files and diffs.
 - **Dashboard.** The home screen rolls every registered workspace into one overview: summary metrics, today's ships, and a commit garden of each repository's commits for the day.
-- **Pull requests (opt-in).** The workspace tree lists your open GitHub and BitBucket pull requests under their repository and branch, beside the changes they carry. Open one to read its description, conversation, checks and a syntax-highlighted diff inside SpecForge. Mark files and hunks as viewed, and after a new push SpecForge shows what changed since. In the desktop app and the browser skin you can also draft and submit a review — comments, replies, an approval or a request for changes — but only after you explicitly confirm the exact draft. The terminal never posts a review, and SpecForge never merges a pull request. Tracking is off by default; each provider needs a token, and provider reads are separate from confirmed review writes.
+- **Pull requests (opt-in).** The workspace tree lists your open GitHub and BitBucket pull requests under their repository and branch, beside the changes they carry. Open one to read its description, conversation, checks and a syntax-highlighted diff inside SpecForge. Mark files and hunks as viewed, and after a new push SpecForge shows what changed since. In the desktop app and the browser skin you can also draft and submit a review — comments, replies, an approval or a request for changes — but only after you explicitly confirm the exact draft. SpecForge never merges a pull request. Tracking is off by default; each provider needs a token, and provider reads are separate from confirmed review writes.
 - **Image diffs.** A changed PNG, JPEG, GIF, WebP, ICO, BMP or AVIF file renders as a side-by-side or stacked comparison, with its dimensions and size, instead of "Binary file not shown".
 - **Always live.** Badges, tree, detail pane, and commit graph update automatically as files change on disk — there's no refresh button.
 - **One badge for every project.** The tray/menu-bar badge counts non-archived *logical* changes across all tracked workspaces. A change being worked on in several git worktrees counts once, not N times. Hidden at zero.
@@ -48,19 +48,19 @@ SpecForge keeps that state in one place, from the count in your menu bar to the 
 - **macOS Dock badge** mirroring the tray count, visible in the Dock and ⌘-Tab switcher.
 - **Per-workspace personalization.** Inline display-name rename and a curated tint-color swatch per workspace, persisted across restarts — along with your expand/collapse state and window geometry.
 - **Native feel.** Automatic light/dark theme following the OS, an indigo accent system, vendored Inter + JetBrains Mono fonts (no network), and a hidden-inset macOS title bar.
-- **Claude usage quota (opt-in).** A small gauge — in the desktop sidebar footer and the terminal UI's title bar — showing your Claude 5-hour and weekly utilization, colored green → orange (≥70%) → red (≥90%), with a reset countdown when a window is spent. Each bar carries a time axis — the 5-hour window split into 5 hour segments, the weekly into 7 day segments, with a live "now" marker at the elapsed point — so you read *pace* at a glance: budget spent (the fill) against time elapsed (the marker), not a per-hour history. **Off by default** — flip it on from **Settings** in either the desktop app or the terminal UI; when enabled it reads your local Claude Code login (read-only, never modified) to query Anthropic's usage endpoint and talks to nothing else. Like SpecForge's other network features (the ChatGPT gauge, and GitHub and BitBucket pull-request tracking), it is off by default, and with its toggle off nothing is read or sent.
-- **ChatGPT usage quota (opt-in).** The same gauge, for your ChatGPT plan — rendered beside the Claude one, in the desktop sidebar footer and a second title-bar group in the terminal UI, with the identical green → orange → red grammar and reset countdown. The time axis is data-driven: segment count and length come from the window length ChatGPT's usage endpoint reports for each window (hours for windows up to 24h, days beyond), falling back to 5 hours / 7 days only when the response omits it. **Off by default**, independent of the Claude toggle; when enabled it reads your local [Codex CLI](https://github.com/openai/codex) login (read-only, never modified) to query ChatGPT's usage endpoint and talks to nothing else.
+- **Claude usage quota (opt-in).** A small gauge in the sidebar footer showing your Claude 5-hour and weekly utilization, colored green → orange (≥70%) → red (≥90%), with a reset countdown when a window is spent. Each bar carries a time axis — the 5-hour window split into 5 hour segments, the weekly into 7 day segments, with a live "now" marker at the elapsed point — so you read *pace* at a glance: budget spent (the fill) against time elapsed (the marker), not a per-hour history. **Off by default** — flip it on from **Settings**; when enabled it reads your local Claude Code login (read-only, never modified) to query Anthropic's usage endpoint and talks to nothing else. Like SpecForge's other network features (the ChatGPT gauge, and GitHub and BitBucket pull-request tracking), it is off by default, and with its toggle off nothing is read or sent.
+- **ChatGPT usage quota (opt-in).** The same gauge, for your ChatGPT plan — rendered beside the Claude one in the sidebar footer, with the identical green → orange → red grammar and reset countdown. The time axis is data-driven: segment count and length come from the window length ChatGPT's usage endpoint reports for each window (hours for windows up to 24h, days beyond), falling back to 5 hours / 7 days only when the response omits it. **Off by default**, independent of the Claude toggle; when enabled it reads your local [Codex CLI](https://github.com/openai/codex) login (read-only, never modified) to query ChatGPT's usage endpoint and talks to nothing else.
 
 ## Download & install
 
-Three frontends over one core, so there are three ways in. The **browser UI** is on npm — nothing to download, and no Gatekeeper or SmartScreen prompt to clear:
+Two frontends over one core, so there are two ways in. The **browser UI** is on npm — nothing to download, and no Gatekeeper or SmartScreen prompt to clear:
 
 ```bash
 cd ~/some-openspec-workspace
 npx @avantmedia/specforge      # serves the UI on http://127.0.0.1:4317
 ```
 
-The **desktop app** and the **terminal UI** are prebuilt bundles from the [**latest release**](https://github.com/avantmedialtd/specforge/releases/latest):
+The **desktop app** is a prebuilt bundle from the [**latest release**](https://github.com/avantmedialtd/specforge/releases/latest):
 
 | Platform | Download |
 |---|---|
@@ -73,8 +73,6 @@ Windows and Linux downloads are **unsigned**, and so are the macOS ones unless t
 - **macOS** — Gatekeeper blocks the first launch. On macOS 15 and later, try to open the app once, then choose **Open Anyway** in **System Settings → Privacy & Security**. Before macOS 15, right-click the app → **Open**, then confirm.
 - **Windows** — SmartScreen may warn; choose **More info → Run anyway**. The **portable** `.exe` relies on the system **WebView2 runtime** (preinstalled on current Windows; install it manually on older machines). The installer handles this for you.
 - **Linux** — install the `.deb` with your package manager, or `chmod +x` the `.AppImage` and run it.
-
-Prefer the keyboard? The same release ships the **terminal UI** as a standalone download — `specforge-tui_<version>_macos-universal.tar.gz`, `_linux-x64.tar.gz`, or `_windows-x64.zip`. Extract and run `./specforge-tui`. On macOS, clear the quarantine flag first if the release is unsigned: `xattr -dr com.apple.quarantine specforge-tui`. Press `5` for a **Settings** screen that toggles the two quota gauges (Claude, ChatGPT) and pull-request tracking for both providers (BitBucket, GitHub) — and adds, removes, renames, and recolours workspaces — straight from the terminal. It does not store provider credentials or submit reviews. See [the TUI README](crates/specforge-tui/README.md).
 
 ### The browser UI, from npm
 
@@ -242,7 +240,7 @@ Coverage says a line ran, not that anything checked what it did. That is the nex
 
 Tests can run a line without asserting anything about it, and coverage cannot tell the difference. [`cargo-mutants`](https://mutants.rs/) can: it injects small behavioural bugs — flip a comparison, drop a `!`, return `Default::default()` — and reports the ones no test notices. Each survivor is a line that can be broken with the whole gate still green.
 
-Scope is `openspec-core` + `openspec-app`, configured in [`.cargo/mutants.toml`](.cargo/mutants.toml) so a bare `cargo mutants` is already correct. The shell crates are excluded: `specforge` and `specforge-web` cannot build in a mutation scratch tree at all (both need the gitignored `dist/`), and `specforge-tui`'s largest module has no direct tests. Every exclusion in that file carries a written reason.
+Scope is `openspec-core` + `openspec-app`, configured in [`.cargo/mutants.toml`](.cargo/mutants.toml) so a bare `cargo mutants` is already correct. The shell crates, `specforge` and `specforge-web`, are excluded: they cannot build in a mutation scratch tree at all (both need the gitignored `dist/`). Every exclusion in that file carries a written reason.
 
 Two workflows hold the line at **no surviving mutant**. Install with `cargo install --locked cargo-mutants`.
 

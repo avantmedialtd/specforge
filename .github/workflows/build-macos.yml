@@ -67,33 +67,9 @@ jobs:
           echo "$info" | grep -q "x86_64" || { echo "missing x86_64 slice"; exit 1; }
           echo "$info" | grep -q "arm64"  || { echo "missing arm64 slice";  exit 1; }
 
-      # The GUI ships universal, so the TUI should too. `tauri build
-      # --target universal-apple-darwin` only lipo's the GUI binary, so build
-      # both arches of the TUI explicitly and merge them ourselves. Both targets
-      # are already installed (above) for the universal GUI build.
-      - name: Build TUI binary (both arches)
-        run: |
-          cargo build --release -p specforge-tui --target x86_64-apple-darwin
-          cargo build --release -p specforge-tui --target aarch64-apple-darwin
-
-      - name: Lipo TUI universal binary
-        run: |
-          set -euo pipefail
-          lipo -create -output specforge-tui \
-            target/x86_64-apple-darwin/release/specforge-tui \
-            target/aarch64-apple-darwin/release/specforge-tui
-          info=$(lipo -info specforge-tui)
-          echo "$info"
-          echo "$info" | grep -q "x86_64" || { echo "missing x86_64 slice"; exit 1; }
-          echo "$info" | grep -q "arm64"  || { echo "missing arm64 slice";  exit 1; }
-
-      - name: Package TUI archive
-        if: ${{ !inputs.for-signing }}
-        run: |
-          tar -czf "specforge-tui_${{ inputs.version }}_macos-universal.tar.gz" specforge-tui
-
-      # Ship the standalone headless web server too, universal like the GUI
-      # and the TUI. Both darwin targets are already installed above.
+      # Ship the standalone headless web server too, universal like the GUI.
+      # `tauri build` only lipo's the GUI binary, so build both arches explicitly
+      # and merge them. Both darwin targets are already installed above.
       - name: Verify frontend bundle is present
         run: |
           test -f dist/index.html || {
@@ -153,7 +129,6 @@ jobs:
           if-no-files-found: error
           path: |
             target/universal-apple-darwin/release/bundle/dmg/*.dmg
-            specforge-tui_*_macos-universal.tar.gz
             specforge-serve_*_macos-universal.tar.gz
 
       # One tar, because artifacts drop the executable bit. Its name matches
@@ -166,7 +141,7 @@ jobs:
           mkdir -p unsigned/universal unsigned/darwin-x64 unsigned/darwin-arm64
           ditto target/universal-apple-darwin/release/bundle/macos/SpecForge.app \
             unsigned/SpecForge.app
-          cp specforge-tui specforge-serve unsigned/universal/
+          cp specforge-serve unsigned/universal/
           cp target/x86_64-apple-darwin/release/specforge-serve unsigned/darwin-x64/
           cp target/aarch64-apple-darwin/release/specforge-serve unsigned/darwin-arm64/
           COPYFILE_DISABLE=1 tar -cf macos-unsigned.tar unsigned

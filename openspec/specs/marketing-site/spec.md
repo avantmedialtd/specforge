@@ -4,7 +4,7 @@
 
 The SpecForge marketing site at `specforge.avantmedia.uk`, built from `site/` and published by `.github/workflows/site.yml`.
 
-It lives in this repository because its documentation pages describe this repository's artefacts — the dashboard, the commit graph, the terminal UI, `specforge-serve`, the settings surface, the quarantine incantations, the npm route and the platform matrix of every release bundle. Co-location is the point: a renamed flag or a new platform can be documented in the same change that introduces it. The site previously lived in the Avant Media studio monorepo, where it drifted for exactly that reason.
+It lives in this repository because its documentation pages describe this repository's artefacts — the dashboard, the commit graph, `specforge-serve`, the settings surface, the quarantine incantations, the npm route and the platform matrix of every release bundle. Co-location is the point: a renamed flag or a new platform can be documented in the same change that introduces it. The site previously lived in the Avant Media studio monorepo, where it drifted for exactly that reason.
 
 The advertised version comes from the release configuration. Download links target that release; npm commands stay unpinned. `site/` is deliberately isolated from the desktop app: its own lockfile and `node_modules`, outside any workspace glob, with every command run from `site/` because the build plugins resolve paths from the working directory.
 

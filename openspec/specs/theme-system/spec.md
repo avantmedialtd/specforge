@@ -1,7 +1,7 @@
 # theme-system Specification
 
 ## Purpose
-Defines the selectable appearance of the SpecForge desktop application and browser skin: the six themes (Forge, the default, plus Blueprint, Folio, Mycelium, Avant and Caribbean) and the scheme choice (System, Light, Dark); how the pair is stored, reaches every open window and served tab, and is in effect on the first paint; the rule that one component tree serves every theme; the legibility floors every theme is tested against; and how token-derived renderings follow a change. The Mycelium theme's own values are specified by the `visual-identity` capability, the control that selects the appearance by `settings-view`, and the marketing site's fixed use of Forge by `marketing-site`. The terminal frontend is out of scope.
+Defines the selectable appearance of the SpecForge desktop application and browser skin: the six themes (Forge, the default, plus Blueprint, Folio, Mycelium, Avant and Caribbean) and the scheme choice (System, Light, Dark); how the pair is stored, reaches every open window and served tab, and is in effect on the first paint; the rule that one component tree serves every theme; the legibility floors every theme is tested against; and how token-derived renderings follow a change. The Mycelium theme's own values are specified by the `visual-identity` capability, the control that selects the appearance by `settings-view`, and the marketing site's fixed use of Forge by `marketing-site`.
 
 ## Requirements
 

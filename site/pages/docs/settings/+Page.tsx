@@ -4,7 +4,7 @@ export default function Settings() {
     return (
         <DocsLayout
             title="Settings"
-            intro="Open the gear in the sidebar footer. Choose Workspaces, Appearance, Layout, Integrations, Identity or About. The desktop app adds a group for desktop controls. In the terminal, press 5 for Settings."
+            intro="Open the gear in the sidebar footer. Choose Workspaces, Appearance, Layout, Integrations, Identity or About. The desktop app adds a group for desktop controls."
             currentPath="/docs/settings"
         >
             <DocsSection id="workspaces" heading="Workspaces">
@@ -129,8 +129,7 @@ export default function Settings() {
             <DocsSection id="quota" heading="Usage-quota gauges">
                 <p>
                     SpecForge can show a small gauge for your AI coding-assistant usage — in the
-                    desktop sidebar footer, and in the terminal UI&rsquo;s title bar. There are two,
-                    independent of one another:
+                    sidebar footer. There are two, independent of one another:
                 </p>
                 <ul>
                     <li>
@@ -166,12 +165,6 @@ export default function Settings() {
                         contact GitHub or BitBucket.
                     </p>
                 </Note>
-
-                <p>
-                    On a narrow terminal the title bar drops whole trailing gauge groups, ChatGPT
-                    before Claude, so enabling ChatGPT can never hide an otherwise-visible Claude
-                    gauge.
-                </p>
             </DocsSection>
 
             <DocsSection id="startup" heading="Startup">
@@ -201,24 +194,11 @@ export default function Settings() {
                 </p>
             </DocsSection>
 
-            <DocsSection id="terminal-appearance" heading="Terminal UI colour scheme">
-                <p>
-                    The terminal UI keeps a palette of its own and ignores the theme and scheme
-                    above. Its Settings screen cycles a colour scheme on the{' '}
-                    <strong>Appearance</strong> row instead — the only setting that does not go into
-                    the shared configuration: each frontend owns its own presentation, so the choice
-                    is written to the terminal UI&rsquo;s own <code>tui.json</code>, beside the
-                    other files. See{' '}
-                    <a href="/docs/terminal-ui">Terminal UI</a>.
-                </p>
-            </DocsSection>
-
             <DocsSection id="about" heading="About">
                 <p>
                     Read the licences of the open-source software and the fonts SpecForge contains.
-                    The command-line programs print the software list with{' '}
-                    <code>specforge-serve --licences</code> and{' '}
-                    <code>specforge-tui --licences</code>.
+                    On the command line, <code>specforge-serve --licences</code> prints the software
+                    list.
                 </p>
             </DocsSection>
 
@@ -227,9 +207,8 @@ export default function Settings() {
                     Toggling a setting, or adding, removing, renaming or recolouring a workspace,
                     writes SpecForge&rsquo;s own configuration — the shared settings file, the
                     workspace registry, and the presentation store. All three live outside any
-                    workspace, in the same configuration directory — as does the terminal UI&rsquo;s{' '}
-                    <code>tui.json</code>. The operating system manages launch at login and
-                    keeps saved provider tokens in its credential store.
+                    workspace, in the same configuration directory. The operating system
+                    manages launch at login and keeps saved provider tokens in its credential store.
                 </p>
                 <p>
                     Nothing here writes into a project. SpecForge does not edit specs, toggle task

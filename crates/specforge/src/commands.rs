@@ -108,7 +108,7 @@ pub async fn list_archived_rows(
 /// the new repo/instance-aware tree consumes.
 ///
 /// Delegates to [`openspec_app::AppService::workspace_views`] — the same
-/// accessor `specforge-web` and `specforge-tui` read — so the disabled-row
+/// accessor `specforge-web` reads — so the disabled-row
 /// exclusion and the presentation join (display name + tint) have exactly one
 /// implementation, in the crate `cargo test` and `cargo mutants` can reach.
 /// `get_dashboard` reads the unfiltered snapshot instead — a parked workspace
@@ -167,7 +167,7 @@ pub fn get_active_count(watcher: State<'_, WatcherManager>) -> Result<usize, Str
 
 /// Aggregate the global Dashboard payload. Delegates to the shared
 /// [`openspec_app::AppService`] so the assembly stays unit-testable and
-/// identical to the terminal frontend.
+/// identical to the web server's.
 #[tauri::command]
 pub async fn get_dashboard(svc: State<'_, AppService>) -> Result<DashboardData, String> {
     svc.dashboard().await
@@ -197,7 +197,7 @@ pub async fn read_artifact(
     svc: State<'_, AppService>,
 ) -> Result<ArtifactRead, String> {
     // The path-resolution + traversal guard lives in `AppService` (shared with
-    // the terminal and web frontends); this command is a thin transport wrapper.
+    // the web server); this command is a thin transport wrapper.
     svc.read_artifact(
         &PathBuf::from(workspace),
         &change_id,
@@ -1153,7 +1153,7 @@ pub fn open_pull_request_link(
 // These two commands are the desktop's provider-write path. Each has a twin
 // with the same name and arguments on the web transport
 // (`crates/specforge-web/src/review.rs`), where the browser skin drives the
-// same `AppService` methods. The terminal starts no action client
+// same `AppService` methods
 // (`pull-request-actions`: *Pull-Request Reviews in the Desktop App and the
 // Browser Skin*). Both run their filesystem, credential-store or provider
 // work on the blocking pool; the main thread keeps painting. A refused

@@ -2,8 +2,8 @@
 //! (`product-identity`: *Third-Party Notices Ship With Every Download*).
 //!
 //! `scripts/third-party-notices.ts` writes the file and CI holds it to the
-//! lock files. The graphical frontends show the same file from their bundle;
-//! this is how the two command-line binaries carry it.
+//! lock files. Both frontends show the same file from their bundle; this
+//! is how `specforge-serve --licences` prints it.
 
 use std::io::{self, ErrorKind, Write};
 

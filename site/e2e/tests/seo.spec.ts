@@ -11,7 +11,6 @@ const ROUTES = [
     '/docs/dashboard',
     '/docs/commit-graph',
     '/docs/pull-requests',
-    '/docs/terminal-ui',
     '/docs/web-ui',
     '/docs/settings',
     '/docs/troubleshooting',
@@ -88,7 +87,7 @@ test.describe('SpecForge SEO', () => {
         );
     });
 
-    test('the sitemap lists all twelve routes and nothing else', async ({ request }) => {
+    test('the sitemap lists all eleven routes and nothing else', async ({ request }) => {
         const response = await request.get('/sitemap.xml');
         expect(response.status()).toBe(200);
         const xml = await response.text();

@@ -5,7 +5,7 @@ const documentProps: SiteDocumentProps = {
     description:
         'Add repositories and OpenSpec folders, filter the sidebar, switch between worktrees, browse files and read archived changes in SpecForge.',
     path: '/docs/workspaces',
-    modified: '2026-12-26',
+    modified: '2027-01-02',
 };
 
 export default documentProps;

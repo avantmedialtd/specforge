@@ -10,10 +10,9 @@
 #   `#[derive(RustEmbed)] #[folder = "../../dist"]` needs that directory at
 #   macro-expansion time. `dist/` is gitignored and cargo-mutants' tree copy
 #   honours gitignore, so the copy can never contain it.
-#   `specforge` also has 6 tests across ~1,590 production lines, and
-#   `specforge-tui/src/app.rs` (1,263 lines) has none — nearly every mutant
-#   there would survive by construction, which is noise rather than signal.
-#   Keeping all three shells out also keeps the whole Tauri/webkit dependency
+#   `specforge` also has 6 tests across ~1,590 production lines — nearly every
+#   mutant there would survive by construction, which is noise rather than
+#   signal. Keeping both shells out also keeps the whole Tauri/webkit dependency
 #   graph out of the mutants build: no `bun run build`, no
 #   libwebkit2gtk-4.1-dev, and a `target/` small enough to copy per job.
 
@@ -34,7 +33,6 @@
 exclude_globs = [
     # Cannot be built in a mutation scratch tree at all — see the header.
     "crates/specforge/**/*.rs",
-    "crates/specforge-tui/**/*.rs",
     "crates/specforge-web/**/*.rs",
 ]
 
@@ -107,13 +105,11 @@ exclude_re = [
     "replace WorktreeStatus::clean -> Self with Default::default\\(\\)",
 
     # crates/openspec-app/src/trust_roots.rs — `report` only writes the root
-    # set's one line to stderr, unless the terminal frontend silenced it.
-    # Emptying it, or deleting its `!`, changes nothing but what reaches
+    # set's one line to stderr. Emptying it changes nothing but what reaches
     # stderr, which a test cannot observe. What it writes is tested through
     # the sink `TrustRoots::get` takes (`RootSet::line`, built and reported
-    # once), and so is the switch (`silencing_the_report_lasts`).
+    # once).
     "trust_roots\\.rs.*replace report with \\(\\)",
-    "trust_roots\\.rs.*delete ! in report$",
 
     # crates/openspec-app/src/proxy.rs — the three functions that touch the
     # process itself: `in_use` loads the process-wide flag, `from_env` reads
@@ -259,7 +255,6 @@ profile = "mutants"
 # packages that own mutants, which is {openspec-core, openspec-app}.
 # If a run ever tries to compile `specforge`, set this to `true` and add:
 #   additional_cargo_args = ["--exclude", "specforge",
-#                            "--exclude", "specforge-tui",
 #                            "--exclude", "specforge-web"]
 test_workspace = false
 

@@ -6,7 +6,7 @@
 //! directory joined with the bundle identifier. This is the same computation
 //! Tauri v2's `app_config_dir()` performs (`dirs::config_dir()` + identifier),
 //! so switching the shell to this resolver is path-preserving while giving the
-//! terminal frontend — which has no Tauri — the identical location.
+//! web server — which has no Tauri — the identical location.
 //!
 //! This deliberately uses the low-level `dirs::config_dir()` rather than
 //! `directories::ProjectDirs`, whose `qualifier.org.app` scheme diverges from

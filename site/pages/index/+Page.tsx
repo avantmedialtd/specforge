@@ -195,7 +195,7 @@ export default function Home() {
             <section id="surfaces" className="band">
                 <div className="site-shell">
                     <h2 className="band-heading">
-                        Run it as a desktop app, in a browser or in a terminal.
+                        Run it as a desktop app or in a browser.
                     </h2>
                     <div className="surface-grid">
                         <article>
@@ -222,20 +222,6 @@ export default function Home() {
                             </p>
                             <a className="text-link" href="/docs/web-ui">
                                 Read the web UI guide
-                            </a>
-                        </article>
-                        <article>
-                            <h3>Terminal</h3>
-                            <p>
-                                A TUI for when you are in SSH or tmux anyway. It also prints a
-                                one-shot status for scripts and a compact line you can put in your
-                                shell prompt.
-                            </p>
-                            <p className="surface-meta">
-                                <code>specforge-tui --status</code>
-                            </p>
-                            <a className="text-link" href="/docs/terminal-ui">
-                                Read the terminal UI guide
                             </a>
                         </article>
                     </div>
@@ -277,8 +263,7 @@ export default function Home() {
                                 or reply as soon as you submit it. Approving or requesting changes
                                 is a separate action. Both interfaces merge or close a pull
                                 request only when you ask, after one more
-                                confirmation. Nothing is merged, closed or posted by itself, and
-                                the terminal never sends anything to a pull-request provider.
+                                confirmation. Nothing is merged, closed or posted by itself.
                             </dd>
                         </div>
                         <div>

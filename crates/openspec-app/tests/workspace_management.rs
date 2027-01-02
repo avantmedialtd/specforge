@@ -330,10 +330,7 @@ async fn workspace_views_join_presentation_and_exclude_disabled_rows() {
 /// not know — one written by a newer version, or edited by hand.
 ///
 /// Every frontend starts the same way (`AppService::bootstrap`), so this covers
-/// the desktop shell, the browser skin and the terminal frontend at once. The
-/// terminal frontend in particular does not implement the reading width at all
-/// and must simply ignore the field (`document-width`: *The Terminal Frontend
-/// Does Not Apply the Reading Width*).
+/// the desktop shell and the browser skin at once.
 ///
 /// The assertion is on the NEIGHBOURS as much as on the width: settings are
 /// parsed in one piece and fall back to the complete defaults when that parse

@@ -19,9 +19,8 @@
 //! an exported proxy is ignored and where to turn it on, that requests go
 //! through the proxy, or that the setting is on with no proxy to use. The
 //! line names the variables that are set, never a value, since a proxy URL
-//! can hold a password. The terminal frontend's `trust_roots::silence_report`
-//! turns it off with the root set's line. The Settings view reads the same
-//! posture as [`ProxyConfigView`].
+//! can hold a password. The Settings view reads the same posture as
+//! [`ProxyConfigView`].
 //!
 //! The embedded-image transport (`crate::pull_request_content_images`) never
 //! asks here: it pins the address it resolved and checked, which a proxy
